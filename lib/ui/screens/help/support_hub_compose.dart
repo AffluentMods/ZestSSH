@@ -9,6 +9,7 @@ import 'package:zestssh/features/feedback/feedback_report.dart';
 import 'package:zestssh/features/feedback/feedback_service.dart';
 import 'package:zestssh/features/tickets/public_reports.dart';
 import 'package:zestssh/features/tickets/support_diagnostics.dart';
+import 'package:zestssh/features/tickets/support_setup.dart';
 import 'package:zestssh/features/tickets/ticket_models.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
 import 'package:zestssh/features/tickets/ticket_token.dart';
@@ -22,6 +23,7 @@ import 'package:zestssh/ui/screens/help/public_text_preview.dart';
 import 'package:zestssh/ui/screens/help/report_issue_screen.dart';
 import 'package:zestssh/ui/screens/help/support_hub_parts.dart';
 import 'package:zestssh/ui/screens/help/support_hub_reports.dart';
+import 'package:zestssh/ui/screens/help/support_setup_collect.dart';
 import 'package:zestssh/ui/widgets/recording_masked_controller.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
@@ -188,6 +190,10 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
   Uint8List? _screenshot;
   FeedbackContext? _context;
 
+  /// The Setup part of the diagnostics, gathered with [_context]: the preview
+  /// shows it and the same goes.
+  SupportSetup? _setup;
+
   /// Everyone's listed reports that look like the title, and the words they
   /// were found for.
   List<PublicReport> _similar = const [];
@@ -302,15 +308,19 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
   Future<void> _collectContext() async {
     final found = await collectFeedbackContext(context, ref);
     if (found == null || !mounted) return;
+    final setup = await collectSupportSetup(context, ref);
+    if (!mounted) return;
     setState(() {
       _context = found.$1;
       _signedIn = found.$2;
+      _setup = setup;
     });
   }
 
   // ── What is sent ─────────────────────────────────────────────────────
 
-  String? get _diagnosticsText => _diagnostics && _context != null ? supportDiagnostics(_context!) : null;
+  String? get _diagnosticsText =>
+      _diagnostics && _context != null ? supportDiagnostics(_context!, setup: _setup) : null;
 
   /// A public bug report or idea.
   FeedbackReport _report({String? diagnostics, String? title, String? body}) => FeedbackReport(

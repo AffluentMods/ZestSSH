@@ -11,6 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zest_native/screen.dart';
 import 'package:zest_native/screen_testing.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
+import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
+import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart' show kScreenMouseBarKey;
 import 'package:zestssh/features/screens/desktop/screen_pane.dart';
 import 'package:zestssh/features/screens/hints/screen_held_line.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
@@ -1323,6 +1326,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(view.controller.frameLimit, 15);
     expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  // 4.2: a tablet in the computer layout opens a screen in this pane, and
+  // fingers drive it. It took them as Touch whatever Settings said, with no
+  // way to change it, and had no mouse buttons.
+  testWidgets("on a tablet in the computer layout: the finger's way from Settings, and the mouse's buttons where "
+      'their switch is on; a computer has neither', (tester) async {
+    debugTouchLayout = true;
+    addTearDown(() => debugTouchLayout = null);
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'design-mac', shell)},
+        prefsValues: const {kScreenTouchDefaultKey: 'mouse', kScreenMouseBarKey: true});
+    await settle(tester);
+    final view = tester.widget<ScreenView>(find.byType(ScreenView));
+    expect(view.controller.touchMode, ScreenTouchMode.mousePointer, reason: "Settings' pointer on phones and tablets");
+    expect(find.byKey(const ValueKey('screen-mouse-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('screen-scroll-strip')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    view.controller.touch.placePointer(120, 90);
+    engine.pointers.clear();
+    final right = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('screen-mouse-right'))),
+        kind: PointerDeviceKind.touch);
+    await tester.pump();
+    expect(engine.pointers, [(120, 90, 4)], reason: 'the right button, down where the pointer is');
+    await right.up();
+    await tester.pump();
+    expect(engine.pointers.last, (120, 90, 0));
+    await finish(tester);
+  });
+
+  testWidgets('on a computer the pane has no mouse buttons, whatever the switch says, and offers no finger modes',
+      (tester) async {
+    final (shell, _) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'design-mac', shell)},
+        prefsValues: const {kScreenTouchDefaultKey: 'mouse', kScreenMouseBarKey: true});
+    await settle(tester);
+    expect(find.byKey(const ValueKey('screen-mouse-bar')), findsNothing);
+    expect(find.byKey(const ValueKey('screen-scroll-strip')), findsNothing);
     await finish(tester);
   });
 }

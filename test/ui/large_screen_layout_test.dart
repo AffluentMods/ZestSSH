@@ -2,11 +2,15 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/desktop_providers.dart' show v3ActiveSessionTabProvider;
 import 'package:zestssh/providers/settings_providers.dart' show largeScreenLayoutProvider;
+import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
+import 'package:zestssh/providers/work_tabs_provider.dart' show workTabsProvider;
 import 'package:zestssh/router/router.dart' show AppHome;
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/theme/ui_density.dart';
@@ -17,6 +21,7 @@ import 'package:zestssh/ui/widgets/window_bar.dart' show WindowControls;
 import 'package:zestssh/utils/platform_utils.dart';
 
 import '../helpers/quick_wins_fixture.dart';
+import 'sharing_ui_fakes.dart';
 
 /// The large-screen layout (4.0, as
 /// designed): a phone or a tablet
@@ -106,6 +111,126 @@ void main() {
         await settleQuickWins(tester);
         expect(find.byType(DesktopShell), findsOneWidget);
         expect(touchDesktopShells, 1);
+        await unpumpQuickWins(tester);
+      } finally {
+        debugTouchLayout = null;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    // 4.2: the session the person is in goes with them. Upright, the tabs
+    // showed Hosts with the session out of sight under Sessions; turned
+    // back, the phone's terminal stayed over the computer layout.
+    testWidgets('turned, the session in front is in front in the other Home too, both ways', (tester) async {
+      debugTouchLayout = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final s = await pumpQuickWins(tester, const AppHome(), const Size(1280, 800),
+            extra: [activeSessionsProvider.overrideWith(FakeSessions.new)]);
+        final c = s.container;
+        (c.read(activeSessionsProvider.notifier) as FakeSessions).show({'s1': connectedSession('s1', 'Web 1')});
+        final tabs = c.read(workTabsProvider.notifier);
+        tabs.setActiveTab(tabs.tabContaining('s1')!.id);
+        c.read(v3ActiveSessionTabProvider.notifier).state = 's1';
+        await settleQuickWins(tester);
+        expect(find.byType(DesktopShell), findsOneWidget);
+
+        // Upright: the tabs, with the phone's terminal for that session over
+        // them (the fixture's router shows a page's address).
+        tester.view.physicalSize = const Size(800, 1280);
+        await settleQuickWins(tester);
+        expect(find.byType(DesktopShell, skipOffstage: false), findsNothing);
+        expect(find.text('/terminal/s1'), findsOneWidget, reason: 'the session went with the person');
+
+        // And back on its side: that page goes, the shell has the session in
+        // front.
+        c.read(v3ActiveSessionTabProvider.notifier).state = null;
+        tester.view.physicalSize = const Size(1280, 800);
+        await settleQuickWins(tester);
+        expect(find.text('/terminal/s1'), findsNothing, reason: 'the phone page does not stay over the shell');
+        expect(find.byType(DesktopShell), findsOneWidget);
+        expect(c.read(v3ActiveSessionTabProvider), 's1');
+
+        // With the Hosts page in front, nothing is opened.
+        c.read(v3ActiveSessionTabProvider.notifier).state = null;
+        await settleQuickWins(tester);
+        tester.view.physicalSize = const Size(800, 1280);
+        await settleQuickWins(tester);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.text('/terminal/s1'), findsNothing);
+        await unpumpQuickWins(tester);
+      } finally {
+        debugTouchLayout = null;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    // 4.2: Back with nothing left to go back to closed the app on Android,
+    // and every open session with it, with no question.
+    testWidgets('Back on the first page, on Android: with a session open the app goes to the background; with none '
+        'it is left as before', (tester) async {
+      debugTouchLayout = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const android = MethodChannel('com.affluentlabs.zestssh/foreground');
+      final asked = <String>[];
+      final left = <String>[];
+      messenger.setMockMethodCallHandler(android, (call) async {
+        asked.add(call.method);
+        return call.method == 'moveToBack' ? true : null;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemNavigator.pop') left.add(call.method);
+        return null;
+      });
+      try {
+        final s = await pumpQuickWins(tester, const AppHome(), quickWinsPhone,
+            extra: [activeSessionsProvider.overrideWith(FakeSessions.new)]);
+        final sessions = s.container.read(activeSessionsProvider.notifier) as FakeSessions;
+
+        await tester.binding.handlePopRoute();
+        await settleQuickWins(tester);
+        expect(left, ['SystemNavigator.pop'], reason: 'no session open: Back leaves the app');
+        expect(asked.where((m) => m == 'moveToBack'), isEmpty);
+
+        left.clear();
+        sessions.show({'s1': connectedSession('s1', 'Web 1')});
+        await settleQuickWins(tester);
+        await tester.binding.handlePopRoute();
+        await settleQuickWins(tester);
+        expect(asked.where((m) => m == 'moveToBack').length, 1, reason: 'to the background, its session running on');
+        expect(left, isEmpty, reason: 'the app is not closed');
+        await unpumpQuickWins(tester);
+      } finally {
+        messenger.setMockMethodCallHandler(android, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        debugTouchLayout = null;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    // 4.2: the terminal that comes to the front after a turn asked for the
+    // on-screen keyboard, which was up after every turn though it was not
+    // before.
+    testWidgets('turned with the on-screen keyboard down, it is put away again after the session is carried across',
+        (tester) async {
+      debugTouchLayout = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final s = await pumpQuickWins(tester, const AppHome(), const Size(1280, 800),
+            extra: [activeSessionsProvider.overrideWith(FakeSessions.new)]);
+        final c = s.container;
+        (c.read(activeSessionsProvider.notifier) as FakeSessions).show({'s1': connectedSession('s1', 'Web 1')});
+        final tabs = c.read(workTabsProvider.notifier);
+        tabs.setActiveTab(tabs.tabContaining('s1')!.id);
+        c.read(v3ActiveSessionTabProvider.notifier).state = 's1';
+        await settleQuickWins(tester);
+        tester.testTextInput.log.clear();
+        tester.view.physicalSize = const Size(800, 1280);
+        await settleQuickWins(tester);
+        expect(find.text('/terminal/s1'), findsOneWidget);
+        expect(tester.testTextInput.log.any((call) => call.method == 'TextInput.hide'), isTrue,
+            reason: 'it was down before the turn');
         await unpumpQuickWins(tester);
       } finally {
         debugTouchLayout = null;

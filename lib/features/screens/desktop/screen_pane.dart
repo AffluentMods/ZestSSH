@@ -32,6 +32,9 @@ import 'package:zestssh/features/screens/displays/screen_display_bars.dart';
 import 'package:zestssh/features/screens/hints/screen_held_line.dart';
 import 'package:zestssh/features/screens/hints/screen_hint.dart';
 import 'package:zestssh/features/screens/menu/screen_text_size.dart';
+import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
+import 'package:zestssh/features/screens/phone/phone_screen_view.dart' show screenTouchPrefKey;
+import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart';
 import 'package:zestssh/features/screens/menu/screen_session_panel.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_display_preview.dart';
@@ -57,7 +60,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/session_chrome.dart' show confirmDisconnectSession;
 import 'package:zestssh/ui/widgets/redacted_text.dart' show RedactableDisplay;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
-import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
+import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform, isTouchLayout;
 
 import 'screen_menu.dart';
 import 'screen_span.dart';
@@ -512,6 +515,18 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     c.idle = _inOwnWindow;
     final kept = _kept;
     if (kept != null) c.restore(kept);
+    // On a touch screen (a tablet in the computer layout): the finger's way
+    // this host was last given on this device, else Settings' (4.2; the pane
+    // took fingers as Touch whatever either said).
+    if (isTouchLayout) {
+      final id = shell.connectionId;
+      final saved = id == null ? null : ref.read(sharedPreferencesProvider).getString(screenTouchPrefKey(id));
+      c.touchMode = switch (saved) {
+        'mouse' => ScreenTouchMode.mousePointer,
+        'touch' => ScreenTouchMode.touch,
+        _ => ref.read(screenTouchDefaultProvider),
+      };
+    }
     _c = c;
     // This view holds the sound from now on (what a window of its own held
     // for it while no tab showed it comes back here).
@@ -646,6 +661,11 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
   /// What this session offers now, for whatever draws its menu.
   ScreenMenuState _menuState({bool? keyboardHeld}) => ScreenMenuState.of(
         phone: false,
+        // A tablet in the computer layout (4.2): a finger's two ways, and
+        // the mouse's buttons for it.
+        touchPane: isTouchLayout,
+        touchMode: isTouchLayout ? _c?.touchMode : null,
+        mouseButtonsOn: ref.read(screenMouseBarProvider),
         fit: _fit ?? ScreenFit.fit,
         viewOnly: _viewOnly ?? false,
         fullScreen: _fullScreen,
@@ -695,6 +715,18 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       });
       c?.fit = a.fitMode!;
       c?.followViewSize = false;
+    } else if (a.touchMode != null) {
+      // Touch or Mouse pointer, this host's on this device (as a phone keeps
+      // it, under the same key).
+      final next = a.touchMode!;
+      if (c == null || c.touchMode == next) return;
+      setState(() => c.touchMode = next);
+      final id = _shell?.connectionId;
+      if (id != null) {
+        unawaited(ref
+            .read(sharedPreferencesProvider)
+            .setString(screenTouchPrefKey(id), next == ScreenTouchMode.mousePointer ? 'mouse' : 'touch'));
+      }
     } else if (a == ScreenAction.remoteResize) {
       setState(() {
         _fit = ScreenFit.fit;
@@ -736,6 +768,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
           // This session's: kept for a reconnect, not for the host.
           setState(() => _soundWanted = !_soundWanted);
           c?.soundWanted = _soundWanted;
+        case ScreenAction.mouseButtons:
+          // This device's choice, for every screen it shows (4.2).
+          ref.read(screenMouseBarProvider.notifier).set(shown: !ref.read(screenMouseBarProvider));
+          setState(() {});
         case ScreenAction.smoothScaling:
           // This computer's choice, for every screen it shows (the listener in build tells the picture).
           ref.read(screenSmoothScalingProvider.notifier).set(on: !ref.read(screenSmoothScalingProvider));
@@ -937,6 +973,27 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
                         menuKey: menuKey.logical,
                       ),
                     ),
+                    // The mouse's buttons and wheel for fingers (4.2), as a
+                    // phone's screen has them: in Mouse pointer mode, where
+                    // its switch is on.
+                    if (isTouchLayout &&
+                        ref.watch(screenMouseBarProvider) &&
+                        c.touchMode == ScreenTouchMode.mousePointer &&
+                        !(_viewOnly ?? false) &&
+                        !covered) ...[
+                      Positioned(
+                        left: 8,
+                        right: 8,
+                        bottom: 10,
+                        child: Center(child: ScreenMouseBar(touch: c.touch)),
+                      ),
+                      Positioned(
+                        right: 6,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(child: SizedBox(height: 168, child: ScreenScrollStrip(touch: c.touch))),
+                      ),
+                    ],
                     // The session's details, over the picture's top end corner.
                     // Not while recording mode covers the remote: its numbers
                     // are the session's own, but the card would sit on the cover.

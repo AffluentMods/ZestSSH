@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/ui/widgets/terminal_touch_menu.dart';
 import 'package:zestssh/ui/widgets/mosh_contact_mark.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:flutter/material.dart';
@@ -66,6 +69,17 @@ import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 /// The main terminal area with tab bar, split panes, and terminal views.
 /// One stable key per SFTP dock leaf, so the browser survives moving sides.
 final Map<String, GlobalKey> _sftpDockKeys = {};
+
+/// The terminals beside a dock, by the dock's leaf: one key, so that they
+/// keep their state (scrollback place, selection, the keyboard's connection)
+/// as the dock changes sides or takes the whole pane.
+final Map<String, GlobalKey> _sftpDockTerminalKeys = {};
+
+/// True while an SFTP dock has the whole pane and the terminals of the tab in
+/// front are out of sight behind it: a paste by keys with the keyboard in no
+/// terminal then goes to none (the clipboard never goes to a live host the
+/// person cannot see).
+final sftpDockCoversTerminalsProvider = StateProvider<bool>((ref) => false);
 
 /// One stable key per session that is files only, so its browser (where it
 /// is in its folders, what it is copying) survives its tab being split,
@@ -691,8 +705,14 @@ class DesktopTerminalArea extends ConsumerWidget {
     // The side only: a drag of the grip resizes the dock's own box below,
     // not this whole area at every step.
     final chosenSide = ref.watch(sftpDockPrefsProvider.select((p) => p.side));
+    final wantWhole = ref.watch(sftpDockPrefsProvider.select((p) => p.whole));
     _sftpDockKeys.removeWhere((id, _) => id != sftpLeaf.id);
     final key = _sftpDockKeys.putIfAbsent(sftpLeaf.id, GlobalKey.new);
+    _sftpDockTerminalKeys.removeWhere((id, _) => id != sftpLeaf.id);
+    final beside = KeyedSubtree(
+      key: _sftpDockTerminalKeys.putIfAbsent(sftpLeaf.id, GlobalKey.new),
+      child: terminals,
+    );
     // The session as it is, its connection dropped too: the dock says so
     // (4.0). It looked for it among the sessions
     // that are connected, so a drop left it without its host's name.
@@ -701,17 +721,32 @@ class DesktopTerminalArea extends ConsumerWidget {
       // The terminals keep at least this much room; a right dock that would
       // squeeze them shows at the bottom, and the choice is kept.
       const minTerminal = 480.0;
+      // And this much height under a bottom dock: a few lines and a row of
+      // keys. (There was no such rule: on a tablet on its side the dock took
+      // its 200 and left the terminal no line once the on-screen keyboard was
+      // up, and the files no row.)
+      const minTerminalHeight = 200.0;
       final canRight = c.maxWidth >= SftpDockPrefs.minWidth + minTerminal;
-      final side = chosenSide == SftpDockSide.right && canRight
+      final canBottom = c.maxHeight >= SftpDockPrefs.minHeight + minTerminalHeight;
+      // No room for both either way: the dock has the whole pane, as it has
+      // where that was chosen.
+      final canSplit = canRight || canBottom;
+      final whole = wantWhole || !canSplit;
+      // A bottom dock that would squeeze the terminals shows on the right
+      // too, where that has room; the choice is kept either way.
+      final side = canRight && (chosenSide == SftpDockSide.right || !canBottom)
           ? SftpDockSide.right
           : SftpDockSide.bottom;
-      final maxH = c.maxHeight - 140;
+      final maxH = c.maxHeight - minTerminalHeight;
       final maxW = c.maxWidth - minTerminal;
       final dock = SftpDockFrame(
         sessionId: sftpLeaf.sessionId,
         sessionState: session,
         side: side,
         canMoveRight: canRight,
+        whole: whole,
+        canSplit: canSplit,
+        canMoveBottom: canBottom,
         maxSize: side == SftpDockSide.bottom
             ? (maxH < SftpDockPrefs.minHeight ? SftpDockPrefs.minHeight : maxH)
             : maxW,
@@ -727,9 +762,19 @@ class DesktopTerminalArea extends ConsumerWidget {
           onShowSession: (id) => _showSession(ref, id),
         ),
       );
+      if (whole) {
+        // The terminals stay as they are behind the dock (their sessions
+        // run on, their size is the pane's), without the keyboard: nothing
+        // is typed into what is not on the screen.
+        return Stack(fit: StackFit.expand, children: [
+          Offstage(child: ExcludeFocus(child: beside)),
+          const _DockCoversTerminals(),
+          dock,
+        ]);
+      }
       if (side == SftpDockSide.bottom) {
         return Column(children: [
-          Expanded(child: terminals),
+          Expanded(child: beside),
           Consumer(builder: (context, ref, child) {
             final h = ref
                 .watch(sftpDockPrefsProvider.select((p) => p.height))
@@ -741,7 +786,7 @@ class DesktopTerminalArea extends ConsumerWidget {
         ]);
       }
       return Row(children: [
-        Expanded(child: terminals),
+        Expanded(child: beside),
         Consumer(builder: (context, ref, child) {
           final w = ref
               .watch(sftpDockPrefsProvider.select((p) => p.width))
@@ -806,6 +851,40 @@ class DesktopTerminalArea extends ConsumerWidget {
 /// Click → opens a connection picker → starts a session and fills the slot.
 /// Drag a connection onto the card → fills the slot directly. (Drag is wired
 /// defensively now; will light up once host cards become draggable.)
+/// On the screen while a dock has the whole pane: says so to the shell
+/// ([sftpDockCoversTerminalsProvider]) for as long as it is.
+class _DockCoversTerminals extends ConsumerStatefulWidget {
+  const _DockCoversTerminals();
+
+  @override
+  ConsumerState<_DockCoversTerminals> createState() => _DockCoversTerminalsState();
+}
+
+class _DockCoversTerminalsState extends ConsumerState<_DockCoversTerminals> {
+  late final StateController<bool> _covers = ref.read(sftpDockCoversTerminalsProvider.notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    // Not while the tree is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _covers.state = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    final covers = _covers;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (covers.mounted) covers.state = false;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
 class _PlaceholderPane extends ConsumerStatefulWidget {
   final String leafId;
   final void Function(ConnectionWithDetails) onConnectTo;
@@ -1670,6 +1749,7 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
 
   @override
   void dispose() {
+    _touchHold.dispose();
     _termFocusNode.dispose();
     _findFocus.dispose();
     _termController.dispose();
@@ -1688,6 +1768,33 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
   /// arena (which is what was breaking single-click focus). A mouse's
   /// selection only, never at a right click's release ([CopyOnRelease]).
   final _copyOnRelease = CopyOnRelease();
+
+  /// Whether an SFTP dock with the whole pane covered this terminal at the
+  /// last build.
+  bool _wasCovered = false;
+
+  // A finger's press on the terminal, on a phone's or a tablet's large
+  // screen (4.2): the computer layout had no menu for a finger (the phone's
+  // terminal has its sheet), so with no mouse and no keyboard there was no
+  // way to copy or to paste.
+  late final TerminalTouchHold _touchHold = TerminalTouchHold(
+    selection: () => _termController.selection,
+    onMenu: (at) {
+      final terminal = ref.read(activeSessionsProvider)[widget.sessionId]?.session?.terminal;
+      if (mounted && terminal != null) showTerminalTouchMenu(context, ref, at, terminal, _termController);
+    },
+  );
+
+  void _onPointerDown(PointerDownEvent e, Terminal terminal) {
+    _copyOnRelease.down(e);
+    if (isTouchLayout) _touchHold.down(e);
+  }
+
+  void _onPointerUp(PointerUpEvent e, Terminal terminal) {
+    _maybeCopySelection(e, terminal);
+    if (isTouchLayout) _touchHold.up(e);
+  }
+
 
   /// Maps the stored cursor-shape setting to xterm's cursor type. Kept
   /// identical to terminal_screen.dart so the two rendering paths stay
@@ -1798,6 +1905,17 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
       });
     }
     _tmuxWasActive = tmuxActive;
+    // The SFTP dock had the whole pane and the terminal is back beside it
+    // (Show the terminal, 4.2): it takes the keyboard, which it could not
+    // hold while out of sight. Nothing typed arrived until a tap (seen on a
+    // tablet emulator, 21 November 2026).
+    final covered = ref.watch(sftpDockCoversTerminalsProvider);
+    if (!covered && _wasCovered && widget.front && !tmuxActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _takeKeyboard();
+      });
+    }
+    _wasCovered = covered;
     // Find in terminal (the shell's shortcut, menu or palette), opened for
     // this session: its bar above the terminal, or above tmux's panes for
     // the one in front.
@@ -1912,8 +2030,10 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
                       // TerminalView's own tap handling (focus, selection)
                       // still works correctly.
                       child: Listener(
-                        onPointerDown: _copyOnRelease.down,
-                        onPointerUp: (e) => _maybeCopySelection(e, terminal),
+                        onPointerDown: (e) => _onPointerDown(e, terminal),
+                        onPointerMove: _touchHold.move,
+                        onPointerUp: (e) => _onPointerUp(e, terminal),
+                        onPointerCancel: _touchHold.cancel,
                         // To a screen reader: one node with the session's
                         // name, its new lines read out (the pane in front
                         // only), and Read the screen (4.0 accessibility).

@@ -62,6 +62,7 @@ import 'package:zestssh/features/orchards/orchard_providers.dart' show orchardSu
 import 'package:zestssh/features/workspaces/widgets/workspace_identity.dart' show WorkspaceDashedBox;
 import 'package:zestssh/ui/screens/desktop/widgets/theme_designer_view.dart';
 import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show copySetupDetails;
 import 'package:zestssh/ui/screens/security/security_actions.dart';
 import 'package:zestssh/ui/screens/settings/language_picker.dart';
 import 'package:zestssh/ui/screens/settings/licenses_screen.dart';
@@ -1335,8 +1336,9 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.cloudAccTitle),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.accountDeleteLocal, (l) => l.accountDeleteLocalHelp),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.settingsInlineResetAllSettings, (l) => l.settingsResetAllHelp),
-  // About: the switch of the check for updates, where its row is (a
-  // computer that updates from the website).
+  // About: Copy setup details, for support; the switch of the check for
+  // updates, where its row is (a computer that updates from the website).
+  _SettingSearchSpec(_SettingsSection.about, (l) => l.setupDetailsTitle, (l) => l.setupDetailsDesc),
   if (UpdateCheckService.manualCheckSupported) ...[
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateCheckAutomatic, (l) => l.updateCheckAutomaticDesc),
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateAutoInstall, (l) => l.updateAutoInstallDesc),
@@ -3422,6 +3424,22 @@ class _ContentArea extends ConsumerWidget {
         // screen elsewhere.
         child: _AboutRow(
             label: l10n.settingsInlinePlatform, value: platformLabel),
+      ),
+      // What support needs to see at once (4.2): the device, its layout,
+      // the settings changed from their defaults, the redacted log; the same
+      // text "Include diagnostics" sends and the Help panel's Copy
+      // diagnostics copies.
+      const SizedBox(height: 12),
+      _SettingRow(
+        label: l10n.setupDetailsTitle,
+        subtitle: l10n.setupDetailsDesc,
+        alwaysShowSubtitle: true,
+        child: _ActionButton(
+          key: const ValueKey('settings-copy-setup'),
+          label: l10n.setupDetailsCopy,
+          icon: LucideIcons.clipboardCopy,
+          onPressed: () => copySetupDetails(context, ref),
+        ),
       ),
       // Whether ZestSSH asks the website for a newer version by itself
       // (3.0, 17 October 2026: the check could be turned off, and no screen

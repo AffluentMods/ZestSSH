@@ -177,6 +177,10 @@ class MainActivity : FlutterFragmentActivity() {
                     stopService(Intent(this, SshForegroundService::class.java))
                     result.success(null)
                 }
+                // Back on the first page with sessions open (4.2): the app
+                // goes to the background as Home sends it there, its
+                // sessions running on. It was finished, and they ended.
+                "moveToBack" -> result.success(moveTaskToBack(true))
                 else -> result.notImplemented()
             }
         }

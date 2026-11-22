@@ -38,6 +38,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/hints/screen_hint.dart';
 import 'package:zestssh/features/screens/phone/screen_bar_kept.dart';
+import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart';
 import 'package:zestssh/features/screens/phone/screen_key_bar.dart';
 import 'package:zestssh/features/screens/phone/screen_phone_toolbar.dart';
 import 'package:zestssh/features/screens/phone/screen_send_text_bar.dart';
@@ -462,6 +463,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
         sendTextShown: _sendText,
         detailsShown: _details,
         barKept: ref.read(screenBarKeptProvider),
+        mouseButtonsOn: ref.read(screenMouseBarProvider),
         filesOffered: widget.onFiles != null,
         textSizeOffered: widget.rdp,
         // Relative mouse (4.0): in Mouse pointer mode a finger's
@@ -560,6 +562,9 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
           case ScreenAction.keepBar:
             final notifier = ref.read(screenBarKeptProvider.notifier);
             notifier.set(kept: !ref.read(screenBarKeptProvider));
+          case ScreenAction.mouseButtons:
+            // This device's choice, for every screen it shows (4.2).
+            ref.read(screenMouseBarProvider.notifier).set(shown: !ref.read(screenMouseBarProvider));
           case ScreenAction.clipboard:
             unawaited(_toggleClipboard());
           case ScreenAction.pasteToRemote:
@@ -729,6 +734,15 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     final barHeight = ScreenKeyBar.heightFor(keySize, landscape: landscape);
     final showBar = _keysShown && !_covered;
     final showSendText = _sendText && !_covered && !showBar;
+    // The mouse's buttons and wheel for fingers (4.2): where a finger moves a
+    // pointer and may send, and not under the keys or the Send text field,
+    // which have the bottom then.
+    final showMouse = ref.watch(screenMouseBarProvider) &&
+        c.touchMode == ScreenTouchMode.mousePointer &&
+        !c.viewOnly &&
+        !_covered &&
+        !showBar &&
+        !showSendText;
 
     // The soft keyboard went away by itself (Back, its own button): the key
     // bar goes with it.
@@ -895,6 +909,22 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
               ),
             ),
           ),
+          if (showMouse) ...[
+            Positioned(
+              left: pad.left + 8,
+              right: pad.right + 8,
+              bottom: pad.bottom + 10,
+              child: Center(child: ScreenMouseBar(touch: c.touch)),
+            ),
+            Positioned(
+              right: pad.right + 6,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: SizedBox(height: 168, child: ScreenScrollStrip(touch: c.touch)),
+              ),
+            ),
+          ],
           if (showBar)
             Positioned(
               left: 0,

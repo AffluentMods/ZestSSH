@@ -1312,6 +1312,8 @@ void main() {
       AppLogger.forget();
       AppLogger.remember(LogRecord(Level.WARNING, 'SFTP write to deploy@web-01.example.com stalled', 'ZestSSH'));
       addTearDown(AppLogger.forget);
+      // A setting changed from its default: the Setup part says it (4.2).
+      await prefs.setBool('desktop_right_click_paste', false);
       final c = await pumpHub(tester, compose: TicketType.suggestion);
       await fill(tester, 'hub-title', 'A colour per host');
       await fill(tester, 'hub-body', 'Production stands out.');
@@ -1330,6 +1332,12 @@ void main() {
       expect(diagnostics, contains('App: ZestSSH 3.3.0 (340)'));
       expect(diagnostics, contains('stalled'));
       expect(diagnostics, isNot(contains('web-01.example.com')), reason: 'names and addresses are replaced first');
+      // The Setup part, above the log: the device, its layout, the settings changed.
+      final setupAt = diagnostics.indexOf('\nSetup:\n');
+      expect(setupAt, greaterThan(0));
+      expect(diagnostics.indexOf('\nLog, the last'), greaterThan(setupAt));
+      expect(diagnostics, contains('  Device: computer, computer layout\n'));
+      expect(diagnostics, contains('    Keyboard and mouse > Right-click paste: Off\n'));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(tester);
 
@@ -1886,6 +1894,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('help-copy-diagnostics')));
       await settle(tester);
       expect(copied, startsWith('ZestSSH diagnostics\nApp: ZestSSH 3.3.0 (340)'));
+      expect(copied, contains('\nSetup:\n  Device: computer, computer layout\n'), reason: 'as Copy setup details');
       expect(copied, contains('refused'));
       expect(copied, isNot(contains('db-07.example.net')));
       expect(said(c), contains(l10n.helpDiagnosticsCopied));

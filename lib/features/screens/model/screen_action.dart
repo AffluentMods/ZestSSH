@@ -78,6 +78,10 @@ enum ScreenAction {
 
   /// A phone: its floating bar stays shown instead of hiding itself.
   keepBar,
+
+  /// A phone or a tablet in Mouse pointer mode (4.2): the mouse's three
+  /// buttons under the picture and a strip that turns its wheel.
+  mouseButtons,
   disconnect,
 
   // Video.
@@ -151,6 +155,7 @@ enum ScreenAction {
         allMonitors ||
         ownWindow ||
         keepBar ||
+        mouseButtons ||
         disconnect =>
           ScreenActionGroup.session,
         refresh || textSize || frameLimit || smoothScaling || sound => ScreenActionGroup.video,
@@ -177,6 +182,7 @@ enum ScreenAction {
         fullScreen ||
         allMonitors ||
         keepBar ||
+        mouseButtons ||
         clipboard ||
         sendText ||
         relativeMouse ||
@@ -269,6 +275,7 @@ enum ScreenAction {
         clipboard => l10n.connectionEditScreenClipboard,
         pasteToRemote => l10n.screenPasteToRemote,
         keepBar => l10n.screenKeepBar,
+        mouseButtons => l10n.screenMouseButtons,
         files => l10n.screenFiles,
         sessionDetails => l10n.screenDetailsTitle,
         disconnect => l10n.sessionInfoDisconnect,
@@ -299,6 +306,7 @@ enum ScreenAction {
         clipboard => LucideIcons.clipboardCheck,
         pasteToRemote => LucideIcons.clipboardPaste,
         keepBar => LucideIcons.pin,
+        mouseButtons => LucideIcons.mouse,
         files => LucideIcons.folderOpen,
         sessionDetails => LucideIcons.activity,
         disconnect => LucideIcons.powerOff,
@@ -419,6 +427,12 @@ class ScreenMenuState {
     bool sendTextShown = false,
     bool detailsShown = false,
     bool barKept = false,
+    bool mouseButtonsOn = false,
+    // The computer's pane on a touch screen (a tablet in the computer
+    // layout, 4.2): fingers drive it, so it has the finger's two ways and
+    // the mouse buttons with them. It had neither: the picture took fingers
+    // as Touch with no way to change it.
+    bool touchPane = false,
     bool filesOffered = false,
     bool relativeAsked = false,
     bool relativeTaken = false,
@@ -443,6 +457,9 @@ class ScreenMenuState {
       if (!phone && allMonitorsOffered && !inOwnWindow) ScreenAction.allMonitors,
       if (!phone && ownWindowOffered) ScreenAction.ownWindow,
       if (phone) ScreenAction.keepBar,
+      // The mouse's buttons and a wheel for fingers: where a finger moves a
+      // pointer (4.2).
+      if ((phone || touchPane) && touchMode == ScreenTouchMode.mousePointer) ScreenAction.mouseButtons,
       if (!inOwnWindow) ScreenAction.disconnect,
       ScreenAction.refresh,
       if (textSizeOffered) ScreenAction.textSize,
@@ -452,7 +469,8 @@ class ScreenMenuState {
       if (soundAsked && !inOwnWindow) ScreenAction.sound,
       for (final a in ScreenAction.sends)
         if (!phone || a != ScreenAction.sendMenuKey) a,
-      if (phone) ...const [ScreenAction.touchPointer, ScreenAction.touchTouch, ScreenAction.sendText],
+      if (phone || touchPane) ...const [ScreenAction.touchPointer, ScreenAction.touchTouch],
+      if (phone) ScreenAction.sendText,
       // A computer holds the pointer for it; a phone has it in Mouse pointer mode.
       if (relativeAsked && (!phone || touchMode == ScreenTouchMode.mousePointer)) ScreenAction.relativeMouse,
       if (!phone && commandKeyOffered) ScreenAction.commandAsControl,
@@ -470,7 +488,8 @@ class ScreenMenuState {
       if (!phone && fullScreen) ScreenAction.fullScreen,
       if (!phone && allMonitorsOffered && allMonitorsOn && !inOwnWindow) ScreenAction.allMonitors,
       if (phone && barKept) ScreenAction.keepBar,
-      if (phone && touchMode != null) ScreenAction.ofTouch(touchMode),
+      if ((phone || touchPane) && touchMode == ScreenTouchMode.mousePointer && mouseButtonsOn) ScreenAction.mouseButtons,
+      if ((phone || touchPane) && touchMode != null) ScreenAction.ofTouch(touchMode),
       if (phone && sendTextShown) ScreenAction.sendText,
       if (detailsShown) ScreenAction.sessionDetails,
       if (relativeAsked && relativeOn && (!phone || touchMode == ScreenTouchMode.mousePointer))

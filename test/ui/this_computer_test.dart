@@ -27,6 +27,15 @@ void main() {
     });
   }
 
+  // A tablet in the computer layout has the dock's two panes (4.0), and its
+  // own files were named This PC there.
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    test('on $platform its files are This device', () {
+      debugDefaultTargetPlatformOverride = platform;
+      expect(thisComputerName(l10n), 'This device');
+    });
+  }
+
   test('every language has the two new names', () {
     for (final locale in AppLocalizations.supportedLocales) {
       final words = lookupAppLocalizations(locale);

@@ -141,6 +141,43 @@ class ScreenTouch {
 
   bool get active => _touches.isNotEmpty;
 
+  /// The buttons held on the mouse buttons bar (4.2, Mouse pointer mode):
+  /// they go with every movement of the pointer while held, so a finger on
+  /// the picture drags with the middle or the right button, which no gesture
+  /// could.
+  int get barButtons => _barButtons;
+  int _barButtons = 0;
+  final _barWheel = WheelAccumulator(step: scrollStep);
+
+  /// A button of the bar pressed: down where the pointer is.
+  void barDown(int button) {
+    if (_barButtons & button != 0) return;
+    _barButtons |= button;
+    final (x, y) = pointerPosition;
+    _send(x, y, _barButtons);
+  }
+
+  /// And let go.
+  void barUp(int button) {
+    if (_barButtons & button == 0) return;
+    _barButtons &= ~button;
+    final (x, y) = pointerPosition;
+    _send(x, y, _barButtons);
+  }
+
+  /// A finger slid [dy] logical pixels along the scroll strip (down is
+  /// positive): the wheel turns with it, a notch per [scrollStep], at the
+  /// pointer. Up turns the wheel up, as the wheel under a finger does.
+  void barScroll(double dy) {
+    final (x, y) = pointerPosition;
+    for (final (bit, count) in _barWheel.add(Offset(0, -dy))) {
+      _wheelAt(x, y, bit, count);
+    }
+  }
+
+  /// The strip let go: what was left of a notch is forgotten.
+  void barScrollEnd() => _barWheel.reset();
+
   /// The middle of every finger down.
   Offset get _middle => _touches.values.reduce((a, b) => a + b) / _touches.length.toDouble();
 
@@ -223,6 +260,8 @@ class ScreenTouch {
   }
 
   void _movePointerBy(Offset localDelta, int buttons) {
+    // With a button of the bar held, the pointer moves with it down.
+    buttons |= _barButtons;
     if (_rel) {
       // How far, not where: the picture's zoom means nothing to it, and no
       // pointer of this device is moved or kept in view.
@@ -380,7 +419,9 @@ class ScreenTouch {
   /// progress lets go of its button.
   void cancel() {
     _hold?.cancel();
-    if (_g == _Gesture.drag) _send(pointer.x, pointer.y, 0);
+    if (_g == _Gesture.drag || _barButtons != 0) _send(pointer.x, pointer.y, 0);
+    _barButtons = 0;
+    _barWheel.reset();
     _touches.clear();
     _g = _Gesture.none;
   }

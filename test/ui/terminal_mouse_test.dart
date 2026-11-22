@@ -23,10 +23,13 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/ui/screens/terminal/terminal_screen.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart' show debugTopSnackBarOnPhone;
 
 import 'sharing_ui_fakes.dart';
 
 class _Health extends ConnectionHealthNotifier {}
+
+final _en = lookupAppLocalizations(const Locale('en'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -101,6 +104,28 @@ void main() {
   final menuPaste = find.byKey(const ValueKey('terminal-menu-paste'));
   final menuCopySelection = find.byKey(const ValueKey('terminal-menu-copySel'));
   final sheet = find.byType(BottomSheet);
+
+  // 4.2: a paste that finds nothing says so. It did nothing and said nothing,
+  // which on an iPad is also what a paste the system did not allow looks like.
+  testWidgets('a paste with nothing on the clipboard says so, and on an iPad names the system setting', (tester) async {
+    clipboard = '';
+    // As a phone or a tablet shows a message: a card on the screen.
+    debugTopSnackBarOnPhone = true;
+    addTearDown(() => debugTopSnackBarOnPhone = null);
+    await pumpScreen(tester);
+    await click(tester, cell(tester, 3, 0), kSecondaryMouseButton);
+    expect(sent, isEmpty);
+    expect(find.text(_en.terminalPasteNothing), findsOneWidget);
+    await finish(tester);
+
+    await pumpScreen(tester);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await click(tester, cell(tester, 3, 0), kSecondaryMouseButton);
+    expect(sent, isEmpty);
+    expect(find.text(_en.terminalPasteNothingIos), findsOneWidget);
+    expect(_en.terminalPasteNothingIos, contains('Paste from Other Apps'));
+    await finish(tester);
+  });
 
   testWidgets('a right click pastes where Settings says so, and no menu opens', (tester) async {
     await pumpScreen(tester);

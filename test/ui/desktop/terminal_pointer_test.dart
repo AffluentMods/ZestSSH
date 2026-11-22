@@ -18,6 +18,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,6 +35,7 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/desktop_terminal_area.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../../visual/shots_util.dart';
 import '../sharing_ui_fakes.dart';
@@ -273,6 +275,92 @@ void main() {
     await drag(tester, terminal, 0, 14, 19);
     expect(copied, ['world']);
     await finish(tester);
+  });
+
+  // 4.2: the computer layout on a phone's or a tablet's large screen had no
+  // menu for a finger (the phone's terminal has its sheet), so with no mouse
+  // and no keyboard there was no way to copy or to paste.
+  group("a finger on a tablet's computer layout", () {
+    final copy = find.byKey(const ValueKey('pane-touch-copy'));
+    final paste = find.byKey(const ValueKey('pane-touch-paste'));
+
+    Future<Terminal> pumpTablet(WidgetTester tester) async {
+      debugTouchLayout = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugTouchLayout = null);
+      return pumpTerminal(tester);
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+    }
+
+    testWidgets('held on a word, then lifted: Copy and Paste where it pressed, and Copy copies the word', (tester) async {
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      final finger = await tester.startGesture(cell(tester, terminal, 10, 0), kind: ui.PointerDeviceKind.touch);
+      await tester.pump(const Duration(seconds: 1));
+      expect(copy, findsNothing, reason: "the selection is the finger's to grow until it lifts");
+      await finger.up();
+      await settle(tester);
+      expect(copy, findsOneWidget);
+      expect(paste, findsOneWidget);
+      await tester.tap(copy);
+      await settle(tester);
+      expect(copied, ['hello']);
+      expect(selectionOf(tester).selection, isNull);
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    testWidgets('Paste in that menu pastes what the clipboard holds', (tester) async {
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      clipboard = 'uptime';
+      final finger = await tester.startGesture(cell(tester, terminal, 10, 0), kind: ui.PointerDeviceKind.touch);
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await settle(tester);
+      await tester.tap(paste);
+      await settle(tester);
+      expect(typed, ['uptime']);
+      expect(copied, isEmpty, reason: 'the selection was not copied over the clipboard on the way');
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    testWidgets('a finger that moves (a scroll) opens no menu, and a quick tap none', (tester) async {
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      final finger = await tester.startGesture(cell(tester, terminal, 10, 4), kind: ui.PointerDeviceKind.touch);
+      await finger.moveBy(const Offset(0, -60));
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await settle(tester);
+      expect(paste, findsNothing);
+      await tester.tapAt(cell(tester, terminal, 10, 4), kind: ui.PointerDeviceKind.touch);
+      await settle(tester);
+      expect(paste, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    testWidgets("on a computer a finger's hold opens no menu (a touch screen there keeps what it had)", (tester) async {
+      final terminal = await pumpTerminal(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      final finger = await tester.startGesture(cell(tester, terminal, 10, 0), kind: ui.PointerDeviceKind.touch);
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await settle(tester);
+      expect(paste, findsNothing);
+      await finish(tester);
+    });
   });
 
   group('a right click', () {

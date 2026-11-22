@@ -21,6 +21,7 @@ import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/terminal_folder_help.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
 /// Where the SFTP dock sits in a session tab.
 enum SftpDockSide { bottom, right }
@@ -35,6 +36,7 @@ class SftpDockPrefs {
     this.width = defaultWidth,
     this.twoPanes = true,
     this.followTerminal = false,
+    this.whole = false,
   });
 
   static const double defaultHeight = 328;
@@ -55,13 +57,22 @@ class SftpDockPrefs {
   /// the terminal"): this computer's choice, as the dock's other ones.
   final bool followTerminal;
 
-  SftpDockPrefs copyWith({SftpDockSide? side, double? height, double? width, bool? twoPanes, bool? followTerminal}) =>
+  /// Whether the dock has the whole pane, the terminals out of sight behind
+  /// it until "Show the terminal" (4.2): this device's choice, on until
+  /// changed on a phone's or a tablet's large screen, where a dock under the
+  /// terminal left each a few lines (a tablet on its side, its on-screen
+  /// keyboard up: no line of the terminal and no row of the files).
+  final bool whole;
+
+  SftpDockPrefs copyWith(
+          {SftpDockSide? side, double? height, double? width, bool? twoPanes, bool? followTerminal, bool? whole}) =>
       SftpDockPrefs(
         side: side ?? this.side,
         height: height ?? this.height,
         width: width ?? this.width,
         twoPanes: twoPanes ?? this.twoPanes,
         followTerminal: followTerminal ?? this.followTerminal,
+        whole: whole ?? this.whole,
       );
 }
 
@@ -75,9 +86,13 @@ class SftpDockPrefsNotifier extends StateNotifier<SftpDockPrefs> {
   static const _kWidth = 'sftp_dock_width';
   static const _kTwoPanes = 'sftp_dock_two_panes';
   static const _kFollowTerminal = 'sftp_dock_follow_terminal';
+  static const _kWhole = 'sftp_dock_whole';
 
   static SftpDockPrefs _read(SharedPreferences p) => SftpDockPrefs(
-        side: p.getString(_kSide) == 'right'
+        // Until chosen: under the terminal on a computer; on a phone's or a
+        // tablet's large screen to its right, where the terminal keeps its
+        // height above the on-screen keyboard and the files more than a row.
+        side: (p.getString(_kSide) ?? (isTouchLayout ? 'right' : 'bottom')) == 'right'
             ? SftpDockSide.right
             : SftpDockSide.bottom,
         height: (p.getDouble(_kHeight) ?? SftpDockPrefs.defaultHeight)
@@ -88,6 +103,7 @@ class SftpDockPrefsNotifier extends StateNotifier<SftpDockPrefs> {
             .toDouble(),
         twoPanes: p.getBool(_kTwoPanes) ?? true,
         followTerminal: p.getBool(_kFollowTerminal) ?? false,
+        whole: p.getBool(_kWhole) ?? isTouchLayout,
       );
 
   void setSide(SftpDockSide side) {
@@ -103,6 +119,11 @@ class SftpDockPrefsNotifier extends StateNotifier<SftpDockPrefs> {
   void setFollowTerminal(bool on) {
     state = state.copyWith(followTerminal: on);
     _prefs.setBool(_kFollowTerminal, on);
+  }
+
+  void setWhole(bool on) {
+    state = state.copyWith(whole: on);
+    _prefs.setBool(_kWhole, on);
   }
 
   /// Live while dragging; [persist] once the drag ends. [max] is the most the
@@ -146,7 +167,23 @@ class SftpDockFrame extends ConsumerWidget {
     required this.onClose,
     required this.child,
     this.maxSize = double.infinity,
+    this.whole = false,
+    this.canSplit = true,
+    this.canMoveBottom = true,
   });
+
+  /// False while the dock is drawn on the right because the pane is too low
+  /// for it at the bottom (4.2): there is nowhere to move it, and the button
+  /// that read Move to the bottom did nothing.
+  final bool canMoveBottom;
+
+  /// The dock has the whole pane right now: no grip and no side to move to,
+  /// and its button brings the terminal back.
+  final bool whole;
+
+  /// False while the pane has no room for the terminal and the dock
+  /// together: the dock is whole whatever was chosen, and the button says so.
+  final bool canSplit;
 
   /// The session whose terminal the dock is beside: its folder is offered
   /// (4.0). Null shows no folder buttons.
@@ -177,7 +214,12 @@ class SftpDockFrame extends ConsumerWidget {
     // An FTPS host's session has no terminal to follow.
     final hasTerminal = id != null && s?.session?.shell is! FtpsShellService;
 
-    final header = Container(
+    // At its narrowest on the right the header has no room for the words of
+    // Move to the bottom beside the whole-pane button: its icon alone then,
+    // which says what it is.
+    final header = LayoutBuilder(builder: (context, box) {
+      final tight = !bottom && box.maxWidth < 480;
+      return Container(
       height: 36,
       padding: const EdgeInsets.only(left: 12, right: 6),
       decoration: BoxDecoration(
@@ -208,11 +250,23 @@ class SftpDockFrame extends ConsumerWidget {
             SftpDockTerminalFolder(sessionId: id, compact: !bottom),
             const SizedBox(width: 2),
           ],
+          // The whole pane for the files, or the terminal back beside them.
+          _DockButton(
+            key: const ValueKey('sftp-dock-whole'),
+            icon: whole ? LucideIcons.terminal : LucideIcons.maximize2,
+            label: whole ? l10n.sftpDockShowTerminal : null,
+            tooltip: whole ? (canSplit ? null : l10n.sftpDockNoRoomBoth) : l10n.sftpDockWhole,
+            semanticLabel: whole ? null : l10n.sftpDockWhole,
+            onTap: whole ? (canSplit ? () => notifier.setWhole(false) : null) : () => notifier.setWhole(true),
+          ),
+          const SizedBox(width: 2),
+          if (!whole && (bottom || canMoveBottom))
           _DockButton(
             key: const ValueKey('sftp-dock-move'),
             icon: bottom ? LucideIcons.panelRight : LucideIcons.panelBottom,
-            label: bottom ? l10n.sftpDockMoveRight : l10n.sftpDockMoveBottom,
-            tooltip: bottom && !canMoveRight ? l10n.sftpDockNoRoomRight : null,
+            label: tight ? null : (bottom ? l10n.sftpDockMoveRight : l10n.sftpDockMoveBottom),
+            tooltip: bottom && !canMoveRight ? l10n.sftpDockNoRoomRight : (tight ? l10n.sftpDockMoveBottom : null),
+            semanticLabel: tight ? l10n.sftpDockMoveBottom : null,
             // Moves away from the side it is drawn on. The right side is
             // offered only when the window has room for it.
             onTap: bottom
@@ -231,6 +285,7 @@ class SftpDockFrame extends ConsumerWidget {
         ],
       ),
     );
+    });
 
     final body = Column(
       children: [
@@ -275,6 +330,8 @@ class SftpDockFrame extends ConsumerWidget {
       ),
     );
 
+    // With the whole pane there is no edge to drag.
+    if (whole) return body;
     return bottom
         ? Column(children: [grip, Expanded(child: body)])
         : Row(children: [grip, Expanded(child: body)]);

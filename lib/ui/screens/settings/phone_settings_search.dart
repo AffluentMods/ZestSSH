@@ -20,7 +20,10 @@ enum PhoneSettingsPage {
   automation,
   data,
   about,
-  reset;
+  reset,
+
+  /// Copy setup details (About's row): what support needs to see, copied.
+  setupDetails;
 
   /// The name of the page the setting is on, as its row in Settings says it
   /// (the groups of 4.0: a computer's pages' names).
@@ -40,6 +43,7 @@ enum PhoneSettingsPage {
         data => l10n.settingsPageBackupsData,
         about => l10n.settingsAbout,
         reset => l10n.settingsInlineResetAllSettings,
+        setupDetails => l10n.setupDetailsCopy,
       };
 
   /// The icon of the page's row in Settings.
@@ -59,6 +63,7 @@ enum PhoneSettingsPage {
         data => LucideIcons.archive,
         about => LucideIcons.info,
         reset => LucideIcons.rotateCcw,
+        setupDetails => LucideIcons.clipboardCopy,
       };
 }
 
@@ -157,6 +162,7 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
   PhoneSetting(_P.keyboardRow, (l) => l.settingsKeyboardIncognito, (l) => l.settingsKeyboardIncognitoDesc),
   PhoneSetting(_P.keyboardRow, (l) => l.settingsCompactKeyboard, (l) => l.settingsCompactKeyboardDesc),
   PhoneSetting(_P.keyboardRow, (l) => l.hwKeysOptionMeta, (l) => l.hwKeysOptionMetaDesc),
+  PhoneSetting(_P.keyboardRow, (l) => l.settingsInlineCopyOnSelect, (l) => l.hwKeysCopyOnSelectDesc),
   PhoneSetting(_P.keyboardRow, (l) => l.settingsInlineRightClickPaste, (l) => l.hwKeysRightClickDesc),
   PhoneSetting(_P.keyboardRow, (l) => l.settingsInlineMiddleClickPaste, (l) => l.hwKeysMiddleClickDesc),
 
@@ -192,6 +198,7 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
   PhoneSetting(_P.data, (l) => l.settingsClearAllData, (l) => l.settingsClearAllDataDesc),
 
   PhoneSetting(_P.about, (l) => l.settingsAbout),
+  PhoneSetting(_P.setupDetails, (l) => l.setupDetailsCopy, (l) => l.setupDetailsDesc),
   PhoneSetting(_P.reset, (l) => l.settingsInlineResetAllSettings, (l) => l.settingsResetAllHelp),
 ];
 

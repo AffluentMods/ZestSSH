@@ -9,7 +9,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/feedback/feedback_report.dart' show FeedbackLimits;
-import 'package:zestssh/features/tickets/support_diagnostics.dart';
 import 'package:zestssh/features/tickets/ticket_models.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
 import 'package:zestssh/ui/screens/help/report_issue_screen.dart' show ScreenshotCapture;
@@ -21,6 +20,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/help/help_form_parts.dart';
 import 'package:zestssh/ui/screens/help/support_hub_parts.dart';
+import 'package:zestssh/ui/screens/help/support_setup_collect.dart';
 import 'package:zestssh/ui/screens/help/ticket_actions.dart';
 import 'package:zestssh/ui/screens/help/ticket_widgets.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
@@ -228,9 +228,9 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen>
     final service = _service;
     String? diagnostics;
     if (widget.hub && _withDiagnostics) {
-      final facts = await collectFeedbackContext(context, ref);
+      // With the Setup part, as a new report's (collectSupportDiagnostics).
+      diagnostics = await collectSupportDiagnostics(context, ref);
       if (!mounted) return;
-      if (facts != null) diagnostics = supportDiagnostics(facts.$1);
     }
     final result = service == null
         ? const TicketSendResult(TicketSendOutcome.queued)

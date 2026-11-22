@@ -22,6 +22,11 @@ import 'package:xterm/src/ui/url_detector.dart';
 
 typedef EditableRectCallback = void Function(Rect rect, Rect caretRect);
 
+/// The least a terminal view resizes its terminal to: under either, the
+/// view is too small to read and the terminal keeps the size it had.
+const int kTerminalLeastRows = 2;
+const int kTerminalLeastColumns = 4;
+
 class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   RenderTerminal({
     required Terminal terminal,
@@ -594,6 +599,18 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       size.width ~/ _painter.cellSize.width,
       _viewportHeight ~/ _painter.cellSize.height,
     );
+
+    // A view squeezed to less than two rows or a few columns shows nothing
+    // to resize for (an on-screen keyboard over a pane, a pane on its way in
+    // or out, a tablet turning): the terminal keeps the size it had. It was
+    // resized to one row, the host was told so, and a shell or a full-screen
+    // program redrew itself for a window one row high: back at its size the
+    // screen was blank, the prompt somewhere above (a report of 4.0.0 on a
+    // tablet; seen on a tablet emulator after turning it with the keyboard
+    // up, 21 November 2026).
+    if (viewportSize.height < kTerminalLeastRows || viewportSize.width < kTerminalLeastColumns) {
+      return;
+    }
 
     if (_viewportSize != viewportSize) {
       _viewportSize = viewportSize;

@@ -73,8 +73,15 @@ class PaneTreeNotifier extends StateNotifier<PaneNode?> {
   /// (which responds to desktopSelectedTabProvider). Otherwise the ones
   /// that stay share the freed room: a tab that stood in its grid stands in
   /// the grid for what is left, any other keeps its arrangement.
-  PaneNode? _left(PaneNode before, PaneNode? after) =>
-      after == null || after is PaneLeaf ? null : settledAfterRemoval(before, after);
+  PaneNode? _left(PaneNode before, PaneNode? after) {
+    collapsedTo = after is PaneLeaf ? after : null;
+    return after == null || after is PaneLeaf ? null : settledAfterRemoval(before, after);
+  }
+
+  /// The one pane a tree came down to when it was last cleared for that
+  /// ([_left]): what the tab holds from then on. Read once by the tabs, which
+  /// see only that the tree is gone (WorkTabsNotifier), and forgotten.
+  PaneLeaf? collapsedTo;
 
   void closePane(String leafId) {
     final before = state;

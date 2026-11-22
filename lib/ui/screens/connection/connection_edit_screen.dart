@@ -1,3 +1,7 @@
+import 'dart:io' show Platform;
+import 'package:zestssh/services/local_shell_service.dart';
+import 'package:zestssh/services/local_program_failure.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/services/connection_share_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -450,6 +454,31 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   }
   final _socketController = TextEditingController();
 
+  // What a local session runs (4.2): its program, arguments, folder and the
+  // systems it is for, in place of an address a local host never had.
+  final _localProgramController = TextEditingController();
+  final _localArgumentsController = TextEditingController();
+  final _localStartInController = TextEditingController();
+  Set<String> _localRunsOn = {};
+
+  /// The shells this device has, offered under Program: found once.
+  late final List<String> _localShellsHere = [
+    for (final name in localShellNamesFor(LocalProgram.thisSystem))
+      if (LocalShellService.isAvailable && resolveLocalProgram(name, Platform.environment) != null) name,
+  ];
+
+  /// The form's local program, as it would be saved: none while the host is
+  /// no local shell. The systems are kept only with something to run.
+  LocalProgram get _localProgramOfForm {
+    if (_protocol != ConnectionProtocol.localShell) return const LocalProgram();
+    final typed = LocalProgram(
+      program: _localProgramController.text.trim(),
+      arguments: _localArgumentsController.text.trim(),
+      startIn: _localStartInController.text.trim(),
+    );
+    return typed.isDefault ? typed : typed.copyWith(runsOn: _localRunsOn);
+  }
+
   /// RDP through an RD Gateway (4.0), chosen under "Reach through":
   /// the gateway's address and port, and the key its sign-in uses (null:
   /// the PC's own).
@@ -774,6 +803,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           orElse: () => ConnectionProtocol.ssh,
         );
         _savedKindClass = ConnectionProtocol.kindClassOf(connection.protocol);
+        if (connection.protocol == ConnectionProtocol.localShell.name) {
+          final program = LocalProgram.decode(connection.localProgram);
+          _localProgramController.text = program.program;
+          _localArgumentsController.text = program.arguments;
+          _localStartInController.text = program.startIn;
+          _localRunsOn = {...program.runsOn};
+        }
         if (ConnectionProtocol.storedIsScreen(connection.protocol)) {
           _screenOptions = ScreenOptions.decode(connection.screenOptions);
           _screenOptionsLoaded = true;
@@ -861,6 +897,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     _labelController.dispose();
     _hostController.dispose();
     _socketController.dispose();
+    _localProgramController.dispose();
+    _localArgumentsController.dispose();
+    _localStartInController.dispose();
     _gatewayHostController.dispose();
     _gatewayPortController.dispose();
     _portController.dispose();
@@ -1261,9 +1300,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                             ? l10n.connectionEditTitle
                             : l10n.hostsNewHost));
                 final username = _resolveUsername(identitiesAsync);
-                final sub = host.isEmpty
-                    ? l10n.connectionEditNoAddressYet
-                    : _displayTarget(username, host, port);
+                // A local host has no address: what it runs (4.2).
+                final local = _localProgramOfForm.commandLine;
+                final sub = _protocol == ConnectionProtocol.localShell
+                    ? (local.isNotEmpty ? local : l10n.localProgramSystemShell)
+                    : host.isEmpty
+                        ? l10n.connectionEditNoAddressYet
+                        : _displayTarget(username, host, port);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -1529,7 +1572,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           _buildScreenReachFields(l10n),
         ],
         const SizedBox(height: 11),
-        if (_screenUnix) _buildScreenSocketField(l10n) else _buildAddressPortRow(l10n),
+        // A local shell has no address: what it runs on this device (4.2).
+        if (_protocol == ConnectionProtocol.localShell)
+          _buildLocalProgramFields(l10n)
+        else if (_screenUnix)
+          _buildScreenSocketField(l10n)
+        else
+          _buildAddressPortRow(l10n),
         const SizedBox(height: 7),
         // Identity / key - hidden for protocols that don't use one
         // (telnet, local shell).
@@ -2924,7 +2973,12 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                 _buildScreenReachFields(l10n, phone: true),
               ],
               const SizedBox(height: 18),
-              if (_screenUnix) _buildScreenSocketField(l10n, phone: true) else _buildPhoneAddressPort(l10n),
+              if (_protocol == ConnectionProtocol.localShell)
+                _buildLocalProgramFields(l10n, phone: true)
+              else if (_screenUnix)
+                _buildScreenSocketField(l10n, phone: true)
+              else
+                _buildPhoneAddressPort(l10n),
               // Hidden for protocols that sign in with no key (Telnet, a
               // local shell).
               if (_signsInWithKey) ...[
@@ -3852,6 +3906,92 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
 
   /// The socket's path on the carrier (a path under ~/ is in the home
   /// folder of the account the carrier signs in as).
+  /// What a local session runs (4.2), where every other host has its
+  /// address: the program (with the shells this device has, to tap), its
+  /// arguments, the folder it starts in and the systems it is for.
+  Widget _buildLocalProgramFields(AppLocalizations l10n, {bool phone = false}) {
+    final style = phone ? phoneFormValueStyle(mono: true) : _kValMonoStyle;
+    InputDecoration decoration(String hint) => phone ? _phoneDecoration(hint) : _fieldDecoration(hintText: hint);
+    String? tooLong(String? v, int max) => v != null && v.length > max ? l10n.connectionEditAddressTooLong : null;
+    Widget field(String label, String key, TextEditingController controller, String hint, int max) => _organiseField(
+          label,
+          phone: phone,
+          TextFormField(
+            key: ValueKey(key),
+            controller: controller,
+            style: style,
+            decoration: decoration(hint),
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: (_) => _markDirty(),
+            validator: (v) => tooLong(v, max),
+          ),
+        );
+    final gap = SizedBox(height: phone ? 18 : 11);
+    final windows = LocalProgram.thisSystem == 'windows';
+    return Column(
+      key: const ValueKey('host-edit-local-program'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        field(l10n.localProgramProgram, 'host-edit-local-program-name', _localProgramController,
+            windows ? 'pwsh' : 'bash', LocalProgram.maxProgram),
+        _screenNote(l10n.localProgramProgramHint),
+        if (_localShellsHere.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(l10n.localProgramFoundHere, style: TextStyle(fontSize: 11, color: ZestTokens.textMuted)),
+                for (final name in _localShellsHere)
+                  ActionChip(
+                    key: ValueKey('host-edit-local-shell-$name'),
+                    label: Text(name, style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      setState(() => _localProgramController.text = name);
+                      _markDirty();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        gap,
+        field(l10n.localProgramArguments, 'host-edit-local-program-arguments', _localArgumentsController,
+            windows ? '-NoLogo' : '-l', LocalProgram.maxArguments),
+        _screenNote(l10n.localProgramArgumentsHint),
+        gap,
+        field(l10n.localProgramStartIn, 'host-edit-local-program-start-in', _localStartInController,
+            windows ? r'C:\work\project' : '~/project', LocalProgram.maxStartIn),
+        _screenNote(l10n.localProgramStartInHint),
+        gap,
+        Text(l10n.localProgramRunsOn,
+            style: TextStyle(fontSize: phone ? 13 : 11.5, fontWeight: FontWeight.w600, color: ZestTokens.textSecondary)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final system in LocalProgram.systems)
+              FilterChip(
+                key: ValueKey('host-edit-local-runs-on-$system'),
+                label: Text(localSystemName(system)),
+                selected: _localRunsOn.contains(system),
+                visualDensity: VisualDensity.compact,
+                onSelected: (on) {
+                  setState(() => on ? _localRunsOn.add(system) : _localRunsOn.remove(system));
+                  _markDirty();
+                },
+              ),
+          ],
+        ),
+        _screenNote(l10n.localProgramRunsOnHint),
+      ],
+    );
+  }
+
   Widget _buildScreenSocketField(AppLocalizations l10n, {bool phone = false}) => _organiseField(
         l10n.connectionEditScreenSocket,
         phone: phone,
@@ -4827,6 +4967,16 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// A host's overrides per network, tags and other accounts, from the
   /// editor's fields, written for [resolvedHostId].
   Future<void> _writeHostParts(String resolvedHostId) async {
+    // A local session's program, typed or kept in this form on this device:
+    // agreed to here, so it is not asked about when it is opened here (a
+    // device it arrives on asks: LocalProgramTrust).
+    if (_protocol == ConnectionProtocol.localShell) {
+      final program = _localProgramOfForm;
+      if (program.commandLine.isNotEmpty || program.startIn.isNotEmpty) {
+        await LocalProgramTrust(ref.read(sharedPreferencesProvider))
+            .agree(resolvedHostId, program.fingerprint(_serializeEnvVars()));
+      }
+    }
     // Per-network overrides - bake the in-memory drafts and ask the
     // repository to atomically replace the host's row set. Safe to call
     // even when the user hasn't touched the section: the bake returns an
@@ -5023,6 +5173,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           // A remote screen's options; none for any other host.
           screenOptions: screenOptions,
           setScreenOptions: true,
+          // What a local session runs (4.2); none for any other host.
+          localProgram: _localProgramOfForm.encode(),
+          setLocalProgram: true,
           colorIndex: kept(_colorIndex, (c) => c.colorIndex),
           colorValue: colorValue,
           clearColorValue: colorValue == null,
@@ -5061,6 +5214,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             snippetId: _snippetId,
             connectViaId: _connectViaId,
             screenOptions: _screenOptionsToSave(),
+            localProgram: _localProgramOfForm.encode(),
             colorIndex: _colorIndex,
             colorValue: _colorValue,
             iconId: _iconId,

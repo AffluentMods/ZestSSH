@@ -646,6 +646,10 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                         return c == null ? null : (c.label.isNotEmpty ? c.label : c.host);
                       },
                       via: AppLocalizations.of(context)!.pfPageVia)
+              // A local host: what it runs, not an address it has none of
+              // (4.2).
+              : conn.protocol == 'localShell'
+                  ? '${localHostLine(conn, AppLocalizations.of(context)!)} \u00b7 $protoSuffix'
               : protoSuffix == null
                   ? '$user@${conn.host}'
                   : '$user@${conn.host} \u00b7 $protoSuffix';

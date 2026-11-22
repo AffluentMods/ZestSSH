@@ -143,6 +143,15 @@ class Connections extends Table {
   /// before the column. Nullable + additive.
   TextColumn get screenOptions => text().nullable()();
 
+  /// What a local session runs (4.2, v57): JSON read by `LocalProgram`
+  /// (lib/features/hosts/local_program.dart): the program, its arguments, the
+  /// folder it starts in and the systems it is for. Set on a Local shell host
+  /// only, and only where one of them is; NULL on every other host, and then
+  /// left out of what syncs, so every host travels exactly as it did before
+  /// the column. A team's host is never a local one: a team's record never
+  /// carries it. Nullable + additive.
+  TextColumn get localProgram => text().nullable()();
+
   /// A team host's shared SFTP bookmarks (4.0, v56): the folders a team keeps
   /// for this server, in the format of [pins] (a JSON array of
   /// `{"label":...,"path":...}`, at most 50 of them). Unlike

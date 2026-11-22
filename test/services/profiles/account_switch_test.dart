@@ -1522,6 +1522,12 @@ const _nobodys = <String>{
   // This device's choice of what a tablet's large screen shows (4.1.1): the device's, not a person's
   // (large_screen_layout among the device's keys).
   'utils/platform_utils.dart largeScreenLayout',
+  // What support's Setup details may say of the settings (4.2): a list written in the code, no
+  // values. The terminal screens a phone has standing (their sessions' ids, for the session in
+  // front): each removes itself as it goes, and a change of profile ends the sessions and their
+  // screens.
+  'features/tickets/support_setup.dart kSetupSettings',
+  'ui/screens/terminal/terminals_shown.dart _ids',
   // The remote screen that takes the system keys now (4.1, Windows): one screen's controller, which
   // lets go when its view goes; a change of profile ends the sessions and their views.
   'features/screens/view/screen_key_grab.dart _owner',
@@ -1640,6 +1646,7 @@ const _nobodys = <String>{
   'ui/screens/desktop/desktop_shell.dart _padTwins',
   'ui/screens/desktop/widgets/desktop_terminal_area.dart _filesOnlyKeys',
   'ui/screens/desktop/widgets/desktop_terminal_area.dart _sftpDockKeys',
+  'ui/screens/desktop/widgets/desktop_terminal_area.dart _sftpDockTerminalKeys',
   'ui/screens/desktop/widgets/monitor_table_view.dart _activeOverrideToast',
   'ui/screens/desktop/widgets/settings_inline_view.dart _kSettingsSearchIndex',
   'ui/screens/desktop/widgets/theme_designer_view.dart _accentTokens',

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
@@ -28,6 +30,14 @@ import 'package:zestssh/utils/platform_utils.dart';
 /// native shell (PowerShell, or the user's $SHELL). Not available on iOS, whose
 /// sandbox forbids spawning processes. The UI must check [isAvailable] first.
 class LocalShellService implements ShellService {
+  /// [program]: what the host names to run (4.2); the defaults are the
+  /// system's own shell, as every local shell was. [environment]: the
+  /// variables its program starts with, over this device's own.
+  LocalShellService({this.program = const LocalProgram(), this.environment = const {}});
+
+  final LocalProgram program;
+  final Map<String, String> environment;
+
   Pty? _pty;
   final _stdoutController = StreamController<Uint8List>.broadcast();
   final _stderrController = StreamController<Uint8List>.broadcast();
@@ -47,15 +57,15 @@ class LocalShellService implements ShellService {
 
   @override
   Future<void> connect() async {
-    if (!isAvailable) {
-      throw UnsupportedError(
-          'Local shell is not available on this platform (iOS sandbox).');
+    if (!isAvailable) throw const LocalProgramFailure(LocalProgramFailureKind.noneHere);
+    if (!program.runsOnSystem()) {
+      throw LocalProgramFailure(LocalProgramFailureKind.otherSystem, systems: program.runsOn);
     }
 
     AppLogger.info('Opening local shell (PTY)');
 
-    final String exe;
-    final List<String> args;
+    String exe;
+    List<String> args;
     String? workingDirectory;
     final env = <String, String>{...Platform.environment};
 
@@ -117,6 +127,26 @@ class LocalShellService implements ShellService {
         workingDirectory = env['HOME'];
       }
     }
+
+    // What the host names in place of the system's shell (4.2): its
+    // program, found here; its arguments (alone, they are the system
+    // shell's); its folder, which must be one of this device; its variables.
+    if (program.hasProgram) {
+      final found = resolveLocalProgram(program.program, env);
+      if (found == null) throw LocalProgramFailure(LocalProgramFailureKind.notFound, program: program.program);
+      exe = found;
+      args = program.argv;
+    } else if (program.arguments.trim().isNotEmpty) {
+      args = program.argv;
+    }
+    if (program.startIn.trim().isNotEmpty) {
+      final folder = expandLocalHome(program.startIn.trim(), env);
+      if (!Directory(folder).existsSync()) {
+        throw LocalProgramFailure(LocalProgramFailureKind.folderMissing, folder: program.startIn.trim());
+      }
+      workingDirectory = folder;
+    }
+    env.addAll(environment);
 
     final pty = Pty.start(
       exe,
@@ -215,3 +245,68 @@ class LocalShellService implements ShellService {
   @override
   Stream<bool> get connectionState => _connectionStateController.stream;
 }
+
+/// [path] with a leading `~` put for the person's home folder, as a shell
+/// would; anything else as it is.
+String expandLocalHome(String path, Map<String, String> env) {
+  if (path != '~' && !path.startsWith('~/') && !path.startsWith(r'~\')) return path;
+  final home = env['HOME'] ?? env['USERPROFILE'];
+  return home == null || home.isEmpty ? path : home + path.substring(1);
+}
+
+/// Where the program [name] is on this device, or null where it is not
+/// (4.2). A name with a folder in it (a full path, `~/bin/tool`,
+/// `.\tool.exe` is refused) is that file. A bare name is looked for in the
+/// folders of [env]'s PATH that are full paths, in their order, and never in
+/// the current folder: on Windows the system's own search looks there first,
+/// so a program planted where the app was started from would run in the
+/// place of the one meant. On Windows a name with no ending is tried with
+/// each ending of PATHEXT too.
+///
+/// [exists] says whether a file is there (a test's; the disk's by default),
+/// [windows] which system's rules apply.
+String? resolveLocalProgram(String name, Map<String, String> env, {bool Function(String path)? exists, bool? windows}) {
+  final onWindows = windows ?? Platform.isWindows;
+  final isFile = exists ?? (String p) => File(p).existsSync();
+  final wanted = name.trim();
+  if (wanted.isEmpty) return null;
+  String? value(String key) {
+    if (!onWindows) return env[key];
+    for (final e in env.entries) {
+      if (e.key.toUpperCase() == key) return e.value;
+    }
+    return null;
+  }
+
+  final endings = <String>[
+    '',
+    if (onWindows && !RegExp(r'\.[A-Za-z0-9]{1,5}$').hasMatch(wanted))
+      ...(value('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').where((e) => e.startsWith('.')).map((e) => e.toLowerCase()),
+  ];
+  String? first(String base) {
+    for (final ending in endings) {
+      if (isFile(base + ending)) return base + ending;
+    }
+    return null;
+  }
+
+  bool full(String p) => onWindows
+      ? RegExp(r'^[A-Za-z]:[\\/]').hasMatch(p) || p.startsWith(r'\\')
+      : p.startsWith('/');
+  final hasFolder = wanted.contains('/') || (onWindows && wanted.contains(r'\'));
+  if (hasFolder) {
+    final path = expandLocalHome(wanted, env);
+    // A path from the current folder would be whatever is there now.
+    return full(path) ? first(path) : null;
+  }
+  final separator = onWindows ? ';' : ':';
+  final slash = onWindows ? r'\' : '/';
+  for (final folder in (value('PATH') ?? '').split(separator)) {
+    final dir = folder.trim();
+    if (dir.isEmpty || !full(dir)) continue;
+    final found = first(dir.endsWith('/') || dir.endsWith(r'\') ? dir + wanted : dir + slash + wanted);
+    if (found != null) return found;
+  }
+  return null;
+}
+

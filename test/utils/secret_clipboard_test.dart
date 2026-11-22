@@ -181,7 +181,7 @@ void main() {
       'lib/ui/screens/command_history/command_history_screen.dart': 1,
       'lib/ui/screens/command_history/desktop_history_page.dart': 1,
       'lib/ui/screens/desktop/widgets/hardware_token_dialog.dart': 1,
-      'lib/ui/screens/desktop/widgets/help_dock.dart': 2,
+      'lib/ui/screens/desktop/widgets/help_dock.dart': 1,
       'lib/ui/screens/desktop/widgets/inspector_panel.dart': 1,
       'lib/ui/screens/desktop/widgets/keys_detail_pane.dart': 1,
       'lib/ui/screens/desktop/widgets/keys_inspector_pane.dart': 1,
@@ -200,6 +200,9 @@ void main() {
       'lib/ui/screens/help/report_issue_screen.dart': 1,
       'lib/ui/screens/help/support_hub_compose.dart': 1,
       'lib/ui/screens/help/support_hub_page.dart': 1,
+      // Copy setup details and the Help panel's Copy diagnostics (4.2): the diagnostics a report
+      // sends, the Setup part made of words written in support_setup.dart, all through ReportScrub.
+      'lib/ui/screens/help/support_setup_collect.dart': 1,
       'lib/ui/screens/help/ticket_actions.dart': 3,
       'lib/ui/screens/help/ticket_detail_screen.dart': 1,
       'lib/ui/screens/home/home_screen.dart': 1,

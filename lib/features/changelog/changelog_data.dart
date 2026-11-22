@@ -41,6 +41,35 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "4.2.0",
+    date: "November 2026",
+    tag: "Local programs",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Local hosts run a program of your choice: a Local host has Program, Arguments, Start in and Runs on in place of an address, so it can open another shell, a WSL distribution or a console program directly. A name like cmd, bash or python is found on the device, or give a full path. A device asks before such a program first runs there"),
+        ChangelogNote("Remote screens on phones and tablets: mouse buttons and a scroll strip. In Mouse pointer mode, turn on Mouse buttons and scroll strip in the screen options for left, middle and right buttons under the picture (hold one while moving the pointer to drag with it) and a strip that turns the wheel"),
+        ChangelogNote("Copy setup details (Settings > About): the device, its layout, the settings changed from their defaults and the keyboard and pointers the app has seen, with nothing of your hosts. Include diagnostics sends the same with a report or a ticket"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("SFTP dock: Use the whole pane gives the files the whole pane, and Show the terminal brings the terminal back beside them. Tablets start that way, and the terminal always keeps room"),
+        ChangelogNote("Tablets: turned, the session you are in goes with you to the other layout"),
+        ChangelogNote("Tablets in the computer layout, and tmux panes on any touch screen: press and hold on the terminal for Paste, or select a word and lift for Copy"),
+        ChangelogNote("Phones and tablets: Copy on select has a switch (More > Settings > Keyboard and mouse)"),
+        ChangelogNote("A paste that finds no text says so. On an iPhone or iPad it names the system's Paste from Other Apps setting"),
+        ChangelogNote("A phone's or a tablet's own files are This device in SFTP, not This PC"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Android: the 4.1.1 build from Google Play showed empty boxes for every icon and the system's font. Its bundle was missing the app's icon and font files"),
+        ChangelogNote("Android: Back on the first page with sessions open sends the app to the background and keeps the sessions. It closed the app and ended them"),
+        ChangelogNote("A terminal squeezed by the on-screen keyboard or by a turning tablet could come back blank, its prompt out of view"),
+        ChangelogNote("A closed SFTP dock came back when its tab was put in front again"),
+        ChangelogNote("SFTP under the terminal on a tablet left the terminal no lines and the files no rows once the on-screen keyboard was up"),
+        ChangelogNote("Turning a tablet upright showed the Hosts tab with the session out of sight, and turned back, the phone's terminal stayed over the computer layout"),
+        ChangelogNote("A local host opened on an iPhone or iPad says why it cannot start there, with a code (ZS-1011). It said \"not available on this platform\" as an unexpected error"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "4.1.1",
     date: "November 2026",
     sections: [

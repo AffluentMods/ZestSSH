@@ -3099,6 +3099,17 @@ class $ConnectionsTable extends Connections
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _localProgramMeta = const VerificationMeta(
+    'localProgram',
+  );
+  @override
+  late final GeneratedColumn<String> localProgram = GeneratedColumn<String>(
+    'local_program',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _sharedPinsMeta = const VerificationMeta(
     'sharedPins',
   );
@@ -3180,6 +3191,7 @@ class $ConnectionsTable extends Connections
     lastRemotePathAt,
     cloudSource,
     screenOptions,
+    localProgram,
     sharedPins,
     lastConnected,
     createdAt,
@@ -3443,6 +3455,15 @@ class $ConnectionsTable extends Connections
         ),
       );
     }
+    if (data.containsKey('local_program')) {
+      context.handle(
+        _localProgramMeta,
+        localProgram.isAcceptableOrUnknown(
+          data['local_program']!,
+          _localProgramMeta,
+        ),
+      );
+    }
     if (data.containsKey('shared_pins')) {
       context.handle(
         _sharedPinsMeta,
@@ -3619,6 +3640,10 @@ class $ConnectionsTable extends Connections
         DriftSqlType.string,
         data['${effectivePrefix}screen_options'],
       ),
+      localProgram: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}local_program'],
+      ),
       sharedPins: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}shared_pins'],
@@ -3766,6 +3791,15 @@ class Connection extends DataClass implements Insertable<Connection> {
   /// before the column. Nullable + additive.
   final String? screenOptions;
 
+  /// What a local session runs (4.2, v57): JSON read by `LocalProgram`
+  /// (lib/features/hosts/local_program.dart): the program, its arguments, the
+  /// folder it starts in and the systems it is for. Set on a Local shell host
+  /// only, and only where one of them is; NULL on every other host, and then
+  /// left out of what syncs, so every host travels exactly as it did before
+  /// the column. A team's host is never a local one: a team's record never
+  /// carries it. Nullable + additive.
+  final String? localProgram;
+
   /// A team host's shared SFTP bookmarks (4.0, v56): the folders a team keeps
   /// for this server, in the format of [pins] (a JSON array of
   /// `{"label":...,"path":...}`, at most 50 of them). Unlike
@@ -3816,6 +3850,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     this.lastRemotePathAt,
     this.cloudSource,
     this.screenOptions,
+    this.localProgram,
     this.sharedPins,
     this.lastConnected,
     required this.createdAt,
@@ -3895,6 +3930,9 @@ class Connection extends DataClass implements Insertable<Connection> {
     }
     if (!nullToAbsent || screenOptions != null) {
       map['screen_options'] = Variable<String>(screenOptions);
+    }
+    if (!nullToAbsent || localProgram != null) {
+      map['local_program'] = Variable<String>(localProgram);
     }
     if (!nullToAbsent || sharedPins != null) {
       map['shared_pins'] = Variable<String>(sharedPins);
@@ -3977,6 +4015,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       screenOptions: screenOptions == null && nullToAbsent
           ? const Value.absent()
           : Value(screenOptions),
+      localProgram: localProgram == null && nullToAbsent
+          ? const Value.absent()
+          : Value(localProgram),
       sharedPins: sharedPins == null && nullToAbsent
           ? const Value.absent()
           : Value(sharedPins),
@@ -4032,6 +4073,7 @@ class Connection extends DataClass implements Insertable<Connection> {
       ),
       cloudSource: serializer.fromJson<String?>(json['cloudSource']),
       screenOptions: serializer.fromJson<String?>(json['screenOptions']),
+      localProgram: serializer.fromJson<String?>(json['localProgram']),
       sharedPins: serializer.fromJson<String?>(json['sharedPins']),
       lastConnected: serializer.fromJson<DateTime?>(json['lastConnected']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -4076,6 +4118,7 @@ class Connection extends DataClass implements Insertable<Connection> {
       'lastRemotePathAt': serializer.toJson<DateTime?>(lastRemotePathAt),
       'cloudSource': serializer.toJson<String?>(cloudSource),
       'screenOptions': serializer.toJson<String?>(screenOptions),
+      'localProgram': serializer.toJson<String?>(localProgram),
       'sharedPins': serializer.toJson<String?>(sharedPins),
       'lastConnected': serializer.toJson<DateTime?>(lastConnected),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -4118,6 +4161,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     Value<DateTime?> lastRemotePathAt = const Value.absent(),
     Value<String?> cloudSource = const Value.absent(),
     Value<String?> screenOptions = const Value.absent(),
+    Value<String?> localProgram = const Value.absent(),
     Value<String?> sharedPins = const Value.absent(),
     Value<DateTime?> lastConnected = const Value.absent(),
     DateTime? createdAt,
@@ -4171,6 +4215,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     screenOptions: screenOptions.present
         ? screenOptions.value
         : this.screenOptions,
+    localProgram: localProgram.present ? localProgram.value : this.localProgram,
     sharedPins: sharedPins.present ? sharedPins.value : this.sharedPins,
     lastConnected: lastConnected.present
         ? lastConnected.value
@@ -4248,6 +4293,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       screenOptions: data.screenOptions.present
           ? data.screenOptions.value
           : this.screenOptions,
+      localProgram: data.localProgram.present
+          ? data.localProgram.value
+          : this.localProgram,
       sharedPins: data.sharedPins.present
           ? data.sharedPins.value
           : this.sharedPins,
@@ -4296,6 +4344,7 @@ class Connection extends DataClass implements Insertable<Connection> {
           ..write('lastRemotePathAt: $lastRemotePathAt, ')
           ..write('cloudSource: $cloudSource, ')
           ..write('screenOptions: $screenOptions, ')
+          ..write('localProgram: $localProgram, ')
           ..write('sharedPins: $sharedPins, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
@@ -4340,6 +4389,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     lastRemotePathAt,
     cloudSource,
     screenOptions,
+    localProgram,
     sharedPins,
     lastConnected,
     createdAt,
@@ -4383,6 +4433,7 @@ class Connection extends DataClass implements Insertable<Connection> {
           other.lastRemotePathAt == this.lastRemotePathAt &&
           other.cloudSource == this.cloudSource &&
           other.screenOptions == this.screenOptions &&
+          other.localProgram == this.localProgram &&
           other.sharedPins == this.sharedPins &&
           other.lastConnected == this.lastConnected &&
           other.createdAt == this.createdAt &&
@@ -4424,6 +4475,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
   final Value<DateTime?> lastRemotePathAt;
   final Value<String?> cloudSource;
   final Value<String?> screenOptions;
+  final Value<String?> localProgram;
   final Value<String?> sharedPins;
   final Value<DateTime?> lastConnected;
   final Value<DateTime> createdAt;
@@ -4464,6 +4516,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.lastRemotePathAt = const Value.absent(),
     this.cloudSource = const Value.absent(),
     this.screenOptions = const Value.absent(),
+    this.localProgram = const Value.absent(),
     this.sharedPins = const Value.absent(),
     this.lastConnected = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4505,6 +4558,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.lastRemotePathAt = const Value.absent(),
     this.cloudSource = const Value.absent(),
     this.screenOptions = const Value.absent(),
+    this.localProgram = const Value.absent(),
     this.sharedPins = const Value.absent(),
     this.lastConnected = const Value.absent(),
     required DateTime createdAt,
@@ -4550,6 +4604,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Expression<DateTime>? lastRemotePathAt,
     Expression<String>? cloudSource,
     Expression<String>? screenOptions,
+    Expression<String>? localProgram,
     Expression<String>? sharedPins,
     Expression<DateTime>? lastConnected,
     Expression<DateTime>? createdAt,
@@ -4592,6 +4647,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       if (lastRemotePathAt != null) 'last_remote_path_at': lastRemotePathAt,
       if (cloudSource != null) 'cloud_source': cloudSource,
       if (screenOptions != null) 'screen_options': screenOptions,
+      if (localProgram != null) 'local_program': localProgram,
       if (sharedPins != null) 'shared_pins': sharedPins,
       if (lastConnected != null) 'last_connected': lastConnected,
       if (createdAt != null) 'created_at': createdAt,
@@ -4635,6 +4691,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Value<DateTime?>? lastRemotePathAt,
     Value<String?>? cloudSource,
     Value<String?>? screenOptions,
+    Value<String?>? localProgram,
     Value<String?>? sharedPins,
     Value<DateTime?>? lastConnected,
     Value<DateTime>? createdAt,
@@ -4676,6 +4733,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       lastRemotePathAt: lastRemotePathAt ?? this.lastRemotePathAt,
       cloudSource: cloudSource ?? this.cloudSource,
       screenOptions: screenOptions ?? this.screenOptions,
+      localProgram: localProgram ?? this.localProgram,
       sharedPins: sharedPins ?? this.sharedPins,
       lastConnected: lastConnected ?? this.lastConnected,
       createdAt: createdAt ?? this.createdAt,
@@ -4791,6 +4849,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     if (screenOptions.present) {
       map['screen_options'] = Variable<String>(screenOptions.value);
     }
+    if (localProgram.present) {
+      map['local_program'] = Variable<String>(localProgram.value);
+    }
     if (sharedPins.present) {
       map['shared_pins'] = Variable<String>(sharedPins.value);
     }
@@ -4846,6 +4907,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
           ..write('lastRemotePathAt: $lastRemotePathAt, ')
           ..write('cloudSource: $cloudSource, ')
           ..write('screenOptions: $screenOptions, ')
+          ..write('localProgram: $localProgram, ')
           ..write('sharedPins: $sharedPins, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
@@ -24538,6 +24600,7 @@ typedef $$ConnectionsTableCreateCompanionBuilder =
       Value<DateTime?> lastRemotePathAt,
       Value<String?> cloudSource,
       Value<String?> screenOptions,
+      Value<String?> localProgram,
       Value<String?> sharedPins,
       Value<DateTime?> lastConnected,
       required DateTime createdAt,
@@ -24580,6 +24643,7 @@ typedef $$ConnectionsTableUpdateCompanionBuilder =
       Value<DateTime?> lastRemotePathAt,
       Value<String?> cloudSource,
       Value<String?> screenOptions,
+      Value<String?> localProgram,
       Value<String?> sharedPins,
       Value<DateTime?> lastConnected,
       Value<DateTime> createdAt,
@@ -24833,6 +24897,11 @@ class $$ConnectionsTableFilterComposer
 
   ColumnFilters<String> get screenOptions => $composableBuilder(
     column: $table.screenOptions,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get localProgram => $composableBuilder(
+    column: $table.localProgram,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -25115,6 +25184,11 @@ class $$ConnectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get localProgram => $composableBuilder(
+    column: $table.localProgram,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sharedPins => $composableBuilder(
     column: $table.sharedPins,
     builder: (column) => ColumnOrderings(column),
@@ -25339,6 +25413,11 @@ class $$ConnectionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get localProgram => $composableBuilder(
+    column: $table.localProgram,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get sharedPins => $composableBuilder(
     column: $table.sharedPins,
     builder: (column) => column,
@@ -25517,6 +25596,7 @@ class $$ConnectionsTableTableManager
                 Value<DateTime?> lastRemotePathAt = const Value.absent(),
                 Value<String?> cloudSource = const Value.absent(),
                 Value<String?> screenOptions = const Value.absent(),
+                Value<String?> localProgram = const Value.absent(),
                 Value<String?> sharedPins = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -25557,6 +25637,7 @@ class $$ConnectionsTableTableManager
                 lastRemotePathAt: lastRemotePathAt,
                 cloudSource: cloudSource,
                 screenOptions: screenOptions,
+                localProgram: localProgram,
                 sharedPins: sharedPins,
                 lastConnected: lastConnected,
                 createdAt: createdAt,
@@ -25599,6 +25680,7 @@ class $$ConnectionsTableTableManager
                 Value<DateTime?> lastRemotePathAt = const Value.absent(),
                 Value<String?> cloudSource = const Value.absent(),
                 Value<String?> screenOptions = const Value.absent(),
+                Value<String?> localProgram = const Value.absent(),
                 Value<String?> sharedPins = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 required DateTime createdAt,
@@ -25639,6 +25721,7 @@ class $$ConnectionsTableTableManager
                 lastRemotePathAt: lastRemotePathAt,
                 cloudSource: cloudSource,
                 screenOptions: screenOptions,
+                localProgram: localProgram,
                 sharedPins: sharedPins,
                 lastConnected: lastConnected,
                 createdAt: createdAt,

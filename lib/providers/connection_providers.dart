@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/database/daos/connection_groups_dao.dart';
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
@@ -114,6 +115,9 @@ class ConnectionCrudNotifier {
     String? customIcon,
     int? iconColor,
     String? screenOptions,
+    // What a local session runs (LocalProgram's JSON, 4.2); kept on a Local
+    // shell host only.
+    String? localProgram,
   }) async {
     final id = const Uuid().v4();
     final now = DateTime.now();
@@ -148,6 +152,7 @@ class ConnectionCrudNotifier {
       customIcon: Value(customIcon),
       iconColor: Value(iconColor),
       screenOptions: Value(screenOptions),
+      localProgram: Value(protocol == 'localShell' ? LocalProgram.sanitize(localProgram) : null),
       sortOrder: const Value(0),
       createdAt: Value(now),
       updatedAt: Value(now),
@@ -194,6 +199,10 @@ class ConnectionCrudNotifier {
     // only written when [setScreenOptions] is true.
     String? screenOptions,
     bool setScreenOptions = false,
+    // What a local session runs (LocalProgram's JSON, 4.2); null clears it,
+    // so only written when [setLocalProgram] is true.
+    String? localProgram,
+    bool setLocalProgram = false,
     bool clearIdentityId = false,
     bool clearGroupId = false,
     bool clearConnectViaId = false,
@@ -209,6 +218,7 @@ class ConnectionCrudNotifier {
       customIcon: setIcon ? Value(customIcon) : const Value.absent(),
       iconColor: setIconColor ? Value(iconColor) : const Value.absent(),
       screenOptions: setScreenOptions ? Value(screenOptions) : const Value.absent(),
+      localProgram: setLocalProgram ? Value(LocalProgram.sanitize(localProgram)) : const Value.absent(),
       label: label != null ? Value(label) : const Value.absent(),
       host: host != null ? Value(host) : const Value.absent(),
       port: port != null ? Value(port) : const Value.absent(),
@@ -377,6 +387,8 @@ class ConnectionCrudNotifier {
       iconColor: Value(source.iconColor),
       // A screen's options are the host's own, as its address is.
       screenOptions: Value(source.screenOptions),
+      // And what a local session runs.
+      localProgram: Value(source.localProgram),
       // So are a team's shared SFTP bookmarks: the copy is the same server
       // (none on a personal host).
       sharedPins: Value(source.sharedPins),

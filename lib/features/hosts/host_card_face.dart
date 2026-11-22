@@ -1,3 +1,5 @@
+import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
@@ -53,6 +55,15 @@ String? osCatalogIdFor(OsKind kind) {
 /// Display suffix for a connection's protocol, or `null` for SSH (the default,
 /// which is NEVER shown on a card). Non-SSH transports surface a short label
 /// after the `user@host` line, e.g. "root@host · Mosh".
+/// What a local host's card and row say where another host has its address
+/// (4.2): the program it runs with its arguments, or that it is this
+/// system's shell. It said "root@localhost", an address a local session
+/// never had.
+String localHostLine(Connection host, AppLocalizations l10n) {
+  final line = LocalProgram.decode(host.localProgram).commandLine;
+  return line.isNotEmpty ? line : l10n.localProgramSystemShell;
+}
+
 String? hostProtocolSuffix(String protocol) {
   switch (protocol.toLowerCase()) {
     case 'ssh':

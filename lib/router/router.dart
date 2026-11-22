@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:zestssh/services/foreground_service.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -80,7 +83,9 @@ import 'package:zestssh/ui/screens/help/ios_backgrounding_help_screen.dart';
 import 'package:zestssh/models/workflow.dart';
 import 'package:zestssh/ui/screens/transcripts/transcript_viewer_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcripts_screen.dart';
-import 'package:zestssh/providers/desktop_providers.dart' show ConnectionEditorTarget;
+import 'package:zestssh/providers/desktop_providers.dart' show ConnectionEditorTarget, v3ActiveSessionTabProvider;
+import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
+import 'package:zestssh/providers/work_tabs_provider.dart' show workTabsProvider;
 
 /// A [Page] that shows its child as a centered dialog overlay on desktop.
 ///
@@ -143,16 +148,111 @@ class _RouterRefreshNotifier extends ChangeNotifier {
 /// large screen (4.0: [usesDesktopShell]), the phone's tabs on a
 /// smaller one (a small tablet's too). Turning a tablet can change which: the
 /// sessions, their tabs and the pages' state are the app's, not Home's, and
-/// stay.
-class AppHome extends ConsumerWidget {
+/// stay, and the session in front goes with the person to the other one
+/// (4.2).
+class AppHome extends ConsumerStatefulWidget {
   const AppHome({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppHome> createState() => _AppHomeState();
+}
+
+class _AppHomeState extends ConsumerState<AppHome> with WidgetsBindingObserver {
+  /// Which Home was built last: null before the first.
+  bool? _shell;
+
+  /// Whether the on-screen keyboard was up at the last build.
+  bool _keyboardUp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // After the router's own: asked only once nothing in the app took Back.
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back with nothing left to go back to, on Android, with sessions open
+  /// (4.2): the app goes to the background, as Home sends it there, and its
+  /// sessions run on. It was closed, and every session with it, with no
+  /// question (seen twice on a tablet emulator, 21 November 2026). With no
+  /// session open, Back leaves the app as it did.
+  @override
+  Future<bool> didPopRoute() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    if (ref.read(activeSessionsProvider).isEmpty) return false;
+    return ForegroundService.moveToBack();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // This device's choice for a large screen (4.1.1): changed in Settings,
     // Home is the other one at once.
     ref.watch(largeScreenLayoutProvider);
-    return usesDesktopShell(context) ? const DesktopShell() : const HomeScreen();
+    final shell = usesDesktopShell(context);
+    final was = _shell;
+    _shell = shell;
+    final keyboardWasUp = _keyboardUp;
+    _keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (was != null && was != shell) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _carrySession(toShell: shell, keyboardWasUp: keyboardWasUp);
+      });
+    }
+    return shell ? const DesktopShell() : const HomeScreen();
+  }
+
+  /// The on-screen keyboard put away again where the terminal that has just
+  /// come to the front brought it up and it was not up before the turn (a
+  /// terminal in front asks for it, as one opened by hand does). Its
+  /// connection stays: a hardware keyboard's letters arrive.
+  void _keepKeyboardDown() {
+    for (final after in const [Duration(milliseconds: 120), Duration(milliseconds: 500)]) {
+      Future<void>.delayed(after, () {
+        if (mounted) SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      });
+    }
+  }
+
+  /// The session the person was in, in front in the Home that has just come.
+  /// Turned from its side upright, a tablet showed the Hosts tab, its session
+  /// open but out of sight under Sessions; turned back with the phone's
+  /// terminal open, that page stayed over the computer layout until Back (a
+  /// report of 4.0.0 on a tablet; seen on a tablet emulator, 21 November
+  /// 2026).
+  void _carrySession({required bool toShell, bool keyboardWasUp = true}) {
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    final matches = router.routerDelegate.currentConfiguration;
+    if (matches.isEmpty) return;
+    final top = matches.last.matchedLocation;
+    final sessions = ref.read(activeSessionsProvider);
+    if (toShell) {
+      // The phone's terminal page on top: its session is the shell's tab in
+      // front, and the page goes.
+      final onTerminal = RegExp(r'^/terminal/([^/?#]+)$').firstMatch(top);
+      if (onTerminal == null) return;
+      final id = Uri.decodeComponent(onTerminal.group(1)!);
+      router.pop();
+      if (!sessions.containsKey(id)) return;
+      final tabs = ref.read(workTabsProvider.notifier);
+      final tab = tabs.tabContaining(id);
+      if (tab != null) tabs.setActiveTab(tab.id);
+      ref.read(v3ActiveSessionTabProvider.notifier).state = id;
+      if (!keyboardWasUp) _keepKeyboardDown();
+      return;
+    }
+    // To the tabs, with a session in front in the shell and no page over
+    // Home: the phone's terminal for it.
+    final id = ref.read(v3ActiveSessionTabProvider);
+    if (id == null || !sessions.containsKey(id) || top != Routes.home) return;
+    router.push('/terminal/${Uri.encodeComponent(id)}');
+    if (!keyboardWasUp) _keepKeyboardDown();
   }
 }
 

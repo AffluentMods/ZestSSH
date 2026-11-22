@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestConfirmDialog, ZestDialogTone;
+import 'package:zestssh/services/local_program_failure.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/services/review_prompt.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/features/orchards/activity/activity_notes.dart';
@@ -460,6 +463,9 @@ String connectionFailureText(Object e) {
     // A Mosh or Eternal Terminal host whose client is not here: what is
     // missing and how to install it (it was an unexpected error).
     ShellClientMissing() => translator.saidByApp(shellClientMissingText(gl10n, e)),
+    // A local host that did not start (4.2): its program or its folder is
+    // not on this device, or it is not for this device.
+    LocalProgramFailure() => translator.saidByApp(localProgramFailureText(gl10n, e)),
     // The built-in Mosh client (4.0): mosh-server did not start on the host
     // (not installed, no UTF-8 locale, something else it said), or nothing
     // answered over UDP (the firewall, with the ports to open).
@@ -1522,6 +1528,37 @@ final broadcastConfirmProvider = Provider<BroadcastConfirm>((ref) {
       targetHostNames: targetHostNames,
       targetHostIds: targetHostIds,
     );
+  };
+});
+
+/// Asks whether a local host's program may run on this device (4.2): true
+/// for yes. (A provider, so that a test can answer in the person's place.)
+typedef LocalProgramRunConfirm = Future<bool> Function(Connection host, LocalProgram program);
+
+final localProgramRunConfirmProvider = Provider<LocalProgramRunConfirm>((ref) {
+  return (host, program) async {
+    // Providers have no BuildContext of their own: the router's navigator
+    // has one.
+    final ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return false;
+    final l10n = AppLocalizations.of(ctx)!;
+    final variables = localEnvironment(host.envVars).keys.toList();
+    final yes = await ZestConfirmDialog.show(
+      ctx,
+      tone: ZestDialogTone.warning,
+      title: l10n.localProgramAskTitle,
+      body: '${l10n.localProgramProgram}: ${program.hasProgram ? program.program : l10n.localProgramSystemShell}',
+      warning: l10n.localProgramAskBody(host.label),
+      bullets: [
+        if (program.arguments.trim().isNotEmpty) '${l10n.localProgramArguments}: ${program.arguments.trim()}',
+        if (program.startIn.trim().isNotEmpty) '${l10n.localProgramStartIn}: ${program.startIn.trim()}',
+        if (variables.isNotEmpty) '${l10n.connectionEditEnvironment}: ${variables.join(', ')}',
+      ],
+      confirmLabel: l10n.localProgramRun,
+      // Enter, or what was being typed as it came up, answers nothing.
+      autofocusConfirm: false,
+    );
+    return yes == true;
   };
 });
 
@@ -3296,8 +3333,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           await _typeTeamConnectCommands(sessionId, shell, terminal, db, connection,
               initialCommand: initialCommand, nobodyThere: nobodyThere);
         } else {
-          // Inject environment variables if configured
-          _injectEnvVars(sessionId, label, shell, connection.envVars);
+          // Inject environment variables if configured. (A local host's own
+          // program has them already, given as it started: typed, they
+          // would be its input.)
+          if (!(connection.protocol == 'localShell' && LocalProgram.decode(connection.localProgram).hasProgram)) {
+            _injectEnvVars(sessionId, label, shell, connection.envVars);
+          }
 
           // On-connect commands, once the shell is live (same post-connect
           // channel as env vars). An explicit [initialCommand] - SFTP "Open
@@ -4849,12 +4890,35 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
     if (protocol == 'localShell') {
       onLog?.call('shell: Opening local shell process');
-      if (!LocalShellService.isAvailable) {
-        throw UnsupportedError(
-          'Local shell is not available on this platform (iOS sandbox).',
-        );
+      if (!LocalShellService.isAvailable) throw const LocalProgramFailure(LocalProgramFailureKind.noneHere);
+      // What the host names to run (4.2): none is the system's own shell.
+      final program = LocalProgram.decode(connection.localProgram);
+      if (!program.runsOnSystem()) {
+        throw LocalProgramFailure(LocalProgramFailureKind.otherSystem, systems: program.runsOn);
       }
-      return LocalShellService();
+      // A program, arguments or a folder of the host's own: this device is
+      // asked before it first runs here, and again after any of it changes
+      // somewhere else (a host arrives by sync, a restore, an import or a
+      // link, and nothing that arrives runs unread). Saved in the host form
+      // on this device, it was agreed to there.
+      if (program.commandLine.isNotEmpty || program.startIn.trim().isNotEmpty) {
+        final trust = LocalProgramTrust(_ref.read(sharedPreferencesProvider));
+        final print = program.fingerprint(connection.envVars);
+        if (!trust.agreed(connection.id, print)) {
+          if (unattended) throw UnattendedSignInStopped(gl10n.unattendedNobodyToAsk);
+          final yes = await _oneQuestionAtATime(
+              () => _ref.read(localProgramRunConfirmProvider)(connection, program),
+              ended: _askedFor(connection.id, ended));
+          if (!yes) throw ConnectionCancelledException();
+          await trust.agree(connection.id, print);
+        }
+      }
+      return LocalShellService(
+        program: program,
+        // A program is given the host's variables as it starts; the system's
+        // shell has them typed into it, as it always had.
+        environment: program.hasProgram ? localEnvironment(connection.envVars) : const {},
+      );
     }
 
     if (protocol == 'mosh') {
@@ -7259,6 +7323,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   void tmuxHostDisposed(TmuxSessionHost host) {
     if (identical(_tmuxHosts[host.sessionId], host)) _tmuxHosts.remove(host.sessionId);
   }
+
+  /// Whether the session [sessionId] is in tmux mode (its tmux integration
+  /// started, its panes shown or on their way): support's Setup details.
+  bool tmuxActive(String sessionId) => _tmuxHosts[sessionId]?.active ?? false;
 
   /// The terminal that typing into the session [sessionId] goes to: the
   /// tmux pane in front while the session shows tmux (null while tmux has

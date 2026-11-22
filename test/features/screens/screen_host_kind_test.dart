@@ -194,7 +194,10 @@ void main() {
       expect(ssh.containsKey('screenOptions'), isFalse);
       // A team's shared bookmarks travel only in the team's record, never in
       // personal sync (4.0).
-      expect(ssh.keys.toSet(), _host('ssh').toJson().keys.toSet().difference({'screenOptions', 'sharedPins'}));
+      // What a local session runs (4.2) is carried only where set, on a Local
+      // shell host.
+      expect(ssh.keys.toSet(),
+          _host('ssh').toJson().keys.toSet().difference({'screenOptions', 'sharedPins', 'localProgram'}));
       final options = ScreenOptions.encodeDefaults();
       expect(SyncDataService.hostJson(_host('vnc', screenOptions: options))['screenOptions'], options);
     });

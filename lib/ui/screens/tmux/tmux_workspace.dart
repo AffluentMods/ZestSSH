@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/ui/widgets/terminal_touch_menu.dart';
 import 'package:zestssh/features/terminal/terminal_reader.dart';
 import 'package:zestssh/features/tmux/tmux_cell_metrics.dart';
 import 'package:zestssh/features/tmux/tmux_control_parser.dart';
@@ -264,6 +265,21 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
   ShortcutBindings? _bindings;
   final _copyOnRelease = CopyOnRelease();
 
+  /// A finger's press-and-hold on each pane ([TerminalTouchHold]), by pane.
+  final Map<String, TerminalTouchHold> _touchHolds = {};
+
+  TerminalTouchHold _touchHoldOf(String paneId, Terminal terminal, TerminalController ctrl) =>
+      // (By the pane and its terminal: Resync panes gives a pane a new one.)
+      _touchHolds.putIfAbsent(
+        '$paneId-${identityHashCode(terminal)}',
+        () => TerminalTouchHold(
+          selection: () => ctrl.selection,
+          onMenu: (at) {
+            if (mounted) showTerminalTouchMenu(context, ref, at, terminal, ctrl);
+          },
+        ),
+      );
+
   TmuxController get c => widget.controller;
 
   @override
@@ -311,6 +327,9 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
     }
     for (final f in _paneFocus.values) {
       f.dispose();
+    }
+    for (final hold in _touchHolds.values) {
+      hold.dispose();
     }
     _findFocus.dispose();
     super.dispose();
@@ -1003,11 +1022,19 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
         c.selectPane(win.id, pane.id);
         _focusedPane = pane.id;
         _focus(pane.id).requestFocus();
+        // A finger held on a pane: Copy and Paste (4.2). tmux's panes had no
+        // menu for a finger on any device.
+        if (isTouchLayout) _touchHoldOf(pane.id, terminal, ctrl).down(e);
       },
+      onPointerMove: (e) {
+        if (isTouchLayout) _touchHoldOf(pane.id, terminal, ctrl).move(e);
+      },
+      onPointerCancel: (e) => _touchHoldOf(pane.id, terminal, ctrl).cancel(e),
       // PuTTY-style copy on highlight, a mouse's alone: never on a
       // right-click release, which is the paste gesture, nor as a finger
       // lifts (it took a phone's selection away as it was made).
       onPointerUp: (e) {
+        if (isTouchLayout) _touchHoldOf(pane.id, terminal, ctrl).up(e);
         if (!_copyOnRelease.up(e)) return;
         copySelectionIfEnabled(ref, terminal, ctrl);
       },

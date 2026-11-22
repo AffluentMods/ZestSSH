@@ -212,10 +212,22 @@ class WorkTabsNotifier extends StateNotifier<WorkTabsState> {
       // happened - caller (e.g. closeTabInPane) is responsible for
       // closing the tab if appropriate. Leave a stub leaf based on the
       // tab's previous contents so we still have a valid model.
-      // NOTE: the existing PaneTreeNotifier emits null when a split
-      // collapses to a single leaf; that single-leaf state was already
-      // mirrored in our model on the previous mutation, so we can simply
-      // ignore null here.
+      // The tree is cleared when a split comes down to one pane, and that
+      // pane is the tab from then on. (It was taken as mirrored already,
+      // which it never was: the tab kept the split, so a pane closed last,
+      // the SFTP dock above all, was back the next time the tab was put in
+      // front: after another tab, and after a tablet was turned. Seen 5 of 5
+      // on a tablet emulator, 21 November 2026.)
+      final notifier = _ref.read(paneTreeProvider.notifier);
+      final leaf = notifier.collapsedTo;
+      notifier.collapsedTo = null;
+      final had = state.tabs[idx].paneTree;
+      if (leaf != null && had is! PaneLeaf && had.allLeaves.any((l) => l.id == leaf.id)) {
+        final newTabs = List<WorkTab>.from(state.tabs);
+        newTabs[idx] = state.tabs[idx].copyWith(paneTree: leaf);
+        state = state.copyWith(tabs: newTabs);
+        _persist();
+      }
       return;
     }
 

@@ -4338,6 +4338,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
     if (ref.read(supportHubOpenProvider) || !_shellInFront) return;
+    // Nor behind an SFTP dock that has the whole pane (4.2).
+    if (inTerminal == null && ref.read(sftpDockCoversTerminalsProvider)) return;
     final terminal = inTerminal ?? _terminalInFront();
     // The one paste of every terminal: the dangerous-command question where
     // that is on, then xterm's paste() (bracketed where the shell takes it).

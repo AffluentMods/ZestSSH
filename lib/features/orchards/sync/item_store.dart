@@ -71,7 +71,7 @@ class OrchardItemStore {
   /// set on a VNC host only; a team host's shared SFTP bookmarks, 4.0, set
   /// only where a member shared one). A record that leaves one out clears it.
   static const writtenOnlyWhenSet = <String, Set<String>>{
-    'connections': {'screen_options', 'shared_pins'},
+    'connections': {'screen_options', 'shared_pins', 'local_program'},
   };
 
   /// Whether the item's main row exists.
@@ -183,6 +183,10 @@ class OrchardItemStore {
       if (icon is String && icon.length > kMaxHostIconChars) host['custom_icon'] = null;
       // A remote screen's options belong to a VNC host alone, as a JSON
       // object within their bound; anything else is dropped and the host kept.
+      // What a local session runs (4.2) is never a team's: a team has no
+      // local hosts, and a record that names a program would run it on every
+      // member's device.
+      if (host.containsKey('local_program')) host['local_program'] = null;
       if (host.containsKey('screen_options')) {
         host['screen_options'] = ConnectionProtocol.storedIsScreen(host['protocol'] as String?)
             ? ScreenOptions.sanitize(host['screen_options'])

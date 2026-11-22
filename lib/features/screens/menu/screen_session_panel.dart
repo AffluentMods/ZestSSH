@@ -65,6 +65,7 @@ String? screenActionHelpIn(AppLocalizations l10n, ScreenAction a, {bool phone = 
       ScreenAction.clipboard => l10n.screenHelpClipboard,
       ScreenAction.pasteToRemote => l10n.screenHelpPasteToRemote,
       ScreenAction.keepBar => l10n.screenHelpKeepBar,
+      ScreenAction.mouseButtons => l10n.screenHelpMouseButtons,
       ScreenAction.files => l10n.screenHelpFiles,
       _ => null,
     };

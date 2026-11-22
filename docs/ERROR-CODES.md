@@ -111,6 +111,42 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 4.0.*
 
+## ZS-1009: The program of a local host was not found on this device
+
+**What it means.** The host is a local one: it runs a program on the device it is opened on, and it names a program that is not on this device. A name like bash or python is looked for in the folders of the PATH, never in the current folder; a full path is used as it is. Nothing was started. It often shows for a host saved on another device, where the program is installed or is somewhere else.
+
+**What to do.**
+
+1. Edit the host and check Program: the name as this device knows it, or its full path here.
+2. If the program is for another system, tick the systems it runs on under Runs on, so other devices say so.
+3. Leave Program empty for this system's own shell.
+
+**For whoever is helping.** On Windows the names tried are the name as typed and the name with each ending of PATHEXT, in each folder of the PATH that is a full path. Copy details says the kind of failure, never the program's name.
+
+*Since ZestSSH 4.2.*
+
+## ZS-1010: The folder a local host starts in is not on this device
+
+**What it means.** The host is a local one and names a folder to start its program in, and that folder does not exist on this device. Nothing was started. It often shows for a host saved on another device.
+
+**What to do.**
+
+1. Edit the host and set Start in to a folder of this device, or leave it empty for your home folder.
+
+*Since ZestSSH 4.2.*
+
+## ZS-1011: A local host does not run on this device
+
+**What it means.** The host is a local one: it runs a program on the device it is opened on. Either it is marked as being for other systems than this device's (Runs on, in the host), or this device is an iPhone or an iPad, where iOS lets no app start a program. Nothing was started. The host opens as saved on the systems it is for.
+
+**What to do.**
+
+1. Open the host on a device of a system it is for.
+2. If its program is on this device too, edit the host and tick this system under Runs on.
+3. On an iPhone or an iPad, connect to a computer over SSH instead and run the program there.
+
+*Since ZestSSH 4.2.*
+
 ## ZS-1101: ZestSSH Cloud is not responding
 
 **What it means.** The app asked ZestSSH Cloud for something and got no answer, while this device has a network. Nothing on the device is affected: your hosts, saved logins and keys, sessions that are running, and team certificates the device already holds all keep working. What waits until the service answers again is whatever goes through it: sync to ZestSSH Cloud, changes to a team (members, roles, rules, invitations), new team certificates, access requests, live session sharing and support tickets. The app keeps checking by itself and catches up when the service is back.

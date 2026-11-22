@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:zestssh/features/hosts/host_card_face.dart' show localHostLine;
 import 'package:zestssh/features/hosts/widgets/host_panel_sections.dart';
 import 'package:zestssh/features/hosts/widgets/host_test_views.dart';
 import 'package:zestssh/l10n/time_ago.dart';
@@ -350,7 +351,11 @@ class HostPanel extends ConsumerWidget {
                 // The Blueprint's two-column table: what on the left, its
                 // value on the right, in mono where it is typed.
                 _KVTable(rows: [
-                  (k: l10n.hpanelAddress, v: address, mono: true),
+                  // A local host has no address: what it runs (4.2).
+                  if (conn.protocol == 'localShell')
+                    (k: l10n.localProgramProgram, v: localHostLine(conn, l10n), mono: true)
+                  else
+                    (k: l10n.hpanelAddress, v: address, mono: true),
                   if (item.identity != null)
                     (
                       k: l10n.hostPanelKey,
@@ -373,8 +378,11 @@ class HostPanel extends ConsumerWidget {
                 // Its Crate is closed on this device by its own offline
                 // limit: said before anyone presses Connect.
                 HostCrateClosedNote(connectionId: conn.id),
-                _Head(label: l10n.sessionDetailsHostKey),
-                _HostKeyBox(host: conn.host, port: conn.port, changed: card.hasChangedHostKey),
+                // (A local host has no key to know: nothing is connected to.)
+                if (conn.protocol != 'localShell') ...[
+                  _Head(label: l10n.sessionDetailsHostKey),
+                  _HostKeyBox(host: conn.host, port: conn.port, changed: card.hasChangedHostKey),
+                ],
                 // The team's pin for it (3.0).
                 HostTeamPinBox(hostId: conn.id, host: conn.host, port: conn.port),
                 if (tmux > 0) ...[

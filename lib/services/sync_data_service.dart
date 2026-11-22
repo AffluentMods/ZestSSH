@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/drift.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/core/models/host_icon_color.dart';
 import 'package:zestssh/core/models/host_icon_limits.dart';
 import 'package:zestssh/features/cloud_import/cloud_plan.dart';
@@ -254,6 +255,12 @@ String? _cloudSourceOpt(dynamic v) => v is String && CloudLink.decode(v) != null
 /// restores as none, and the screen opens with the defaults.
 String? _screenOptionsOpt(dynamic v, String protocol) =>
     ConnectionProtocol.storedIsScreen(protocol) ? ScreenOptions.sanitize(v) : null;
+
+/// What a local session runs, from a blob (4.2): kept only on a host
+/// restored as a Local shell ([protocol] is the validated one), and only as
+/// what `LocalProgram` reads from it, within its bounds; anything else
+/// restores as none, and the host opens the system's own shell.
+String? _localProgramOpt(dynamic v, String protocol) => protocol == 'localShell' ? LocalProgram.sanitize(v) : null;
 
 String? _capTextOpt(dynamic v, int maxLen) {
   final s = _strOpt(v);
@@ -1144,6 +1151,9 @@ class SyncDataService {
   static Map<String, dynamic> hostJson(Connection c) {
     final json = c.toJson();
     if (json['screenOptions'] == null) json.remove('screenOptions');
+    // What a local session runs (4.2): carried only where it is set, on a
+    // Local shell host.
+    if (json['localProgram'] == null) json.remove('localProgram');
     json.remove('sharedPins');
     return json;
   }
@@ -1667,8 +1677,10 @@ class SyncDataService {
       final sets = _sanitizeEnvVars(_str(row['envVars'] ?? '')).isNotEmpty;
       // A local shell's commands run on this computer, as whoever opens it.
       final here = _str(row['protocol']) == 'localShell';
+      // And so does the program a local session names (4.2).
+      final program = here && LocalProgram.decode(LocalProgram.sanitize(row['localProgram'])).commandLine.isNotEmpty;
       final acts = {
-        if (here && (runs || runsSnippet || sets)) HostActsAlone.runsHere,
+        if (here && (runs || runsSnippet || sets || program)) HostActsAlone.runsHere,
         if (!here && runs) HostActsAlone.runsCommand,
         if (!here && runsSnippet) HostActsAlone.runsSnippet,
         if (!here && sets) HostActsAlone.setsVariables,
@@ -2233,6 +2245,7 @@ class SyncDataService {
                 iconColor: Value(HostIconColor.fromOutside(map['iconColor'])),
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
+                localProgram: Value(_localProgramOpt(map['localProgram'], protocol)),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -2280,6 +2293,7 @@ class SyncDataService {
                 iconColor: Value(HostIconColor.fromOutside(map['iconColor'])),
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
+                localProgram: Value(_localProgramOpt(map['localProgram'], protocol)),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),

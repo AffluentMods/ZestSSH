@@ -1455,6 +1455,29 @@ void main() {
     }, skip: !_shots, variant: _computer);
   }
 
+  // A tablet on its side with SFTP open (4.2): the files have the whole
+  // pane as the dock opens, and Show the terminal puts the two side by side.
+  testWidgets('tablet landscape: SFTP with the whole pane, then beside the terminal', (tester) async {
+    debugTouchLayout = true;
+    addTearDown(() => debugTouchLayout = null);
+    final s = await pumpShell(tester, 'default_dark', prefsExtra: _terminalOf('default_dark'), size: _tabletSideways);
+    await openSessions(tester, s);
+    final c = s.container;
+    final files = _deployHome();
+    final live = c.read(activeSessionsProvider.notifier) as _Sessions;
+    live.set({...live.state, 's0': _session(0, busy: true, shell: _SftpShell(files.client))});
+    await settle(tester);
+    final tree = c.read(paneTreeProvider.notifier);
+    tree.initSinglePane('s0');
+    tree.splitPaneWithSftp(c.read(paneTreeProvider)!.allLeaves.first.id, Axis.horizontal, 's0');
+    await settle(tester);
+    await saveShot(tester, s.key, 'tablet-sftp-whole');
+    c.read(sftpDockPrefsProvider.notifier).setWhole(false);
+    await settle(tester);
+    await saveShot(tester, s.key, 'tablet-sftp-beside');
+    await tearDownShell(tester, s);
+  }, skip: !_shots, variant: _tablet);
+
   // The SFTP dock (4.0): web-01's
   // files in one pane, at the bottom and on the right with an upload under
   // way; then web-01's connection dropped (at 09:41 today), the dock saying

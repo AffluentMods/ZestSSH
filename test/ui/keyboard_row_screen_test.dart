@@ -228,6 +228,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.read(sharedPreferencesProvider).getBool('desktop_right_click_paste'), isFalse);
     expect(c.read(sharedPreferencesProvider).getBool('desktop_middle_click_paste'), isFalse);
+    // Copy on select, which follows the person from a computer and had no
+    // switch here: on until changed, and turned off and on again from here.
+    await tester.ensureVisible(find.byKey(const ValueKey('settings-copy-on-select')));
+    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('settings-copy-on-select'))).value, isTrue);
+    await tester.tap(_rowSwitch('settings-copy-on-select'));
+    await tester.pumpAndSettle();
+    expect(c.read(sharedPreferencesProvider).getBool('copy_on_select'), isFalse);
+    expect(c.read(copyOnSelectProvider), isFalse);
+    await tester.tap(_rowSwitch('settings-copy-on-select'));
+    await tester.pumpAndSettle();
+    expect(c.read(copyOnSelectProvider), isTrue);
     expect(find.byKey(const ValueKey('settings-option-meta')), findsNothing, reason: 'Android has no Option key');
     await _finish(tester);
 

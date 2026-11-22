@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 import 'package:zestssh/features/tmux/tmux_controller.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -205,6 +206,56 @@ void main() {
     await tester.pump();
     expect(c.activeWindowId, '@2');
     expect(sent.any((s) => s.trim() == 'select-window -t @2'), isTrue);
+  });
+
+  // 4.2: tmux's panes had no menu for a finger on any device (the phone's
+  // sheet is the plain terminal's), so nothing could be pasted into one, or
+  // copied from one, without a mouse or a keyboard.
+  testWidgets('a finger held on a pane on a touch screen: Paste where it pressed, into that pane', (tester) async {
+    debugTouchLayout = true;
+    addTearDown(() => debugTouchLayout = null);
+    final sent2 = <String>[];
+    final c2 = TmuxController(sendBytes: (b) => sent2.add(utf8.decode(b)), expectMarker: false);
+    addTearDown(c2.dispose);
+    c2.onData(utf8.encode(_layout1));
+    String block(int n, List<String> lines) => '%begin 1 $n 1\n${lines.map((l) => '$l\n').join()}%end 1 $n 1\n';
+    c2.onData(utf8.encode(block(1, ['%0 80 24 2 0 0 0 0 0 0 0 23 1 0 0 0 1 0 0 0 0 0 0 1 @1 bash'])));
+    await _yield();
+    c2.onData(utf8.encode(block(2, ['\$ '])));
+    await _yield();
+    final pane0 = c2.windows.single.panes['%0']!;
+
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': 'pasted'};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.pumpWidget(_app(c2, prefs));
+    await tester.pump();
+    final pane = find.byKey(ValueKey('tmux-pane-%0-${pane0.terminal.hashCode}'));
+    final paste = find.byKey(const ValueKey('pane-touch-paste'));
+
+    // A tap opens nothing.
+    await tester.tapAt(tester.getCenter(pane), kind: PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(paste, findsNothing);
+
+    final finger = await tester.startGesture(tester.getCenter(pane) + const Offset(0, 120), kind: PointerDeviceKind.touch);
+    await tester.pump(const Duration(seconds: 1));
+    await finger.up();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    expect(paste, findsOneWidget);
+    final before = sent2.length;
+    await tester.tap(paste);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    final keys = sent2.sublist(before).where((s) => s.startsWith('send-keys'));
+    final hex = 'pasted'.codeUnits.map((b) => b.toRadixString(16)).join(' ');
+    expect(keys.any((k) => k.contains(hex)), isTrue, reason: 'the paste reached the pane as send-keys');
   });
 
   testWidgets('right-click on a live pane pastes the clipboard into it',

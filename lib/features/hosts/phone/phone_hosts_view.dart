@@ -1113,7 +1113,10 @@ class PhoneHostRow extends ConsumerWidget {
     // twice, then its address, and said nothing of its state).
     final address = teamMayNotOpenWith(protocol) && ref.read(databaseProvider).isOrchard
         ? l10n.teamHostLocalShellRow
-        : _addressOf(ref, host);
+        // A local host: what it runs, not an address it has none of (4.2).
+        : protocol == 'localShell'
+            ? localHostLine(host.connection, l10n)
+            : _addressOf(ref, host);
     final spoken = [
       shownLabel,
       address,

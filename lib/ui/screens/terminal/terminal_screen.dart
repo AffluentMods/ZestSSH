@@ -65,6 +65,7 @@ import 'package:zestssh/ui/screens/terminal/widgets/terminal_soft_keyboard.dart'
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_toolbar.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/session_info_dialog.dart';
 import 'package:zestssh/ui/screens/terminal/mobile_split_terminal.dart';
+import 'package:zestssh/ui/screens/terminal/terminals_shown.dart';
 import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart';
 import 'package:zestssh/ui/screens/terminal/soft_keyboard_return.dart';
 import 'package:zestssh/ui/screens/home/widgets/quick_connect_bar.dart' show quickConnectFocusWanted;
@@ -290,6 +291,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
   @override
   void initState() {
     super.initState();
+    // The session in front, for support's Setup details (TerminalsShown).
+    TerminalsShown.add(widget.sessionId);
     WidgetsBinding.instance.addObserver(this);
     _terminalController.addListener(_onSelectionChanged);
     _setupVolumeKeys();
@@ -374,7 +377,17 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
   }
 
   @override
+  void didUpdateWidget(TerminalScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionId != widget.sessionId) {
+      TerminalsShown.remove(oldWidget.sessionId);
+      TerminalsShown.add(widget.sessionId);
+    }
+  }
+
+  @override
   void dispose() {
+    TerminalsShown.remove(widget.sessionId);
     _keyboardReturn.dispose();
     _softKeyModifier.dispose();
     _longPressTimer?.cancel();
@@ -2143,11 +2156,14 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
 
   Future<void> _pasteToTerminal(Terminal terminal) async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text == null) return;
+    if (!mounted) return;
+    // Nothing there (or, on an iPhone or an iPad, nothing the system let the
+    // app have): said, not passed over in silence (4.2).
+    if (data?.text == null || data!.text!.isEmpty) return tellNothingToPaste(context);
 
     // As a paste may type it: no control character but a tab and a line
     // break.
-    final text = Terminal.pasteable(data!.text!);
+    final text = Terminal.pasteable(data.text!);
     if (text.isEmpty) return;
     // Every line break counts, a CR alone as well (only LFs were counted: a
     // text of CRs was one line here, and pasted unasked).

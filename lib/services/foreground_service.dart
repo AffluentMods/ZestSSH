@@ -44,6 +44,19 @@ class ForegroundService {
     }
   }
 
+  /// Sends the app to the background as Home does, its sessions running on
+  /// (4.2: Back on the first page with sessions open). Android's; the caller
+  /// says when. True where the system did.
+  static Future<bool> moveToBack() async {
+    try {
+      return await _channel.invokeMethod<bool>('moveToBack') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// Update the notification to reflect the current connection count.
   static Future<void> updateCount(int count) async {
     if (!Platform.isAndroid) return;

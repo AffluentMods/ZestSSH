@@ -31,6 +31,10 @@ Future<void> _insertFull(AppDatabase db, String table, String key, int variant) 
       values.add('vnc');
     } else if (table == 'connections' && name == 'screen_options') {
       values.add('{"v":$variant}');
+    } else if (table == 'connections' && name == 'local_program') {
+      // What a local session runs (4.2): never a team's. A team has no local
+      // hosts, and a record never carries one (OrchardItemStore.write).
+      values.add(null);
     } else if (table == 'connections' && name == 'shared_pins') {
       // A team's shared SFTP bookmarks (4.0): a list a record carries only
       // as one within its bounds (OrchardItemStore.write).
@@ -104,6 +108,19 @@ void main() {
       }
     });
   }
+
+  // 4.2: what a local session runs is never a team's. A record that names a
+  // program would run it on every member's device.
+  test('a host record that names a local program arrives without it', () async {
+    await _insertFull(a, 'connections', 'k-1', 1);
+    final data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    final host = (data['connections']! as List).single as Map;
+    expect(host.containsKey('local_program'), isFalse, reason: 'left out while null');
+    host['local_program'] = '{"program":"calc.exe"}';
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
+    final kept = await b.customSelect('SELECT local_program FROM connections').getSingle();
+    expect(kept.read<String?>('local_program'), isNull);
+  });
 
   test('a team\'s forward listens on each device as that device says: its address, gateway ports and flags stay there',
       () async {

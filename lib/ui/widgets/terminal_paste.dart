@@ -33,8 +33,22 @@ Future<void> pasteClipboardIntoTerminal(
 ) async {
   final data = await Clipboard.getData(Clipboard.kTextPlain);
   final raw = data?.text;
-  if (raw == null || raw.isEmpty || !context.mounted) return;
+  if (!context.mounted) return;
+  if (raw == null || raw.isEmpty) return tellNothingToPaste(context);
   await pasteTextIntoTerminal(context, ref, terminal, raw);
+}
+
+/// Says that a paste found nothing to paste (4.2). It did nothing and said
+/// nothing: on an iPhone or an iPad that is also what a paste the system did
+/// not allow looks like (Don't Allow Paste, or Paste from Other Apps set to
+/// Deny in the Settings app), and its person had no way to tell which.
+void tellNothingToPaste(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
+  if (l10n == null) return;
+  showTopSnackBar(
+    context,
+    defaultTargetPlatform == TargetPlatform.iOS ? l10n.terminalPasteNothingIos : l10n.terminalPasteNothing,
+  );
 }
 
 /// [raw] pasted into [terminal] by the one paste path
@@ -167,6 +181,8 @@ class _WhileSelected extends ShortcutActivator {
 /// a setting, is not asked there. (It pasted several lines unasked.)
 Future<void> pasteClipboardAsIs(BuildContext context, Terminal terminal) async {
   final raw = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  // (Nothing to paste is not said here as it is elsewhere, [tellNothingToPaste]:
+  // a window of its own has no notification center to say it in.)
   if (raw == null || raw.isEmpty || !context.mounted) return;
   await pasteTextAsIs(context, terminal, raw);
 }

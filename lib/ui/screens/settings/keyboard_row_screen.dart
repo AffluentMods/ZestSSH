@@ -293,6 +293,17 @@ class KeyboardRowScreen extends ConsumerWidget {
       PhoneListGroup(l10n.settingsInlineMouseSection),
       _Card(
         children: [
+          // Copy on select follows the person from their computer (it
+          // syncs), and a phone's Settings had no switch for it: turned off
+          // there, a mouse's selection was never copied here and nothing on
+          // the phone or the tablet could turn it on again.
+          SwitchListTile(
+            key: const ValueKey('settings-copy-on-select'),
+            title: FoldedHelpTitle(setting: l10n.settingsInlineCopyOnSelect, help: l10n.hwKeysCopyOnSelectDesc),
+            secondary: const PhoneIconTile(LucideIcons.copy),
+            value: ref.watch(copyOnSelectProvider),
+            onChanged: (v) => ref.read(settingsUpdaterProvider).setCopyOnSelect(v),
+          ),
           SwitchListTile(
             key: const ValueKey('settings-right-click-paste'),
             title: FoldedHelpTitle(setting: l10n.settingsInlineRightClickPaste, help: l10n.hwKeysRightClickDesc),

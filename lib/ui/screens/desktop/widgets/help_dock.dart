@@ -11,13 +11,12 @@ import 'package:zestssh/features/changelog/whats_new_dialog.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/feedback/feedback_report.dart';
 import 'package:zestssh/features/tickets/public_reports.dart';
-import 'package:zestssh/features/tickets/support_diagnostics.dart';
 import 'package:zestssh/features/tickets/ticket_models.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
 import 'package:zestssh/models/redactable.dart';
-import 'package:zestssh/ui/screens/help/help_form_parts.dart';
 import 'package:zestssh/ui/screens/help/support_hub_parts.dart';
 import 'package:zestssh/ui/screens/help/support_hub_reports.dart';
+import 'package:zestssh/ui/screens/help/support_setup_collect.dart';
 import 'package:zestssh/ui/screens/help/ticket_widgets.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/help_dock_provider.dart';
@@ -552,13 +551,10 @@ class _FooterLinks extends ConsumerWidget {
 
   final VoidCallback onOpenShortcuts;
 
-  Future<void> _copyDiagnostics(BuildContext context, WidgetRef ref) async {
-    final l10n = AppLocalizations.of(context)!;
-    final facts = await collectFeedbackContext(context, ref);
-    if (facts == null || !context.mounted) return;
-    await Clipboard.setData(ClipboardData(text: supportDiagnostics(facts.$1)));
-    if (context.mounted) showTopSnackBar(context, l10n.helpDiagnosticsCopied, isSuccess: true);
-  }
+  /// The same text "Include diagnostics" sends, the Setup part with it, as
+  /// Settings' Copy setup details copies it.
+  Future<void> _copyDiagnostics(BuildContext context, WidgetRef ref) =>
+      copySetupDetails(context, ref, copied: AppLocalizations.of(context)!.helpDiagnosticsCopied);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

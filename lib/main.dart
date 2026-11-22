@@ -28,6 +28,7 @@ import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/features/screens/window/screen_window_app.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
 import 'package:zestssh/features/screens/window/screen_windows.dart';
+import 'package:zestssh/features/tickets/pointer_seen.dart';
 import 'package:zestssh/services/multi_window_service.dart';
 import 'package:zestssh/services/notification_service.dart';
 import 'package:zestssh/services/pinned_http_client.dart';
@@ -148,6 +149,10 @@ void _runMainWindow() {
     // The licences of this platform's native libraries, for the licences
     // page (read only when the page asks).
     registerPlatformLicences();
+
+    // Which kinds of pointer this run is handed, for support's Setup details:
+    // in memory, never a position (PointerSeen).
+    PointerSeen.instance.install();
 
     AppLogger.init();
     AppLogger.info('ZestSSH starting');

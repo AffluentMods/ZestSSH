@@ -272,7 +272,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// This app's schema version, for what must know it before a database opens
   /// (whether opening one will upgrade it: [MigrationBackupService]).
-  static const int currentSchemaVersion = 56;
+  static const int currentSchemaVersion = 57;
 
   /// What every connection to the app's own database file is set to as it
   /// opens: write-ahead logging, and a wait of up to five seconds for a lock
@@ -846,6 +846,15 @@ class AppDatabase extends _$AppDatabase {
         // sync never carries it. Additive; the triggers that carry the
         // record's columns are made again when the database opens.
         await _addColumnIfAbsent(m, connections, connections.sharedPins);
+      }
+      if (from < 57) {
+        // What a local session runs (4.2): its program, arguments, folder
+        // and systems. Null for every host there is, so a local shell opens
+        // the system's own shell as it did, and left out of what syncs while
+        // null. A team has no local hosts and its records never carry it.
+        // Additive; the triggers that carry a record's columns are made
+        // again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.localProgram);
       }
 
       // Verify migration didn't corrupt data.

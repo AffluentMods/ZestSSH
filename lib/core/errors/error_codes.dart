@@ -1996,6 +1996,48 @@ abstract final class ErrorCodes {
     since: '4.0',
   );
 
+  static const localProgramNotFound = ErrorCode(
+    'ZS-1009',
+    title: 'The program of a local host was not found on this device',
+    means: 'The host is a local one: it runs a program on the device it is opened on, and it names a program that '
+        'is not on this device. A name like bash or python is looked for in the folders of the PATH, never in the '
+        'current folder; a full path is used as it is. Nothing was started. It often shows for a host saved on another '
+        'device, where the program is installed or is somewhere else.',
+    fix: [
+      'Edit the host and check Program: the name as this device knows it, or its full path here.',
+      'If the program is for another system, tick the systems it runs on under Runs on, so other devices say so.',
+      'Leave Program empty for this system\'s own shell.',
+    ],
+    support: 'On Windows the names tried are the name as typed and the name with each ending of PATHEXT, in each '
+        'folder of the PATH that is a full path. Copy details says the kind of failure, never the program\'s name.',
+    since: '4.2',
+  );
+
+  static const localProgramFolderMissing = ErrorCode(
+    'ZS-1010',
+    title: 'The folder a local host starts in is not on this device',
+    means: 'The host is a local one and names a folder to start its program in, and that folder does not exist on '
+        'this device. Nothing was started. It often shows for a host saved on another device.',
+    fix: [
+      'Edit the host and set Start in to a folder of this device, or leave it empty for your home folder.',
+    ],
+    since: '4.2',
+  );
+
+  static const localProgramNotForThisDevice = ErrorCode(
+    'ZS-1011',
+    title: 'A local host does not run on this device',
+    means: 'The host is a local one: it runs a program on the device it is opened on. Either it is marked as being '
+        'for other systems than this device\'s (Runs on, in the host), or this device is an iPhone or an iPad, where '
+        'iOS lets no app start a program. Nothing was started. The host opens as saved on the systems it is for.',
+    fix: [
+      'Open the host on a device of a system it is for.',
+      'If its program is on this device too, edit the host and tick this system under Runs on.',
+      'On an iPhone or an iPad, connect to a computer over SSH instead and run the program there.',
+    ],
+    since: '4.2',
+  );
+
   /// Every code, in the order of the page.
   static final List<ErrorCode> all = [
     moshNotInstalled,
@@ -2006,6 +2048,9 @@ abstract final class ErrorCodes {
     moshServerDidNotStart,
     moshNoAnswer,
     moshSessionFailed,
+    localProgramNotFound,
+    localProgramFolderMissing,
+    localProgramNotForThisDevice,
     cloudNotResponding,
     deviceOffline,
     cloudFault,

@@ -85,12 +85,14 @@ class SettingsService {
     // strip of a remote's displays is open (4.0: a layout), and whether a phone's bar over a remote
     // screen stays shown, whether a Mac's Command key goes to a remote screen as Ctrl, and which groups of a
     // remote screen's session panel are folded.
-    'screen_bar_kept', 'screen_cmd_as_ctrl', 'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling', 'screen_default_touch',
+    'screen_bar_kept', 'screen_mouse_bar', 'screen_cmd_as_ctrl', 'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling', 'screen_default_touch',
     'screen_display_strip', 'screen_panel_folded',
     'screen_menu_key', 'screen_recording', 'screen_smooth_scaling',
     'session_log_dir', 'session_log_enabled',
     'session_log_timestamps', 'sftp_delete_hold_seconds', 'sftp_dock_follow_terminal', 'sftp_dock_height',
-    'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_width',
+    'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width',
+    // What this device agreed to run for its local hosts (4.2): reset, each asks again.
+    'local_program_agreed',
     'sftp_hidden_level', 'sftp_rail_split', 'sftp_time_format', 'shortcut_overrides', 'show_extra_keyboard',
     'snippet_destructive_confirm', 'soft_keyboard_disabled_keys', 'soft_keyboard_key_size', 'soft_keyboard_row1_order',
     'soft_keyboard_row2_order', 'soft_keyboard_scrollable_mode', 'soft_keyboard_style', 'sync_interval_minutes',
@@ -198,6 +200,8 @@ class SettingsService {
   static const Set<String> deviceKeys = {
     // The port AI apps reach ZestSSH's MCP server on (4.1): this computer's.
     'mcp_port',
+    // The local programs this device agreed to run (4.2): agreeing on one device says nothing of another.
+    'local_program_agreed',
     // The app lock, and what its lock screen shows.
     'encrypting_lock_enabled', 'security_lock_enabled', 'lock2_app_lock', 'lock2_encrypting', 'lock_show_sessions',
     'lock_sessions_shown',
@@ -208,7 +212,7 @@ class SettingsService {
     // The window and its layout.
     'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_minimize_to_tray',
     'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes',
-    'sftp_dock_width', 'sftp_rail_split',
+    'sftp_dock_width', 'sftp_dock_whole', 'sftp_rail_split',
     // Whether the SFTP dock follows its terminal's folder (4.0): with the dock's other choices.
     'sftp_dock_follow_terminal', 'settings_last_section', 'workflow_run_panel_fraction',
     // Whether this computer shows the app's notices as its own notifications too (4.0): a phone's
@@ -232,7 +236,7 @@ class SettingsService {
     'screen_default_touch', 'screen_display_strip', 'screen_menu_key', 'screen_recording',
     // Whether this phone's bar over a remote screen stays shown, and which of the one-time hints over a
     // remote screen were shown on this device (4.0).
-    'screen_bar_kept', 'screen_hints_seen',
+    'screen_bar_kept', 'screen_mouse_bar', 'screen_hints_seen',
     // Whether this Mac's Command key goes to a remote screen as Ctrl, and whether a remote screen's
     // picture is smoothed on this device's screen (4.0).
     'screen_cmd_as_ctrl', 'screen_smooth_scaling',

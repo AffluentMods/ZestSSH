@@ -31,6 +31,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/terminal_themes.dart' as app_themes;
 import 'package:zestssh/services/key_import_service.dart';
 import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart' show InitialImportedKey;
+import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show copySetupDetails;
 import 'package:zestssh/ui/screens/security/security_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/language_picker.dart';
 import 'package:zestssh/ui/screens/settings/phone_settings_search.dart';
@@ -183,6 +184,8 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
         context.push(Routes.about);
       case PhoneSettingsPage.reset:
         confirmResetAllSettings(context, ref);
+      case PhoneSettingsPage.setupDetails:
+        copySetupDetails(context, ref);
     }
   }
 
@@ -458,6 +461,17 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
               subtitle: l10n.settingsVersion(ref.watch(appVersionProvider).valueOrNull ?? '…'),
               subtitleMaxLines: null,
               onTap: () => context.push(Routes.about),
+            ),
+            // What support needs to see (4.2): the device, its layout, the
+            // settings changed from their defaults, the redacted log; the same
+            // text "Include diagnostics" sends.
+            PhoneListRow(
+              key: const ValueKey('settings-copy-setup'),
+              icon: LucideIcons.clipboardCopy,
+              title: name(l10n.setupDetailsCopy),
+              subtitle: l10n.setupDetailsDesc,
+              subtitleMaxLines: null,
+              onTap: () => copySetupDetails(context, ref),
             ),
           ]),
           // Automation is the More tab's (as a computer's is a screen of its
