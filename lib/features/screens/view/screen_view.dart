@@ -214,6 +214,9 @@ class _ScreenViewState extends State<ScreenView> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
+                      // The engine's texture, where the picture is one (the
+                      // painter then draws only the cursor over it).
+                      ScreenTexturePicture(controller: _c),
                       CustomPaint(key: const ValueKey('screen-picture'), painter: _painter),
                       if (!hasPicture)
                         Center(

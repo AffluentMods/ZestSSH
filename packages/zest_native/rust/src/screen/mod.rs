@@ -36,6 +36,7 @@ mod rdp_layout;
 mod rdp_session;
 #[cfg(feature = "sound")]
 mod rdp_sound;
+pub mod texture;
 #[cfg(feature = "vnc")]
 mod vnc_session;
 

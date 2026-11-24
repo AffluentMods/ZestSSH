@@ -137,7 +137,7 @@ class _ThisPcRemoteAccessDialogState extends ConsumerState<ThisPcRemoteAccessDia
                 Text(l10n.thisPcAdminNote,
                     style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary, height: 1.4)),
               ],
-              if (s.on) ...[const SizedBox(height: 16), _Reach(port: s.port)],
+              if (s.on) ...[const SizedBox(height: 16), _Reach(port: s.port, microsoftAccount: s.microsoftAccount)],
             ],
           ],
         ],
@@ -216,15 +216,19 @@ class _Check extends StatelessWidget {
 /// The addresses and the account another device adds, and how to reach it
 /// from away.
 class _Reach extends ConsumerWidget {
-  const _Reach({required this.port});
+  const _Reach({required this.port, this.microsoftAccount});
 
   final int port;
+
+  /// The email a Microsoft account signs in with: what Remote Desktop asks
+  /// for on such a PC, in place of the short user name.
+  final String? microsoftAccount;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final addresses = ref.watch(thisPcAddressesProvider).valueOrNull ?? const <String>[];
-    final user = ref.watch(thisPcAccountProvider);
+    final String user = microsoftAccount ?? ref.watch(thisPcAccountProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

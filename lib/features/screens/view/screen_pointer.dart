@@ -138,11 +138,29 @@ class ScreenMouse {
   /// the picture still goes to its edge, as on the remote's own screen.
   bool _dragging = false;
 
+  /// A button went down off the picture (on a bar beside it) and is not up
+  /// yet: dragged onto the picture it moves the remote pointer and presses
+  /// nothing there. Its buttons went to the remote, and its release, made off
+  /// the picture again, never did: the remote held a drag until the pointer
+  /// came back.
+  bool _pressedOutside = false;
+
   /// Hover, move, down or up: the remote pointer goes where it is, while it
   /// is on the picture or drags from it.
   void event(PointerEvent e) {
     final on = viewport.pictureRect.contains(e.localPosition);
-    if (e is PointerDownEvent) _dragging = on;
+    if (e is PointerDownEvent) {
+      _dragging = on;
+      _pressedOutside = !on;
+    }
+    if (e is PointerUpEvent || e is PointerCancelEvent) {
+      final wasOutside = _pressedOutside;
+      _pressedOutside = false;
+      if (wasOutside) {
+        _dragging = false;
+        if (!on) return;
+      }
+    }
     if (!on && !_dragging) {
       // Off the picture: a click on a bar clicks nothing there.
       if (!_outside) {
@@ -154,7 +172,7 @@ class ScreenMouse {
     if (e is PointerUpEvent) _dragging = false;
     _outside = false;
     final (x, y) = viewport.toRemote(e.localPosition);
-    pointer.send(x, y, ScreenButtons.fromFlutter(e.buttons));
+    pointer.send(x, y, _pressedOutside ? 0 : ScreenButtons.fromFlutter(e.buttons));
     if (e is PointerMoveEvent || e is PointerHoverEvent) _edgePan(e.localPosition, e.delta);
     // The cursor drawn at the pointer follows it.
     changed();

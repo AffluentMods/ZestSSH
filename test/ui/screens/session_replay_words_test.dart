@@ -10,7 +10,8 @@ import 'package:zestssh/ui/screens/replay/session_replay_screen.dart';
 /// A session's replay says what it is in the person's language. Its title
 /// was the host's name, a dash and the English word ("web-01 - Replay"), and
 /// its play button's tooltip "Play" or "Pause", in every language (the
-/// screenshot tests found it).
+/// screenshot tests found it). The header shows the host's name; a screen
+/// reader reads it as the page's title ("Replay of web-01").
 void main() {
   Future<AppLocalizations> pump(WidgetTester tester, Locale locale, {String host = 'web-01'}) async {
     tester.view.physicalSize = const Size(1200, 800);
@@ -41,20 +42,25 @@ void main() {
   }
 
   testWidgets('the title names the host, with no dash, and the button says Play', (tester) async {
+    final semantics = tester.ensureSemantics();
     final en = await pump(tester, const Locale('en'));
-    expect(find.text('Replay of web-01'), findsOneWidget);
+    expect(find.text('web-01'), findsOneWidget);
+    expect(find.bySemanticsLabel('Replay of web-01'), findsOneWidget);
     expect(find.textContaining(' - '), findsNothing);
     expect(find.byTooltip(en.replayPlay), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+    semantics.dispose();
   });
 
   testWidgets('in German both are German', (tester) async {
+    final semantics = tester.ensureSemantics();
     final de = await pump(tester, const Locale('de'));
-    expect(find.text(de.replayTitle('web-01')), findsOneWidget);
+    expect(find.bySemanticsLabel(de.replayTitle('web-01')), findsOneWidget);
     expect(de.replayTitle('web-01'), isNot(contains('Replay')));
     expect(find.byTooltip(de.replayPlay), findsOneWidget);
     expect(find.byTooltip('Play'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    semantics.dispose();
   });
 
   testWidgets('a recording that names no host still has a title', (tester) async {

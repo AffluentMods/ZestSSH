@@ -85,7 +85,7 @@ class SettingsService {
     // strip of a remote's displays is open (4.0: a layout), and whether a phone's bar over a remote
     // screen stays shown, whether a Mac's Command key goes to a remote screen as Ctrl, and which groups of a
     // remote screen's session panel are folded.
-    'screen_bar_kept', 'screen_mouse_bar', 'screen_cmd_as_ctrl', 'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling', 'screen_default_touch',
+    'screen_bar_kept', 'screen_mouse_bar', 'screen_mouse_bar_at', 'screen_scroll_strip_at', 'screen_cmd_as_ctrl', 'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling', 'screen_default_touch',
     'screen_display_strip', 'screen_panel_folded',
     'screen_menu_key', 'screen_recording', 'screen_smooth_scaling',
     'session_log_dir', 'session_log_enabled',
@@ -237,6 +237,8 @@ class SettingsService {
     // Whether this phone's bar over a remote screen stays shown, and which of the one-time hints over a
     // remote screen were shown on this device (4.0).
     'screen_bar_kept', 'screen_mouse_bar', 'screen_hints_seen',
+    // Where this phone keeps a remote screen's mouse buttons and scroll strip (4.2.1).
+    'screen_mouse_bar_at', 'screen_scroll_strip_at',
     // Whether this Mac's Command key goes to a remote screen as Ctrl, and whether a remote screen's
     // picture is smoothed on this device's screen (4.0).
     'screen_cmd_as_ctrl', 'screen_smooth_scaling',
@@ -751,7 +753,13 @@ class SettingsService {
   Future<void> setDefaultPort(int port) =>
       _prefs.setInt('default_port', port);
 
-  String get defaultUsername => _prefs.getString('default_username') ?? 'root';
+  /// Whom a host with no key chosen signs in as. Root where none is set, or
+  /// where the one set was cleared (a computer's field took an empty name,
+  /// and a session then signed in as no one).
+  String get defaultUsername {
+    final set = _prefs.getString('default_username')?.trim();
+    return set == null || set.isEmpty ? 'root' : set;
+  }
   Future<void> setDefaultUsername(String username) =>
       _prefs.setString('default_username', username);
 

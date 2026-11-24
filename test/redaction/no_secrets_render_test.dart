@@ -325,7 +325,10 @@ void main() {
       // Help > Guides (3.0). guides_ui_test pumps the list and a guide.
       'guides': 'no fleet values are rendered: the guides index is compiled into the app',
       'guide': "a public docs page fetched from docs.zestssh.com; no fleet values are rendered",
-      'replay': 'needs a recorded session; title uses Redactable',
+      // A saved recording, opened from Transcripts. session_replay_screen_test
+      // pumps it with the mode on: the host and the address use Redactable;
+      // the terminal and its commands are unmaskable, like the terminal route.
+      'replay': 'needs a recorded session; the host and the address use Redactable',
       'sftpRemote': 'needs a live SFTP session; labels use Redactable',
       'automationGuide': 'no fleet values are rendered',
       'automationHistory': 'needs the live DB streams',
@@ -341,7 +344,8 @@ void main() {
           'lists device-local log files; names go through Redactable.host',
       // Saved transcripts (3.0). transcripts_screen_test
       // pumps the list and the reader.
-      'transcripts': 'lists device-local transcript files; names go through Redactable.freeText',
+      'transcripts':
+          'lists device-local transcript files; hosts go through Redactable.host, names of unreadable ones through Redactable.freeText',
       'transcriptView':
           'a saved terminal transcript is unmaskable, like the terminal route; its name goes through Redactable.freeText',
       // A live view of someone else's session (3.0, session sharing).

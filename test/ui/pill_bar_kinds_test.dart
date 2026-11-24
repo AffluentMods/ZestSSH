@@ -9,6 +9,7 @@ import 'package:zestssh/providers/sync_health_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/pill_bar.dart';
+import 'package:zestssh/ui/widgets/hit_area.dart';
 
 SessionState _state(String label, {SessionStatus status = SessionStatus.connected}) => SessionState(
       status: status,
@@ -200,6 +201,29 @@ void main() {
     await pump(tester);
     expect(find.byKey(const ValueKey('tab-editor')), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets("on a computer a tab's close and the editor tab's close take a mouse's 32 square, the tabs laid out as "
+      'they were', (tester) async {
+    var editorClosed = 0;
+    await pump(tester,
+        editorTab: (files: 1, unsaved: 0, front: false), onEditorTab: () {}, onEditorClose: () => editorClosed++);
+    for (final key in const ['tab-editor-close', 'tab-close-t1']) {
+      final close = find.byKey(ValueKey(key));
+      // Drawn and laid out 26 wide, as before: the name keeps its room.
+      expect(tester.getSize(close), const Size(26, 32), reason: key);
+      // The press reaches a 32 square: 6 over the end of the name.
+      final r = tester.getRect(close);
+      bool pressed(Offset at) => tester.hitTestOnBinding(at).path.any((e) => e.target is RenderHitArea);
+      expect(pressed(Offset(r.left - 5.5, r.top + 1)), isTrue, reason: '$key: a press left of it, at the top');
+      expect(pressed(Offset(r.left - 5.5, r.bottom - 1)), isTrue, reason: '$key: and at the foot');
+      expect(pressed(Offset(r.left - 7, r.center.dy)), isFalse, reason: '$key: 32 wide, no more');
+    }
+    final r = tester.getRect(find.byKey(const ValueKey('tab-editor-close')));
+    await tester.tapAt(Offset(r.left - 5.5, r.center.dy));
+    expect(editorClosed, 1);
+    expect(tester.getSize(find.byKey(const ValueKey('tab-editor'))).height, 36);
+    expect(tester.getSize(tab('t1')).height, 36);
   });
 
   testWidgets("a tab's kind is its session's: a tab's id is not its session's (a remote screen's tab showed a "

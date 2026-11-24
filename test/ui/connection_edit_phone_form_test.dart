@@ -86,7 +86,10 @@ void main() {
   /// The form for [connectionId] (null: a new host), a page of the app
   /// opened over its home, on a phone (or a window [size] wide).
   Future<GoRouter> pump(WidgetTester tester,
-      {String? connectionId, String themeId = 'graphite', Size size = const Size(390, 844)}) async {
+      {String? connectionId,
+      String themeId = 'graphite',
+      Size size = const Size(390, 844),
+      Map<String, Object> prefsValues = const {}}) async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
         const MethodChannel('dev.fluttercommunity.plus/connectivity'), (call) async => ['wifi']);
@@ -95,7 +98,7 @@ void main() {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(prefsValues);
     final prefs = await SharedPreferences.getInstance();
     final theme = BuiltInThemes.getById(themeId);
     AppColors.applyTheme(theme.colorScheme);
@@ -382,5 +385,73 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('zest-field-grip')), findsOneWidget);
     await unmount(tester);
+  });
+
+  // Whom a host signs in as, typed on the form (a report from an iPad: "when
+  // adding host can you allow to change the user root to other.. instead of
+  // going to keygen"): a host had no user of its own, only a key's, and
+  // with none it signed in as Settings' default user.
+  group('Username, with no key chosen', () {
+    Finder usernameBox() => find.descendant(of: keyed('host-form-username'), matching: find.byType(TextField));
+
+    testWidgets("a name typed is whom it signs in as: Save makes a key that holds it, named user@host, with no "
+        'password, and the host signs in with it', (tester) async {
+      final before = (await db.identitiesDao.getAll()).length;
+      final router = await pump(tester, connectionId: 'h-plain');
+      expect(keyed('host-form-username'), findsOneWidget);
+      expect(tester.widget<TextField>(usernameBox()).decoration!.hintText, 'root', reason: "Settings' default user");
+      expect(find.text(en.hostFormSignsInAsDefault('root')), findsOneWidget);
+
+      await tester.enterText(keyed('host-form-username'), 'alex');
+      await settle(tester);
+      expect(find.text(en.hostFormSignsInAsTyped('alex')), findsOneWidget);
+      expect(find.text(en.hostFormSignsInAsDefault('root')), findsNothing);
+      expect(save(tester).onPressed, isNotNull, reason: 'a change to save');
+
+      await tester.tap(keyed('host-form-save'));
+      await settle(tester);
+      final host = (await db.connectionsDao.getById('h-plain'))!;
+      expect(host.identityId, isNotNull);
+      final made = (await db.identitiesDao.getById(host.identityId!))!;
+      expect(made.username, 'alex');
+      expect(made.authMethod, 'password');
+      expect(made.label, 'alex@192.168.10.24');
+      expect((await db.identitiesDao.getAll()).length, before + 1);
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/');
+      await tester.pump(const Duration(seconds: 6));
+      await unmount(tester);
+    });
+
+    testWidgets("Settings' default user typed, or nothing: no key is made, and it signs in as that user as before",
+        (tester) async {
+      final before = (await db.identitiesDao.getAll()).length;
+      await pump(tester, connectionId: 'h-plain', prefsValues: {'default_username': 'ubuntu'});
+      expect(tester.widget<TextField>(usernameBox()).decoration!.hintText, 'ubuntu');
+      expect(find.text(en.hostFormSignsInAsDefault('ubuntu')), findsOneWidget);
+      await tester.enterText(keyed('host-form-username'), 'ubuntu');
+      await settle(tester);
+      await tester.enterText(keyed('host-form-nickname'), 'log-store-2');
+      await settle(tester);
+      await tester.tap(keyed('host-form-save'));
+      await settle(tester);
+      expect((await db.connectionsDao.getById('h-plain'))!.identityId, isNull);
+      expect((await db.identitiesDao.getAll()).length, before);
+      await tester.pump(const Duration(seconds: 6));
+      await unmount(tester);
+    });
+
+    testWidgets('a host with a key chosen has no Username box (the key says whom it signs in as)', (tester) async {
+      await pump(tester, connectionId: 'h-web');
+      expect(keyed('host-form-username'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets("a computer's form has the box too, under the key list", (tester) async {
+      await pump(tester, connectionId: 'h-plain', size: const Size(1300, 900));
+      expect(keyed('host-form-username'), findsOneWidget);
+      expect(tester.getTopLeft(keyed('host-form-username')).dy,
+          greaterThan(tester.getTopLeft(find.text(en.zestHostFieldIdentity)).dy));
+      await unmount(tester);
+    });
   });
 }

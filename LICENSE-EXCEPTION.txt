@@ -76,9 +76,10 @@ Labs LLC holds the copyright in, and for the contributions accepted under
 the ZestSSH Contributor License Agreement (CLA.md).
 
 The folders under packages/ that carry a LICENSE file of their own
-(zest_ssh_core and xterm under the MIT License, desktop_multi_window under
-the Apache License 2.0, lucide_icons under the ISC License,
-speech_to_text_windows under the BSD 3-Clause License), the code kept
+(zest_ssh_core, xterm and flutter_pty under the MIT License,
+desktop_multi_window under the Apache License 2.0, lucide_icons under
+the ISC License, speech_to_text_windows under the BSD 3-Clause License),
+the code kept
 with its own licence files in packages/zest_native/rust/src/vnc/engine and
 packages/zest_native/rust/vendor, the Rust crates listed in
 packages/zest_native/NOTICES, and the fonts and copied code that

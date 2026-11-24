@@ -509,7 +509,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
                 RecordingMaskedField(
                   label: l10n.identityUsername,
                   value: Redactable.username(_usernameController.text),
-                  placeholder: l10n.identityUsernameHint,
+                  placeholder: ref.watch(defaultUsernameProvider),
                   validator: (v) => v == null || v.isEmpty
                       ? l10n.identityUsernameRequired
                       : null,
@@ -520,7 +520,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
                   child: TextFormField(
                     controller: _usernameController,
                     style: _kValStyle,
-                    decoration: _nameFieldDecoration(context, l10n.identityUsernameHint),
+                    decoration: _nameFieldDecoration(context, ref.watch(defaultUsernameProvider)),
                     autocorrect: false,
                     validator: (v) => v == null || v.isEmpty
                         ? l10n.identityUsernameRequired

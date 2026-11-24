@@ -138,6 +138,8 @@ const _lookedAt = <String, String>{
   'features/screens/window/screen_window_app.dart': 'a computer\'s window of its own for a remote screen',
   'ui/screens/error/moving_data_screen.dart':
       'centred words with no bars, shown while data moves into profiles, which computers alone have',
+  'ui/screens/import/putty_import_screen.dart':
+      'the PuTTY import dialog over a plain page, which only Windows reaches (PuTTY keeps its sessions in the registry; elsewhere the page is a ResponsiveScaffold that says so)',
   'ui/windows/editor_window.dart':
       'the file editor in a window of its own, which only a computer opens (its loading and could-not-open pages)',
 };

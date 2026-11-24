@@ -20,13 +20,17 @@ import 'package:zestssh/features/tmux/tmux_inband_watcher.dart';
 /// go in through its stdin, the protocol comes out of its stdout.
 const _socket = 'zestssh-test';
 
+/// The tmux to run: `tmux`, or another build named by ZEST_REAL_TMUX (an old
+/// one, say: tmux before 3.0 has no `send-keys -H`).
+final _bin = Platform.environment['ZEST_REAL_TMUX'] ?? 'tmux';
+
 List<String>? _wsl;
 
 Future<bool> _detect() async {
   if (Platform.isWindows) {
     try {
       final r = await Process.run(
-          'wsl.exe', ['-d', 'Ubuntu', '--', 'bash', '-lc', 'tmux -V && which script']);
+          'wsl.exe', ['-d', 'Ubuntu', '--', 'bash', '-lc', '$_bin -V && which script']);
       if (r.exitCode == 0) {
         _wsl = ['-d', 'Ubuntu', '--'];
         return true;
@@ -35,7 +39,7 @@ Future<bool> _detect() async {
     return false;
   }
   try {
-    final r = await Process.run('sh', ['-c', 'tmux -V && which script']);
+    final r = await Process.run('sh', ['-c', '$_bin -V && which script']);
     return r.exitCode == 0;
   } catch (_) {
     return false;
@@ -56,7 +60,7 @@ Future<Process> _spawn(String script) {
   return Process.start('sh', ['-c', script]);
 }
 
-const _t = 'tmux -L $_socket -f /dev/null';
+final _t = '$_bin -L $_socket -f /dev/null';
 const _shell =
     r'env -i PS1="\$ " TERM=xterm-256color HOME=/tmp PATH=/usr/bin:/bin bash --norc --noprofile';
 
@@ -153,7 +157,8 @@ $_t select-window -t demo:0
 
     expect(ctl.version.isKnown, isTrue);
     expect(ctl.currentSessionName, 'demo');
-    expect(ctl.windows.map((w) => w.name), ['bash', 'logs']);
+    // (tmux before 3.0 names the first window for its command, env.)
+    expect(ctl.windows.map((w) => w.name), anyOf(equals(['bash', 'logs']), equals(['env', 'logs'])));
     expect(ctl.activeWindowId, ctl.windows.first.id);
 
     final first = ctl.windows.first;
@@ -329,6 +334,63 @@ sleep 0.5
     final ls = await _sh('$_t list-sessions -F "#{session_name}"');
     expect(ls.stdout.toString().trim(), 'inband');
     p.stdin.add(utf8.encode('exit\n'));
+  });
+
+  // tmux before 3.0 refused every key (no send-keys -H there): the panes
+  // showed but took nothing typed, a report from a phone and a tablet.
+  test('what is typed reaches the program in the pane, on this tmux', () async {
+    if (!available) {
+      markTestSkipped('no tmux + script reachable');
+      return;
+    }
+    await _sh('''
+$_t kill-server 2>/dev/null
+$_t new-session -d -s keys -x 80 -y 24 '$_shell'
+sleep 0.3
+''');
+    final ctl = await attach('keys');
+    await _until(() => ctl.phase == TmuxPhase.ready, 'controller ready');
+    final pane = ctl.windows.single.panes.values.single;
+    await _until(() => !pane.awaitingCapture, 'pane captured');
+    // Plain text, a quote and a semicolon, UTF-8, a backspace (0x7f) taking
+    // back a typo, Ctrl+C dropping a half-typed line, then Enter.
+    pane.terminal.onOutput!('half typed\x03');
+    pane.terminal.onOutput!("printf '%s\\n' \"K1-héllo-✓;'q'\"X\x7f\r");
+    // (Read back through wsl.exe in the system's code page: the ASCII ends
+    // of the line there, the whole of it in the pane as the app has it.)
+    await _untilPrinted('keys', (l) => l.startsWith('K1-h') && l.endsWith(";'q'"), 'the typed line run by the shell');
+    await _until(
+        () => _text(pane.terminal).split('\n').any((l) => l.trimRight() == "K1-héllo-✓;'q'"),
+        'the pane showing it');
+    // Ctrl+C reached bash too: the half-typed line was dropped, not run.
+    expect(_text(pane.terminal), isNot(contains('half: command not found')));
+  });
+
+  // A name with a quote was cut there by tmux before 3.0 (the shell's '\''
+  // means nothing to it), and the rest became the new window's command.
+  test('a window named or renamed with quotes, \$, \\ and # keeps its name, on this tmux', () async {
+    if (!available) {
+      markTestSkipped('no tmux + script reachable');
+      return;
+    }
+    await _sh('''
+$_t kill-server 2>/dev/null
+$_t new-session -d -s names -x 80 -y 24 '$_shell'
+sleep 0.3
+''');
+    final ctl = await attach('names');
+    await _until(() => ctl.phase == TmuxPhase.ready, 'controller ready');
+    const made = 'it\'s "q" \$HOME \\ #{x} #(echo hi) ;mid ~t';
+    expect(await ctl.newWindow(name: made), isTrue);
+    await _until(() => ctl.windows.length == 2, 'the new window');
+    await _until(() => ctl.windows.last.name == made, 'the new window named as typed');
+    const renamed = "x'y \$PATH \"z\"";
+    expect(await ctl.renameWindow(ctl.windows.last.id, renamed), isTrue);
+    await _until(() => ctl.windows.last.name == renamed, 'the window renamed as typed');
+    // Nothing of the name ran as the window's command: it runs the shell.
+    final cmd = await _sh('$_t list-panes -t names:1 -F "#{pane_current_command}"');
+    expect(cmd.stdout.toString().trim(), anyOf('bash', 'sh'));
+    expect(ctl.windows.length, 2);
   });
 
   test('the golden transcripts still match what this tmux emits', () async {

@@ -91,6 +91,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/phone/phone_screen_view.dart';
 import 'package:zestssh/features/screens/session/screen_round_trip.dart';
 import 'package:zestssh/features/screens/session/screen_shell_service.dart';
+import 'package:zestssh/features/terminal/send_to_server.dart';
 
 // TODO: Decompose this 1300+ line file into smaller widgets:
 // - terminal_gestures.dart (pinch/swipe/multi-finger logic)
@@ -1309,7 +1310,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                       // terminal has them (terminalKeys): the widget's own
                       // took Ctrl+A and Ctrl+V from the shell on Android.
                       shortcuts: terminalKeys(
-                        paste: () => pasteClipboardIntoTerminal(context, ref, sessionState.session!.terminal),
+                        paste: () => pasteClipboardIntoTerminal(context, ref, sessionState.session!.terminal,
+                            sendTo: widget.sessionId),
                       ),
                       // What the keyboard commits from its clipboard is a
                       // paste too, with its questions.
@@ -2059,6 +2061,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
           showTerminalReader(context, terminal: terminal, name: sessionState.connectionLabel);
         case 'paste':
           _pasteToTerminal(terminal);
+        case 'sendFile':
+          pickAndSendToTerminal(context, ref, sessionId: widget.sessionId, terminal: terminal);
         case 'clipboard':
           _showClipboardHistory(terminal);
         case 'record':
@@ -2159,7 +2163,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     if (!mounted) return;
     // Nothing there (or, on an iPhone or an iPad, nothing the system let the
     // app have): said, not passed over in silence (4.2).
-    if (data?.text == null || data!.text!.isEmpty) return tellNothingToPaste(context);
+    if (data?.text == null || data!.text!.isEmpty) {
+      // An image instead (a photo copied from Photos): to the server, its
+      // path typed (4.3).
+      if (await pasteImageToServer(context, ref, sessionId: widget.sessionId, terminal: terminal)) return;
+      if (mounted) tellNothingToPaste(context);
+      return;
+    }
 
     // As a paste may type it: no control character but a tab and a line
     // break.
@@ -2215,7 +2225,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
   Future<void> _quickPasteFromClipboard(SessionState sessionState) async {
     final terminal = _typingTarget(sessionState);
     if (terminal == null) return;
-    await pasteClipboardIntoTerminal(context, ref, terminal);
+    await pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId);
   }
 
   void _showClipboardHistory(Terminal terminal) {
@@ -2355,7 +2365,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
           actionLabel: l10n.transcriptsOpen,
           onAction: () => context.push(Routes.transcriptView, extra: path));
     } else {
-      SessionTranscriptService.startRecording(sessionId, label);
+      SessionTranscriptService.startRecording(sessionId, label,
+          address: SessionTranscriptService.recordingAddress(
+              username: sessionState.username, host: sessionState.host, port: sessionState.port));
       setState(() {});
       showTopSnackBar(
         context,
@@ -2609,6 +2621,7 @@ List<_TerminalActionGroup> _terminalActionGroups(
           _TerminalAction('copyAll', LucideIcons.boxSelect, l10n.terminalCopyFromScreen),
           _TerminalAction('readScreen', LucideIcons.scrollText, l10n.terminalReadScreen),
           _TerminalAction('paste', LucideIcons.clipboardPaste, l10n.terminalPaste),
+          _TerminalAction('sendFile', LucideIcons.paperclip, l10n.terminalSendFile),
           _TerminalAction('find', LucideIcons.search, l10n.terminalFind),
           _TerminalAction('clipboard', LucideIcons.clipboardList, l10n.terminalClipboardHistory),
           _TerminalAction(

@@ -40,6 +40,7 @@ class EffectiveTestConfig {
     this.username,
     this.identityKeyId,
     this.jumpChain = const [],
+    this.network,
   });
 
   final String host;
@@ -54,9 +55,15 @@ class EffectiveTestConfig {
   /// null for a reachability-only / credential-less probe.
   final String? identityKeyId;
 
-  /// Resolved jump-host chain. The probe connects directly to [host]:[port];
-  /// a non-empty chain only drives an advisory note in the result.
+  /// The jump hosts on the way, nearest the host first: the probe goes
+  /// through them as a session does (ActiveSessionsNotifier.openTestTunnel).
+  /// For the host's own config, its Connect via (whose own Connect via is
+  /// followed from there); for a network's, that network's chain.
   final List<String> jumpChain;
+
+  /// The network whose chain [jumpChain] is ("Test as this network"), null
+  /// for the host's own Connect via.
+  final String? network;
 }
 
 /// Signature for the two connection probes threaded down from the host
@@ -2134,6 +2141,7 @@ class _TestAsControl extends ConsumerWidget {
       username: preview.username,
       identityKeyId: preview.identityKeyId,
       jumpChain: preview.jumpChain,
+      network: network.name,
     );
 
     final items = <PopupMenuEntry<_TestAsKind>>[

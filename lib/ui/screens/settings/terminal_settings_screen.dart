@@ -7,6 +7,7 @@ import 'package:zestssh/l10n/list_names.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/enums.dart';
+import '../../../models/redactable.dart';
 import '../../../providers/core_providers.dart';
 import '../../../providers/settings_providers.dart';
 import '../../../router/routes.dart';
@@ -15,6 +16,7 @@ import '../../../theme/desktop_dimensions.dart';
 import '../../../theme/terminal_themes.dart' as app_themes;
 import '../../../utils/platform_utils.dart';
 import '../../widgets/responsive_scaffold.dart';
+import '../../widgets/redacted_text.dart' show RedactableDisplay;
 import '../../widgets/zest_dialog.dart';
 import 'widgets/font_picker.dart';
 import 'widgets/setting_control_tile.dart';
@@ -259,6 +261,15 @@ class _TerminalSettingsScreenState
                       l10n.settingsMobKeepaliveHelpBody),
                   onTap: () => _showKeepaliveDialog(context, ref),
                 ),
+                // Whom a host with no key chosen signs in as (a computer's
+                // Settings had it; a phone could not change it from root).
+                ListTile(
+                  key: const ValueKey('settings-default-username'),
+                  title: Text(l10n.settingsInlineDefaultUsername),
+                  subtitle: Text(Redactable.username(ref.watch(defaultUsernameProvider)).displayIn(ref)),
+                  leading: const PhoneIconTile(LucideIcons.user),
+                  onTap: () => _editDefaultUsername(context, ref),
+                ),
               ],
             ),
           ),
@@ -294,6 +305,22 @@ class _TerminalSettingsScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _editDefaultUsername(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context)!;
+    final name = await showZestInputDialog(
+      context: context,
+      title: l10n.settingsInlineDefaultUsername,
+      icon: LucideIcons.user,
+      fieldLabel: l10n.identityUsername,
+      initialValue: ref.read(defaultUsernameProvider),
+      confirmLabel: l10n.save,
+      maxLength: 255,
+      autofillHints: const [AutofillHints.username],
+      validator: (v) => v.trim().isEmpty ? l10n.identityUsernameRequired : null,
+    );
+    if (name != null) await ref.read(settingsUpdaterProvider).setDefaultUsername(name);
   }
 
   // ── Help tooltip (copied from settings_screen.dart) ─────────────

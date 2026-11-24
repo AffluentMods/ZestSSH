@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +23,7 @@ import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/terminal_folder_help.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
 /// Where the SFTP dock sits in a session tab.
@@ -220,7 +223,9 @@ class SftpDockFrame extends ConsumerWidget {
     final header = LayoutBuilder(builder: (context, box) {
       final tight = !bottom && box.maxWidth < 480;
       return Container(
-      height: 36,
+      // A finger's buttons need 48 (minTapTarget): the bar is that high, with
+      // its line under them, on a touch screen, and 36 on a computer as it was.
+      height: math.max(36, minTapTarget(context) + 1),
       padding: const EdgeInsets.only(left: 12, right: 6),
       decoration: BoxDecoration(
         color: ZestColors.surfacePanel,
@@ -535,42 +540,59 @@ class _DockButtonState extends State<_DockButton> {
             : _hover
                 ? ZestColors.textPrimary
                 : ZestColors.textSecondary;
+    // Pressed anywhere in a finger's 48 on a touch screen and a mouse's 32 on a
+    // computer, the button drawn as it was in the middle (these are the dock's
+    // main controls on a tablet, and an icon alone was 24 by 26).
+    final min = minTapTarget(context);
     Widget b = MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Container(
-          height: 26,
-          padding: EdgeInsets.symmetric(horizontal: widget.label == null ? 5 : 9),
-          decoration: BoxDecoration(
-            color: (_hover && enabled) || on
-                ? ZestColors.surfaceRaisedAlt
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(widget.icon, size: 14, color: fg),
-              if (widget.label != null) ...[
-                const SizedBox(width: 6),
-                Text(widget.label!, style: TextStyle(fontSize: 12, color: fg)),
-              ],
-            ],
+        excludeFromSemantics: true,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: min, minHeight: min),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Container(
+              height: 26,
+              padding: EdgeInsets.symmetric(horizontal: widget.label == null ? 5 : 9),
+              decoration: BoxDecoration(
+                color: (_hover && enabled) || on
+                    ? ZestColors.surfaceRaisedAlt
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(widget.icon, size: 14, color: fg),
+                  if (widget.label != null) ...[
+                    const SizedBox(width: 6),
+                    Text(widget.label!, style: TextStyle(fontSize: 12, color: fg)),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
-    if (widget.selected != null || widget.semanticLabel != null) {
-      b = Semantics(
-        button: true,
-        toggled: widget.selected,
-        label: widget.label == null ? widget.semanticLabel : null,
-        child: b,
-      );
-    }
+    // Every one is a button to a screen reader, named by its words or, with
+    // none shown, by [semanticLabel] (Show the terminal, words alone, was said
+    // as plain text, with no button and no way to press it).
+    b = Semantics(
+      button: true,
+      enabled: enabled,
+      toggled: widget.selected,
+      label: widget.label ?? widget.semanticLabel,
+      onTap: widget.onTap,
+      excludeSemantics: true,
+      child: b,
+    );
     if (widget.tooltip != null) b = Tooltip(message: widget.tooltip!, child: b);
     return b;
   }

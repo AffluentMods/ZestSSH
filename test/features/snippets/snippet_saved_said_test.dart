@@ -95,8 +95,8 @@ void main() {
 
     testWidgets('a new snippet, saved, says "Snippet added" with its name', (tester) async {
       final c = await open(tester, null);
-      await tester.enterText(field(en.snippetsLabelHint), 'Restart web');
-      await tester.enterText(field(r'docker restart ${NAME:-web}'), 'docker restart web');
+      await tester.enterText(field(en.snippetsExampleHint(en.snippetsLabelHint)), 'Restart web');
+      await tester.enterText(field(r'e.g. docker restart ${NAME}'), 'docker restart web');
       await tester.pumpAndSettle();
       expect(c.read(notificationCenterProvider).history, isEmpty, reason: 'nothing said before Save');
 
@@ -121,8 +121,8 @@ void main() {
         updatedAt: Value(now),
       ));
       final c = await open(tester, await db.snippetsDao.getById('s1'));
-      await tester.enterText(field(en.snippetsLabelHint), 'Disk usage, all');
-      await tester.enterText(field(r'docker restart ${NAME:-web}'), 'df -ah');
+      await tester.enterText(field(en.snippetsExampleHint(en.snippetsLabelHint)), 'Disk usage, all');
+      await tester.enterText(field(r'e.g. docker restart ${NAME}'), 'df -ah');
       await tester.pumpAndSettle();
 
       await tester.tap(find.text(en.zestCommonSave));
@@ -137,7 +137,7 @@ void main() {
 
     testWidgets('a save that a missing name blocks says nothing and stores nothing', (tester) async {
       final c = await open(tester, null);
-      await tester.enterText(field(r'docker restart ${NAME:-web}'), 'uptime');
+      await tester.enterText(field(r'e.g. docker restart ${NAME}'), 'uptime');
       await tester.pumpAndSettle();
 
       await tester.tap(find.text(en.zestCommonSave));

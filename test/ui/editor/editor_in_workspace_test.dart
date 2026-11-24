@@ -19,7 +19,12 @@ import '../../helpers/fake_editor_source.dart';
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
 
+  /// The stand-in terminal's keyboard focus (the real one's is labelled so).
+  late FocusNode terminalFocus;
+
   Future<EditorWorkspace> pumpShell(WidgetTester tester, List<FakeEditorSource> files) async {
+    terminalFocus = FocusNode(debugLabel: 'TerminalPane');
+    addTearDown(terminalFocus.dispose);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(1300, 850);
@@ -62,10 +67,29 @@ void main() {
                     ],
                   ),
                 ),
+                // As the shell does: what the area held stays in the tree
+                // behind the editor, out of sight, still, and with no
+                // keyboard.
                 Expanded(
-                  child: front
-                      ? const TextEditorScreen.tabs(key: ValueKey('editor-in-shell'), hosted: true)
-                      : const Text('the terminal', key: ValueKey('terminal')),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Offstage(
+                        offstage: front,
+                        child: ExcludeFocus(
+                          excluding: front,
+                          child: TickerMode(
+                            enabled: !front,
+                            child: Focus(
+                              focusNode: terminalFocus,
+                              child: const Text('the terminal', key: ValueKey('terminal')),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (front) const TextEditorScreen.tabs(key: ValueKey('editor-in-shell'), hosted: true),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -90,6 +114,29 @@ void main() {
     expect(Navigator.of(tester.element(find.byKey(const ValueKey('to-terminal')))).canPop(), isFalse);
     // Its tab in the strip does what minimizing did: no minimize button.
     expect(find.byKey(const ValueKey('editor-minimize')), findsNothing);
+  });
+
+  testWidgets('a terminal that had the keyboard gives it to the editor as the editor comes in front',
+      (tester) async {
+    final a = FakeEditorSource('/srv/a.conf', text: 'a\n');
+    final ws = await pumpShell(tester, [a]);
+    terminalFocus.requestFocus();
+    await tester.pump();
+    expect(terminalFocus.hasPrimaryFocus, isTrue);
+
+    // Opened from a palette or a menu: nothing clicked moved the keyboard.
+    await openInEditor(tester.element(find.byKey(const ValueKey('to-terminal'))), a);
+    await tester.pumpAndSettle();
+    expect(ws.front, isTrue);
+    expect(terminalFocus.hasFocus, isFalse, reason: 'the terminal behind it cannot keep the keyboard');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'editor-a.conf', reason: 'its code has it');
+
+    // Behind again, the terminal can take the keyboard back.
+    await tester.tap(find.byKey(const ValueKey('to-terminal')));
+    await tester.pumpAndSettle();
+    terminalFocus.requestFocus();
+    await tester.pump();
+    expect(terminalFocus.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('going to a terminal puts it behind with its files and unsaved text kept; its tab brings it back as '

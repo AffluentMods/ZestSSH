@@ -258,6 +258,46 @@ void main() {
     expect(keys.any((k) => k.contains(hex)), isTrue, reason: 'the paste reached the pane as send-keys');
   });
 
+  // A finger's hold was kept for good by the pane and its terminal, holding
+  // on to a closed pane's terminal and all its scrollback; a computer's
+  // pointer cancelled made one too.
+  testWidgets("a pane's finger hold goes with the pane, and a computer's pointers make none", (tester) async {
+    final c2 = TmuxController(sendBytes: (_) {}, expectMarker: false);
+    addTearDown(c2.dispose);
+    c2.onData(utf8.encode(_layout1));
+    await tester.pumpWidget(_app(c2, prefs));
+    await tester.pump();
+    Iterable<String> holds() =>
+        (tester.state(find.byType(TmuxWorkspace)) as dynamic).debugTouchHoldPanes as Iterable<String>;
+    final pane0 = c2.windows.single.panes['%0']!;
+    final pane = find.byKey(ValueKey('tmux-pane-%0-${pane0.terminal.hashCode}'));
+
+    // A computer: a mouse's press cancelled leaves nothing.
+    debugTouchLayout = false;
+    addTearDown(() => debugTouchLayout = null);
+    final mouse = await tester.startGesture(tester.getCenter(pane), kind: PointerDeviceKind.mouse);
+    await mouse.cancel();
+    await tester.pump();
+    expect(holds(), isEmpty);
+
+    // A touch screen: a tap makes the pane's hold.
+    debugTouchLayout = true;
+    await tester.tapAt(tester.getCenter(pane), kind: PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(holds(), ['%0']);
+
+    // The pane closed (another took its place in the window): its hold goes.
+    c2.onData(utf8.encode('%layout-change @1 bc63,80x24,0,0,1 bc63,80x24,0,0,1 *\n'));
+    await tester.pump();
+    expect(c2.windows.single.panes.keys, ['%1']);
+    expect(holds(), isEmpty);
+    final pane1 = c2.windows.single.panes['%1']!;
+    await tester.tapAt(tester.getCenter(find.byKey(ValueKey('tmux-pane-%1-${pane1.terminal.hashCode}'))),
+        kind: PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(holds(), ['%1'], reason: 'one hold a pane');
+  });
+
   testWidgets('right-click on a live pane pastes the clipboard into it',
       (tester) async {
     // Built inside the test body: continuations of the controller's

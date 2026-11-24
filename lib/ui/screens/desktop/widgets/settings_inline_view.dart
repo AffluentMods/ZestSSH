@@ -148,6 +148,52 @@ bool _sectionShown(_SettingsSection section) => switch (section) {
       _ => true,
     };
 
+/// Every row of Settings in English, as Ask Astryx's settings catalogue names
+/// it: "Page > Name" and the row's own help text ('' where it has none), in
+/// the order Settings shows them, each once, on every device (the catalogue
+/// is one for all).
+List<({String label, String about})> settingsCatalogueRows() {
+  final en = lookupAppLocalizations(const Locale('en'));
+  final seen = <String>{};
+  return [
+    for (final spec in _kSettingsSearchIndex)
+      if (seen.add(_catalogueLabel(spec, en)))
+        (label: _catalogueLabel(spec, en), about: spec.subtitle?.call(en) ?? ''),
+  ];
+}
+
+String _catalogueLabel(_SettingSearchSpec spec, AppLocalizations en) =>
+    '${_sectionLabel(en, spec.section)} > ${spec.title(en)}';
+
+/// The row of Settings whose English "Page > Name" is [label] (any case,
+/// any space around the ">"), or null where Settings has none.
+_SettingSearchSpec? _specForLabel(String label) {
+  final en = lookupAppLocalizations(const Locale('en'));
+  final want = label.replaceAll(RegExp(r'\s*>\s*'), ' > ').trim().toLowerCase();
+  for (final spec in _kSettingsSearchIndex) {
+    if (_catalogueLabel(spec, en).toLowerCase() == want) return spec;
+  }
+  return null;
+}
+
+/// Whether this device's Settings shows [spec]'s row (as its search does).
+bool _specShownHere(_SettingSearchSpec spec) {
+  if (spec.macOnly && defaultTargetPlatform != TargetPlatform.macOS) return false;
+  if (spec.windowsOnly && defaultTargetPlatform != TargetPlatform.windows) return false;
+  if (spec.touchOnly && !isTouchLayout) return false;
+  if (spec.computerOnly && isTouchLayout) return false;
+  if (identical(spec, _kMoshSearchSpec) && !moshSystemClientOffered) return false;
+  return _sectionShown(spec.section);
+}
+
+/// The name of the row [label] names ("Keyboard and mouse > Right-click
+/// paste"), in [l10n]'s language, or null where this device's Settings has
+/// no such row.
+String? settingRowNameFor(String label, AppLocalizations l10n) {
+  final spec = _specForLabel(label);
+  return spec == null || !_specShownHere(spec) ? null : spec.title(l10n);
+}
+
 /// The name of a group of pages, over them in the list (About stands alone,
 /// under a line, with no name over it).
 String? _groupLabel(AppLocalizations l10n, _SettingsGroup group) => switch (group) {
@@ -404,6 +450,20 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
     });
   }
 
+  /// Show the row [label] names and flash it, as a search result does; a row
+  /// Settings does not have (or one this device's Settings does not show)
+  /// leaves Settings where it is.
+  void _consumeRowJump(String label) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(settingsRowJumpProvider.notifier).state = null;
+      final spec = _specForLabel(label);
+      if (spec == null || !_specShownHere(spec)) return;
+      // ignore: discarded_futures
+      _scrollToSetting(spec.said(AppLocalizations.of(context)!));
+    });
+  }
+
   /// Close the docked editor and drop the cached panels so the next open is a
   /// clean instance.
   void _closeDock() {
@@ -653,6 +713,13 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
     if (pendingJump != null) _consumeJump(pendingJump);
     ref.listen<SettingsJumpTarget?>(settingsJumpProvider, (_, next) {
       if (next != null) _consumeJump(next);
+    });
+    // One setting's row (Ask Astryx's button under an answer): the same, to
+    // the row itself.
+    final pendingRow = ref.read(settingsRowJumpProvider);
+    if (pendingRow != null) _consumeRowJump(pendingRow);
+    ref.listen<String?>(settingsRowJumpProvider, (_, next) {
+      if (next != null) _consumeRowJump(next);
     });
     // Drop the cached editor panels the moment the dock closes so the next
     // open is a fresh editor rather than a stale one.

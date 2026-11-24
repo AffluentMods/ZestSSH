@@ -135,6 +135,7 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
   PhoneSetting(_P.terminal, (l) => l.settingsDefaultSnippetCategory),
   PhoneSetting(_P.terminal, (l) => l.transcriptsTitle, (l) => l.transcriptsSettingsDesc),
   PhoneSetting(_P.terminal, (l) => l.settingsKeepaliveInterval),
+  PhoneSetting(_P.terminal, (l) => l.settingsInlineDefaultUsername),
   PhoneSetting(_P.terminal, (l) => l.settingsSessionLogEnabled, (l) => l.settingsSessionLogEnabledDesc),
   PhoneSetting(_P.terminal, (l) => l.settingsSessionLogTimestamps, (l) => l.settingsSessionLogTimestampsDesc),
   PhoneSetting(_P.terminal, (l) => l.settingsSessionLogBrowse, (l) => l.settingsSessionLogBrowseDesc),

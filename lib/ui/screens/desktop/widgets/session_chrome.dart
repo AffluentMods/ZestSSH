@@ -670,7 +670,8 @@ Future<void> _showSessionMenu(
             connectionLabel: s.connectionLabel, terminal: terminal);
       }
     case 'start_recording':
-      TranscriptActions.startRecording(context, sessionId, s.connectionLabel);
+      TranscriptActions.startRecording(context, sessionId, s.connectionLabel,
+          address: SessionTranscriptService.recordingAddress(username: s.username, host: s.host, port: s.port));
     case 'stop_recording':
       await TranscriptActions.stopAndSaveRecording(context, ref, sessionId);
     case 'share':

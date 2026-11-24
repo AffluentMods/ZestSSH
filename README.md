@@ -140,7 +140,7 @@ permission. Versions released before 4.0 were not published under this licence.
 
 © 2026 Affluent Labs LLC. All rights reserved.
 
-The packages under `packages/` that carry a LICENSE file of their own keep it (zest_ssh_core and xterm are MIT), as
+The packages under `packages/` that carry a LICENSE file of their own keep it (zest_ssh_core, xterm and flutter_pty are MIT), as
 do the vendored code and crates in `packages/zest_native/rust` and the fonts and code in `third_party/`. The app
 lists these licences under About, Open source licenses (native libraries on Windows and Linux). [NOTICE](NOTICE) sums it up.
 

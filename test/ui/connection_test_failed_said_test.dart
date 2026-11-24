@@ -129,10 +129,10 @@ void main() {
       'the editor\'s file)', () {
     final source =
         File('lib/features/hosts/host_tester.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    // The reachability test; the four kinds the full test tells apart (a refused sign-in,
-    // a socket, a sign-in that ran out of time, and the rest); and an FTPS host's test,
-    // both its buttons, whatever stopped it.
-    expect('      return _failed(l10n, e, cfg);\n'.allMatches(source), hasLength(6));
+    // The reachability test (a socket, and a jump host on the way that failed, 4.3); the
+    // four kinds the full test tells apart (a refused sign-in, a socket, a sign-in that ran out
+    // of time, and the rest); and an FTPS host's test, both its buttons, whatever stopped it.
+    expect('      return _failed(l10n, e, cfg);\n'.allMatches(source), hasLength(7));
     // And a remote screen's test, past what it says itself (not VNC, turned away): the same function, with an
     // RDP host's failure said as an RDP host's.
     expect(source, contains('      return _failed(l10n, screenRdp && e is ScreenFailure ? e.asRdp() : e, cfg);\n'));
@@ -149,9 +149,9 @@ void main() {
           '      }\n'
           '      return _failed(l10n, e, cfg);\n'),
     );
-    // Seven in that form (the six, and the one a cancelled question guards) and the remote screen's: eight calls.
-    expect('_failed(l10n, e, cfg)'.allMatches(source), hasLength(7));
-    expect('_failed(l10n, '.allMatches(source), hasLength(8));
+    // Eight in that form (the seven, and the one a cancelled question guards) and the remote screen's: nine calls.
+    expect('_failed(l10n, e, cfg)'.allMatches(source), hasLength(8));
+    expect('_failed(l10n, '.allMatches(source), hasLength(9));
     // The timeouts are their own: the socket's clock of the reachability test, of an FTPS host's
     // and of a remote screen's, and the full test's own words for where it ran out of time.
     expect('      return HostTestResult(success: false, message: l10n.connectionTimedOut);\n'.allMatches(source),

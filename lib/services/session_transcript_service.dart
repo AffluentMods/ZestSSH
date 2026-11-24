@@ -11,6 +11,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/services/secret_seal.dart';
+import 'package:zestssh/services/transcript_file.dart';
+import 'package:zestssh/utils/error_kind.dart';
+import 'package:zestssh/utils/host_address.dart' show hostWithPort;
 import 'package:zestssh/utils/logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:zestssh/services/profiles/keychain.dart';
@@ -61,16 +64,27 @@ class SessionTranscriptService {
   /// it shows in Transcripts as one that was not finished.
   static const checkpointPrefix = 'unfinished_';
 
-  /// Start recording a session.
-  static void startRecording(String sessionId, String connectionLabel) {
+  /// Start recording a session. [address] is where it is connected
+  /// ([recordingAddress]), said in the saved file's header so its replay and
+  /// the Transcripts list can say it.
+  static void startRecording(String sessionId, String connectionLabel, {String address = ''}) {
     if (_recorders.containsKey(sessionId)) return;
     final recorder = _TranscriptRecorder(
       sessionId: sessionId,
       connectionLabel: connectionLabel,
+      address: address,
       startedAt: DateTime.now(),
     );
     _recorders[sessionId] = recorder;
     AppLogger.info('Started recording transcript for $sessionId');
+  }
+
+  /// Where a session is connected, as a recording's header says it:
+  /// user@host, with the port when it is not 22. Empty with no host.
+  static String recordingAddress({String? username, String? host, int? port}) {
+    if (host == null || host.isEmpty) return '';
+    final where = port == null || port == 22 ? host : hostWithPort(host, port);
+    return username == null || username.isEmpty ? where : '$username@$where';
   }
 
   /// Writes what [sessionId]'s recording holds so far to its file in the
@@ -90,7 +104,7 @@ class SessionTranscriptService {
       recorder.checkpointPath ??= '${(await checkpointFolder()).path}/'
           '$checkpointPrefix${suggestedFileNameFor(recorder.connectionLabel, encrypt: encrypt)}';
       recorder.newSinceCheckpoint = false;
-      await _writeText(recorder.toPlainText(), recorder.checkpointPath!, encrypt: encrypt);
+      await _writeText(recorder.toPlainText(withFrames: encrypt), recorder.checkpointPath!, encrypt: encrypt);
       return recorder.checkpointPath;
     } catch (e) {
       recorder.newSinceCheckpoint = true;
@@ -199,7 +213,10 @@ class SessionTranscriptService {
       lastSaveError = StateError('No recording for this session');
       return null;
     }
-    final saved = await saveTextToPath(recorder.toPlainText(), filePath, encrypt: encrypt);
+    // An encrypted file, which only the app opens, keeps the output's timing
+    // too, so Replay can play it back; one saved as plain text stays the
+    // words alone, readable in any editor.
+    final saved = await saveTextToPath(recorder.toPlainText(withFrames: encrypt), filePath, encrypt: encrypt);
     if (saved != null) recorder.savedSinceOutput = true;
     return saved;
   }
@@ -359,16 +376,74 @@ class SessionTranscriptService {
   static Future<List<SavedTranscript>> listSaved({Directory? folder}) async {
     final dir = folder ?? await _defaultTranscriptsDir();
     if (!dir.existsSync()) return const [];
+    // The key is read once for the whole list; without one (none made yet,
+    // or the app locked) the encrypted files are listed by their names.
+    Uint8List? key;
+    try {
+      key = await _readTranscriptKey();
+    } catch (e) {
+      AppLogger.warning('The transcript key could not be read for the list (${errorKind(e)})');
+    }
     final found = <SavedTranscript>[];
     await for (final entry in dir.list(followLinks: false)) {
       if (entry is! File) continue;
       final name = p.basename(entry.path);
       if (!isTranscriptName(name)) continue;
       final stat = await entry.stat();
-      found.add(SavedTranscript(path: entry.path, name: name, modified: stat.modified, size: stat.size));
+      found.add(SavedTranscript(
+        path: entry.path,
+        name: name,
+        modified: stat.modified,
+        size: stat.size,
+        header: await _readHeader(entry, stat.size, key),
+      ));
     }
-    found.sort((a, b) => b.modified.compareTo(a.modified));
+    found.sort((a, b) => (b.header?.when ?? b.modified).compareTo(a.header?.when ?? a.modified));
     return found;
+  }
+
+  /// How much of a file's start [_readHeader] reads: a header is a few
+  /// hundred bytes.
+  static const _headBytes = 4096;
+
+  /// The header of the transcript in [file] ([size] bytes long), read from its
+  /// first few kilobytes, or null when they do not open as one. An encrypted
+  /// file's start is decrypted with [key] without checking the whole file's
+  /// MAC, which needs all of it: this is only for the list's names and dates,
+  /// and the file is checked whole when it is opened (a header from a damaged
+  /// or foreign file still has to start as one the app writes). Never throws.
+  static Future<TranscriptHeader?> _readHeader(File file, int size, Uint8List? key) async {
+    RandomAccessFile? raf;
+    try {
+      raf = await file.open();
+      final head = await raf.read(_headBytes + 49);
+      final text = file.path.toLowerCase().endsWith('.txt')
+          ? utf8.decode(head, allowMalformed: true)
+          : key == null
+              ? null
+              : _openHead(head.length >= size && size >= 32 ? head.sublist(0, size - 32) : head, key);
+      return text == null ? null : TranscriptHeader.parse(text);
+    } catch (_) {
+      return null;
+    } finally {
+      await raf?.close();
+    }
+  }
+
+  /// The start of an encrypted file decrypted with [key] (the current scheme
+  /// tried first, then the legacy one), or null when neither reads as a
+  /// transcript's first line.
+  static String? _openHead(Uint8List head, Uint8List key) {
+    String? tryWith(Uint8List iv, Uint8List cipher, Uint8List k) {
+      final text = utf8.decode(_xorStream(cipher, k, iv), allowMalformed: true);
+      return text.startsWith(TranscriptFile.firstLine) ? text : null;
+    }
+
+    if (head.length > 17 && head[0] == _formatV1) {
+      final text = tryWith(head.sublist(1, 17), head.sublist(17), _deriveSubkey(key, _encInfo));
+      if (text != null) return text;
+    }
+    return head.length > 16 ? tryWith(head.sublist(0, 16), head.sublist(16), key) : null;
   }
 
   /// Whether [name] is a transcript's: one the app encrypted (.zesttx), or
@@ -674,15 +749,35 @@ class SessionTranscriptService {
 
 /// A transcript saved on this device.
 class SavedTranscript {
-  const SavedTranscript({required this.path, required this.name, required this.modified, required this.size});
+  const SavedTranscript({
+    required this.path,
+    required this.name,
+    required this.modified,
+    required this.size,
+    this.header,
+  });
 
   final String path;
   final String name;
   final DateTime modified;
   final int size;
 
+  /// What its first lines say (host, address, when, how long), or null when
+  /// they could not be read here (made on another device, or damaged).
+  final TranscriptHeader? header;
+
   /// Encrypted with this device's key (it opens on this device alone).
   bool get encrypted => name.toLowerCase().endsWith('.zesttx');
+
+  /// It keeps its output's timing, so it can be played back.
+  bool get canReplay => header?.hasReplay ?? false;
+
+  /// Written while its recording ran and never finished (the app closed or
+  /// the save at its end failed).
+  bool get unfinished => name.startsWith(SessionTranscriptService.checkpointPrefix);
+
+  /// When it was recorded or taken, else when its file was last written.
+  DateTime get when => header?.when ?? modified;
 }
 
 class _TranscriptRecorder {
@@ -706,6 +801,7 @@ class _TranscriptRecorder {
 
   final String sessionId;
   final String connectionLabel;
+  final String address;
   final DateTime startedAt;
 
   /// ListQueue so front-eviction is O(1) instead of List.removeAt(0)'s O(n).
@@ -734,6 +830,7 @@ class _TranscriptRecorder {
     required this.sessionId,
     required this.connectionLabel,
     required this.startedAt,
+    this.address = '',
   });
 
   void addEntry(String data) {
@@ -755,15 +852,19 @@ class _TranscriptRecorder {
     }
   }
 
-  String toPlainText() {
+  /// The recording as text. [withFrames] adds its output's timing after the
+  /// text (TranscriptFile.frames), for Replay.
+  String toPlainText({bool withFrames = false}) {
     final buffer = StringBuffer();
-    buffer.writeln('ZestSSH Session Transcript');
+    buffer.writeln(TranscriptFile.firstLine);
     buffer.writeln('Connection: $connectionLabel');
+    if (address.isNotEmpty) buffer.writeln('Address: $address');
     buffer.writeln('Session ID: $sessionId');
     buffer.writeln('Started: ${startedAt.toIso8601String()}');
     buffer.writeln(
       'Duration: ${entries.isEmpty ? '0s' : entries.last.timestamp.toString().split('.').first}',
     );
+    if (withFrames) buffer.writeln(TranscriptFile.replayHeader);
     buffer.writeln();
     buffer.writeln(securityWarning);
     if (_droppedChars > 0) {
@@ -774,6 +875,9 @@ class _TranscriptRecorder {
     buffer.writeln();
     for (final entry in entries) {
       buffer.write(entry.data);
+    }
+    if (withFrames) {
+      TranscriptFile.writeFrames(buffer, [for (final e in entries) (e.timestamp, e.data)]);
     }
     return buffer.toString();
   }

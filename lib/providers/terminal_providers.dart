@@ -11,6 +11,7 @@ import 'package:xterm/xterm.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestConfirmDialog, ZestDialogTone;
 import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/utils/hidden_characters.dart' show visibleCommand;
 import 'package:zestssh/services/review_prompt.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/features/orchards/activity/activity_notes.dart';
@@ -1531,29 +1532,48 @@ final broadcastConfirmProvider = Provider<BroadcastConfirm>((ref) {
   };
 });
 
-/// Asks whether a local host's program may run on this device (4.2): true
+/// Asks whether what a local host runs may run on this device (4.2): true
 /// for yes. (A provider, so that a test can answer in the person's place.)
-typedef LocalProgramRunConfirm = Future<bool> Function(Connection host, LocalProgram program);
+typedef LocalProgramRunConfirm = Future<bool> Function(Connection host, LocalHostRun run);
+
+/// What the question about a local host shows, a line each, in [l10n]'s words
+/// ([localProgramRunConfirmProvider]): the program, then its arguments, its
+/// folder, each variable with its value, the startup command and the
+/// snippet's text. Everything that runs is shown as it is: a variable's value
+/// can be code (PROMPT_COMMAND), and every character shows as what it is
+/// ([visibleCommand]), so a line break or a direction mark cannot make a line
+/// read other than it runs.
+@visibleForTesting
+({String body, List<String> bullets}) localHostRunShown(AppLocalizations l10n, LocalHostRun run) {
+  final program = run.program;
+  return (
+    body: '${l10n.localProgramProgram}: ${program.hasProgram ? visibleCommand(program.program.trim()) : l10n.localProgramSystemShell}',
+    bullets: [
+      if (program.arguments.trim().isNotEmpty) '${l10n.localProgramArguments}: ${visibleCommand(program.arguments.trim())}',
+      if (program.startIn.trim().isNotEmpty) '${l10n.localProgramStartIn}: ${visibleCommand(program.startIn.trim())}',
+      for (final name in run.environment.keys.toList()..sort())
+        '${l10n.connectionEditEnvironment}: ${visibleCommand('$name=${run.environment[name]}')}',
+      if (run.startup.isNotEmpty) '${l10n.localProgramAskStartup}: ${visibleCommand(run.startup)}',
+      if (run.snippet.isNotEmpty) '${l10n.localProgramAskSnippet}: ${visibleCommand(run.snippet)}',
+    ],
+  );
+}
 
 final localProgramRunConfirmProvider = Provider<LocalProgramRunConfirm>((ref) {
-  return (host, program) async {
+  return (host, run) async {
     // Providers have no BuildContext of their own: the router's navigator
     // has one.
     final ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return false;
     final l10n = AppLocalizations.of(ctx)!;
-    final variables = localEnvironment(host.envVars).keys.toList();
+    final shown = localHostRunShown(l10n, run);
     final yes = await ZestConfirmDialog.show(
       ctx,
       tone: ZestDialogTone.warning,
       title: l10n.localProgramAskTitle,
-      body: '${l10n.localProgramProgram}: ${program.hasProgram ? program.program : l10n.localProgramSystemShell}',
+      body: shown.body,
       warning: l10n.localProgramAskBody(host.label),
-      bullets: [
-        if (program.arguments.trim().isNotEmpty) '${l10n.localProgramArguments}: ${program.arguments.trim()}',
-        if (program.startIn.trim().isNotEmpty) '${l10n.localProgramStartIn}: ${program.startIn.trim()}',
-        if (variables.isNotEmpty) '${l10n.connectionEditEnvironment}: ${variables.join(', ')}',
-      ],
+      bullets: shown.bullets,
       confirmLabel: l10n.localProgramRun,
       // Enter, or what was being typed as it came up, answers nothing.
       autofocusConfirm: false,
@@ -2734,8 +2754,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       }
       final watched = watch;
 
+      // What a local host runs, as its person agreed to it on this device
+      // (4.2): what is typed into its shell below is this, never the host
+      // read again, which a sync may have changed while the question stood.
+      LocalHostRun? localRun;
       final ownShell = await _createShell(
         connection,
+        onLocalRun: (run) => localRun = run,
         onLog: (msg) => _addLog(sessionId, msg),
         usernameOverride: usernameOverride,
         accountChosen: _accountOf.containsKey(sessionId),
@@ -3332,13 +3357,20 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // A team's host: what its record types is its person's to allow.
           await _typeTeamConnectCommands(sessionId, shell, terminal, db, connection,
               initialCommand: initialCommand, nobodyThere: nobodyThere);
-        } else {
-          // Inject environment variables if configured. (A local host's own
-          // program has them already, given as it started: typed, they
-          // would be its input.)
-          if (!(connection.protocol == 'localShell' && LocalProgram.decode(connection.localProgram).hasProgram)) {
-            _injectEnvVars(sessionId, label, shell, connection.envVars);
+        } else if (connection.protocol == 'localShell') {
+          // A local host (4.2): its variables were given to what started, in
+          // its environment, and are never typed. What is typed is the
+          // startup command and the snippet as they were agreed to on this
+          // device ([_agreedLocalRun]); a contextual command still wins.
+          if (initialCommand != null && initialCommand.isNotEmpty) {
+            _injectInitialCommand(sessionId, shell, initialCommand);
+          } else if (localRun case final run?) {
+            if (run.startup.isNotEmpty) _injectInitialCommand(sessionId, shell, run.startup);
+            if (run.snippet.isNotEmpty) _injectInitialCommand(sessionId, shell, run.snippet);
           }
+        } else {
+          // Inject environment variables if configured.
+          _injectEnvVars(sessionId, label, shell, connection.envVars);
 
           // On-connect commands, once the shell is live (same post-connect
           // channel as env vars). An explicit [initialCommand] - SFTP "Open
@@ -4769,12 +4801,38 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   @visibleForTesting
   ShellService? Function(Connection connection)? debugShellFor;
 
+  /// What the local host [connection] runs on this device ([LocalHostRun]),
+  /// once this device has agreed to it. Whatever it would run of its own (a
+  /// program, its arguments or folder, a variable, a startup command, a
+  /// snippet on connect) is asked about before it first runs here, and again
+  /// after any of it changes somewhere else: a host arrives by sync, a
+  /// restore, an import or a link, and nothing that arrives runs unread.
+  /// Saved in the host form on this device, it was agreed to there. A plain
+  /// local shell, with none of it, asks nothing.
+  Future<LocalHostRun> _agreedLocalRun(Connection connection, {required bool unattended, bool Function()? ended}) async {
+    if (!LocalShellService.isAvailable) throw const LocalProgramFailure(LocalProgramFailureKind.noneHere);
+    final run = await localHostRunOf(_readDb(connection.id), connection);
+    if (!run.program.runsOnSystem()) {
+      throw LocalProgramFailure(LocalProgramFailureKind.otherSystem, systems: run.program.runsOn);
+    }
+    if (!run.asks) return run;
+    final trust = LocalProgramTrust(_ref.read(sharedPreferencesProvider));
+    final print = run.fingerprint;
+    if (trust.agreed(connection.id, print)) return run;
+    if (unattended) throw UnattendedSignInStopped(gl10n.unattendedNobodyToAsk);
+    final yes = await _oneQuestionAtATime(() => _ref.read(localProgramRunConfirmProvider)(connection, run),
+        ended: _askedFor(connection.id, ended));
+    if (!yes) throw ConnectionCancelledException();
+    await trust.agree(connection.id, print);
+    return run;
+  }
+
   /// Create the appropriate [ShellService] for the connection's protocol.
   /// [filesOnly]: a session with no terminal (an SFTP-only host, or an SSH
   /// host's files opened once), always on an SSH connection of this isolate,
   /// which its SFTP is opened on. [ended]: whether this try of connecting is over
   /// ([_connectTries]), which a question of its sign-in asks when it is answered
-  /// ([_askedFor]).
+  /// ([_askedFor]). [onLocalRun]: told what a local host runs, as agreed to.
   Future<ShellService> _createShell(
     Connection connection, {
     ConnectionLogCallback? onLog,
@@ -4785,6 +4843,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     bool Function()? ended,
     XProgramTarget? xProgram,
     ProxmoxGuest? console,
+    void Function(LocalHostRun run)? onLocalRun,
   }) async {
     // A host saved in a Crate that its own offline limit has closed on this
     // device does not connect, whatever it speaks (3.0,
@@ -4799,6 +4858,14 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       if (db == null || db.isOrchard) {
         throw OrchardAccessRefused(ErrorCodes.withCode(gl10n.teamHostLocalShellRefused, ErrorCodes.teamHostLocalShell));
       }
+    }
+    // A local host (4.2): what it runs here is agreed to before anything
+    // starts, and before a test's stand-in shell too, so that what a test
+    // sees typed is what the question allowed.
+    LocalHostRun? localRun;
+    if (connection.protocol == 'localShell' && !filesOnly) {
+      localRun = await _agreedLocalRun(connection, unattended: unattended, ended: ended);
+      onLocalRun?.call(localRun);
     }
     final debugShell = debugShellFor?.call(connection);
     if (debugShell != null) return debugShell;
@@ -4888,37 +4955,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       return DemoShellService();
     }
 
-    if (protocol == 'localShell') {
+    if (protocol == 'localShell' && localRun != null) {
       onLog?.call('shell: Opening local shell process');
-      if (!LocalShellService.isAvailable) throw const LocalProgramFailure(LocalProgramFailureKind.noneHere);
-      // What the host names to run (4.2): none is the system's own shell.
-      final program = LocalProgram.decode(connection.localProgram);
-      if (!program.runsOnSystem()) {
-        throw LocalProgramFailure(LocalProgramFailureKind.otherSystem, systems: program.runsOn);
-      }
-      // A program, arguments or a folder of the host's own: this device is
-      // asked before it first runs here, and again after any of it changes
-      // somewhere else (a host arrives by sync, a restore, an import or a
-      // link, and nothing that arrives runs unread). Saved in the host form
-      // on this device, it was agreed to there.
-      if (program.commandLine.isNotEmpty || program.startIn.trim().isNotEmpty) {
-        final trust = LocalProgramTrust(_ref.read(sharedPreferencesProvider));
-        final print = program.fingerprint(connection.envVars);
-        if (!trust.agreed(connection.id, print)) {
-          if (unattended) throw UnattendedSignInStopped(gl10n.unattendedNobodyToAsk);
-          final yes = await _oneQuestionAtATime(
-              () => _ref.read(localProgramRunConfirmProvider)(connection, program),
-              ended: _askedFor(connection.id, ended));
-          if (!yes) throw ConnectionCancelledException();
-          await trust.agree(connection.id, print);
-        }
-      }
-      return LocalShellService(
-        program: program,
-        // A program is given the host's variables as it starts; the system's
-        // shell has them typed into it, as it always had.
-        environment: program.hasProgram ? localEnvironment(connection.envVars) : const {},
-      );
+      // What the host names to run (none is the system's own shell), with
+      // its variables in its environment: the system's shell is given them
+      // as a program is, never typed into it.
+      return LocalShellService(program: localRun.program, environment: localRun.environment);
     }
 
     if (protocol == 'mosh') {
@@ -6885,6 +6927,90 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     return RunClient(ssh, teamLog: TeamSessionLogs.isLogged(logId) ? logId : null);
   }
 
+  /// The way to [host]:[port] for a test of what an editor holds (Test
+  /// connection: the host editor, the host panel, a network's "Test as this
+  /// network"), through the jump hosts a session to it would go through,
+  /// each signed in to as a session signs in to it: its key checked as a
+  /// session checks it, its password or question asked of the person.
+  /// (The test connected to the host directly whatever Connect via said, so
+  /// a host reached only through its jump host failed its test, and one that
+  /// answers both ways was tested on the wrong way.)
+  ///
+  /// [jumpChain] is the test's: with [network] null, the host's own Connect
+  /// via, whose own Connect via is followed from there as a session follows
+  /// it; with [network] (a network's chain that differs from the host's own),
+  /// that chain as the network lists it, nearest the host first. Null where
+  /// there is no jump host to go through, or where a session would not go
+  /// through one either (Connect via needs Squeezed: a session then connects
+  /// directly, and so does its test). The caller closes the tunnel.
+  Future<TestTunnel?> openTestTunnel({
+    String? hostId,
+    required String host,
+    required int port,
+    required List<String> jumpChain,
+    String? network,
+    bool Function()? ended,
+  }) async {
+    if (jumpChain.isEmpty) return null;
+    final db = hostId == null ? _ref.read(databaseProvider) : _readDb(hostId);
+    final saved = hostId == null ? null : await db.connectionsDao.getById(hostId);
+    // A network's chain that is the host's own Connect via is walked as a
+    // session walks it then (each jump host's own Connect via followed).
+    final ownWay = network == null ||
+        (saved?.connectViaId != null && jumpChain.length == 1 && jumpChain.first == saved!.connectViaId);
+    final gate = ConnectionResolver.jumpGateSkip(
+      isPro: _ref.read(isProProvider),
+      baseHasConnectVia: ownWay,
+      overrideChangedJump: !ownWay,
+      overrideChain: ownWay ? const <String>[] : jumpChain,
+      networkName: network,
+    );
+    if (gate != null) return null;
+    final nearest = await db.connectionsDao.getById(jumpChain.first);
+    if (nearest == null) throw JumpChainBroken(gl10n.jumpHostGoneDirect(host));
+    // The host as the editor holds it: its saved row where there is one, else
+    // one made from its nearest jump host's (only its id, name, address and
+    // Connect via are read on the way). An id of its own, so the walk along
+    // the jump hosts never takes it for one of them.
+    final id = saved?.id ?? 'connection-test-${DateTime.now().microsecondsSinceEpoch}';
+    final target = (saved ?? nearest).copyWith(
+      id: id,
+      label: saved?.label ?? host,
+      host: host,
+      port: port,
+      connectViaId: Value(ownWay ? jumpChain.first : saved?.connectViaId),
+    );
+    final verifier = _buildHostKeyVerifier(
+      connectionId: id,
+      targetBaseHost: host,
+      targetBasePort: port,
+      targetDialedHost: host,
+      targetDialedPort: port,
+      ended: ended,
+    );
+    final chain = await _buildJumpChain(
+      target,
+      verifier,
+      null,
+      targetHost: host,
+      targetPort: port,
+      override: ownWay ? null : (chain: jumpChain, network: network),
+      ended: ended,
+      noticeFor: SignInNoticeFor.test,
+    );
+    return TestTunnel(
+      socket: chain.targetSocket,
+      viaScope: '${normalizeKnownHost(nearest.host)}:${nearest.port}',
+      close: () {
+        for (final c in chain.clients) {
+          try {
+            c.close();
+          } catch (_) {/* closed already */}
+        }
+      },
+    );
+  }
+
   /// Open an AUTHENTICATED SSH client for [connection] with NO PTY, for the
   /// agentless Server Monitor poller.
   ///
@@ -7793,6 +7919,17 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       labels: labelsByOrder.reversed.toList(growable: false),
     );
   }
+}
+
+/// A connection test's way to its host through jump hosts
+/// ([ActiveSessionsNotifier.openTestTunnel]): the socket to the host, the
+/// scope the host's key is trusted under on that way (as a session's), and
+/// what closes the jump hosts' connections.
+class TestTunnel {
+  TestTunnel({required this.socket, required this.viaScope, required this.close});
+  final SSHSocket socket;
+  final String viaScope;
+  final void Function() close;
 }
 
 /// Result of walking the `connectViaId` chain.

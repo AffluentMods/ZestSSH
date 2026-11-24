@@ -21,7 +21,7 @@ import 'package:zestssh/core/theme/group_color.dart';
 import 'package:zestssh/features/terminal/terminal_dictation.dart';
 import 'package:zestssh/features/tmux/tmux_session_counts.dart';
 import 'package:zestssh/features/tmux/tmux_session_host.dart';
-import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere;
+import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere, showPuttyImport;
 import 'package:zestssh/ui/screens/security/lock_curtain.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_search_bar.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_session_view.dart';
@@ -48,7 +48,8 @@ import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/workspace_providers.dart';
 import 'package:zestssh/features/workspaces/widgets/workspace_open_dialog.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
-import 'package:zestssh/router/link_pages.dart' show openShellSection;
+import 'package:zestssh/router/link_pages.dart' show openAutomationTab, openShellSection;
+import 'package:zestssh/features/automation/automation_tab.dart' show AutomationTab;
 import 'package:zestssh/ui/screens/desktop/maximized_panes.dart';
 import 'package:zestssh/ui/screens/editor/editor_workspace.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
@@ -154,6 +155,7 @@ import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart' show har
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout, touchDesktopShells;
 import 'package:zestssh/features/orchards/setup/setup_command_host.dart' show restoresSavedTabsAtStart;
 import 'package:zestssh/utils/after_next_frame.dart';
+import 'package:zestssh/features/terminal/send_to_server.dart';
 
 /// The main desktop shell with sidebar, tabbed terminals, and status bar.
 ///
@@ -507,7 +509,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _toggleSupportHub();
       return true;
     }
-    if (bindings.matches(event, ShortcutAction.closeTab)) {
+    // With the file editor in front, the keys that act on a session (close
+    // its tab, find in it, open tmux in it, type into it by voice) are left
+    // to the editor: the session is out of sight behind it.
+    final editorFront = _editorInFront;
+    if (!editorFront && bindings.matches(event, ShortcutAction.closeTab)) {
       _closeCurrentTab();
       return true;
     }
@@ -531,15 +537,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _toggleRecordingMode();
       return true;
     }
-    if (bindings.matches(event, ShortcutAction.openTmux)) {
+    if (!editorFront && bindings.matches(event, ShortcutAction.openTmux)) {
       _openTmuxForSelectedTab();
       return true;
     }
-    if (bindings.matches(event, ShortcutAction.findInTerminal)) {
+    if (!editorFront && bindings.matches(event, ShortcutAction.findInTerminal)) {
       _findInTerminal();
       return true;
     }
-    if (ref.read(voiceInputSupportedProvider) && bindings.matches(event, ShortcutAction.dictate)) {
+    if (!editorFront && ref.read(voiceInputSupportedProvider) && bindings.matches(event, ShortcutAction.dictate)) {
       _toggleDictation();
       return true;
     }
@@ -592,6 +598,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// goes to the remote computer.
   bool _remoteScreenHasFocus() =>
       FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<ScreenView>() != null;
+
+  /// The file editor is in front of the workspace area (4.0.1). The sessions
+  /// stay behind it out of sight, and nothing meant for the session in front
+  /// (a paste, a close, a find, a broadcast, a split) reaches them from a key,
+  /// a menu or the palette while it is.
+  bool get _editorInFront => ref.read(editorWorkspaceProvider).front;
 
   void _setupTray() {
     try {
@@ -2089,10 +2101,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     fit: StackFit.expand,
                     children: [
                       // What the area held stays as it was behind the editor (still: no
-                      // tickers), for when the editor goes behind.
+                      // tickers), for when the editor goes behind. It can hold no
+                      // keyboard meanwhile: Offstage leaves focus where it was, and a
+                      // terminal clicked into before the editor came in front went on
+                      // taking every key typed, out of sight.
                       Offstage(
                         offstage: editorFront,
-                        child: TickerMode(
+                        child: ExcludeFocus(
+                          excluding: editorFront,
+                          child: TickerMode(
                           enabled: !editorFront,
                           child: activeSessionId != null && terminalShown
                       // Session tab selected → terminal area
@@ -2141,6 +2158,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             // 10: NavSection.team (while an Orchard is open)
                             const TeamView(),
                           ],
+                        ),
                         ),
                         ),
                       ),
@@ -2590,6 +2608,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// strip's, wherever the keyboard was, and never brought a match into
   /// view.)
   void _findInTerminal() {
+    // Behind the file editor the terminals are out of sight: nothing is
+    // searched there (the editor has a Find of its own).
+    if (_editorInFront) return;
     final at = FocusManager.instance.primaryFocus?.context;
     // In the bar already: the keyboard is where Find would put it.
     if (at?.findAncestorWidgetOfExactType<TerminalSearchBar>() != null) return;
@@ -2642,6 +2663,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// there is no prompt to type at.
   void _toggleDictation() {
     if (!ref.read(voiceInputSupportedProvider)) return;
+    // (Never into a session behind the file editor, out of sight.)
+    if (_editorInFront) return;
     final at = FocusManager.instance.primaryFocus?.context;
     final view = at?.findAncestorWidgetOfExactType<TerminalView>();
     String? sid;
@@ -3030,7 +3053,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         () => _importSshConfig(), desc: l10n.cloudImpSshConfigDesc);
     if (puttyImportHere) {
       add(l10n.desktopConnections, l10n.commandPaletteSectionActionImportPutty,
-          LucideIcons.download, () => context.push(Routes.puttyImport), desc: l10n.cloudImpPuttyDesc);
+          LucideIcons.download, () => showPuttyImport(context), desc: l10n.cloudImpPuttyDesc);
     }
     // Pick a host, connect, and SFTP opens once it is up (the title bar's SFTP
     // pill used to start this when no session was open).
@@ -3056,6 +3079,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         add(l10n.desktopCmdCategorySessions, l10n.desktopShellOpenTmux,
             LucideIcons.layoutDashboard, _openTmuxForSelectedTab,
             shortcut: accel(ShortcutAction.openTmux), desc: l10n.shortcutHelpOpenTmux);
+        // A file or a photo to the server, its path typed where the cursor
+        // is (4.3): for Claude Code and the like.
+        add(l10n.desktopCmdCategorySessions, l10n.terminalSendFile, LucideIcons.paperclip, () {
+          final id = ref.read(v3ActiveSessionTabProvider);
+          final terminal = _terminalInFront();
+          if (id != null && terminal != null) pickAndSendToTerminal(context, ref, sessionId: id, terminal: terminal);
+        }, desc: l10n.sendFileExplain);
       }
       // Speech to text (4.0), where something listens.
       if (ref.read(voiceInputSupportedProvider)) {
@@ -3175,7 +3205,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     add(l10n.desktopShellAutomation, l10n.desktopShellOpenAutomationHistory,
         LucideIcons.history, () => context.push(Routes.automationHistory), desc: l10n.paletteDescAutomationHistory);
     add(l10n.desktopShellAutomation, l10n.desktopShellOpenScheduledTasks,
-        LucideIcons.clock, () => context.push(Routes.scheduledTasks), desc: l10n.paletteDescScheduledTasks);
+        LucideIcons.clock, () => openAutomationTab(ref, AutomationTab.schedules), desc: l10n.paletteDescScheduledTasks);
 
     // ── Identity & Security ──
     // Lock ZestSSH (4.0): while the app lock is on.
@@ -3996,6 +4026,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       }
     }
 
+    // The panes below act on the tab in front: with the file editor in front
+    // it is out of sight, and a pane split, closed or moved there is not seen
+    // (a session closed with it).
+    if (_editorInFront &&
+        (bindings.matches(event, ShortcutAction.splitRight) ||
+            bindings.matches(event, ShortcutAction.splitDown) ||
+            bindings.matches(event, ShortcutAction.closeSplit) ||
+            bindings.matches(event, ShortcutAction.maximizePane) ||
+            (isAlt && !isCtrl && !isShift))) {
+      return;
+    }
+
     // Ctrl+Shift+D → Split right
     if (bindings.matches(event, ShortcutAction.splitRight)) {
       _splitPane(SplitDirection.horizontal);
@@ -4182,6 +4224,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// an index kept from before tabs held groups: in a tab of several, not
   /// the one in front, or a session of another tab.)
   Future<void> _closeCurrentTab() async {
+    // With the file editor in front, the session tab behind it is out of
+    // sight: it is not closed by a key or a menu item meant for what shows.
+    if (_editorInFront) return;
     // (The tab in front is never one being closed: marking it so puts
     // another in front.)
     final tab = ref.read(workTabsProvider).activeTab;
@@ -4196,7 +4241,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final tree = ref.read(paneTreeProvider);
     final focused = ref.read(focusedPaneProvider);
     final leaf = focused == null ? null : tree?.findLeaf(focused);
-    if (leaf != null && leaf.sessionIds.length > 1) {
+    // (Behind the file editor the pane is out of sight: the strip's tabs.)
+    if (leaf != null && leaf.sessionIds.length > 1 && !_editorInFront) {
       final panes = ref.read(paneTreeProvider.notifier);
       direction > 0 ? panes.nextTabInPane() : panes.prevTabInPane();
       return;
@@ -4229,6 +4275,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// two terminals has nobody to type to, and the person is told so. (This
   /// used to switch broadcast on for every session of every tab.)
   void _toggleBroadcast() {
+    // (Not for the tab behind the file editor, out of sight.)
+    if (_editorInFront) return;
     final tab = ref.read(workTabsProvider).activeTab;
     if (tab == null) return;
     final notifier = ref.read(broadcastModeProvider.notifier);
@@ -4306,6 +4354,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// tmux mode renders inside the selected session's own tab. In a tab with no
   /// SSH session it does nothing, as the tab offers no tmux.
   void _openTmuxForSelectedTab() {
+    if (_editorInFront) return;
     final sid = _sshSessionInFront();
     if (sid == null) return;
     final host = ref.read(tmuxHostProvider(sid));
@@ -4338,18 +4387,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
     if (ref.read(supportHubOpenProvider) || !_shellInFront) return;
+    // Nor behind the file editor in front (its code field takes Ctrl+V only).
+    if (_editorInFront) return;
     // Nor behind an SFTP dock that has the whole pane (4.2).
     if (inTerminal == null && ref.read(sftpDockCoversTerminalsProvider)) return;
     final terminal = inTerminal ?? _terminalInFront();
     // The one paste of every terminal: the dangerous-command question where
     // that is on, then xterm's paste() (bracketed where the shell takes it).
-    if (terminal != null) await pasteClipboardIntoTerminal(context, ref, terminal);
+    if (terminal != null) {
+      await pasteClipboardIntoTerminal(context, ref, terminal, sendTo: ref.read(v3ActiveSessionTabProvider));
+    }
   }
 
   /// The terminal of the session in front, where it is connected: in tmux
   /// mode the focused tmux pane, not the hidden main terminal behind the
   /// workspace.
   Terminal? _terminalInFront() {
+    // Behind the file editor no terminal is in front.
+    if (_editorInFront) return null;
     final id = ref.read(v3ActiveSessionTabProvider);
     final session = id == null ? null : ref.read(activeSessionsProvider)[id];
     if (session == null || session.status != SessionStatus.connected) return null;

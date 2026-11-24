@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/models/automation_api_key.dart';
 import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
+import 'package:zestssh/models/scheduled_task.dart' show ScheduledRunOutcome;
 import 'package:drift/drift.dart' show Value;
 import 'package:zestssh/database/database.dart' show AutomationHistoryCompanion, AutomationHistoryData;
 import 'package:zestssh/database/daos/scheduled_tasks_dao.dart';
@@ -123,6 +124,7 @@ final automationServiceProvider = Provider<AutomationService>((ref) {
             .read(activeSessionsProvider.notifier)
             .openRunClient(connection, onLog: onLog, unattended: unattended, space: const TreeSpace()))
         .ssh,
+    defaultUser: () => ref.read(defaultUsernameProvider),
   );
   ref.onDispose(() => service.dispose());
   return service;
@@ -559,6 +561,17 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
   /// What the run in hand last told whoever asked for it ([_report]).
   ({String stdout, int exitCode})? _lastReported;
 
+  /// Why the run in hand was refused, where it was ([AutomationState.blocked]).
+  /// Kept here as it is set: the notice that says it clears it from the state
+  /// at once, before a scheduled task's last run is written.
+  AutomationBlocked? _lastBlocked;
+
+  @override
+  set state(AutomationState value) {
+    if (value.blocked != null) _lastBlocked = value.blocked;
+    super.state = value;
+  }
+
   /// [stdout] and [exitCode] to whoever asked for the run (Tasker reads
   /// them), and kept as what the run came to, for a scheduled task's Last.
   Future<void> _report({required String stdout, required int exitCode}) {
@@ -639,8 +652,12 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
     final dao = await _scheduledTaskStillOn(scheduledTaskId);
     if (dao == null) return;
     _lastReported = null;
+    _lastBlocked = null;
+    final started = DateTime.now();
     await _handleAutomation(data);
-    await recordScheduledRun(dao, scheduledTaskId, _lastReported, DateTime.now());
+    final ended = DateTime.now();
+    await recordScheduledRun(dao, scheduledTaskId, _lastReported, ended,
+        took: ended.difference(started), refusal: _lastBlocked);
   }
 
   /// A scheduled task's run waiting for the app to be unlocked (the latest).
@@ -1623,19 +1640,34 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
   }
 }
 
-/// Writes the last run of the scheduled task [taskId]: when ([at]), and
-/// whether it ran ('success') or not ('failed'), by the exit code of what the
+/// Writes the last run of the scheduled task [taskId]: when it ended ([at]),
+/// how long it [took], and whether it ran or not, by the exit code of what the
 /// run [reported] to whoever asked for it (none: it ended before saying
-/// anything, which is a failure). What it printed is not kept here: it is in
+/// anything, which is a failure) ([ScheduledRunOutcome]). A run that failed
+/// keeps what it reported as its reason, and the app's own reason where it
+/// was refused before it started ([refusal]), so that its task can say why.
+/// What a run that went through printed is not kept here: it is in
 /// Automation history.
 Future<void> recordScheduledRun(
   ScheduledTasksDao dao,
   String taskId,
   ({String stdout, int exitCode})? reported,
-  DateTime at,
-) async {
+  DateTime at, {
+  Duration? took,
+  AutomationBlocked? refusal,
+}) async {
+  final ok = reported?.exitCode == 0;
+  var said = reported?.stdout.trim() ?? '';
+  if (said.startsWith('ERROR:')) said = said.substring('ERROR:'.length).trim();
+  final outcome = ScheduledRunOutcome(
+    ok: ok,
+    took: took,
+    reason: ok ? null : said,
+    exitCode: reported?.exitCode,
+    refusal: ok ? null : refusal?.name,
+  );
   try {
-    await dao.updateLastRun(taskId, at, reported?.exitCode == 0 ? 'success' : 'failed');
+    await dao.updateLastRun(taskId, at, outcome.encode());
   } catch (e) {
     AppLogger.warning('Automation: could not write the last run of a scheduled task: $e');
   }

@@ -408,6 +408,13 @@ class TmuxController extends ChangeNotifier {
   bool _disposed = false;
   bool _dirty = false;
   bool _captureTrailingSpaces = true;
+
+  /// How keys reach a pane. tmux 3.0 and later: `send-keys -H`, the bytes as
+  /// typed. tmux before 3.0 has no -H and refused every key, so on such a
+  /// server the panes showed but took no key at all (a report from a phone
+  /// and a tablet): there each character goes as its code (`send-keys 0x61`),
+  /// which tmux has taken since 1.7 ([_sendKeyCodes]).
+  bool _keysAsBytes = true;
   String? _exitReason;
   String? _startupError;
   String? _activeWindowId;
@@ -503,12 +510,17 @@ class TmuxController extends ChangeNotifier {
 
   // ── Argument quoting ──
 
-  /// Single-quote [s] for a tmux command line with control characters
+  /// Double-quote [s] for a tmux command line with control characters
   /// stripped, so a name containing `;`, a quote or a newline cannot become
-  /// a second command.
+  /// a second command. Inside double quotes every tmux reads `\` as escaping
+  /// the next character and expands `$`, so `\`, `"` and `$` are escaped.
+  /// (Single quotes with `'\''` for a quote, as it was, are a shell's way:
+  /// tmux before 3.0 has no escape outside quotes, so a name with a quote
+  /// was cut there and the rest became more words, for new-window the
+  /// command its window runs.)
   static String quoteArg(String s) {
     final clean = s.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '');
-    return "'${clean.replaceAll("'", r"'\''")}'";
+    return '"${clean.replaceAllMapped(RegExp(r'[\\"$]'), (m) => '\\${m[0]}')}"';
   }
 
   /// Like [quoteArg] for arguments tmux expands as formats (window and
@@ -800,6 +812,11 @@ class TmuxController extends ChangeNotifier {
     final r = await run('display-message -p "#{version}"');
     if (!r.error && r.lines.isNotEmpty) {
       _version = TmuxVersion.parse(r.lines.first.trim());
+    }
+    // A version before 3.0, or none at all (tmux before 2.4 has no
+    // #{version} and answers with an empty line): keys as codes.
+    if (!r.error && (_version.isKnown ? !_version.atLeast(3, 0) : _version.text.isEmpty)) {
+      _keysAsBytes = false;
     }
     if (_version.supportsFlowControl && pauseAfterSeconds > 0) {
       run('refresh-client -f pause-after=$pauseAfterSeconds');
@@ -1449,14 +1466,45 @@ class TmuxController extends ChangeNotifier {
   /// does not become one enormous command line.
   void _sendKeys(String paneId, String data) {
     if (_exited || !isPaneId(paneId) || data.isEmpty) return;
+    if (!_keysAsBytes) return _sendKeyCodes(paneId, data);
     final bytes = utf8.encode(data);
     const chunk = 512;
+    var resent = false;
+    void refused(TmuxReply r) {
+      // A tmux before 3.0 whose version was not known yet: no -H. These
+      // keys again as codes, and every key from now on.
+      if (resent || !r.error || !_noSuchFlag(r)) return;
+      resent = true;
+      if (_keysAsBytes) {
+        _keysAsBytes = false;
+        log?.call('tmux: send-keys has no -H here, keys go as codes');
+      }
+      _sendKeyCodes(paneId, data);
+    }
+
     for (var i = 0; i < bytes.length; i += chunk) {
       final end = math.min(bytes.length, i + chunk);
       final hex = [
         for (var j = i; j < end; j++) bytes[j].toRadixString(16).padLeft(2, '0')
       ].join(' ');
-      run('send-keys -t $paneId -H $hex');
+      run('send-keys -t $paneId -H $hex', onReply: refused);
+    }
+  }
+
+  /// tmux's answer to a flag it does not know: its usage line (before 3.0),
+  /// or "unknown flag".
+  static bool _noSuchFlag(TmuxReply r) =>
+      r.lines.any((l) => l.startsWith('usage:') || l.contains('unknown flag') || l.contains('unknown option'));
+
+  /// Keys for a tmux before 3.0: each character as its code point in hex,
+  /// which tmux types as the character (a code past 0x7f as its UTF-8, from
+  /// tmux 2.2; a control character as itself).
+  void _sendKeyCodes(String paneId, String data) {
+    if (_exited || !isPaneId(paneId)) return;
+    final codes = [for (final r in data.runes) '0x${r.toRadixString(16)}'];
+    const chunk = 256;
+    for (var i = 0; i < codes.length; i += chunk) {
+      run('send-keys -t $paneId ${codes.sublist(i, math.min(codes.length, i + chunk)).join(' ')}');
     }
   }
 

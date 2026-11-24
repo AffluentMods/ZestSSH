@@ -63,3 +63,7 @@ enum HubTab { myTickets, knownIssues, ideas }
 /// Which tab the hub shows. Kept while the hub is closed: it opens again where
 /// it was left.
 final supportHubTabProvider = StateProvider<HubTab>((_) => HubTab.myTickets);
+
+/// A question typed in Help's Ask Astryx card, for the Ask Astryx level to
+/// ask as it opens; taken (and cleared) by that level.
+final helpDockAstryxQuestionProvider = StateProvider<String?>((_) => null);

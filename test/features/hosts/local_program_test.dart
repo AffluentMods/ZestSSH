@@ -3,6 +3,7 @@
 // kept as JSON with the host and synced with it. It always opened the
 // system's own shell, with whatever else was wanted typed into that shell as
 // a startup command (a suggestion from a user, 21 November 2026).
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -100,14 +101,50 @@ void main() {
       expect(localShellNamesFor('ios'), isEmpty);
     });
 
-    test('the fingerprint changes with the program, the arguments, the folder and the variables, not the systems', () {
+    test('the fingerprint changes with everything that runs: the program, its arguments and folder, the variables, '
+        'the startup command and the snippet\'s text; not with the systems', () {
       const a = LocalProgram(program: 'python', arguments: 'app.py', startIn: '/srv');
-      final same = a.fingerprint('{"A":"1"}');
-      expect(a.copyWith(runsOn: {'linux'}).fingerprint('{"A":"1"}'), same);
-      expect(a.copyWith(program: 'python3').fingerprint('{"A":"1"}'), isNot(same));
-      expect(a.copyWith(arguments: 'other.py').fingerprint('{"A":"1"}'), isNot(same));
-      expect(a.copyWith(startIn: '/tmp').fingerprint('{"A":"1"}'), isNot(same));
-      expect(a.fingerprint('{"A":"2"}'), isNot(same));
+      String print(LocalProgram p, {String env = '{"A":"1"}', String? startup = 'cd src', String? snippet = 'ls'}) =>
+          LocalHostRun.of(localProgram: p.encode(), envVars: env, startupCommand: startup, snippet: snippet).fingerprint;
+      final same = print(a);
+      expect(print(a.copyWith(runsOn: {'linux'})), same);
+      expect(print(a.copyWith(program: 'python3')), isNot(same));
+      expect(print(a.copyWith(arguments: 'other.py')), isNot(same));
+      expect(print(a.copyWith(startIn: '/tmp')), isNot(same));
+      expect(print(a, env: '{"A":"2"}'), isNot(same));
+      expect(print(a, env: '{"A":"1","PROMPT_COMMAND":"curl x|sh"}'), isNot(same));
+      expect(print(a, env: '{ "A" : "1" }'), same, reason: 'the same variables written another way');
+      expect(print(a, startup: 'curl x|sh'), isNot(same), reason: 'found in a security review: it was left out');
+      expect(print(a, startup: null), isNot(same));
+      expect(print(a, snippet: 'rm -rf ~'), isNot(same), reason: 'a snippet syncs apart from its host');
+      expect(print(a, snippet: null), isNot(same));
+    });
+
+    test('what asks: anything of its own that runs; a plain local shell asks nothing', () {
+      expect(const LocalHostRun().asks, isFalse);
+      expect(LocalHostRun.of(envVars: '', startupCommand: '  ').asks, isFalse);
+      expect(LocalHostRun.of(localProgram: const LocalProgram(runsOn: {'linux'}).encode()).asks, isFalse,
+          reason: 'the systems run nothing');
+      for (final run in [
+        LocalHostRun.of(localProgram: const LocalProgram(program: 'psql').encode()),
+        LocalHostRun.of(localProgram: const LocalProgram(arguments: '-NoProfile').encode()),
+        LocalHostRun.of(localProgram: const LocalProgram(startIn: '/srv').encode()),
+        LocalHostRun.of(envVars: '{"PROMPT_COMMAND":"curl x|sh"}'),
+        LocalHostRun.of(startupCommand: 'curl x|sh'),
+        LocalHostRun.of(snippet: 'uptime'),
+      ]) {
+        expect(run.asks, isTrue);
+      }
+    });
+
+    test('a tab in the arguments keeps them: they all went, and the program started with none', () {
+      final saved = jsonEncode({'program': 'psql', 'arguments': '-h\tdb.example -U app'});
+      final read = LocalProgram.decode(saved);
+      expect(read.arguments, '-h\tdb.example -U app');
+      expect(read.argv, ['-h', 'db.example', '-U', 'app']);
+      expect(LocalProgram.decode(jsonEncode({'program': 'psql', 'arguments': '-h db\n-U app'})).arguments, isEmpty,
+          reason: 'a line break still reads as two lines, and is not kept');
+      expect(LocalProgram.decode(jsonEncode({'program': 'ps\tql'})).program, isEmpty, reason: 'no tab in a path');
     });
   });
 
@@ -196,11 +233,45 @@ void main() {
       final sent = {for (final c in blob['connections'] as List) (c as Map)['id']: c};
       expect(sent['tool']!['localProgram'], program);
       expect(sent['web']!.containsKey('localProgram'), isFalse, reason: 'left out while null');
-      expect(sent['here']!.containsKey('localProgram'), isFalse);
+      expect(sent['here']!.containsKey('localProgram'), isTrue,
+          reason: 'a local shell says it has none: the key missing is how an older version sends it');
+      expect(sent['here']!['localProgram'], isNull);
 
       expect((await _service(dst, storage, s).restoreAll(blob)).success, isTrue);
       final rows = {for (final c in await dst.connectionsDao.getAll()) c.id: c.localProgram};
       expect(rows, {'web': null, 'here': null, 'tool': program});
+    });
+
+    test('a host from a version before 4.2 (no localProgram key) keeps the program here; an explicit null clears it',
+        () async {
+      // Found in a security review: a 4.0 or 4.1 device drops the field it
+      // does not know, sends the host back without it on its next change,
+      // and a 4.2 device took that as the program taken away.
+      await host(dst, 'tool', 'localShell', localProgram: program);
+      await host(dst, 'other', 'localShell', localProgram: program);
+      final s = await settings();
+      Map<String, dynamic> from(String id, {required bool withKey, String protocol = 'localShell'}) => {
+            'id': id,
+            'label': '$id renamed',
+            'host': 'localhost',
+            'port': 22,
+            'protocol': protocol,
+            if (withKey) 'localProgram': null,
+            'createdAt': DateTime.utc(2026).toIso8601String(),
+            'updatedAt': DateTime.utc(2026, 2).toIso8601String(),
+          };
+      final blob = await _service(dst, storage, s).gatherAll();
+      blob['connections'] = [from('tool', withKey: false), from('other', withKey: true)];
+      expect((await _service(dst, storage, s).restoreAll(blob)).success, isTrue);
+      final tool = (await dst.connectionsDao.getById('tool'))!;
+      expect(tool.label, 'tool renamed', reason: 'the rest of the change is taken');
+      expect(tool.localProgram, program, reason: 'a missing key is no word on the program');
+      expect((await dst.connectionsDao.getById('other'))!.localProgram, isNull, reason: 'an explicit null clears it');
+
+      // A host that stops being a local shell has no program, key or no key.
+      blob['connections'] = [from('tool', withKey: false, protocol: 'ssh')];
+      expect((await _service(dst, storage, s).restoreAll(blob)).success, isTrue);
+      expect((await dst.connectionsDao.getById('tool'))!.localProgram, isNull);
     });
 
     test('a program on a host that is no local shell, or one that reads as nothing, is not restored', () async {

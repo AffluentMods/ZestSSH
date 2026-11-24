@@ -188,6 +188,49 @@ void main() {
     await finish(tester);
   });
 
+  // The whole-pane button and Move are the dock's main controls on a tablet:
+  // an icon alone was 24 by 26, and Show the terminal was no button to a
+  // screen reader.
+  testWidgets("the header's buttons take a mouse's 32 and a finger's 48, drawn as they were; Show the terminal is a "
+      'button by its name', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpArea(tester, const Size(1600, 900));
+    final drawn = tester.getSize(find.descendant(of: find.byKey(whole), matching: find.byType(Container)).first);
+    for (final key in const ['sftp-dock-whole', 'sftp-dock-move', 'sftp-dock-close']) {
+      final target = tester.getSize(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(GestureDetector)));
+      expect(target.width, greaterThanOrEqualTo(32), reason: key);
+      expect(target.height, greaterThanOrEqualTo(32), reason: key);
+    }
+    expect(drawn.height, 26, reason: 'drawn as it was');
+
+    await tester.tap(find.byKey(whole));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.byKey(whole)),
+      matchesSemantics(
+        label: en.sftpDockShowTerminal,
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    await finish(tester);
+
+    debugTouchLayout = true;
+    addTearDown(() => debugTouchLayout = null);
+    await pumpArea(tester, const Size(1600, 900), kept: {'sftp_dock_whole': false, 'sftp_dock_side': 'bottom'});
+    for (final key in const ['sftp-dock-whole', 'sftp-dock-move', 'sftp-dock-close']) {
+      final target = tester.getSize(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(GestureDetector)));
+      expect(target.width, greaterThanOrEqualTo(48), reason: key);
+      expect(target.height, greaterThanOrEqualTo(48), reason: key);
+    }
+    expect(tester.getSize(find.descendant(of: find.byKey(whole), matching: find.byType(Container)).first).height, 26);
+    await finish(tester);
+    semantics.dispose();
+  });
+
   // A pane closed last cleared the tree, and the tab kept the split it had:
   // the SFTP dock was back the next time the tab was put in front (after
   // another tab, after a tablet was turned; 5 of 5 on a tablet emulator).

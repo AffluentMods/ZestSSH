@@ -6,7 +6,9 @@
 // suggestion from a user, 21 November 2026).
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zest_native/screen.dart';
 import 'package:zest_native/screen_testing.dart';
 import 'package:zestssh/features/screens/model/screen_action.dart';
@@ -16,6 +18,7 @@ import 'package:zestssh/features/screens/view/screen_pointer.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart' show ScreenFit;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider;
 
 import 'screen_view_fixture.dart';
 
@@ -173,4 +176,124 @@ void main() {
     expect(ScreenAction.mouseButtons.kind, ScreenActionKind.toggle);
     expect(ScreenAction.mouseButtons.group, ScreenActionGroup.session);
   });
+
+  group('moved where a hand wants them (a phone held in the left hand)', () {
+    // A phone upright: the room the controls move in is the whole view.
+    const room = Size(430, 900);
+
+    Future<SharedPreferences> controls(WidgetTester tester, ScreenTouch touch, [Map<String, Object> saved = const {}]) async {
+      tester.view.physicalSize = room;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues(saved);
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ScreenMouseControls(touch: touch)),
+        ),
+      ));
+      await tester.pump();
+      return prefs;
+    }
+
+    Rect barRect(WidgetTester tester) => tester.getRect(find.byKey(const ValueKey('screen-mouse-bar')));
+    Rect stripRect(WidgetTester tester) => tester.getRect(find.byKey(const ValueKey('screen-scroll-strip')));
+
+    testWidgets('at first: the buttons under the middle, the strip on the right; each grip a finger wide and named',
+        (tester) async {
+      final (_, c) = await _connect(tester);
+      await controls(tester, c.touch);
+      expect(tester.takeException(), isNull);
+      expect(barRect(tester).center.dx, closeTo(room.width / 2, 1));
+      expect(barRect(tester).bottom, closeTo(room.height, 1));
+      expect(stripRect(tester).right, closeTo(room.width, 1));
+      final en = lookupAppLocalizations(const Locale('en'));
+      expect(find.bySemanticsLabel(en.screenMouseMoveBar), findsOneWidget);
+      expect(find.bySemanticsLabel(en.screenMouseMoveStrip), findsOneWidget);
+      for (final key in ['screen-mouse-bar-grip', 'screen-scroll-strip-grip']) {
+        final size = tester.getSize(find.byKey(ValueKey(key)));
+        expect(size.width, greaterThanOrEqualTo(48), reason: key);
+        expect(size.height, greaterThanOrEqualTo(44), reason: key);
+      }
+    });
+
+    testWidgets('the buttons dragged by their grip to the left and up: there, kept on this device, and still click',
+        (tester) async {
+      final (engine, c) = await _connect(tester);
+      final prefs = await controls(tester, c.touch);
+      await tester.drag(find.byKey(const ValueKey('screen-mouse-bar-grip')), const Offset(-400, -300));
+      await tester.pump();
+      expect(barRect(tester).left, closeTo(0, 1), reason: 'as far left as it goes');
+      expect(barRect(tester).bottom, lessThan(room.height - 250));
+      expect(prefs.getString(kScreenMouseBarAtKey), startsWith('0,'));
+      // Kept: drawn again where it was left.
+      final left = barRect(tester);
+      await controls(tester, c.touch, {kScreenMouseBarAtKey: prefs.getString(kScreenMouseBarAtKey)!});
+      expect(barRect(tester).topLeft.dx, closeTo(left.left, 1));
+      expect(barRect(tester).top, closeTo(left.top, 1));
+      // Its buttons click where it is.
+      engine.pointers.clear();
+      await tester.tap(find.byKey(const ValueKey('screen-mouse-right')));
+      await tester.pump();
+      expect(engine.pointers.map((p) => p.$3), [ScreenButtons.right, 0]);
+    });
+
+    testWidgets('a tap on the buttons\' grip: the next corner (the right, the left, the middle again)', (tester) async {
+      final (_, c) = await _connect(tester);
+      await controls(tester, c.touch);
+      final grip = find.byKey(const ValueKey('screen-mouse-bar-grip'));
+      await tester.tap(grip);
+      await tester.pump();
+      expect(barRect(tester).right, closeTo(room.width, 1));
+      await tester.tap(grip);
+      await tester.pump();
+      expect(barRect(tester).left, closeTo(0, 1));
+      await tester.tap(grip);
+      await tester.pump();
+      expect(barRect(tester).center.dx, closeTo(room.width / 2, 1));
+      expect(barRect(tester).bottom, closeTo(room.height, 1));
+    });
+
+    testWidgets('the strip dragged toward the left: on the left side at the height it was left; a tap: the right again',
+        (tester) async {
+      final (_, c) = await _connect(tester);
+      final prefs = await controls(tester, c.touch);
+      final before = stripRect(tester);
+      await tester.drag(find.byKey(const ValueKey('screen-scroll-strip-grip')), const Offset(-250, -200));
+      await tester.pump();
+      expect(stripRect(tester).left, closeTo(0, 1), reason: 'past the middle: the left side');
+      expect(stripRect(tester).top, closeTo(before.top - 200, 2));
+      expect(prefs.getString(kScreenScrollStripAtKey), startsWith('0,'));
+      await tester.tap(find.byKey(const ValueKey('screen-scroll-strip-grip')));
+      await tester.pump();
+      expect(stripRect(tester).right, closeTo(room.width, 1));
+      expect(stripRect(tester).top, closeTo(before.top - 200, 2), reason: 'the same height');
+    });
+
+    test('what is kept, read back: a place out of the room or unreadable is the first one', () {
+      final c = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(_Prefs({kScreenMouseBarAtKey: '7000,-2', kScreenScrollStripAtKey: 'x'})),
+      ]);
+      addTearDown(c.dispose);
+      final places = c.read(screenMousePlacesProvider);
+      expect(places.bar, const Offset(1, 0), reason: 'held to the room');
+      expect(places.strip, kScreenScrollStripAtFirst);
+    });
+  });
+}
+
+/// Saved values, read only.
+class _Prefs implements SharedPreferences {
+  _Prefs(this.values);
+
+  final Map<String, Object> values;
+
+  @override
+  String? getString(String key) => values[key] as String?;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

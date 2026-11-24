@@ -36,6 +36,10 @@ class TmuxWorkspace extends ConsumerStatefulWidget {
   /// The host of the session tmux runs in: its panes show its theme.
   final String? connectionId;
 
+  /// The app's session tmux runs in: what a pasted image or a file sent
+  /// from a pane goes to (4.3).
+  final String? sessionId;
+
   /// Detach and leave tmux mode (the tmux session keeps running).
   final VoidCallback? onDetach;
 
@@ -64,6 +68,7 @@ class TmuxWorkspace extends ConsumerStatefulWidget {
     super.key,
     required this.controller,
     this.connectionId,
+    this.sessionId,
     this.onDetach,
     this.onExitRequested,
     this.findOpen = false,
@@ -265,20 +270,30 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
   ShortcutBindings? _bindings;
   final _copyOnRelease = CopyOnRelease();
 
-  /// A finger's press-and-hold on each pane ([TerminalTouchHold]), by pane.
-  final Map<String, TerminalTouchHold> _touchHolds = {};
+  /// A finger's press-and-hold on each pane ([TerminalTouchHold]), by pane,
+  /// with the terminal it was made for. One per pane: a hold kept by the
+  /// pane and its terminal stayed for good after Resync panes gave the pane a
+  /// new terminal, or the pane closed, and held on to the old terminal and
+  /// all its scrollback ([_pruneStale] lets go of a closed pane's).
+  final Map<String, (Terminal, TerminalTouchHold)> _touchHolds = {};
 
-  TerminalTouchHold _touchHoldOf(String paneId, Terminal terminal, TerminalController ctrl) =>
-      // (By the pane and its terminal: Resync panes gives a pane a new one.)
-      _touchHolds.putIfAbsent(
-        '$paneId-${identityHashCode(terminal)}',
-        () => TerminalTouchHold(
-          selection: () => ctrl.selection,
-          onMenu: (at) {
-            if (mounted) showTerminalTouchMenu(context, ref, at, terminal, ctrl);
-          },
-        ),
-      );
+  /// The panes holding a finger's press-and-hold, for the tests.
+  @visibleForTesting
+  Iterable<String> get debugTouchHoldPanes => _touchHolds.keys;
+
+  TerminalTouchHold _touchHoldOf(String paneId, Terminal terminal, TerminalController ctrl) {
+    final had = _touchHolds[paneId];
+    if (had != null && identical(had.$1, terminal)) return had.$2;
+    had?.$2.dispose();
+    final hold = TerminalTouchHold(
+      selection: () => ctrl.selection,
+      onMenu: (at) {
+        if (mounted) showTerminalTouchMenu(context, ref, at, terminal, ctrl, sendTo: widget.sessionId);
+      },
+    );
+    _touchHolds[paneId] = (terminal, hold);
+    return hold;
+  }
 
   TmuxController get c => widget.controller;
 
@@ -328,7 +343,7 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
     for (final f in _paneFocus.values) {
       f.dispose();
     }
-    for (final hold in _touchHolds.values) {
+    for (final (_, hold) in _touchHolds.values) {
       hold.dispose();
     }
     _findFocus.dispose();
@@ -351,6 +366,11 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       _paneFocus.remove(id)?.dispose();
     }
     _paneViews.removeWhere((id, _) => !live.contains(id));
+    _touchHolds.removeWhere((id, held) {
+      if (live.contains(id)) return false;
+      held.$2.dispose();
+      return true;
+    });
   }
 
   /// Keyboard focus follows tmux's active pane of the active window, once
@@ -965,7 +985,7 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       enableUrlDetection: true,
       // A terminal's own keys, as every terminal has them (terminalKeys).
       shortcuts: terminalKeys(
-        paste: () => pasteClipboardIntoTerminal(context, ref, terminal),
+        paste: () => pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId),
         bindings: _bindings,
         selected: () => ctrl.selection != null,
       ),
@@ -975,13 +995,13 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
         // Right-click paste, gated by the setting, at the release of the
         // button (same as the main terminal, and for its reason).
         if (!ref.read(desktopRightClickPasteProvider)) return;
-        pasteClipboardIntoTerminal(context, ref, terminal);
+        pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId);
       },
       onTertiaryTapUp: (details, offset) {
         // X11-style middle-click paste, gated by its own setting, at the
         // release too.
         if (!ref.read(desktopMiddleClickPasteProvider)) return;
-        pasteClipboardIntoTerminal(context, ref, terminal);
+        pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId);
       },
     );
     // Named by the pane and its terminal, as the view was before it had a key
@@ -1029,7 +1049,10 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       onPointerMove: (e) {
         if (isTouchLayout) _touchHoldOf(pane.id, terminal, ctrl).move(e);
       },
-      onPointerCancel: (e) => _touchHoldOf(pane.id, terminal, ctrl).cancel(e),
+      onPointerCancel: (e) {
+        // (A computer's pointers make no hold, nor do they cancel one.)
+        if (isTouchLayout) _touchHoldOf(pane.id, terminal, ctrl).cancel(e);
+      },
       // PuTTY-style copy on highlight, a mouse's alone: never on a
       // right-click release, which is the paste gesture, nor as a finger
       // lifts (it took a phone's selection away as it was made).

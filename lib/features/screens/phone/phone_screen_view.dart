@@ -842,6 +842,21 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
                 behavior: HitTestBehavior.opaque,
               ),
             ),
+          // The mouse's buttons and wheel, each where this device keeps it:
+          // under the bar and its tab (drawn first, and kept below the tab's
+          // row), off the edges where the system's back gesture starts.
+          if (showMouse)
+            Positioned.fill(
+              child: ScreenMouseControls(
+                touch: c.touch,
+                inset: EdgeInsets.fromLTRB(
+                  _fitInsets(context).left + 6,
+                  pad.top + 44,
+                  _fitInsets(context).right + 6,
+                  pad.bottom + 10,
+                ),
+              ),
+            ),
           // The bar, or the tab that brings it back, kept inside the safe
           // area (off the Dynamic Island's side).
           Positioned(
@@ -909,22 +924,6 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
               ),
             ),
           ),
-          if (showMouse) ...[
-            Positioned(
-              left: pad.left + 8,
-              right: pad.right + 8,
-              bottom: pad.bottom + 10,
-              child: Center(child: ScreenMouseBar(touch: c.touch)),
-            ),
-            Positioned(
-              right: pad.right + 6,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: SizedBox(height: 168, child: ScreenScrollStrip(touch: c.touch)),
-              ),
-            ),
-          ],
           if (showBar)
             Positioned(
               left: 0,

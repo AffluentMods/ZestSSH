@@ -35,6 +35,7 @@ import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/broadcast/broadcast_to_hosts.dart';
 import 'package:zestssh/features/cloud_import/ui/import_hosts_entry.dart';
+import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show showPuttyImport;
 import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/features/hosts/open_selected_hosts.dart';
 import 'package:zestssh/features/screens/session/screen_shell_service.dart';
@@ -536,7 +537,10 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       action('action_import_ssh', LucideIcons.download, l10n.commandPaletteSectionActionImportSsh,
           l10n.cloudImpSshConfigDesc, () => router.push(Routes.sshConfigImport)),
       action('action_import_putty', LucideIcons.download, l10n.commandPaletteSectionActionImportPutty,
-          l10n.cloudImpPuttyDesc, () => router.push(Routes.puttyImport)),
+          l10n.cloudImpPuttyDesc, () {
+        final opener = router.routerDelegate.navigatorKey.currentContext;
+        if (opener != null) showPuttyImport(opener);
+      }),
       // ── Settings panes ──
       action('action_settings', LucideIcons.settings, l10n.settingsTitle, l10n.paletteDescSettings,
           () => router.push(Routes.settings),

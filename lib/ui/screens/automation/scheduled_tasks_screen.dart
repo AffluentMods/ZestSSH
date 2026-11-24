@@ -6,7 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/core/errors/error_codes.dart';
+import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/automation/automation_refusals.dart' show automationBlockedSaid;
+import 'package:zestssh/features/automation/widgets/schedules_table.dart';
+import 'package:zestssh/features/automation/widgets/step_targets_dialog.dart' show manyTargetsWords;
+import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
+import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -42,7 +50,9 @@ String _describeError(BuildContext context, Object error) {
   return l10n.schedTaskErrorGeneric;
 }
 
-/// Screen for managing background-scheduled SSH automation tasks.
+/// Screen for managing background-scheduled SSH automation tasks: a phone's
+/// page. A computer's shell has them as the Schedules tab of Automation, a
+/// table ([ScheduledTasksBody] with `table`), and its route opens that tab.
 ///
 /// On Android, tasks run via WorkManager even when ZestSSH is closed. On a
 /// computer (4.0) the app runs them itself while it is open or in the tray,
@@ -60,6 +70,13 @@ class ScheduledTasksScreen extends ConsumerWidget {
   static bool get _runsHere => _here != ScheduledTasksHere.none;
   static bool get _computer => _here == ScheduledTasksHere.computer;
 
+  /// Whether this device runs scheduled tasks at all (iOS does not).
+  static bool get tasksRunHere => _runsHere;
+
+  /// Whether this device is a computer that runs its tasks itself, and so
+  /// can say when each runs next.
+  static bool get computerRunsThem => _computer;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
@@ -76,7 +93,7 @@ class ScheduledTasksScreen extends ConsumerWidget {
               // Named for a screen reader, and on a computer's hover.
               tooltip: l10n.schedTaskNewTitle,
               backgroundColor: AppColors.orange,
-              onPressed: () => _showCreateDialog(context, ref),
+              onPressed: () => showNewScheduledTask(context),
               // The ink that reads on the orange (white was 2.6:1).
               child: Icon(LucideIcons.plus, color: AppColors.onBrand(AppColors.orange)),
             )
@@ -87,18 +104,38 @@ class ScheduledTasksScreen extends ConsumerWidget {
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
-                child: _buildBody(context, ref, isPro),
+                child: const ScheduledTasksBody(),
               ),
             )
-          : _buildBody(context, ref, isPro),
+          : const ScheduledTasksBody(),
     );
   }
+}
+
+/// The scheduled tasks, whichever way they are shown: a phone's cards, or
+/// ([table]) the table of a computer's Automation, Schedules tab. Before
+/// Squeezed, made-up tasks behind what it gives; on iOS, why there are none.
+class ScheduledTasksBody extends ConsumerWidget {
+  const ScheduledTasksBody({super.key, this.table = false});
+
+  /// Drawn as a computer's table, with Run now on each task.
+  final bool table;
+
+  static bool get _runsHere => ScheduledTasksScreen._runsHere;
+  static bool get _computer => ScheduledTasksScreen._computer;
 
   /// What a computer's page says above its tasks (4.0): when they run, and
   /// what comes of a run missed while ZestSSH was closed.
-  Widget _computerBanner(AppLocalizations l10n) => _InfoBanner(text: l10n.schedTaskComputerBanner);
+  Widget _computerBanner(AppLocalizations l10n) => table
+      ? Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+          child: SchedulesBanner(text: l10n.schedTaskComputerBanner),
+        )
+      : _InfoBanner(text: l10n.schedTaskComputerBanner);
 
-  Widget _buildBody(BuildContext context, WidgetRef ref, bool isPro) {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isPro = ref.watch(isProProvider);
     final l10n = AppLocalizations.of(context)!;
     // iOS: scheduling isn't available at all - say why and offer no action
     // that can't succeed here. (A computer said so too before 4.0.)
@@ -160,10 +197,12 @@ class ScheduledTasksScreen extends ConsumerWidget {
               : LockedFeatureBenefit(LucideIcons.smartphone, l10n.lockedScheduledBackground),
           LockedFeatureBenefit(LucideIcons.history, l10n.lockedScheduledLastRun),
         ],
-        preview: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-          children: [for (final t in tasks) ScheduledTaskCard(task: t, demo: true)],
-        ),
+        preview: table
+            ? SchedulesTable(tasks: tasks, demo: true)
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                children: [for (final t in tasks) ScheduledTaskCard(task: t, demo: true)],
+              ),
       );
     }
 
@@ -182,12 +221,13 @@ class ScheduledTasksScreen extends ConsumerWidget {
       data: (tasks) {
         if (tasks.isEmpty) {
           final empty = _EmptyState(
-            onCreateTap: () => _showCreateDialog(context, ref),
+            onCreateTap: () => showNewScheduledTask(context),
           );
           // A computer's says when its tasks will run before there are any.
           if (!_computer) return empty;
           return Column(children: [_computerBanner(l10n), Expanded(child: empty)]);
         }
+        if (table) return SchedulesTable(tasks: tasks);
         return Column(
           children: [
             // When the tasks run: Android's (a notification asks for a tap
@@ -218,7 +258,7 @@ class ScheduledTasksScreen extends ConsumerWidget {
                         color: AppColors.error,
                       ),
                     ),
-                    confirmDismiss: (_) => _confirmDelete(context),
+                    confirmDismiss: (_) => confirmScheduledTaskDelete(context),
                     onDismissed: (_) {
                       ref
                           .read(scheduledTasksProvider.notifier)
@@ -230,7 +270,7 @@ class ScheduledTasksScreen extends ConsumerWidget {
                       task: task,
                       onDelete: _computer
                           ? () async {
-                              if (await _confirmDelete(context) == true) {
+                              if (await confirmScheduledTaskDelete(context) == true) {
                                 await ref.read(scheduledTasksProvider.notifier).deleteTask(task.id);
                               }
                             }
@@ -246,26 +286,195 @@ class ScheduledTasksScreen extends ConsumerWidget {
     );
   }
 
-  Future<bool?> _confirmDelete(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return ZestConfirmDialog.show(
-      context,
-      tone: ZestDialogTone.destructive,
-      title: l10n.schedTaskDeleteTitle,
-      body: l10n.schedTaskDeleteMessage,
-      confirmLabel: l10n.delete,
-    );
+}
+
+/// Asks before a scheduled task is deleted: true to delete it.
+Future<bool?> confirmScheduledTaskDelete(BuildContext context) {
+  final l10n = AppLocalizations.of(context)!;
+  return ZestConfirmDialog.show(
+    context,
+    tone: ZestDialogTone.destructive,
+    title: l10n.schedTaskDeleteTitle,
+    body: l10n.schedTaskDeleteMessage,
+    confirmLabel: l10n.delete,
+  );
+}
+
+/// A new task: the app's dialog (3.4), a phone's sheet, its fields in the
+/// body and Schedule in the footer (a sheet of its own before, its button
+/// at the bottom of the fields).
+void showNewScheduledTask(BuildContext context) {
+  showZestModal<void>(
+    context: context,
+    size: ZestModalSize.standard,
+    child: const _CreateTaskSheet(),
+  );
+}
+
+// ── What a task's row and card say ───────────────────────────────
+
+/// When a scheduled task ran or runs, [at], as its row says it: the time
+/// today; yesterday or tomorrow and the time; within a week the day and the
+/// time; else the date and the time.
+String scheduledRunWhen(AppLocalizations l10n, DateTime at, {DateTime? now}) {
+  final today = now ?? DateTime.now();
+  final time = DateFormat.Hm(l10n.localeName).formatPlain(at);
+  // Counted in calendar days (a day of a change of summer time is not 24 hours).
+  final days = DateTime.utc(at.year, at.month, at.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+  if (days == 0) return time;
+  if (days == -1) return l10n.schedWhenYesterday(time);
+  if (days == 1) return l10n.schedWhenTomorrow(time);
+  if (days.abs() < 7) return DateFormat.E(l10n.localeName).add_Hm().formatPlain(at);
+  return DateFormat.MMMEd(l10n.localeName).add_Hm().formatPlain(at);
+}
+
+/// How long a run took, as said under its last run ("took 41 s").
+String scheduledRunTook(AppLocalizations l10n, Duration took) {
+  final seconds = took.inSeconds;
+  if (seconds < 1) return l10n.schedTookUnderSecond;
+  if (seconds < 60) return l10n.schedTookSeconds(seconds);
+  return l10n.schedTookMinutes(seconds ~/ 60, seconds % 60);
+}
+
+/// Why a failed run failed, in a line: the app's own reason in the person's
+/// language where it refused the run, else the first line of what the run
+/// said (an error from the host or the app, or what the command printed).
+String scheduledRunReason(AppLocalizations l10n, ScheduledRunOutcome outcome) {
+  final refused = AutomationBlocked.values.where((b) => b.name == outcome.refusal).firstOrNull;
+  if (refused != null) return automationBlockedSaid(l10n, refused);
+  final said = outcome.reason?.trim() ?? '';
+  if (said.isEmpty) return l10n.schedFailedNoReason;
+  final first = said.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => said).trim();
+  return first;
+}
+
+/// The error code a failed run named, where it named one.
+ErrorCode? scheduledRunCode(ScheduledRunOutcome outcome) => ErrorCodes.codeIn(outcome.reason ?? '');
+
+/// [scheduledRunReason] with the code it named, where there is one.
+String scheduledRunReasonLine(AppLocalizations l10n, ScheduledRunOutcome outcome) {
+  final reason = scheduledRunReason(l10n, outcome);
+  final code = scheduledRunCode(outcome);
+  if (code == null || reason.contains(code.code)) return reason;
+  return l10n.schedReasonWithCode(reason, code.code);
+}
+
+/// What a failed run said, in full, with Copy details (the report: scrubbed,
+/// in English, as every Copy details is).
+Future<void> showScheduledRunDetails(BuildContext context, WidgetRef ref, ScheduledTask task) {
+  final l10n = AppLocalizations.of(context)!;
+  final outcome = ScheduledRunOutcome.parse(task.lastResult) ?? const ScheduledRunOutcome(ok: false);
+  final line = scheduledRunReasonLine(l10n, outcome);
+  final said = outcome.reason?.trim() ?? '';
+  final exit = outcome.exitCode;
+  final when = task.lastRunAt == null ? '' : scheduledRunWhen(l10n, task.lastRunAt!);
+  final report = ErrorReport.build(
+    what: line,
+    where: 'Scheduled task: its last run (${ScheduledTaskAction.fromKey(task.action).key})',
+    details: [
+      if (said.isNotEmpty) said,
+      if (exit != null && exit != 0) 'Exit status: $exit',
+      if (outcome.refusal != null) 'Refused: ${outcome.refusal}',
+    ].join('\n'),
+  );
+  return ZestConfirmDialog.show(
+    context,
+    tone: ZestDialogTone.warning,
+    title: l10n.schedDetailsTitle(task.name),
+    body: l10n.schedDetailsBody(when),
+    showCancel: false,
+    confirmLabel: l10n.close,
+    detail: Column(
+      key: ValueKey('sched-details-body-${task.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 220),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.v3Background,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.v3BorderSubtle),
+            ),
+            child: SingleChildScrollView(
+              // Masked while a screen is recorded: what a host said can name it.
+              child: SelectableText(
+                Redactable.freeText(said.isEmpty ? line : said).displayIn(ref),
+                style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, height: 1.45, color: AppColors.v3TextPrimary),
+              ),
+            ),
+          ),
+        ),
+        if (said.isNotEmpty && line != said) ...[
+          const SizedBox(height: 8),
+          Text(line, style: TextStyle(fontSize: 12.5, color: AppColors.v3TextSecondary)),
+        ],
+        if (exit != null && exit != 0) ...[
+          const SizedBox(height: 6),
+          Text(l10n.schedDetailsExit(exit), style: TextStyle(fontSize: 12.5, color: AppColors.v3TextSecondary)),
+        ],
+        const SizedBox(height: 4),
+        Align(alignment: AlignmentDirectional.centerStart, child: CopyDetailsButton(detail: report)),
+      ],
+    ),
+  );
+}
+
+/// What a task runs, in a line: its command, its snippet, or that it runs a
+/// workflow and how many steps it has.
+String scheduledTaskWhat(AppLocalizations l10n, ScheduledTask task, List<Workflow> workflows) {
+  switch (ScheduledTaskAction.fromKey(task.action)) {
+    case ScheduledTaskAction.execute:
+      return task.command ?? '';
+    case ScheduledTaskAction.snippet:
+      return l10n.schedSnippetNamed(task.snippetName ?? '');
+    case ScheduledTaskAction.workflow:
+      final workflow = workflows.where((w) => w.id == task.workflowId).firstOrNull;
+      return workflow == null ? l10n.schedTaskWorkflow : l10n.schedWorkflowSteps(workflow.steps.length);
+  }
+}
+
+/// The host a task runs on, as its row names it: its host's name; for a
+/// workflow, what its steps run on (one host or group, or the first and how
+/// many more).
+String scheduledTaskHost(
+  AppLocalizations l10n,
+  WidgetRef ref,
+  ScheduledTask task,
+  List<ConnectionWithDetails> connections,
+  List<Workflow> workflows,
+) {
+  String hostName(String? id) {
+    final c = connections.where((c) => c.connection.id == id).firstOrNull;
+    return c == null ? l10n.schedHostGone : Redactable.host(c.connection.label).displayIn(ref);
   }
 
-  /// A new task: the app's dialog (3.4), a phone's sheet, its fields in the
-  /// body and Schedule in the footer (a sheet of its own before, its button
-  /// at the bottom of the fields).
-  void _showCreateDialog(BuildContext context, WidgetRef ref) {
-    showZestModal<void>(
-      context: context,
-      size: ZestModalSize.standard,
-      child: const _CreateTaskSheet(),
-    );
+  if (ScheduledTaskAction.fromKey(task.action) != ScheduledTaskAction.workflow) return hostName(task.connectionId);
+  final workflow = workflows.where((w) => w.id == task.workflowId).firstOrNull;
+  if (workflow == null) return l10n.schedHostGone;
+  final on = <String>{
+    for (final s in workflow.steps)
+      if (!s.disabled && s.usesHosts)
+        if (s.manyTargets)
+          manyTargetsWords(l10n, ref, all: s.targetAll, groupId: s.targetGroupId, hosts: s.targetIds) ?? ''
+        else if (s.connectionId != null)
+          hostName(s.connectionId),
+  }..remove('');
+  if (on.isEmpty) return l10n.schedNoHosts;
+  if (on.length == 1) return on.first;
+  return '${on.first} +${on.length - 1}';
+}
+
+/// Runs [task] now from a page (its Run now, or Try again), and says so
+/// where it was turned off or deleted first.
+Future<void> runScheduledTaskFromPage(BuildContext context, WidgetRef ref, ScheduledTask task) async {
+  final l10n = AppLocalizations.of(context)!;
+  if (ref.read(scheduledTasksRunningProvider).contains(task.id)) return;
+  final ran = await ref.read(runScheduledTaskNowProvider)(task);
+  if (!ran && context.mounted) {
+    showTopSnackBar(context, l10n.schedRunNowNotRun(task.name), isWarning: true);
   }
 }
 
@@ -346,6 +555,19 @@ class ScheduledTaskCard extends ConsumerWidget {
     final next = !demo && task.enabled && ScheduledTasksScreen._computer
         ? ref.read(computerTaskSchedulerProvider).nextDue(task)
         : null;
+    // Where it runs, and why its last run failed where it did (the reason
+    // was kept and never shown: a red mark was all).
+    final host = demo
+        ? null
+        : scheduledTaskHost(
+            l10n,
+            ref,
+            task,
+            ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const [],
+            ref.watch(automationWorkflowsProvider).valueOrNull ?? const <Workflow>[],
+          );
+    final outcome = ScheduledRunOutcome.parse(task.lastResult);
+    final failed = task.lastRunAt != null && outcome != null && !outcome.ok;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -388,6 +610,16 @@ class ScheduledTaskCard extends ConsumerWidget {
                     : AppColors.textSecondary.withAlpha(150),
               ),
             ),
+            if (host != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                l10n.schedCardOn(host),
+                key: ValueKey('sched-task-host-${task.id}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
             if (task.lastRunAt != null) ...[
               const SizedBox(height: 2),
               Row(
@@ -412,10 +644,42 @@ class ScheduledTaskCard extends ConsumerWidget {
                 ],
               ),
             ],
+            if (failed && !demo) ...[
+              const SizedBox(height: 2),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Flexible(
+                    child: RedactedText(
+                      Redactable.freeText(l10n.schedFailedLine(scheduledRunReasonLine(l10n, outcome))),
+                      key: ValueKey('sched-task-reason-${task.id}'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: AppColors.error),
+                    ),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  key: ValueKey('sched-task-details-${task.id}'),
+                  onPressed: () => showScheduledRunDetails(context, ref, task),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.accentInk,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: Size(0, minTapTarget(context)),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  child: Text(l10n.schedDetails),
+                ),
+              ),
+            ],
             if (next != null) ...[
               const SizedBox(height: 2),
               Text(
-                l10n.schedTaskNextRun(_formatNext(context, next)),
+                _nextRunText(context, next),
                 key: ValueKey('sched-task-next-${task.id}'),
                 style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
               ),
@@ -469,6 +733,15 @@ class ScheduledTaskCard extends ConsumerWidget {
 
   /// When a computer runs the task next: the time today, else the day and
   /// the time; a time already past is now (it runs at the next look).
+  /// When [next] is, said: a time, or (due already: missed while ZestSSH
+  /// was closed, or its time just came) that it runs within the minute. It
+  /// said the time it was, which read as a time it was set for.
+  String _nextRunText(BuildContext context, DateTime next) {
+    final l10n = AppLocalizations.of(context)!;
+    if (!next.isAfter(DateTime.now())) return l10n.schedTaskDueNow;
+    return l10n.schedTaskNextRun(_formatNext(context, next));
+  }
+
   String _formatNext(BuildContext context, DateTime next) {
     final l10n = AppLocalizations.of(context)!;
     final now = DateTime.now();

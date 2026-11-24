@@ -4,11 +4,45 @@
 // above one to one (crisp remote pixels when zoomed); a picture scaled down is
 // smoothed a little so text stays legible. With smooth scaling on (4.0, step
 // 4) the picture is smoothed wherever a remote pixel is not a whole number of
-// the screen's own pixels.
-import 'package:flutter/rendering.dart';
+// the screen's own pixels. Where the picture is the engine's texture (4.3) the
+// painter draws only the cursor, over [ScreenTexturePicture].
+import 'package:flutter/widgets.dart';
 import 'package:zestssh/theme/app_colors.dart';
 
 import 'screen_controller.dart';
+
+/// The picture where the engine keeps it as one texture (4.3, Windows and Linux): placed and
+/// filtered as [ScreenPainter] draws the tiles. Nothing where the picture is tiles.
+class ScreenTexturePicture extends StatelessWidget {
+  const ScreenTexturePicture({super.key, required this.controller});
+
+  final ScreenController controller;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final id = controller.pictureTexture;
+          final v = controller.viewport;
+          if (id == null || !v.hasRemote) return const SizedBox.shrink();
+          final at = v.pictureRect;
+          return ClipRect(
+            child: Stack(
+              children: [
+                Positioned.fromRect(
+                  rect: at,
+                  child: Texture(
+                    key: const ValueKey('screen-texture'),
+                    textureId: id,
+                    filterQuality: ScreenPainter.filterFor(v.scale, v.devicePixelRatio, smooth: controller.smoothScaling),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+}
 
 class ScreenPainter extends CustomPainter {
   ScreenPainter(this.controller) : super(repaint: controller);

@@ -153,13 +153,13 @@ void main() {
     expect(shown(tester), greaterThan(before));
     expect(tester.widget<TerminalView>(paneView()).focusNode!.hasFocus, isTrue);
 
-    // The keyboard types "ls" (the field starts with two spaces, so that a
+    // The keyboard types "ls" (the field starts with six spaces, so that a
     // deletion with nothing typed is seen), then deletes one.
     tester.testTextInput.updateEditingValue(
-        const TextEditingValue(text: '  ls', selection: TextSelection.collapsed(offset: 4)));
+        const TextEditingValue(text: '      ls', selection: TextSelection.collapsed(offset: 8)));
     await tester.pump();
     tester.testTextInput.updateEditingValue(
-        const TextEditingValue(text: ' ', selection: TextSelection.collapsed(offset: 1)));
+        const TextEditingValue(text: '     ', selection: TextSelection.collapsed(offset: 5)));
     await tester.pump();
     expect(keysTo0(), ['6c 73', '7f']);
     expect(shell, isEmpty);
@@ -187,7 +187,7 @@ void main() {
     expect(shown(tester), greaterThan(before));
     expect(tester.widget<TerminalView>(paneView()).focusNode!.hasFocus, isTrue);
     tester.testTextInput.updateEditingValue(
-        const TextEditingValue(text: '  q', selection: TextSelection.collapsed(offset: 3)));
+        const TextEditingValue(text: '      q', selection: TextSelection.collapsed(offset: 7)));
     await tester.pump();
     expect(keysTo0(), ['71']);
     expect(shell, isEmpty);

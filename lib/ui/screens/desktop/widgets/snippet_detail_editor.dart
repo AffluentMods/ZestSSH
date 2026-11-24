@@ -592,16 +592,19 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
               _WorkflowUsageBanner(count: referencingWorkflows),
               const SizedBox(height: 16),
             ],
-            // Label + Category share one row (Label the wider of the two).
+            // Label + Category share one row.
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Halves, so the category's hint (an example) is not cut.
                 Expanded(
-                  flex: 14,
+                  flex: 12,
                   child: ZestField(
                     label: l10n.snippetsLabel,
                     controller: _labelCtrl,
-                    placeholder: l10n.snippetsLabelHint,
+                    // Hints say they are examples, so an empty field never
+                    // reads as one already filled in.
+                    placeholder: l10n.snippetsExampleHint(l10n.snippetsLabelHint),
                     labelWidth: _snippetLabelWidth(context, l10n),
                     onChanged: (_) {
                       _markDirty();
@@ -611,7 +614,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  flex: 10,
+                  flex: 12,
                   child: _CategoryField(
                     controller: _categoryCtrl,
                     labelWidth: _snippetLabelWidth(context, l10n),
@@ -627,7 +630,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
               isMono: true,
               maxLines: 6,
               labelWidth: _snippetLabelWidth(context, l10n),
-              placeholder: r'docker restart ${NAME:-web}',
+              placeholder: l10n.snippetsExampleHint(r'docker restart ${NAME}'),
               onChanged: _onCommandChanged,
             ),
             const SizedBox(height: 14),
@@ -636,21 +639,30 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
               controller: _descCtrl,
               maxLines: 3,
               labelWidth: _snippetLabelWidth(context, l10n),
-              placeholder: r'What does this snippet do?',
+              placeholder: l10n.snippetsAboutHint,
               onChanged: (_) => _markDirty(),
             ),
             const SizedBox(height: 22),
             _variablesSection(l10n, vars),
             const SizedBox(height: 22),
-            // Run options + Usage, two columns beside each other.
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _runOptionsSection(l10n)),
-                const SizedBox(width: 18),
-                Expanded(child: _usageSection(l10n)),
-              ],
-            ),
+            // Run options + Usage, two columns beside each other; Usage only
+            // once there is some (a new snippet's said Never, Never, 0
+            // workflows), Run options on its own until then.
+            if (_hasUsage())
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _runOptionsSection(l10n)),
+                  const SizedBox(width: 18),
+                  Expanded(child: _usageSection(l10n)),
+                ],
+              )
+            else
+              ConstrainedBox(
+                key: const ValueKey('snippet-editor-no-usage'),
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: _runOptionsSection(l10n),
+              ),
           ],
         ),
       ),
@@ -749,6 +761,14 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
         ),
       ],
     );
+  }
+
+  /// Whether the snippet open has any usage to show: it has run on this
+  /// device, or a workflow runs it.
+  bool _hasUsage() {
+    final id = widget.snippet?.id;
+    if (id == null) return false;
+    return ref.watch(snippetUsageProvider)[id] != null || _referencingWorkflows() > 0;
   }
 
   /// Right column of the bottom section: run count, last run, and how many
@@ -1467,7 +1487,7 @@ class _CategoryFieldState extends ConsumerState<_CategoryField> {
           controller: widget.controller,
           focusNode: _focusNode,
           focused: _focused,
-          placeholder: l10n.snippetsCategoryHint,
+          placeholder: l10n.snippetsExampleHint(l10n.snippetsCategoryHint),
           onChanged: _onFieldChanged,
         ),
       ),

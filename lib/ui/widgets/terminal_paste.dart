@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/features/shortcuts/default_bindings.dart';
+import 'package:zestssh/features/terminal/send_to_server.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
 import 'package:zestssh/features/shortcuts/shortcut_key.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -26,15 +27,25 @@ import 'package:zestssh/utils/hidden_characters.dart';
 /// dangerous-command guard when the user has it on, then hands the text to
 /// xterm's `paste()`, which wraps it in bracketed-paste escapes when the
 /// shell supports it and normalises line endings.
+///
+/// With no text on the clipboard but an image (a photo copied on an iPad, a
+/// screenshot), the image is sent to the server of session [sendTo] and its
+/// path typed (4.3, [pasteImageToServer]): a program there reads it by its
+/// path, as Claude Code does.
 Future<void> pasteClipboardIntoTerminal(
   BuildContext context,
   WidgetRef ref,
-  Terminal terminal,
-) async {
+  Terminal terminal, {
+  String? sendTo,
+}) async {
   final data = await Clipboard.getData(Clipboard.kTextPlain);
   final raw = data?.text;
   if (!context.mounted) return;
-  if (raw == null || raw.isEmpty) return tellNothingToPaste(context);
+  if (raw == null || raw.isEmpty) {
+    if (sendTo != null && await pasteImageToServer(context, ref, sessionId: sendTo, terminal: terminal)) return;
+    if (context.mounted) tellNothingToPaste(context);
+    return;
+  }
   await pasteTextIntoTerminal(context, ref, terminal, raw);
 }
 

@@ -10,6 +10,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/ui/screens/editor/editor_source.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
+import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
 
 /// A file for the editor's tests, held here: what it holds, when it was
 /// changed, whether its host is connected, and what was written to it.
@@ -17,10 +18,17 @@ class FakeEditorSource extends EditorSource {
   /// On [host] where one is given, else on a Personal host whose id comes
   /// from its label (this computer where it has none).
   FakeEditorSource(this.path,
-      {this.hostLabel = 'web-01', EditorHost? host, String text = 'hello\n', List<int>? bytes, this.accessIs})
+      {this.hostLabel = 'web-01',
+      EditorHost? host,
+      String text = 'hello\n',
+      List<int>? bytes,
+      this.accessIs,
+      this.folder,
+      Map<String, String>? siblings})
       : bytes = Uint8List.fromList(bytes ?? utf8.encode(text)),
         host = host ??
-            (hostLabel == null ? const EditorHost.thisComputer() : EditorHost.saved(connectionId: 'id-$hostLabel'));
+            (hostLabel == null ? const EditorHost.thisComputer() : EditorHost.saved(connectionId: 'id-$hostLabel')),
+        siblings = siblings ?? {};
 
   @override
   final String path;
@@ -97,13 +105,18 @@ class FakeEditorSource extends EditorSource {
     return connected;
   }
 
-  /// Other files on the same host, for the tab strip's "+".
-  final Map<String, String> siblings = {};
+  /// Other files on the same host, for Open files, by path: what each holds.
+  final Map<String, String> siblings;
+
+  /// Its host's files, for Open files to list; null where they cannot be.
+  final PaneFileSource? folder;
 
   @override
-  EditorSource? sibling(String path) => siblings.containsKey(path)
-      ? FakeEditorSource(path, hostLabel: hostLabel, host: host, text: siblings[path]!)
-      : FakeEditorSource(path, hostLabel: hostLabel, host: host, text: '');
+  PaneFileSource? get folderFiles => folder;
+
+  @override
+  EditorSource? sibling(String path) =>
+      FakeEditorSource(path, hostLabel: hostLabel, host: host, text: siblings[path] ?? '', folder: folder, siblings: siblings);
 }
 
 /// A page with a button per file in [files] ("open path"), each opening it

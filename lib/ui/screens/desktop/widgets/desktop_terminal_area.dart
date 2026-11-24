@@ -65,6 +65,7 @@ import 'package:zestssh/features/screens/desktop/screen_pane.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/pane_keys_row.dart';
 import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart' show hardwareKeyboardUseProvider;
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
+import 'package:zestssh/features/terminal/send_to_server.dart';
 
 /// The main terminal area with tab bar, split panes, and terminal views.
 /// One stable key per SFTP dock leaf, so the browser survives moving sides.
@@ -1781,7 +1782,9 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
     selection: () => _termController.selection,
     onMenu: (at) {
       final terminal = ref.read(activeSessionsProvider)[widget.sessionId]?.session?.terminal;
-      if (mounted && terminal != null) showTerminalTouchMenu(context, ref, at, terminal, _termController);
+      if (mounted && terminal != null) {
+        showTerminalTouchMenu(context, ref, at, terminal, _termController, sendTo: widget.sessionId);
+      }
     },
   );
 
@@ -2013,6 +2016,18 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
                         // (Only what is on show hears of it, _droppedHere: a
                         // pane of a split without the keyboard is on show.)
                         if (ref.read(supportHubOpenProvider)) return;
+                        // An SSH session's server gets the files, and their
+                        // paths there are typed (4.3: the drop hint said it
+                        // uploads, and a path of this computer names nothing
+                        // on the server); any other terminal gets their paths
+                        // on this computer, as before.
+                        if (sshServiceOfShell(ref.read(activeSessionsProvider)[widget.sessionId]?.session?.shell) != null) {
+                          sendFilesToTerminal(context, ref,
+                              sessionId: widget.sessionId,
+                              terminal: terminal,
+                              files: [for (final p in paths) FileToSend.path(p.split(RegExp(r'[\\/]')).last, p)]);
+                          return;
+                        }
                         typeDroppedPaths(context, terminal, paths);
                       },
                       onTextDropped: (text) {
@@ -2108,7 +2123,7 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
                           // by them is asked about where it looks
                           // dangerous.
                           shortcuts: terminalKeys(
-                            paste: () => pasteClipboardIntoTerminal(context, ref, terminal),
+                            paste: () => pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId),
                             bindings: keys,
                             selected: () => _termController.selection != null,
                           ),
@@ -2244,7 +2259,7 @@ class _TerminalPaneState extends ConsumerState<_TerminalPane> {
     BuildContext context,
     Terminal terminal,
   ) =>
-      pasteClipboardIntoTerminal(context, ref, terminal);
+      pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId);
 
   // NOTE: the old `_showTerminalContextMenu` was removed in favour
   // of right-click → quick paste (see [_quickPasteFromClipboard]).

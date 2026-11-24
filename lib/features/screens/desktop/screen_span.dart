@@ -6,6 +6,7 @@
 // does with "Use all my monitors". Windows first: its runner lists the
 // monitors and stretches the window (windows/runner/monitor_span.cpp); on
 // other computers the channel answers nothing and the action is not offered.
+import 'dart:async';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/services.dart';
@@ -48,6 +49,10 @@ abstract interface class MonitorSpanner {
   /// This PC's monitors, the primary one first; empty where it cannot say.
   Future<List<LocalMonitor>> monitors();
 
+  /// Each time a monitor is added, taken away or changed while the window
+  /// is stretched over them.
+  Stream<void> get displaysChanged;
+
   /// Stretches the window over [area] (real pixels), borderless and on top.
   Future<bool> span(Rect area);
 
@@ -61,6 +66,18 @@ class ChannelMonitorSpanner implements MonitorSpanner {
   const ChannelMonitorSpanner();
 
   static const _methods = MethodChannel('zestssh/monitor_span');
+
+  static final StreamController<void> _changed = () {
+    final c = StreamController<void>.broadcast();
+    _methods.setMethodCallHandler((call) async {
+      if (call.method == 'displaysChanged') c.add(null);
+      return null;
+    });
+    return c;
+  }();
+
+  @override
+  Stream<void> get displaysChanged => _changed.stream;
 
   @override
   Future<List<LocalMonitor>> monitors() async {

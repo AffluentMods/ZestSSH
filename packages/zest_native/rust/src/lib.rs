@@ -391,6 +391,75 @@ pub unsafe extern "C" fn zest_screen_free_frame(packet: *mut screen::FramePacket
     unsafe { screen::free_packet(packet) }
 }
 
+/// A texture for a Flutter engine to draw a picture from, updated in place (4.3,
+/// screen::texture): its number, or 0 where too many are open.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_open() -> u64 {
+    screen::texture::open()
+}
+
+/// One tile of a frame of [width] by [height] into texture [id]: [w] by [h] RGBA pixels at [x],
+/// [y] ([len] bytes at [pixels]). A frame of another size makes the picture that size first.
+/// 1 where it was taken, 0 where not (no such texture, a tile outside its frame, too few bytes).
+///
+/// # Safety
+/// [pixels] must hold [len] readable bytes.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zest_texture_put(
+    id: u64,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    pixels: *const u8,
+    len: usize,
+) -> i32 {
+    let Some(texture) = screen::texture::get(id) else { return 0 };
+    if pixels.is_null() {
+        return 0;
+    }
+    // SAFETY: as the caller promises.
+    let pixels = unsafe { std::slice::from_raw_parts(pixels, len) };
+    i32::from(texture.put(width, height, x, y, w, h, pixels))
+}
+
+/// No picture in texture [id] until its next frame.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_clear(id: u64) {
+    if let Some(texture) = screen::texture::get(id) {
+        texture.clear();
+    }
+}
+
+/// Lets texture [id] go (an engine reading it keeps what it reads until it is done).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_free(id: u64) {
+    screen::texture::free(id)
+}
+
+/// What a Windows engine's pixel buffer texture calls (FlutterDesktopPixelBufferTextureCallback),
+/// its user data a texture's number: the app's runner registers it with that number.
+///
+/// # Safety
+/// Called by one engine's raster thread, as the engine calls such a callback.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_texture_pixel_buffer(
+    width: usize,
+    height: usize,
+    user_data: *mut std::ffi::c_void,
+) -> *const screen::texture::PixelBuffer {
+    // SAFETY: as the caller promises.
+    unsafe { screen::texture::pixel_buffer(width, height, user_data) }
+}
+
 /// Frees bytes a callback handed over.
 ///
 /// # Safety

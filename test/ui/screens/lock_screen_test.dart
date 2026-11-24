@@ -17,6 +17,7 @@ import 'package:zestssh/services/security_lock_service.dart';
 import 'package:zestssh/services/vault_slot_service.dart';
 import 'package:zestssh/ui/screens/security/security_lock_screen.dart';
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/utils/redactor.dart';
 
 /// A lock whose PIN is 1234, whose wrong PINs are counted as the real one counts
 /// them (a wait from the tenth), whose wait the test counts down itself, and whose
@@ -92,6 +93,8 @@ class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref, Map<String, SessionState> sessions) {
     state = sessions;
   }
+
+  void show(Map<String, SessionState> sessions) => state = sessions;
 }
 
 /// The 4.0 lock screen's flows: one PIN
@@ -507,6 +510,41 @@ void main() {
 
       await pump(tester, _Lock(), sessions: sessions, prefs: {'lock_sessions_shown': 'names'});
       expect(tester.widget<Text>(find.byKey(const ValueKey('lock-session-names'))).data, 'web-01, db-primary');
+      await takeDown(tester);
+
+      // Recording mode on: the names are masked, none shown as it is.
+      addTearDown(() => Redactor.instance.enabled = false);
+      await pump(tester, _Lock(),
+          sessions: many, prefs: {'lock_sessions_shown': 'names', 'recording_mode_enabled': true});
+      expect(Redactor.instance.enabled, isTrue);
+      expect(find.text(l10n.lockSessionsConnected(5)), findsOneWidget);
+      final masked = tester.widget<Text>(find.byKey(const ValueKey('lock-session-names'))).data!;
+      for (final name in ['web-01', 'db-primary', 'grafana-box']) {
+        expect(masked, isNot(contains(name)), reason: 'recording mode masks $name');
+      }
+      expect(masked, endsWith(l10n.lockSessionsNamesMore('', 2).trim()), reason: 'how many more is still said');
+      await takeDown(tester);
+    });
+
+    testWidgets("a change to the sessions that leaves the connected ones' names as they were draws nothing again",
+        (tester) async {
+      final c = await pump(tester, _Lock(), sessions: sessions, prefs: {'lock_sessions_shown': 'names'});
+      final element = tester.element(find.byType(SecurityLockScreen));
+      expect(element.dirty, isFalse);
+      // A session on its way changes; the connected ones stay as they were.
+      final notifier = c.read(activeSessionsProvider.notifier) as _Sessions;
+      notifier.show({
+        ...c.read(activeSessionsProvider),
+        'c': const SessionState(status: SessionStatus.disconnected, connectionLabel: 'staging-api'),
+      });
+      expect(element.dirty, isFalse, reason: 'the lock screen is not built again for it');
+      await tester.pump();
+
+      // A connected one going is drawn.
+      notifier.show({...c.read(activeSessionsProvider)}..remove('b'));
+      expect(element.dirty, isTrue);
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const ValueKey('lock-session-names'))).data, 'web-01');
       await takeDown(tester);
     });
 

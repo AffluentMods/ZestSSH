@@ -30,10 +30,14 @@ Future<bool> _open(Uri link) async {
 /// left or the caller goes away. Each closes itself once its sign-in is over
 /// (done, failed or cancelled); one taken away with its page (the lock
 /// screen) stays queued and is shown again at the next pending check.
+///
+/// [track], where given, wraps each dialog as it is shown (see
+/// showServerQuestions).
 Future<void> showSignInNotices(
   BuildContext context,
   WidgetRef ref, {
   required bool Function() isMounted,
+  Future<void> Function(Future<void> Function() show)? track,
 }) async {
   SignInNoticeRequest? next() => ref.read(signInNoticeProvider);
   var request = next();
@@ -41,8 +45,9 @@ Future<void> showSignInNotices(
     final current = request;
     if (current.isOpen) {
       try {
+        Future<void> show() => showSignInLinkDialog(context, current);
         await Future.any<void>([
-          showSignInLinkDialog(context, current),
+          track == null ? show() : track(show),
           current.cancelled.then((_) {}),
         ]);
       } catch (e) {

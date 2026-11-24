@@ -32,6 +32,15 @@ const kMcpPath = '/mcp';
 /// The largest request body read.
 const kMcpMaxBody = 1024 * 1024;
 
+/// How long a request's body may take to arrive. An app on this computer
+/// sends its few kilobytes at once; one that sends a byte now and then would
+/// otherwise hold its place among [kMcpMaxRequests] for as long as it liked.
+const kMcpBodyTimeout = Duration(seconds: 10);
+
+/// How many requests are served at once; more are refused with 503. A tool
+/// call can wait minutes for the person, so a few are expected, never many.
+const kMcpMaxRequests = 16;
+
 /// A new token: 32 random bytes, base64url.
 String newMcpToken() {
   final random = Random.secure();
@@ -44,15 +53,22 @@ class McpServer {
     required this.protocol,
     required this.token,
     required this.port,
+    this.bodyTimeout = kMcpBodyTimeout,
+    this.maxRequests = kMcpMaxRequests,
     Future<HttpServer> Function(Object address, int port)? bind,
   }) : _bind = bind ?? ((address, port) => HttpServer.bind(address, port));
 
   final McpProtocol protocol;
   final String token;
   final int port;
+  final Duration bodyTimeout;
+  final int maxRequests;
   final Future<HttpServer> Function(Object address, int port) _bind;
 
   HttpServer? _server;
+
+  /// Requests being served now.
+  int _serving = 0;
 
   /// The port listened on (the one asked for; port 0 in tests: the one given).
   int? get boundPort => _server?.port;
@@ -84,11 +100,35 @@ class McpServer {
   }
 
   Future<void> _handle(HttpRequest request) async {
+    final arrived = DateTime.now();
+    final res = request.response;
+    if (_serving >= maxRequests) {
+      // Not read: the connection is closed after the answer instead.
+      try {
+        res.persistentConnection = false;
+        res.statusCode = HttpStatus.serviceUnavailable;
+        res.headers.set(HttpHeaders.retryAfterHeader, '5');
+        await res.close();
+      } catch (_) {}
+      return;
+    }
+    _serving++;
+    try {
+      await _serve(request, arrived);
+    } finally {
+      _serving--;
+    }
+  }
+
+  Future<void> _serve(HttpRequest request, DateTime arrived) async {
     final res = request.response;
     try {
       final refusal = _refusal(request);
       if (refusal != null) {
-        await _drain(request);
+        if ((await _readBody(request, keep: false)).kind == _BodyKind.timedOut) {
+          await _timedOut(res);
+          return;
+        }
         if (refusal == HttpStatus.unauthorized) {
           res.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer realm="ZestSSH"');
         }
@@ -108,7 +148,12 @@ class McpServer {
         await res.close();
         return;
       }
-      final body = await _readBody(request);
+      final read = await _readBody(request, keep: true);
+      if (read.kind == _BodyKind.timedOut) {
+        await _timedOut(res);
+        return;
+      }
+      final body = read.text;
       if (body == null) {
         res.statusCode = HttpStatus.requestEntityTooLarge;
         await res.close();
@@ -116,7 +161,8 @@ class McpServer {
       }
       final headers = <String, String>{};
       request.headers.forEach((name, values) => headers[name.toLowerCase()] = values.join(','));
-      final answer = await protocol.handle(request.method, headers, body, newSessionId: _newSessionId);
+      final answer =
+          await protocol.handle(request.method, headers, body, newSessionId: _newSessionId, arrivedAt: arrived);
       res.statusCode = answer.status;
       answer.headers.forEach(res.headers.set);
       res.headers.set('cache-control', 'no-store');
@@ -153,30 +199,62 @@ class McpServer {
     return null;
   }
 
-  static Future<void> _drain(HttpRequest request) async {
+  /// A body that did not arrive in [bodyTimeout]: 408, and the connection
+  /// closed (what is left of the body is not waited for).
+  static Future<void> _timedOut(HttpResponse res) async {
     try {
-      await request.drain<void>();
+      res.persistentConnection = false;
+      res.statusCode = HttpStatus.requestTimeout;
+      await res.close();
     } catch (_) {}
   }
 
-  /// The body as text; null when it is larger than [kMcpMaxBody].
-  static Future<String?> _readBody(HttpRequest request) async {
-    if (request.contentLength > kMcpMaxBody) {
-      await _drain(request);
-      return null;
-    }
+  /// Reads the request's body to its end, in [bodyTimeout] at most: its text
+  /// where [keep] ([_Body.tooLarge] past [kMcpMaxBody]), else read only so
+  /// that the answer reaches the client.
+  Future<_Body> _readBody(HttpRequest request, {required bool keep}) async {
     final bytes = BytesBuilder(copy: false);
-    var tooLarge = false;
-    await for (final chunk in request) {
-      // (Read to its end all the same, so the answer reaches the client.)
-      if (tooLarge) continue;
-      bytes.add(chunk);
-      if (bytes.length > kMcpMaxBody) {
-        tooLarge = true;
-        bytes.clear();
-      }
+    var tooLarge = request.contentLength > kMcpMaxBody;
+    final done = Completer<_Body>();
+    // (Not cancelled at its time: a request cancelled closes the connection
+    // with no answer. The rest is thrown away as it comes, and the
+    // connection closes after the answer.)
+    final timer = Timer(bodyTimeout, () {
+      if (done.isCompleted) return;
+      bytes.clear();
+      done.complete(_Body.timedOut);
+    });
+    request.listen(
+      (chunk) {
+        // (Read to its end all the same, so the answer reaches the client.)
+        if (!keep || tooLarge || done.isCompleted) return;
+        bytes.add(chunk);
+        if (bytes.length > kMcpMaxBody) {
+          tooLarge = true;
+          bytes.clear();
+        }
+      },
+      onDone: () {
+        if (done.isCompleted) return;
+        if (!keep) {
+          done.complete(_Body.read);
+        } else {
+          done.complete(tooLarge ? _Body.tooLarge : _Body(utf8.decode(bytes.takeBytes(), allowMalformed: true)));
+        }
+      },
+      onError: (Object e) {
+        if (done.isCompleted) return;
+        // A body that is kept failed the request; one read only to be
+        // thrown away has nothing left to fail.
+        keep ? done.completeError(e) : done.complete(_Body.read);
+      },
+      cancelOnError: true,
+    );
+    try {
+      return await done.future;
+    } finally {
+      timer.cancel();
     }
-    return tooLarge ? null : utf8.decode(bytes.takeBytes(), allowMalformed: true);
   }
 
   static String _newSessionId() {
@@ -184,6 +262,26 @@ class McpServer {
     return List<int>.generate(16, (_) => random.nextInt(256)).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 }
+
+/// What reading a request's body came to: its [text], or one of the others.
+class _Body {
+  const _Body(this.text) : kind = _BodyKind.text;
+  const _Body._(this.kind) : text = null;
+
+  final String? text;
+  final _BodyKind kind;
+
+  /// Read to its end and not kept.
+  static const read = _Body._(_BodyKind.read);
+
+  /// Larger than [kMcpMaxBody].
+  static const tooLarge = _Body._(_BodyKind.tooLarge);
+
+  /// Not all there in time.
+  static const timedOut = _Body._(_BodyKind.timedOut);
+}
+
+enum _BodyKind { text, read, tooLarge, timedOut }
 
 /// Whether a request's `Host` names this computer's loopback (127.0.0.1,
 /// localhost or [::1], any port). A page that reached 127.0.0.1 through a

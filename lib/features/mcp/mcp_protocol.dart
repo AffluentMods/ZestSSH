@@ -52,7 +52,7 @@ abstract final class McpError {
 /// client gave of itself (an AI app says what it likes; it is shown as what
 /// it says it is, never trusted for anything).
 class McpCaller {
-  const McpCaller({this.name, this.version, this.cancelled});
+  const McpCaller({this.name, this.version, this.cancelled, this.arrivedAt});
 
   final String? name;
   final String? version;
@@ -64,8 +64,15 @@ class McpCaller {
   /// no way to know.
   final Future<void>? cancelled;
 
+  /// When the tool call's request reached the server: a question it asks
+  /// has its time counted from here, not from when its turn on screen came,
+  /// so questions waiting behind others cannot pile up for ever. Null: from
+  /// when it is asked.
+  final DateTime? arrivedAt;
+
   /// This caller for one tool call, which [cancelled] ends.
-  McpCaller during(Future<void> cancelled) => McpCaller(name: name, version: version, cancelled: cancelled);
+  McpCaller during(Future<void> cancelled, {DateTime? arrivedAt}) =>
+      McpCaller(name: name, version: version, cancelled: cancelled, arrivedAt: arrivedAt);
 
   /// The name to show the person: what the client said, cut short, or null.
   String? get shownName {
@@ -174,33 +181,55 @@ class McpProtocol {
   static const _maxSessions = 32;
   int _sessionCount = 0;
 
-  /// Tool calls still running, by the session id the client sent (none: an
-  /// empty one) and the request's id, each with what ends it when the
-  /// client cancels it.
-  final _calls = <String, Completer<void>>{};
-
-  static String _callKey(String? session, Object id) => '${session ?? ''} ${jsonEncode(id)}';
+  /// Tool calls still running, each under a number of its own, with the
+  /// session id the client sent and the request's id (what a cancellation
+  /// names) and what ends it. Not keyed by those two: a client of the
+  /// 2026-07-28 revision sends no session id, so two such clients that both
+  /// number their requests from 1 had one call stand in for the other, and
+  /// cancelling all of them missed one.
+  final _calls = <int, ({String? session, String id, Completer<void> cancelled})>{};
+  int _callCount = 0;
 
   /// Ends every tool call still running, as if each client cancelled it: the
-  /// server stopped (AI apps turned off, a new token, the plan ended), so a
-  /// question still waiting for the person is taken back and nothing it
-  /// asked about happens.
+  /// server stopped (AI apps turned off, a new token, the plan ended) or
+  /// ZestSSH locked, so a question still waiting for the person is taken
+  /// back and nothing it asked about happens.
   void cancelAll() {
     final calls = [..._calls.values];
     _calls.clear();
     for (final c in calls) {
+      if (!c.cancelled.isCompleted) c.cancelled.complete();
+    }
+  }
+
+  /// Ends the calls of [session] (none: a client that sends no session id)
+  /// numbered [requestId]. Where two clients without a session id both have
+  /// a call of that number, both end: taking back a question too many is
+  /// safe, leaving one up that its app gave up on is not.
+  void _cancel(String? session, Object requestId) {
+    final id = jsonEncode(requestId);
+    final ended = [
+      for (final MapEntry(:key, :value) in _calls.entries)
+        if (value.session == session && value.id == id) key,
+    ];
+    for (final key in ended) {
+      final c = _calls.remove(key)!.cancelled;
       if (!c.isCompleted) c.complete();
     }
   }
 
   /// Answers one HTTP request to the endpoint. [headers] have lower case
   /// names. [newSessionId] makes the id given to a client that initializes.
+  /// [arrivedAt] is when the request reached the server (now where not
+  /// given).
   Future<McpResponse> handle(
     String method,
     Map<String, String> headers,
     String body, {
     required String Function() newSessionId,
+    DateTime? arrivedAt,
   }) async {
+    final arrived = arrivedAt ?? DateTime.now();
     if (method == 'GET' || method == 'DELETE') {
       return const McpResponse(405, headers: {'allow': 'POST'});
     }
@@ -234,10 +263,7 @@ class McpProtocol {
       if (rpcMethod == 'notifications/cancelled') {
         final params = message['params'];
         final requestId = params is Map ? params['requestId'] : null;
-        if (requestId is String || requestId is num) {
-          final call = _calls.remove(_callKey(headers['mcp-session-id'], requestId!));
-          if (call != null && !call.isCompleted) call.complete();
-        }
+        if (requestId is String || requestId is num) _cancel(headers['mcp-session-id'], requestId!);
       }
       return const McpResponse(202);
     }
@@ -253,8 +279,8 @@ class McpProtocol {
     final meta = p['_meta'];
     final modern = meta is Map && meta.containsKey(_metaVersion);
 
-    if (modern) return _handleStateless(rpcMethod, id, p, meta, headers);
-    return _handleHandshake(rpcMethod, id, p, headers, newSessionId);
+    if (modern) return _handleStateless(rpcMethod, id, p, meta, headers, arrived);
+    return _handleHandshake(rpcMethod, id, p, headers, newSessionId, arrived);
   }
 
   // ── 2026-07-28 ────────────────────────────────────────────────────
@@ -265,6 +291,7 @@ class McpProtocol {
     Map<String, Object?> params,
     Map<dynamic, dynamic> meta,
     Map<String, String> headers,
+    DateTime arrived,
   ) async {
     final version = meta[_metaVersion];
     if (version is! String) {
@@ -313,7 +340,7 @@ class McpProtocol {
           'cacheScope': 'private',
         });
       case 'tools/call':
-        return _call(id, params, caller, headers['mcp-session-id'], stateless: true);
+        return _call(id, params, caller, headers['mcp-session-id'], arrived, stateless: true);
       default:
         return _error(404, id, McpError.methodNotFound, 'Method not found: $method');
     }
@@ -340,6 +367,7 @@ class McpProtocol {
     Map<String, Object?> params,
     Map<String, String> headers,
     String Function() newSessionId,
+    DateTime arrived,
   ) async {
     if (method == 'initialize') {
       final asked = params['protocolVersion'];
@@ -381,7 +409,7 @@ class McpProtocol {
           'tools': [for (final t in _tools()) t.toJson()],
         });
       case 'tools/call':
-        return _call(id, params, caller, headers['mcp-session-id'], stateless: false);
+        return _call(id, params, caller, headers['mcp-session-id'], arrived, stateless: false);
       default:
         return _error(200, id, McpError.methodNotFound, 'Method not found: $method');
     }
@@ -389,7 +417,7 @@ class McpProtocol {
 
   // ── Both ──────────────────────────────────────────────────────────
 
-  Future<McpResponse> _call(Object id, Map<String, Object?> params, McpCaller caller, String? session,
+  Future<McpResponse> _call(Object id, Map<String, Object?> params, McpCaller caller, String? session, DateTime arrived,
       {required bool stateless}) async {
     final name = params['name'];
     if (name is! String) return _error(stateless ? 400 : 200, id, McpError.invalidParams, 'name is missing');
@@ -399,19 +427,20 @@ class McpProtocol {
     if (arguments != null && arguments is! Map<String, Object?>) {
       return _toolResult(id, const McpToolResult.error('arguments must be an object'), stateless: stateless);
     }
-    final key = _callKey(session, id);
+    final key = ++_callCount;
     final cancelled = Completer<void>();
-    _calls[key] = cancelled;
+    _calls[key] = (session: session, id: jsonEncode(id), cancelled: cancelled);
     McpToolResult result;
     try {
-      result = await tool.run((arguments as Map<String, Object?>?) ?? const {}, caller.during(cancelled.future));
+      result = await tool.run(
+          (arguments as Map<String, Object?>?) ?? const {}, caller.during(cancelled.future, arrivedAt: arrived));
     } on McpArgumentError catch (e) {
       result = McpToolResult.error(e.message);
     } catch (e) {
       // What went wrong inside the app is not the model's to read in full.
       result = const McpToolResult.error('ZestSSH could not do this. Nothing was sent to a host.');
     } finally {
-      if (identical(_calls[key], cancelled)) _calls.remove(key);
+      _calls.remove(key);
     }
     return _toolResult(id, result, stateless: stateless);
   }

@@ -166,7 +166,8 @@ void main() {
 
   /// The desktop Help panel beside the rest of the window.
   Future<ProviderContainer> pumpDock(WidgetTester tester, HelpPage page, {bool recording = false}) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 860));
+    // Tall enough for the whole home: Ask Astryx's card is at its top (4.2.x).
+    await tester.binding.setSurfaceSize(const Size(1200, 1300));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final container = ProviderContainer(overrides: overrides(page: page, recording: recording));
     addTearDown(container.dispose);
@@ -962,6 +963,8 @@ void main() {
       expect(find.text(l10n.ticketReplyFromSupport), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
 
+      await tester.ensureVisible(find.text(l10n.ticketsTitle));
+      await tester.pump();
       await tester.tap(find.text(l10n.ticketsTitle));
       await settle(tester);
       expect(find.text('Cannot restore my purchase'), findsOneWidget);
@@ -975,6 +978,8 @@ void main() {
 
     testWidgets('Get help opens the support form; sending lands on the ticket', (tester) async {
       await pumpPhone(tester, Routes.help);
+      await tester.ensureVisible(find.text(l10n.helpSupport));
+      await tester.pump();
       await tester.tap(find.text(l10n.helpSupport));
       await settle(tester);
       expect(find.text(l10n.supportWrite), findsOneWidget);
@@ -983,8 +988,10 @@ void main() {
       await settle(tester);
       expect(find.text(l10n.supportSubjectLabel), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField).at(0), 'From my phone');
-      await tester.enterText(find.byType(TextField).at(1), 'Hello.');
+      // The form's own fields (Help's Ask Astryx box is a field too).
+      final fields = find.descendant(of: find.byType(ContactSupportScreen), matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), 'From my phone');
+      await tester.enterText(fields.at(1), 'Hello.');
       await tester.ensureVisible(find.text(l10n.feedbackSend));
       await tester.tap(find.text(l10n.feedbackSend));
       await settle(tester);

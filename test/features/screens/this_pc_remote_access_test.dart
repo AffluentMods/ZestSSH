@@ -90,14 +90,21 @@ void main() {
     test('turning on changes what Windows\' own switch changes, and nothing more', () {
       final on = ThisPcRemoteAccess.changeScript(on: true);
       expect(on, contains("-Name fDenyTSConnections -Value 0"));
+      // Network Level Authentication: turned on only where nothing ever set it
+      // (an administrator's off is left as it is).
+      expect(on, contains(r'if ($null -eq (Get-ItemProperty -Path $tcp -Name UserAuthentication'));
       expect(on, contains('-Name UserAuthentication -Value 1'));
+      // The firewall's part failing: Remote Desktop put back as it was.
+      expect(on, contains(r'Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value $before'));
       expect(on, contains("Enable-NetFirewallRule -Group '$kRdpFirewallGroup'"));
       final off = ThisPcRemoteAccess.changeScript(on: false);
       expect(off, contains('-Name fDenyTSConnections -Value 1'));
       expect(off, contains("Disable-NetFirewallRule -Group '$kRdpFirewallGroup'"));
       expect(off, isNot(contains('UserAuthentication')), reason: 'turning off leaves the sign-in rule as it is');
       for (final script in [on, off]) {
-        final setLines = script.split('\n').where((l) => l.contains('Set-') || l.contains('-NetFirewallRule'));
+        // What it changes (the putting back in its catch aside).
+        final setLines = script.split('\n').where(
+            (l) => (l.contains('Set-') || l.contains('-NetFirewallRule')) && !l.contains(r'-Value $before'));
         expect(setLines.length, lessThanOrEqualTo(3));
       }
     });

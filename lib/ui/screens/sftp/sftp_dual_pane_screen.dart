@@ -61,6 +61,7 @@ import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/ui/screens/editor/editor_hosts.dart';
+import 'package:zestssh/ui/screens/editor/editor_open_files.dart';
 import 'package:zestssh/ui/screens/editor/editor_source.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/transfer_selection_dialog.dart';
@@ -3712,13 +3713,12 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // before we even pay the network round-trip.  Saves the user
     // from seeing a screen of mojibake when they double-click a
     // .lnk / .png / .zip by mistake.
-    if (_isLikelyBinaryByName(entry.name)) {
+    if (editorRefusesByName(entry.name)) {
       _showBinaryRefusal(entry.name);
       return;
     }
 
     final fs = side == 0 ? _leftFileSource : _rightFileSource;
-    final paneKey = side == 0 ? _leftPaneKey : _rightPaneKey;
     List<int> bytes;
     try {
       // Hard cap enforced against bytes actually received - the size gate above
@@ -3738,22 +3738,35 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // bytes in the first sample is the universal "binary" tell
     // and catches everything the extension allowlist misses
     // (mis-named files, sketchy MIMEs, unknown formats).
-    if (_looksLikeBinary(bytes)) {
+    if (bytesLookBinary(bytes)) {
       if (!mounted) return;
       _showBinaryRefusal(entry.name);
       return;
     }
 
     if (!mounted) return;
+    final data = Uint8List.fromList(bytes);
+    await openInEditor(
+      context,
+      _editorSourceFor(side, entry),
+      bytes: data,
+      version: FileVersion(modified: entry.modifiedAt, size: data.length, sha256: sha256Of(data)),
+    );
+  }
+
+  /// The editor's source for [entry], a file of the pane on [side].
+  ///
+  /// The editor's tabs (3.4): the file opens in its own tab, naming its
+  /// host so a remote file never looks local. It is read in its own
+  /// encoding (a file that is not UTF-8 opens in the closest match with a
+  /// notice, where it was refused), its line endings kept, and a save
+  /// checks the file's hash on the host first.
+  EditorSource _editorSourceFor(int side, PaneFileEntry entry) {
+    final fs = side == 0 ? _leftFileSource : _rightFileSource;
+    final paneKey = side == 0 ? _leftPaneKey : _rightPaneKey;
     final desc = side == 0 ? _leftSource : _rightSource;
-    // The editor's tabs (3.4): the file opens in its own tab, naming its
-    // host so a remote file never looks local. It is read in its own
-    // encoding (a file that is not UTF-8 opens in the closest match with a
-    // notice, where it was refused), its line endings kept, and a save
-    // checks the file's hash on the host first.
-    final EditorSource source;
     if (desc is RemotePaneSource && fs is RemotePaneFileSource) {
-      source = SftpEditorSource(
+      return SftpEditorSource(
         service: fs.service,
         path: entry.path,
         hostLabel: desc.hostLabel,
@@ -3770,51 +3783,51 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
           }
         },
       );
-    } else {
-      // This computer's file, or an FTPS host's: that host's everywhere (its
-      // tab, its draft, its save through the FTPS session), never local.
-      source = PaneEditorSource.ofPane(
-        pane: desc,
-        files: fs,
-        path: entry.path,
-        fileName: entry.name,
-        thisComputer: thisComputerName(AppLocalizations.of(context)!),
-        hostOfSession: (sessionId) => editorHostOfSession(ref, sessionId),
-        onSaved: () => paneKey.currentState?.refresh(),
-      );
     }
-    final data = Uint8List.fromList(bytes);
-    await openInEditor(
-      context,
-      source,
-      bytes: data,
-      version: FileVersion(modified: entry.modifiedAt, size: data.length, sha256: sha256Of(data)),
+    // This computer's file, or an FTPS host's: that host's everywhere (its
+    // tab, its draft, its save through the FTPS session), never local.
+    return PaneEditorSource.ofPane(
+      pane: desc,
+      files: fs,
+      path: entry.path,
+      fileName: entry.name,
+      thisComputer: thisComputerName(AppLocalizations.of(context)!),
+      hostOfSession: (sessionId) => editorHostOfSession(ref, sessionId),
+      onSaved: () => paneKey.currentState?.refresh(),
     );
   }
 
-  /// Extension-based fast-path rejection.  Catches the obvious cases
-  /// (.lnk, images, archives, executables, fonts, video, etc.) before
-  /// we even read a byte from disk or the network.
-  static const Set<String> _binaryExtensions = {
-    // Windows-specific
-    'lnk', 'exe', 'dll', 'sys', 'msi', 'cab', 'pdb', 'ocx',
-    // Archives + compression
-    'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'zst', 'lz4',
-    'iso', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'aab', 'ipa', 'jar',
-    // Images
-    'png', 'jpg', 'jpeg', 'gif', 'bmp', 'tiff', 'tif', 'webp', 'ico',
-    'heic', 'heif', 'avif', 'svgz', 'psd', 'ai', 'eps', 'raw',
-    // Audio / video
-    'mp3', 'wav', 'flac', 'ogg', 'opus', 'aac', 'm4a',
-    'mp4', 'mkv', 'mov', 'avi', 'webm', 'wmv', 'flv', 'm4v', 'vob',
-    // Documents (binary)
-    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods',
-    // Fonts
-    'ttf', 'otf', 'woff', 'woff2', 'eot',
-    // Compiled code / data
-    'class', 'pyc', 'pyo', 'so', 'dylib', 'a', 'o', 'obj', 'lib',
-    'wasm', 'bin', 'dat', 'db', 'sqlite', 'sqlite3', 'mdb',
-  };
+  /// Several files of the pane on [side] opened at once (its selection's
+  /// Open N in editor), each in a tab of its own, in the order listed: a
+  /// link to a folder is left, as a folder is; one too large or not text is
+  /// refused as it is opened alone, and what was not opened is said once.
+  Future<void> _onOpenFiles(int side, List<PaneFileEntry> entries) async {
+    final fs = side == 0 ? _leftFileSource : _rightFileSource;
+    final requests = <EditorOpenRequest>[];
+    for (final entry in entries) {
+      if (entry.isDirectory) continue;
+      var size = entry.size;
+      var modified = entry.modifiedAt;
+      if (entry.isSymlink) {
+        // What it leads to: a folder is not opened, a file's size is its own.
+        PaneFileEntry? target;
+        try {
+          target = await fs.stat(entry.path);
+        } catch (_) {
+          target = null;
+        }
+        if (!mounted) return;
+        if (target != null && target.isDirectory) continue;
+        if (target != null) {
+          size = target.size;
+          modified = target.modifiedAt;
+        }
+      }
+      requests.add(EditorOpenRequest(_editorSourceFor(side, entry), size: size, modified: modified));
+    }
+    if (!mounted || requests.isEmpty) return;
+    await openFilesInEditor(context, requests);
+  }
 
   static const int _kMaxImagePreviewBytes = 32 * 1024 * 1024;
   static const int _kMaxImagePreviewPixels = 50 * 1000 * 1000; // 50 MP
@@ -3909,39 +3922,6 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       bytes: bytes,
       sizeLabel: entry.formattedSize,
     );
-  }
-
-  bool _isLikelyBinaryByName(String filename) {
-    final dot = filename.lastIndexOf('.');
-    if (dot < 0 || dot == filename.length - 1) return false;
-    final ext = filename.substring(dot + 1).toLowerCase();
-    return _binaryExtensions.contains(ext);
-  }
-
-  /// Content-sniffing heuristic.  Inspects the first 1 KB of the
-  /// file for the two universal tells:
-  ///   * any NUL byte - every binary format includes them, every
-  ///     text encoding except UTF-16/32 avoids them
-  ///   * a high ratio of un-printable control bytes (>30%) -
-  ///     catches UTF-16 LE/BE, binary-with-random-text, and the
-  ///     long tail of obscure formats the extension list misses
-  bool _looksLikeBinary(List<int> bytes) {
-    if (bytes.isEmpty) return false;
-    final sampleLen = bytes.length < 1024 ? bytes.length : 1024;
-    var nulls = 0;
-    var control = 0;
-    for (var i = 0; i < sampleLen; i++) {
-      final b = bytes[i];
-      if (b == 0) nulls++;
-      // Printable ASCII or common whitespace: \t \n \r and 32-126.
-      // Above 127 is allowed (UTF-8 multibyte sequences); we only
-      // count the C0 control range minus tab/lf/cr as "binary tell".
-      if (b < 9 || (b > 13 && b < 32) || b == 127) {
-        control++;
-      }
-    }
-    if (nulls > 0) return true;
-    return control / sampleLen > 0.30;
   }
 
   void _showBinaryRefusal(String name) {
@@ -4110,6 +4090,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       onInterPaneDrop: (payload, destPath) =>
           _onInterPaneDrop(payload, side, destPath),
       onOpenFile: (entry) => _onOpenFile(side, entry),
+      onOpenFiles: (entries) => _onOpenFiles(side, entries),
       // The dock's one pane has no other pane: Download asks for a folder of
       // this computer.
       onTransferSelection: (entries) =>

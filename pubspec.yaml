@@ -1,7 +1,7 @@
 name: zestssh
 description: "ZestSSH - The Fresh SSH Client"
 publish_to: 'none'
-version: 4.2.0+322
+version: 4.3.0+323
 
 environment:
   sdk: ^3.10.7
@@ -26,7 +26,11 @@ dependencies:
   # On-device Android PTY for the local shell: the forkpty-backed sibling to
   # the vendored xterm, so an interactive shell gets a real controlling tty
   # (line editing, job control, signals, window resize, full-screen TUIs).
-  flutter_pty: ^0.4.1
+  # flutter_pty 0.4.2, vendored (packages/flutter_pty) so that its Windows
+  # side could be fixed (its CHANGELOG says what changed here); it has had no
+  # release since 2023.
+  flutter_pty:
+    path: packages/flutter_pty
 
   # Database
   drift: ^2.22.1

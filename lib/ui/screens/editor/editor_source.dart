@@ -184,6 +184,11 @@ abstract class EditorSource {
   /// null where this source cannot open others.
   EditorSource? sibling(String path) => null;
 
+  /// The files of its host, for Open files to list its folder and those
+  /// around it; null where they cannot be listed from here (the files
+  /// opened from them come from [sibling]).
+  PaneFileSource? get folderFiles => null;
+
   /// Whether [error], from [write], means the login account may not write
   /// the file (where Save as root is offered).
   static bool isPermissionDenied(Object error) {
@@ -286,6 +291,9 @@ class SftpEditorSource extends EditorSource {
         onSaved: onSaved,
         reconnectWith: reconnectWith,
       );
+
+  @override
+  PaneFileSource? get folderFiles => RemotePaneFileSource(service: _service, sourceId: 'editor\u0000${host.key}');
 }
 
 /// A file in one of the file manager's panes ([PaneFileSource]): this
@@ -422,6 +430,9 @@ class PaneEditorSource extends EditorSource {
       isLocal: isLocal,
     );
   }
+
+  @override
+  PaneFileSource? get folderFiles => files;
 }
 
 /// A file whose text comes and goes through callbacks: a window of its own,

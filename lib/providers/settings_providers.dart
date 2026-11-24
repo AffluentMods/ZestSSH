@@ -711,8 +711,10 @@ class SettingsUpdater {
   }
 
   Future<void> setDefaultUsername(String username) async {
-    await _ref.read(settingsServiceProvider).setDefaultUsername(username);
-    _ref.read(defaultUsernameProvider.notifier).state = username;
+    final settings = _ref.read(settingsServiceProvider);
+    await settings.setDefaultUsername(username.trim());
+    // As it is read back: a name cleared is root again, never no one.
+    _ref.read(defaultUsernameProvider.notifier).state = settings.defaultUsername;
     _nudgeSync('default_username');
   }
 

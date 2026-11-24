@@ -114,8 +114,8 @@ String automationBlockedSaid(AppLocalizations l10n, AutomationBlocked why) => sw
       AutomationBlocked.plaintextHost || AutomationBlocked.screenHost => phone
           ? (label: l10n.narrowSidebarHosts, route: Routes.home, section: null, tab: null)
           : (label: l10n.narrowSidebarHosts, route: null, section: NavSection.hosts, tab: null),
-      // A computer's scheduled tasks are under Automation's Runs (4.0).
+      // A computer's scheduled tasks are Automation's Schedules tab.
       AutomationBlocked.taskGone => phone
           ? (label: l10n.schedTaskTitle, route: Routes.scheduledTasks, section: null, tab: null)
-          : (label: l10n.narrowSidebarAutomation, route: null, section: NavSection.automation, tab: AutomationTab.runs),
+          : (label: l10n.zestAutoTabSchedules, route: null, section: NavSection.automation, tab: AutomationTab.schedules),
     };

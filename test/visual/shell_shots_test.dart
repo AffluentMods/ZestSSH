@@ -5724,12 +5724,17 @@ void main() {
         final found = <String>[];
         void check(String where) => _checkFit(found, where, words: words);
 
+        // Which section was being drawn: an error names it (a page that ran over
+        // was said only as "A RenderFlex overflowed", with no page).
+        var at = 'start';
         final reported = FlutterError.onError;
-        FlutterError.onError = (details) => found.add(details.exceptionAsString().split(String.fromCharCode(10)).first);
+        FlutterError.onError =
+            (details) => found.add('$at: ${details.exceptionAsString().split(String.fromCharCode(10)).first}');
         try {
           final s = await pumpShell(tester, 'default_dark', locale: locale, size: size);
           check('start');
           for (final section in NavSection.values) {
+            at = section.name;
             s.container.read(activeSidebarNavProvider.notifier).state = section;
             await settle(tester);
             check(section.name);

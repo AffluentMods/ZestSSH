@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -21,6 +23,7 @@ import 'package:zestssh/features/orchards/rules/crate_offline.dart' show CrateCl
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart' show confirmItIsYou;
 import 'package:zestssh/features/orchards/watch/watched_crates.dart';
 import 'package:zestssh/features/password_managers/password_manager_providers.dart';
+import 'package:zestssh/services/hardware_token/os_agent_key_pair.dart';
 import 'package:zestssh/features/password_managers/password_manager_requests.dart';
 import 'package:zestssh/features/screens/session/screen_errors.dart'
     show ScreenFailure, ScreenFailureKind, screenFailureText;
@@ -36,7 +39,8 @@ import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart'
-    show activeSessionsProvider, connectionFailureText, hostKeyNotAcceptedText;
+    show TestTunnel, activeSessionsProvider, connectionFailureText, hostKeyNotAcceptedText;
+import 'package:zestssh/services/jump_host_failure.dart' show JumpChainBroken, JumpHostFailure;
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/ftps/ftps_session.dart' show FtpsTeamPins;
 import 'package:zestssh/services/known_hosts_service.dart' show HostKeyVerifyResult;
@@ -102,7 +106,27 @@ class HostTester {
     this.screenRdpNla = true,
     this.openScreenRoute,
     this.openScreenDirect,
+    this.openTunnel,
   });
+
+  /// Opens the way to the host through the jump hosts a session would go
+  /// through (a test's fake); the app's own where null
+  /// (ActiveSessionsNotifier.openTestTunnel). Null: no jump host on the way,
+  /// or none a session would go through.
+  final Future<TestTunnel?> Function(EffectiveTestConfig cfg)? openTunnel;
+
+  Future<TestTunnel?> _tunnelFor(EffectiveTestConfig cfg) {
+    if (cfg.jumpChain.isEmpty) return Future.value();
+    final open = openTunnel;
+    if (open != null) return open(cfg);
+    return ref.read(activeSessionsProvider.notifier).openTestTunnel(
+          hostId: hostId,
+          host: cfg.host.trim(),
+          port: cfg.port,
+          jumpChain: cfg.jumpChain,
+          network: cfg.network,
+        );
+  }
 
   /// The team's rules about remote screens in force for a space
   /// ([screenTest] dials no screen directly where they say through an SSH
@@ -171,12 +195,12 @@ class HostTester {
   /// null (a test's own stands in).
   final Future<bool> Function(SignInNoticeRequest request)? showSignInNotice;
 
-  /// A trailing advisory appended to a successful test when the effective
-  /// config routes through a jump chain. The probe connects DIRECTLY to the
-  /// target host:port - it does not tunnel through the jump chain - so this
-  /// clarifies that the result reflects a direct path, not the real route.
-  String _jumpNote(AppLocalizations l10n, EffectiveTestConfig cfg) {
-    if (cfg.jumpChain.isEmpty) return '';
+  /// A trailing note on a successful test whose config has jump hosts that
+  /// it did not go through ([went] false): a session would not go through
+  /// them either (Connect via needs Squeezed), so the test went directly,
+  /// and says so. Where it went through them it needs no note.
+  String _jumpNote(AppLocalizations l10n, EffectiveTestConfig cfg, {required bool went}) {
+    if (cfg.jumpChain.isEmpty || went) return '';
     return ' ${l10n.connectionTestJumpDirectNote}';
   }
 
@@ -220,8 +244,13 @@ class HostTester {
 
     final stopwatch = Stopwatch()..start();
 
+    TestTunnel? tunnel;
     try {
-      final socket = await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
+      // Through the jump hosts on the way, as a session goes: reaching the
+      // host is then the nearest of them opening the way to it.
+      tunnel = await _tunnelFor(cfg);
+      final socket = tunnel?.socket ??
+          await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
       final tcpMs = stopwatch.elapsedMilliseconds;
       socket.destroy();
 
@@ -229,8 +258,14 @@ class HostTester {
 
       return HostTestResult(
         success: true,
-        message: l10n.connectionEditReachableResult(tcpMs, _jumpNote(l10n, cfg)),
+        message: l10n.connectionEditReachableResult(tcpMs, _jumpNote(l10n, cfg, went: tunnel != null)),
       );
+    } on JumpChainBroken catch (e) {
+      stopwatch.stop();
+      return HostTestResult(success: false, message: e.message);
+    } on JumpHostFailure catch (e) {
+      stopwatch.stop();
+      return _failed(l10n, e, cfg);
     } on SocketException catch (e) {
       stopwatch.stop();
       return _failed(l10n, e, cfg);
@@ -241,6 +276,8 @@ class HostTester {
       stopwatch.stop();
       final friendly = describeNetworkError(e, subject: l10n.errSubjectHost);
       return HostTestResult(success: false, message: friendly.message, detail: friendly.detail);
+    } finally {
+      tunnel?.close();
     }
   }
 
@@ -312,6 +349,7 @@ class HostTester {
 
     final stopwatch = Stopwatch()..start();
     SSHSocket? sshSocket;
+    TestTunnel? tunnel;
     SSHClient? client;
     KeyboardInteractiveAnswerer? answerer;
     // Set true if the presented host key isn't an already-trusted known
@@ -322,14 +360,21 @@ class HostTester {
     // this host: said in the words a connection says it in.
     HostKeyNotAccepted? pinnedOther;
     try {
-      sshSocket = await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
+      // Through the jump hosts on the way, each signed in to as a session
+      // signs in to it, where a session would go through them.
+      tunnel = await _tunnelFor(cfg);
+      final socket =
+          tunnel?.socket ?? await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
+      sshSocket = socket;
       final tcpMs = stopwatch.elapsedMilliseconds;
 
       // Build identity material from the current form selection.
       final identitiesDao = ref.read(identitiesDaoProvider);
       final crud = ref.read(identityCrudProvider);
 
-      String username = 'root';
+      // No key chosen: the default user in Settings, as a session signs in
+      // (the test said root whatever it was set to).
+      String username = ref.read(defaultUsernameProvider);
       String? password;
       List<SSHKeyPair>? keyPairs;
       // The password saved with a key, fetched only where the host does not
@@ -370,6 +415,26 @@ class HostTester {
             } catch (e) {
               throw ConnectionTestSaid(teamCertificateFailureMessage(gl10n, e, identity.username), e);
             }
+          } else if (identity.authMethod == 'hardwareToken') {
+            // A key held by an SSH agent (the system's, 1Password's,
+            // Bitwarden's, a security key's), signed through it as a session
+            // signs: its public key names it to the agent. (The test had no
+            // such case, and offered no key at all for one.)
+            final parts = (identity.publicKeyData ?? '').trim().split(RegExp(r'\s+'));
+            final label = identity.label.isNotEmpty ? identity.label : identity.username;
+            if (parts.length < 2) throw ConnectionTestSaid(l10n.connAgentKeyNotOnFile(label), StateError('no public key on file for the agent key'));
+            try {
+              keyPairs = [
+                OsAgentKeyPair(
+                  publicKeyBlob: Uint8List.fromList(base64.decode(parts[1])),
+                  algorithm: parts[0],
+                  comment: identity.label,
+                  socketPath: agentSocketHere(identity.agentSource, override: identity.agentSocketPath),
+                ),
+              ];
+            } on FormatException catch (e) {
+              throw ConnectionTestSaid(l10n.connAgentKeyNotOnFile(label), e);
+            }
           } else if (identity.authMethod == 'passwordManager') {
             // From the person's password manager (3.0), as a
             // connection gets it: the person is watching the test.
@@ -389,7 +454,7 @@ class HostTester {
       // An explicit username from the effective config (a network row that
       // overrides the SSH username) wins over the identity-derived one. Null
       // or empty means "no override" - keep the identity's username (or the
-      // 'root' default), preserving the footer test's original behaviour.
+      // Settings' default user).
       final overrideUsername = cfg.username?.trim();
       if (overrideUsername != null && overrideUsername.isNotEmpty) {
         username = overrideUsername;
@@ -424,7 +489,7 @@ class HostTester {
       );
 
       client = SSHClient(
-        sshSocket,
+        socket,
         username: username,
         identities: keyPairs,
         // What a session to this host would offer: with the editor's
@@ -479,7 +544,10 @@ class HostTester {
           // was refused as if its key were unknown.
           // (The Test shows no notice of where a synced key came from: that
           // is left for the first session, tellsPerson: false.)
-          final result = (await knownHostsService.verify(host, port, hk, tellsPerson: false)).result;
+          // Reached through jump hosts, the key is the one trusted on that
+          // way, as a session looks it up.
+          final result =
+              (await knownHostsService.verify(host, port, hk, viaScope: tunnel?.viaScope, tellsPerson: false)).result;
           if (result == HostKeyVerifyResult.trusted) return true;
           if (result == HostKeyVerifyResult.newHost) {
             // Untrusted-but-not-changed: show the fingerprint and let the
@@ -539,8 +607,8 @@ class HostTester {
       return HostTestResult(
         success: true,
         message: sftpOnly
-            ? l10n.connectionTestSftpWorks(tcpMs, totalMs, _jumpNote(l10n, cfg))
-            : l10n.connectionEditAuthSuccessResult(tcpMs, totalMs, _jumpNote(l10n, cfg)),
+            ? l10n.connectionTestSftpWorks(tcpMs, totalMs, _jumpNote(l10n, cfg, went: tunnel != null))
+            : l10n.connectionEditAuthSuccessResult(tcpMs, totalMs, _jumpNote(l10n, cfg, went: tunnel != null)),
       );
     } on TeamCertificateUnavailable catch (e) {
       stopwatch.stop();
@@ -588,6 +656,7 @@ class HostTester {
       try {
         sshSocket?.destroy();
       } catch (_) {}
+      tunnel?.close();
     }
   }
 
@@ -752,7 +821,7 @@ class HostTester {
       stopwatch.stop();
       return HostTestResult(
         success: true,
-        message: l10n.ftpsTestWorks(tcpMs, tlsMs, stopwatch.elapsedMilliseconds, _jumpNote(l10n, cfg)),
+        message: l10n.ftpsTestWorks(tcpMs, tlsMs, stopwatch.elapsedMilliseconds, _jumpNote(l10n, cfg, went: false)),
       );
     } on TimeoutException {
       // The socket's own clock, as the SSH reachability test says it.

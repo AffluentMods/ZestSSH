@@ -1,0 +1,148 @@
+# The settings of ZestSSH, by the names Settings shows
+
+Written from the app by test/features/assistant/astryx_settings_catalogue_test.dart: do not edit by hand. Each line is Page > Name, then what the row of Settings says about it. Pages are as a computer's Settings names them; then the other settings the setup details name, and the names a phone's Settings uses instead.
+
+- Account > Two-step sign-in: Also ask for a passkey or a code from an authenticator app when you sign in.
+- Account > Passkeys: Sign in with your face, fingerprint, screen lock or a security key instead of a code. A passkey syncs with your password manager, or stays on one device or key.
+- Account > Authenticator app: A 6-digit code from an app such as Google Authenticator, Microsoft Authenticator, 1Password or Bitwarden, when you sign in.
+- Account > How you sign in: Any of these signs you in to this account.
+- Account > Your keys: Teammates compare these safety words with you. Every device you sign in on and unlock gets the same keys.
+- Account > Devices: a row of Settings.
+- Account > Sign out everywhere: Signs out every device, this one included. Use it if a device is lost or someone else may have signed in. It can't erase what is already stored on a lost device, so also change the passwords and keys it held.
+- Account > Sync: a row of Settings.
+- Account > Storage: Where your encrypted data is kept.
+- Account > Restore from cloud: a row of Settings.
+- Account > Sign out of this device: Signs this device out of your account. Your hosts and keys stay here and open for anyone who uses ZestSSH on this device. To take them off, use Delete all local data.
+- Account > Reset cloud sync: For a lost sync password. Takes the cloud copy out of use so that sync can be set up again. Nothing on your devices is deleted.
+- Account > Delete account: Deletes your account and synced data from the server at once. Purchase records are kept for accounting. Cannot be undone.
+- Plan > Your plan: a row of Settings.
+- Plan > Compare plans: What Squeezed, Juiced and the Bundle each include, on zestssh.com.
+- Plan > Redeem a code: Apply a license or giveaway code
+- General > Language: Choose the app's language
+- General > Layout on a large screen: A tablet wide enough shows the computer layout: a sidebar, tabs and split panes. Choose Tabs to keep the phone's tabs however the tablet is held.
+- General > Close to system tray: Closing the window hides it in the tray. Sessions stay connected. Quit from the tray icon to exit.
+- General > Confirm before closing the window: Ask before closing the window while sessions are still connected.
+- General > Auto-restore previous sessions: On launch, automatically reopen tabs, groups, splits and SFTP panes exactly as you left them
+- Appearance > Follow system theme: Automatically switch between dark and light based on your OS preference
+- Appearance > App theme: The colors of the app itself. Terminals follow when Match terminal is on.
+- Appearance > Custom theme: Design your own app palette in the theme designer
+- Appearance > Match terminal to app theme: Apply the paired terminal colors when the app theme changes
+- Appearance > Control size: How big buttons, rows and tabs are. Auto makes them touch sized while you use touch, and smaller while you use a mouse or trackpad.
+- Appearance > Density: Card height and typography
+- Appearance > Columns: Override responsive grid layout
+- Appearance > Accent rail: Colored stripe on the left edge
+- Appearance > Show OS icon: a row of Settings.
+- Appearance > Show subtitle: user@host:port · protocol
+- Appearance > Show tags: A host's tags on its card. The list view always shows them.
+- Appearance > Show status pill: Online / offline indicator
+- Appearance > Hover edit button: Pencil icon on mouse-over
+- Keyboard and mouse > Right-click paste: a row of Settings.
+- Keyboard and mouse > Middle-click paste: a row of Settings.
+- Keyboard and mouse > Option key as Meta: Option with a key sends Esc and that key, for the Alt shortcuts of shells and editors. Off, Option types special characters.
+- Notifications > Also show as system notifications: Connection lost, workflow notices, alerts that play a sound and replies from support also show as this computer's notifications while ZestSSH is in the tray or behind other windows. Do not disturb still applies.
+- Notifications > Monitor alerts: When a monitored host goes critical or over a warning limit, or can no longer be checked
+- Notifications > Connection lost: When a session disconnects unexpectedly
+- Notifications > Check whether hosts are reachable: Connect to each saved host at an interval, without signing in, to show which are up. Servers log this.
+- Notifications > Transfer complete: When a file upload or download finishes
+- Notifications > Transfer failed: When a file upload or download fails
+- Notifications > Security alerts: When a server's host key changes, or the certificate of one of your keys is about to run out
+- Notifications > Update available: When a newer version of ZestSSH is available
+- Terminal and SSH > Default SSH port: a row of Settings.
+- Terminal and SSH > Default username: a row of Settings.
+- Terminal and SSH > Connection timeout: a row of Settings.
+- Terminal and SSH > Check whether hosts are reachable: Connects to each saved host at an interval and closes the connection without signing in, to show which hosts are up. Servers log each of these connections, and one that bans addresses for them may ban this device.
+- Terminal and SSH > Check interval: a row of Settings.
+- Terminal and SSH > Terminal colors: Colors inside every terminal: background, foreground, cursor, ANSI 0-15
+- Terminal and SSH > Custom terminal themes: a row of Settings.
+- Terminal and SSH > Font family: Nerd Font icons are built in: powerline prompts and file icons (Starship, Powerlevel10k, eza) show in every font.
+- Terminal and SSH > Font size: a row of Settings.
+- Terminal and SSH > Programming ligatures: Render coding ligatures (-⁠> => !⁠= >=) in fonts that have them, like Fira Code and Cascadia Code
+- Terminal and SSH > Cursor style: a row of Settings.
+- Terminal and SSH > Cursor blink: a row of Settings.
+- Terminal and SSH > Show the cursor: Full-screen apps such as vim or htop can make the cursor jump around while they redraw. A program that hides the cursor itself is always obeyed.
+- Terminal and SSH > Scrollback buffer: Number of lines kept in history
+- Terminal and SSH > Terminal bell: a row of Settings.
+- Terminal and SSH > Copy on select: Automatically copy selected text to clipboard
+- Terminal and SSH > Keep screen awake: Prevent screen dimming during sessions
+- Terminal and SSH > Remote copy to clipboard: Lets tmux, Vim and Neovim on the remote host put text on this device's clipboard (OSC 52). The host then decides what your next paste contains. Reading your clipboard is never allowed.
+- Terminal and SSH > Auto reconnect: Reconnect automatically after unexpected disconnect
+- Terminal and SSH > Where a host comes from, on tabs: A line under the host's name: the team or Personal, then the vault and group. Automatic shows it while tabs from more than one place are open.
+- Terminal and SSH > Vault on tabs: The team's vault the host is in. Automatic leaves it out for a team where you open only one vault.
+- Terminal and SSH > Group on tabs: The group the host is in, in a team or in Personal.
+- Terminal and SSH > Detect tmux control mode: When tmux -CC starts in a terminal (also on a host reached through it), that tab becomes the native tmux workspace. If you did not type it, ZestSSH asks first.
+- Terminal and SSH > SSH keepalive interval: Fallback for hosts without their own keepalive. 0 = disabled.
+- Terminal and SSH > Built-in Mosh client: Open Mosh hosts with ZestSSH's own Mosh client, so no mosh program is needed here. Turn it off to use the mosh program installed on this computer.
+- Terminal and SSH > Log every session to a file: Everything a session shows, written to a plain text file as it happens. Not encrypted: anything a session prints, passwords and keys included, ends up in the file.
+- Terminal and SSH > Folder: a row of Settings.
+- Terminal and SSH > Timestamp each line: Prefix every line with the local time it arrived.
+- Terminal and SSH > Saved transcripts: Read the recordings of sessions saved on this device
+- Files > Time format: How file times show in SFTP
+- Files > Hidden files in the SFTP browser: What both panes hide by default. Remote dotfiles (.ssh, .env) stay visible unless you choose "Hidden and system".
+- Files > Delete hold: How long a remote delete waits, with Undo and Delete now, before it is issued. Local deletes go to the Recycle Bin or Trash.
+- Remote screens > Screen menu key: On a computer, this key opens a remote screen's menu and lets go of the keyboard. It never reaches the remote; the menu can send it.
+- Remote screens > Scaling of new screens: The scaling a new remote screen is saved with. Each host keeps its own, changed in its editor.
+- Remote screens > Pointer on phones and tablets: How a finger drives a remote screen when it opens. A host switched from its bar keeps its own choice on this device.
+- Remote screens > In recording mode: A remote screen can show anything. Covered, its picture stays hidden until you show it for that session.
+- Remote screens > Clipboard on your own hosts: Whether a remote screen of your own space shares the clipboard both ways. A host set otherwise in its editor keeps its own; a team's hosts follow their team's rules.
+- Remote screens > Send system keys in full screen: The Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+Space, Alt+F4, Print Screen and the menu key go to the remote while a screen in full screen has the keyboard, as in Windows' own Remote Desktop. Ctrl+Alt+Break leaves full screen; Ctrl+Alt+Del and Windows+L stay this PC's.
+- Remote screens > Remote access to this PC: See whether another device can reach this PC's desktop over Remote Desktop, turn it on, and find the address to add.
+- AI apps > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
+- AI apps > Status: a row of Settings.
+- AI apps > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
+- AI apps > Access token: AI apps send it with every request. Keep it like a password: a program on this computer that has it can ask what your AI app asks. A new token stops the old one.
+- AI apps > Set up an AI app: Copy the setup with the token in it and paste it where your AI app takes MCP servers: the command for Claude Code, the JSON for Cursor, VS Code and the others.
+- AI apps > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
+- Security and privacy > App lock: a row of Settings.
+- Security and privacy > Change PIN: Requires your current PIN
+- Security and privacy > Auto-lock: Re-lock the app after this long away from it.
+- Security and privacy > Lock when idle: a row of Settings.
+- Security and privacy > Lock when the computer locks: It also locks ZestSSH when the computer sleeps.
+- Security and privacy > Open sessions on ZestSSH's lock screen: What ZestSSH's lock screen says of the sessions still connected behind it: nothing, how many, or how many and their names. Their names can be read by anyone who sees the screen.
+- Security and privacy > Encrypt data at rest: a row of Settings.
+- Security and privacy > Hardware-backed encryption: a row of Settings.
+- Security and privacy > Dangerous command protection: Warn before pasting, running a snippet, or broadcasting destructive commands like rm -rf or shutdown. Commands you type directly aren't checked.
+- Security and privacy > Unknown host keys: a row of Settings.
+- Security and privacy > Trusted host keys: View and manage known hosts
+- Security and privacy > Clear all trusted keys: Remove every saved host key fingerprint
+- Security and privacy > Recording mode: Hide host names and addresses for screenshots
+- Security and privacy > Level: Replaces names with unrelated words. Use this for anything public.
+- Backups and data > Export: A .zest file of everything that syncs: hosts and groups, keys with their passwords, snippets, port forwards, known hosts, networks, tags, alerts, command history and settings. With a password it is encrypted; without one it is not.
+- Backups and data > Import: Restore from a .zest backup file.
+- Backups and data > Hosts as SSH config: Portable OpenSSH config (no secrets)
+- Backups and data > Automatic backups: a row of Settings.
+- Backups and data > Clear cache: Thumbnails, SFTP listings and search indexes. Nothing you created.
+- Backups and data > Cloud accounts: a row of Settings.
+- Backups and data > Delete all local data: Removes every host, key, password and snippet on this device, and signs you out. Your synced data stays where it is. Cannot be undone.
+- Backups and data > Reset all settings: Returns every setting on this screen to its default. Your hosts, keys, snippets and history are not touched.
+- About > Setup details: For support: your device and layout, the settings you changed, and the log since the app opened. Names, addresses and passwords are taken out.
+- About > Check for updates automatically: ZestSSH asks zestssh.com for the newest version at most every six hours and tells you when there is one. Turned off, it never asks by itself; you can still check from this page.
+- About > Install updates automatically: A new version is installed as ZestSSH starts (it then opens again), and Update available is not shown at the top. The version in the status bar still says when one is out.
+
+## Other settings the setup details name
+
+- Keyboard and mouse > Keyboard shortcuts: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Extra keyboard row: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Keyboard row position: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > With a hardware keyboard: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Scrollable key row: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Key style: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Key size: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Customize keys: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Compact keyboard: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Incognito keyboard: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Keyboard and mouse > Volume key shortcuts: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Terminal and SSH > Terminal margin: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Terminal and SSH > Haptic feedback: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Terminal and SSH > Auto-execute snippets: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Security and privacy > Ask before trusting new keys: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Security and privacy > Recording mode, level: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+- Automation > External automation: named in the setup details. Mostly a phone's or a tablet's setting (the key row, haptics); on a computer it is not a row of its own that Settings can open.
+
+## Names a phone's Settings uses
+
+- Keyboard and mouse > Copy on select: a phone's name for Terminal and SSH > Copy on select.
+- Terminal and SSH > Font: a phone's name for Terminal and SSH > Font family.
+- Terminal and SSH > Scrollback lines: a phone's name for Terminal and SSH > Scrollback buffer.
+- Terminal and SSH > Cursor shape: a phone's name for Terminal and SSH > Cursor style.
+- Terminal and SSH > Keepalive interval: a phone's name for Terminal and SSH > SSH keepalive interval.
+- Notifications > Check whether hosts are reachable: a phone's name for Terminal and SSH > Check whether hosts are reachable.

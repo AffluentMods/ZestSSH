@@ -21,6 +21,7 @@ import 'package:zestssh/ui/screens/sftp/sudo_retry.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/services/sftp_transfer_safety.dart' show safeChildName;
+import 'package:zestssh/ui/screens/editor/editor_open_files.dart' show kMaxFilesOpenedAtOnce;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
@@ -94,6 +95,11 @@ class SftpPane extends ConsumerStatefulWidget {
 
   /// Called when the user double-clicks a file (request to open in editor).
   final void Function(PaneFileEntry entry)? onOpenFile;
+
+  /// Opens several files at once in the editor, each in a tab of its own, in
+  /// the order listed (the selection's Open N in editor, Enter with several
+  /// files selected). Folders are never handed to it. Null: one at a time.
+  final Future<void> Function(List<PaneFileEntry> files)? onOpenFiles;
 
   /// Called when the toolbar's Upload / Download button is pressed - push this
   /// pane's current selection to the OTHER pane's directory. The parent knows
@@ -181,6 +187,7 @@ class SftpPane extends ConsumerStatefulWidget {
     required this.paneSide,
     required this.onInterPaneDrop,
     this.onOpenFile,
+    this.onOpenFiles,
     this.onTransferSelection,
     this.onOpenTerminalHere,
     this.onMirrorFolder,
@@ -1029,6 +1036,35 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   List<PaneFileEntry> _selectedEntries(List<PaneFileEntry> visible) =>
       visible.where((e) => _selected.contains(e.path)).toList();
 
+  /// "Open 3 in editor" for a selection of [targets] that holds two files or
+  /// more ("folders skipped" where it holds folders too, which are never
+  /// opened); null where there are fewer, or several cannot be opened here.
+  String? _openSeveralLabel(List<PaneFileEntry> targets) {
+    if (widget.onOpenFiles == null) return null;
+    final files = targets.where((e) => !e.isDirectory).length;
+    if (files < 2) return null;
+    final l10n = AppLocalizations.of(context)!;
+    return files == targets.length ? l10n.sftpOpenSeveralInEditor(files) : l10n.sftpOpenSeveralSkipsFolders(files);
+  }
+
+  /// Opens the files of [targets] in the editor, each in a tab, in the order
+  /// listed; folders are left. More than [kMaxFilesOpenedAtOnce] is said,
+  /// and nothing opens.
+  void _openSeveral(List<PaneFileEntry> targets) {
+    final open = widget.onOpenFiles;
+    if (open == null) return;
+    final files = [for (final e in targets) if (!e.isDirectory) e];
+    if (files.length > kMaxFilesOpenedAtOnce) {
+      showTopSnackBar(
+        context,
+        AppLocalizations.of(context)!.editorOpenCap(files.length, kMaxFilesOpenedAtOnce),
+        isWarning: true,
+      );
+      return;
+    }
+    if (files.isNotEmpty) unawaited(open(files));
+  }
+
   /// Public refresh hook so the parent can ask the pane to reload after
   /// a transfer completes.
   Future<void> refresh() => _loadDirectory(record: false, forceFreeSpace: true);
@@ -1220,6 +1256,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
                                       final targets = _selectedEntries(visible);
                                       if (targets.length == 1) {
                                         _onFileDoubleTap(targets.first);
+                                      } else if (_openSeveralLabel(targets) != null) {
+                                        // Several files: each in a tab.
+                                        _openSeveral(targets);
                                       }
                                       return null;
                                     },
@@ -1324,6 +1363,10 @@ class SftpPaneState extends ConsumerState<SftpPane> {
 
         final showSelection =
             selectionText != null && fits(12 + widthOf(selectionText, mono.copyWith(fontWeight: FontWeight.w600)));
+        // Several files selected: open them all in the editor from here.
+        final severalText = showSelection ? _openSeveralLabel(selectedEntries) : null;
+        final severalStyle = TextStyle(fontSize: 11, color: AppColors.accentInk, fontWeight: FontWeight.w600);
+        final showSeveral = severalText != null && fits(10 + 16 + widthOf(severalText, severalStyle) + 12);
         final showHidden = hiddenText != null && fits(widthOf(',  ') + widthOf(hiddenText));
         final showFree = freeText != null && fits(12 + widthOf(freeText));
         return Row(
@@ -1385,6 +1428,25 @@ class SftpPaneState extends ConsumerState<SftpPane> {
                 color: AppColors.onSurface,
                 fontFamily: 'JetBrainsMono',
                 fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (showSeveral) ...[
+            const SizedBox(width: 10),
+            InkWell(
+              key: const ValueKey('sftp-footer-open-several'),
+              borderRadius: BorderRadius.circular(5),
+              onTap: () => _openSeveral(selectedEntries),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.files, size: 12, color: AppColors.accentInk),
+                    const SizedBox(width: 4),
+                    Text(severalText, style: severalStyle),
+                  ],
+                ),
               ),
             ),
           ],
@@ -3111,6 +3173,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     final selectionTargets = _selectedEntries(visible);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final l10n = AppLocalizations.of(context)!;
+    final several = _openSeveralLabel(selectionTargets);
 
     final selected = await showMenu<_PaneMenuAction>(
       context: context,
@@ -3120,6 +3183,12 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         Offset.zero & overlay.size,
       ),
       items: [
+        if (several != null)
+          PopupMenuItem(
+            key: const ValueKey('sftp-menu-open-several'),
+            value: _PaneMenuAction.openSeveral,
+            child: _MenuRow(icon: LucideIcons.files, label: several),
+          ),
         if (selectionTargets.length == 1)
           PopupMenuItem(
             value: _PaneMenuAction.openInEditor,
@@ -3202,6 +3271,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // symlink follows its target (dir→navigate, file→open) and a directory
         // opens, instead of trying to open the link/dir itself in the editor.
         _onFileDoubleTap(entry);
+      case _PaneMenuAction.openSeveral:
+        _openSeveral(selectionTargets);
       case _PaneMenuAction.tailFile:
         await _runLiveTail(entry);
       case _PaneMenuAction.rename:
@@ -3633,6 +3704,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         widget.onMirrorFolder?.call(_path);
       // Row-only actions - not reachable from this menu.
       case _PaneMenuAction.openInEditor:
+      case _PaneMenuAction.openSeveral:
       case _PaneMenuAction.rename:
       case _PaneMenuAction.chmod:
       case _PaneMenuAction.copyPath:
@@ -3976,6 +4048,7 @@ class _FocusSearchIntent extends Intent {
 
 enum _PaneMenuAction {
   openInEditor,
+  openSeveral,
   rename,
   mkdir,
   chmod,
@@ -4007,7 +4080,9 @@ class _MenuRow extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 8),
-        Text(label, style: TextStyle(fontSize: 13, color: color)),
+        // A long label (Open 3 in editor, folders skipped, in a longer
+        // language) wraps within the menu's width rather than overflowing.
+        Flexible(child: Text(label, style: TextStyle(fontSize: 13, color: color))),
       ],
     );
   }

@@ -19,6 +19,8 @@ import 'package:zestssh/ui/screens/desktop/desktop_shell.dart';
 import 'package:zestssh/ui/screens/home/home_screen.dart';
 import 'package:zestssh/providers/settings_providers.dart' show largeScreenLayoutProvider;
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/features/automation/automation_tab.dart';
+import 'package:zestssh/router/link_pages.dart' show OpenInShell, openAutomationTab;
 import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
 import 'package:zestssh/ui/screens/identity/identity_list_screen.dart';
 import 'package:zestssh/ui/screens/identity/key_generation_screen.dart';
@@ -54,6 +56,7 @@ import 'package:zestssh/ui/screens/profile/account_sign_in.dart' show kEmailAuth
 import 'package:zestssh/ui/screens/profile/recovery_key_screen.dart';
 import 'package:zestssh/ui/screens/monitoring/server_monitor_screen.dart';
 import 'package:zestssh/ui/screens/monitoring/server_detail_screen.dart';
+import 'package:zestssh/ui/screens/editor/editor_workspace.dart' show editorWorkspaceProvider;
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
 import 'package:zestssh/ui/screens/settings/about_screen.dart';
 import 'package:zestssh/ui/screens/replay/session_replay_screen.dart';
@@ -185,7 +188,9 @@ class _AppHomeState extends ConsumerState<AppHome> with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async {
     if (defaultTargetPlatform != TargetPlatform.android) return false;
-    if (ref.read(activeSessionsProvider).isEmpty) return false;
+    // No sessions' machinery yet: no session was ever opened, and Back does
+    // not start it up only to find none.
+    if (!ref.exists(activeSessionsProvider) || ref.read(activeSessionsProvider).isEmpty) return false;
     return ForegroundService.moveToBack();
   }
 
@@ -247,6 +252,17 @@ class _AppHomeState extends ConsumerState<AppHome> with WidgetsBindingObserver {
       if (!keyboardWasUp) _keepKeyboardDown();
       return;
     }
+    // To the tabs with the file editor in front in the shell: the editor's
+    // page, with its files and their unsaved text. They stayed in the app's
+    // tabs out of sight, with nothing on the tabs layout to show them, until
+    // another file was opened. (The session stays under Sessions.)
+    final editor = ref.read(editorWorkspaceProvider);
+    if (editor.front && !editor.hostedInShell) {
+      editor.front = false;
+      showEditorTabs(context);
+      if (!keyboardWasUp) _keepKeyboardDown();
+      return;
+    }
     // To the tabs, with a session in front in the shell and no page over
     // Home: the phone's terminal for it.
     final id = ref.read(v3ActiveSessionTabProvider);
@@ -255,6 +271,12 @@ class _AppHomeState extends ConsumerState<AppHome> with WidgetsBindingObserver {
     if (!keyboardWasUp) _keepKeyboardDown();
   }
 }
+
+/// The scheduled tasks' route: a phone's page. The computer's shell has them
+/// as Automation's Schedules tab, which the route opens there.
+Widget scheduledTasksPage(BuildContext context) => usesDesktopShell(context)
+    ? OpenInShell(open: (ref) => openAutomationTab(ref, AutomationTab.schedules))
+    : const ScheduledTasksScreen();
 
 /// The terminal's page, for a session's id in [state].
 Page<void> terminalPage(GoRouterState state) {
@@ -707,10 +729,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: Routes.askAstryx,
         builder: (context, state) => AskAstryxScreen(
+          // A question typed in Help's Ask Astryx card.
+          initialQuestion: state.extra is String ? state.extra as String : null,
           onOpenTicket: () => context.push(Routes.contactSupport),
           onSearchGuides: () => context.push(Routes.guides),
           onContactSupport: () => context.push(Routes.contactSupport),
           onOpenGuide: (slug) => context.push(Routes.guide, extra: slug),
+          onOpenSettings: () => context.push(Routes.settings),
         ),
       ),
       GoRoute(
@@ -766,8 +791,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: Routes.replay,
         builder: (context, state) {
-          final data = state.extra as SessionReplayData;
-          return SessionReplayScreen(data: data);
+          // A recording in hand, or a saved one's path (Transcripts opens
+          // one marked Replay by its file).
+          return switch (state.extra) {
+            final SessionReplayData data => SessionReplayScreen(data: data),
+            final String path => SavedReplayScreen(path: path),
+            _ => const TranscriptsScreen(),
+          };
         },
       ),
 
@@ -818,7 +848,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       // ── Scheduled Tasks ──────────────────────────────────────────
       GoRoute(
         path: Routes.scheduledTasks,
-        builder: (context, state) => const ScheduledTasksScreen(),
+        builder: (context, state) => scheduledTasksPage(context),
       ),
 
       // ── Workflows ─────────────────────────────────────────────────

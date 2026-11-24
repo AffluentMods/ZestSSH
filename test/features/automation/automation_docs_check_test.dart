@@ -172,7 +172,9 @@ void main() {
           {'action': 'workflow', 'workflow_id': 'wf-off', 'api_key_id': 'k-1', 'scheduled_task_id': 'task-1'});
       final after = await db.scheduledTasksDao.getById('task-1');
       expect(after!.lastRunAt, isNotNull);
-      expect(after.lastResult, 'failed', reason: 'the workflow is off');
+      final outcome = ScheduledRunOutcome.parse(after.lastResult);
+      expect(outcome?.ok, isFalse, reason: 'the workflow is off');
+      expect(outcome?.reason, contains('turned off'), reason: 'why it failed is kept, for its row to say');
       // A request that names a task but came with no scheduler's key id
       // (a link, another app) writes nothing.
       await db.scheduledTasksDao.updateLastRun('task-1', DateTime(2020), 'success');

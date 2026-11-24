@@ -53,6 +53,9 @@ class _Sessions extends ActiveSessionsNotifier {
 
   final started = <String>[];
 
+  /// The users typed for the sessions started, in order.
+  final users = <String?>[];
+
   @override
   String? startSession(
     Connection connection, {
@@ -64,6 +67,7 @@ class _Sessions extends ActiveSessionsNotifier {
     Space? space,
   }) {
     started.add(connection.protocol);
+    users.add(usernameOverride);
     return 'started-${started.length}';
   }
 }
@@ -227,6 +231,67 @@ void main() {
     // The first host's row right under the head: nothing else between.
     final head = tester.getRect(find.byKey(const ValueKey('phone-section-g-web')));
     expect(tester.getTopLeft(row('g-web', 'c0')).dy - head.bottom, lessThan(12));
+    await finish(tester);
+  }, variant: _android);
+
+  /// [typed] in the bar's field, sent.
+  Future<void> typeInBar(WidgetTester tester, String typed) async {
+    await tester.enterText(find.byKey(const ValueKey('quick-connect-bar-field')), typed);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await settle(tester);
+  }
+
+  testWidgets('user@host:port typed in the bar: the host saved keeps its user (a key of that user with no '
+      'password), so opened again it is not signed in as root', (tester) async {
+    await pump(tester);
+    await typeInBar(tester, 'deploy@192.168.10.9:2222');
+    expect(sessions.users.single, 'deploy');
+    final saved = await tester.runAsync(() => db.connectionsDao.findByHostPort('192.168.10.9', 2222));
+    expect(saved!.label, 'deploy@192.168.10.9:2222');
+    final key = await tester.runAsync(() => db.identitiesDao.getById(saved.identityId!));
+    expect([key!.username, key.authMethod, key.label], ['deploy', 'password', 'deploy@192.168.10.9']);
+    await finish(tester);
+  }, variant: _android);
+
+  testWidgets('a key of the user typed already there is the one taken; no user typed, no key made', (tester) async {
+    await pump(tester);
+    await tester.runAsync(() => db.identitiesDao.insertIdentity(IdentitiesCompanion.insert(
+          id: 'k-deploy',
+          label: 'Deploy key',
+          username: 'deploy',
+          authMethod: 'publicKey',
+          createdAt: DateTime(2026, 11, 12),
+        )));
+    await typeInBar(tester, 'deploy@192.168.10.10');
+    final saved = await tester.runAsync(() => db.connectionsDao.findByHostPort('192.168.10.10', 22));
+    expect(saved!.identityId, 'k-deploy');
+    expect((await tester.runAsync(() => db.identitiesDao.getAll()))!.length, 1);
+    await finish(tester);
+  }, variant: _android);
+
+  testWidgets("a password key of the user typed is not taken for another address: its password is that "
+      "server's", (tester) async {
+    await pump(tester);
+    await tester.runAsync(() => db.identitiesDao.insertIdentity(IdentitiesCompanion.insert(
+          id: 'k-pw',
+          label: 'deploy@10.0.0.5',
+          username: 'deploy',
+          authMethod: 'password',
+          createdAt: DateTime(2026, 11, 12),
+        )));
+    await typeInBar(tester, 'deploy@203.0.113.9');
+    final saved = await tester.runAsync(() => db.connectionsDao.findByHostPort('203.0.113.9', 22));
+    expect(saved!.identityId, isNot('k-pw'));
+    final key = await tester.runAsync(() => db.identitiesDao.getById(saved.identityId!));
+    expect([key!.username, key.label], ['deploy', 'deploy@203.0.113.9']);
+    await finish(tester);
+  }, variant: _android);
+
+  testWidgets('an address with no user typed in the bar: saved with no key', (tester) async {
+    await pump(tester);
+    await typeInBar(tester, '192.168.10.11');
+    final saved = await tester.runAsync(() => db.connectionsDao.findByHostPort('192.168.10.11', 22));
+    expect(saved!.identityId, isNull);
     await finish(tester);
   }, variant: _android);
 

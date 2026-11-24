@@ -10,6 +10,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "injected_key_fix.h"
+#include "screen_texture.h"
 #include "single_instance.h"
 #include <desktop_multi_window/desktop_multi_window_plugin.h>
 
@@ -89,6 +90,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterScreenTexture(flutter_controller_->engine());
 
   // The main window, for a second start to find and hand its link to. Only
   // this one: windows desktop_multi_window opens have their own class and
@@ -132,6 +134,8 @@ bool FlutterWindow::OnCreate() {
             reinterpret_cast<flutter::FlutterViewController *>(
                 flutter_view_controller);
         RegisterPlugins(controller->engine());
+        // A screen in a window of its own draws its picture as the tab does.
+        RegisterScreenTexture(controller->engine());
         // Detached terminal windows paste too.
         FlutterWindow::RepairInjectedKeys(
             controller->view()->GetNativeWindow());
@@ -403,6 +407,23 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // A system key the keyboard hook took for a full-screen remote screen.
   if (key_grab_ && key_grab_->OnMessage(hwnd, message, wparam, lparam)) {
     return 0;
+  }
+
+  // Stretched over the monitors (monitor_span.h): Windows' suggested size for
+  // a change of DPI (the window's largest share moving to a monitor with
+  // other scaling) is not taken, or the window would stop covering them. A
+  // monitor added, taken away or changed: Dart is told, and leaves the span
+  // (the area it covers may be on no monitor now).
+  if (span_.active()) {
+    if (message == WM_DPICHANGED) {
+      if (flutter_controller_) {
+        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam, lparam);
+      }
+      return 0;
+    }
+    if (message == WM_DISPLAYCHANGE && span_channel_) {
+      span_channel_->InvokeMethod("displaysChanged", nullptr);
+    }
   }
 
   // Give Flutter, including plugins, an opportunity to handle window messages.

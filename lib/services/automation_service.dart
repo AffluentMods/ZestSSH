@@ -510,7 +510,15 @@ class AutomationService {
   /// was given) the host is dialled at the address it is saved with.
   final TaskSignIn? _signIn;
 
-  AutomationService(this._db, this._secureStorage, {TaskSignIn? signIn}) : _signIn = signIn;
+  /// Whom a host with no key chosen is signed in as: Settings' default user,
+  /// as a session signs in (root where nothing says).
+  final String Function() _defaultUser;
+
+  AutomationService(this._db, this._secureStorage, {TaskSignIn? signIn, String Function()? defaultUser})
+      : _signIn = signIn,
+        _defaultUser = defaultUser ?? _root;
+
+  static String _root() => 'root';
 
   /// The unattended-runs gate decision - the single source of the
   /// security-critical rule, so it stays unit-testable without a DB/SSH and is
@@ -1194,7 +1202,7 @@ class AutomationService {
       {bool unattended = false}) async {
     if (identityId == null) {
       return (
-        username: 'root',
+        username: _defaultUser(),
         password: null,
         keyPairs: null,
         passphrase: null,
@@ -1206,7 +1214,7 @@ class AutomationService {
       AppLogger.warning(
           'Automation: identity $identityId not found, using defaults');
       return (
-        username: 'root',
+        username: _defaultUser(),
         password: null,
         keyPairs: null,
         passphrase: null,

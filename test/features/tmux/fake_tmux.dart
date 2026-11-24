@@ -489,9 +489,20 @@ class FakeTmux {
       case 'send-keys':
         final p = _pane(_target(t, '-t'));
         final hi = t.indexOf('-H');
-        final bytes = [
-          for (final h in t.sublist(hi + 1)) int.parse(h, radix: 16)
-        ];
+        final old = !version.startsWith('3');
+        final List<int> bytes;
+        if (hi >= 0) {
+          // tmux before 3.0 has no -H, and says its usage.
+          if (old) throw _CmdError('usage: send-keys [-lXRM] [-N repeat-count] [-t target-pane] key ...');
+          bytes = [for (final h in t.sublist(hi + 1)) int.parse(h, radix: 16)];
+        } else {
+          // Keys by name; a code (0x61) as the character, its UTF-8 past 0x7f.
+          final ti = t.indexOf('-t');
+          bytes = [
+            for (final k in t.sublist(ti + 2))
+              ...(k.startsWith('0x') ? utf8.encode(String.fromCharCode(int.parse(k.substring(2), radix: 16))) : utf8.encode(k)),
+          ];
+        }
         typed.putIfAbsent(p.id, () => []).addAll(bytes);
         if (echoKeys) after.add(() => output(p.id, bytes));
         return const [];

@@ -225,6 +225,14 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (!_shouldCreateInputConnection) {
       return;
     }
+    // On iOS a hardware keyboard's letters come only to the input view that
+    // is the first responder, and only showing the input makes it one: left
+    // unshown while a keyboard is typed on, Enter, the arrows and Ctrl keys
+    // arrived and the letters went nowhere until the keyboard key was tapped
+    // (an iPad with a keyboard, 23 November 2026). With a hardware keyboard
+    // attached iOS keeps its on-screen keyboard down by itself (only its
+    // shortcut bar shows), so it is shown there all the same.
+    show = show || (defaultTargetPlatform == TargetPlatform.iOS && !widget.showKeyboard);
 
     if (hasInputConnection) {
       if (show) _connection!.show();
@@ -246,10 +254,16 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
   }
 
+  /// With delete detection the field holds this many spaces, so a delete
+  /// has something to take. A held delete key on iOS goes from letters to
+  /// whole words after a moment; a word of the field is all of it, and each
+  /// space it took is a backspace sent, so the remote loses about a word too.
+  static const _deleteRoom = 6;
+
   TextEditingValue get _initEditingState => widget.deleteDetection
       ? const TextEditingValue(
-          text: '  ',
-          selection: TextSelection.collapsed(offset: 2),
+          text: '      ',
+          selection: TextSelection.collapsed(offset: _deleteRoom),
         )
       : const TextEditingValue(
           text: '',
@@ -282,8 +296,14 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
     widget.onComposing(null);
 
-    if (_currentEditingState.text.length < _initEditingState.text.length) {
-      widget.onDelete();
+    final removed = _initEditingState.text.length - _currentEditingState.text.length;
+    if (removed > 0) {
+      // One backspace for each character taken: a delete that took several
+      // (a word, as iOS takes while its delete key is held) was one
+      // backspace, and a held delete key seemed to slow down.
+      for (var i = 0; i < removed; i++) {
+        widget.onDelete();
+      }
     } else {
       final textDelta = _currentEditingState.text.substring(
         _initEditingState.text.length,

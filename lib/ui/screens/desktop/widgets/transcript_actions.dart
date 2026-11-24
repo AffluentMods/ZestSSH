@@ -34,9 +34,11 @@ class TranscriptActions {
   TranscriptActions._();
 
   /// Start recording [sessionId] from now, and say what stopping does.
+  /// [address] is where it is connected (SessionTranscriptService
+  /// .recordingAddress), kept in the saved file's header.
   static void startRecording(
-      BuildContext context, String sessionId, String connectionLabel) {
-    SessionTranscriptService.startRecording(sessionId, connectionLabel);
+      BuildContext context, String sessionId, String connectionLabel, {String address = ''}) {
+    SessionTranscriptService.startRecording(sessionId, connectionLabel, address: address);
     showTopSnackBar(
         context, AppLocalizations.of(context)!.transcriptRecordingStarted);
   }

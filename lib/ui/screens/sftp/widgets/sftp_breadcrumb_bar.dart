@@ -44,22 +44,32 @@ class _SftpBreadcrumbBarState extends State<SftpBreadcrumbBar> {
     // always stays, shortened last.
     final last = segments.length - 1;
     // Which segments show, the rest behind a "…" (none where [elide] is
-    // false), most first.
+    // false), most first: every segment, then the root with as many of the
+    // folders nearest the current one as fit. (It was the root and the last
+    // two at most, from five segments on: a wide pane showed
+    // "C: > … > backend > scripts" with most of its bar empty.)
     final plans = <({List<int> shown, bool elide})>[
-      if (segments.length <= 4)
-        (shown: [for (var i = 0; i < segments.length; i++) i], elide: true)
-      else
-        (shown: [0, last - 1, last], elide: true),
+      (shown: [for (var i = 0; i < segments.length; i++) i], elide: true),
+      for (var keep = segments.length - 2; keep >= 2; keep--)
+        (shown: [0, for (var i = last - keep + 1; i <= last; i++) i], elide: true),
       if (segments.length > 2) (shown: [0, last], elide: true),
       if (segments.length > 1) (shown: [last], elide: true),
       (shown: [last], elide: false),
     ];
+    // Every plan but the last takes the current folder whole: a parent, or
+    // the root, is never shown at the cost of the name of the folder one is
+    // in. Only the last plan, the current folder alone, shortens it.
+    final whole = plans.length - 1;
 
     // No background or fixed height of its own - the breadcrumb sits INSIDE the
     // path bar's --sunken pill and must not paint a lighter box over it (that
     // was the "weird left box"), nor be taller than the 32px pill.
     return LayoutBuilder(builder: (context, box) {
-      final plan = plans.firstWhere((p) => _widthOf(segments, p) <= box.maxWidth, orElse: () => plans.last);
+      var at = 0;
+      for (; at < plans.length - 1; at++) {
+        if (_widthOf(segments, plans[at], lastWhole: at < whole) <= box.maxWidth) break;
+      }
+      final plan = plans[at];
       final shown = plan.shown;
       final children = <Widget>[];
       void addChevron() => children.add(Padding(
@@ -95,9 +105,10 @@ class _SftpBreadcrumbBarState extends State<SftpBreadcrumbBar> {
     });
   }
 
-  /// The width [plan] takes with its current folder shortened to a little
-  /// of its name: its other segments, its chevrons and its "…" buttons.
-  double _widthOf(List<_Segment> segments, ({List<int> shown, bool elide}) plan) {
+  /// The width [plan] takes: its segments, its chevrons and its "…" buttons,
+  /// its current folder whole where [lastWhole], else shortened to a little
+  /// of its name.
+  double _widthOf(List<_Segment> segments, ({List<int> shown, bool elide}) plan, {bool lastWhole = false}) {
     const chevron = 20.0;
     const elision = 22.0;
     const segmentPadding = 12.0;
@@ -109,7 +120,7 @@ class _SftpBreadcrumbBarState extends State<SftpBreadcrumbBar> {
       final before = k == 0 ? -1 : plan.shown[k - 1];
       if (plan.elide && i - before > 1) w += (w > 0 ? chevron : 0) + elision;
       if (w > 0) w += chevron;
-      if (i == segments.length - 1) {
+      if (i == segments.length - 1 && !lastWhole) {
         w += shortestLast;
       } else {
         final painter = TextPainter(

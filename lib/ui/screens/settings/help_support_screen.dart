@@ -19,6 +19,7 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/screens/help/ask_astryx_screen.dart' show AstryxAskCard;
 import 'package:zestssh/ui/widgets/phone_list.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
@@ -77,6 +78,15 @@ class HelpSupportScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // ── Ask Astryx (4.2.x): the question field itself, first ──
+                    if (zestHasCloud && ref.watch(assistantOfferedHereProvider).valueOrNull != false)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: AstryxAskCard(
+                          key: const ValueKey('help-ask-astryx'),
+                          onAsk: (q) => context.push(Routes.askAstryx, extra: q.isEmpty ? null : q),
+                        ),
+                      ),
                     // ── The feature guides: most questions are "how do I" ──
                     // (A build with no docs site has none to fetch: neither the
                     // guides nor the questions that link into the docs are shown.)
@@ -257,18 +267,6 @@ class _GetInTouchCard extends ConsumerWidget {
           title: l10n.helpDiscord,
           trailing: const _External(),
           onTap: () => _launch(kZestDiscordUrl),
-        ),
-        // Ask Astryx (4.0, a named preview): every account sees it; its screen
-        // says who it is for, and carries the Preview label.
-        if (zestHasCloud && ref.watch(assistantOfferedHereProvider).valueOrNull != false)
-        _HelpRow(
-          key: const ValueKey('help-ask-astryx'),
-          icon: LucideIcons.sparkles,
-          iconColor: ZestTokens.brand,
-          title: l10n.astryxTitle,
-          subtitle: l10n.astryxRowSub,
-          trailing: const _Chevron(),
-          onTap: () => context.push(Routes.askAstryx),
         ),
       ],
     );

@@ -178,6 +178,13 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       onShow: () => _setWindowHidden(false),
     );
     WindowService.fullscreen.addListener(_onFullscreen);
+    // A monitor plugged in or out: counted again, and on all monitors the
+    // span is left (what it covered may be on no monitor now; its bar could
+    // be on the one taken away).
+    _displays = _spanner.displaysChanged.listen((_) {
+      unawaited(_countMonitors());
+      if (_spanned) unawaited(_setFullScreen(false));
+    });
     _focus.addListener(_onFocus);
     unawaited(_countMonitors());
     ScreenWindows.instance.shown.addListener(_onOwnWindows);
@@ -308,6 +315,12 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
   // PC has, as last asked (the menu offers it with two or more).
   bool _spanned = false;
   List<ScreenDisplaySpec>? _beforeSpan;
+  StreamSubscription<void>? _displays;
+
+  /// The displays asked for on all monitors, asked for again of the
+  /// controller a reconnect brings (it knew nothing of them, and the remote
+  /// went back to one picture across every monitor).
+  List<ScreenDisplaySpec>? _spanDisplays;
   int _monitorCount = 0;
   MonitorSpanner get _spanner => ScreenPane.debugSpanner ?? const ChannelMonitorSpanner();
 
@@ -329,7 +342,13 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     if (_fullScreen) await _setFullScreen(false);
     if (!mounted) return;
     final plan = SpanPlan.of(await _spanner.monitors());
-    if (plan == null || !mounted) return;
+    if (!mounted) return;
+    if (plan == null) {
+      // A monitor unplugged since the menu offered it: said, not nothing.
+      unawaited(_countMonitors());
+      showTopSnackBar(context, AppLocalizations.of(context)!.screenAllMonitorsFailed, isError: true);
+      return;
+    }
     if (!await _spanner.span(plan.area)) {
       if (mounted) showTopSnackBar(context, AppLocalizations.of(context)!.screenAllMonitorsFailed, isError: true);
       return;
@@ -355,6 +374,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
             ),
           ];
     c.spanDisplays(plan.displays);
+    _spanDisplays = plan.displays;
     _spanned = true;
     _enteredWindowFullScreen = false;
     setState(() => _fullScreen = true);
@@ -370,6 +390,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     _spanned = false;
     _c?.endSpan(before: _beforeSpan);
     _beforeSpan = null;
+    _spanDisplays = null;
     await _spanner.unspan();
   }
 
@@ -528,6 +549,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       };
     }
     _c = c;
+    // Reconnected while on all monitors: the new controller asks for one
+    // display per monitor again.
+    final spanned = _spanDisplays;
+    if (_spanned && spanned != null) c.spanDisplays(spanned);
     // This view holds the sound from now on (what a window of its own held
     // for it while no tab showed it comes back here).
     ScreenSoundGate.of(session).release(ScreenSoundGate.ownWindow(widget.sessionId));
@@ -586,6 +611,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
   @override
   void dispose() {
     WindowService.fullscreen.removeListener(_onFullscreen);
+    unawaited(_displays?.cancel());
     // Closed while on all monitors: the window is put back.
     if (_spanned) {
       _spanned = false;
@@ -630,6 +656,11 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     final held = _focus.hasFocus || !fromBar;
     _heldAtOpen = held;
     _pickedInPanel = null;
+    // How many monitors there are now: one plugged in or out since the pane
+    // opened changes whether All monitors is offered.
+    unawaited(_countMonitors().then((_) {
+      if (mounted && _menuOpen) _menuNotifier.value = _menuState(keyboardHeld: held);
+    }));
     setState(() => _menuOpen = true);
     _menuNotifier.value = _menuState(keyboardHeld: held);
     final c = _c;
@@ -911,7 +942,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     // remote's, unless Settings says otherwise (4.1, Windows).
     c?.systemKeysWanted = _fullScreen && defaultTargetPlatform == TargetPlatform.windows && ref.watch(screenSystemKeysProvider);
     // Alt and a digit (unless changed): that display, caught before the remote has it.
-    c?.keyboard.onAppKey = c == null ? null : (e) => showDisplayForKey(_displayKeys(), c, e);
+    if (c != null) c.keyboard.onAppKey = (e) => showDisplayForKey(_displayKeys(), c, e);
     // Their labels for full screen's buttons, following a change in Settings.
     final displayKeyLabels = [for (final k in _displayKeys(watch: true)) k?.displayLabel];
     if (_inOwnWindow) {
@@ -980,20 +1011,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
                         ref.watch(screenMouseBarProvider) &&
                         c.touchMode == ScreenTouchMode.mousePointer &&
                         !(_viewOnly ?? false) &&
-                        !covered) ...[
-                      Positioned(
-                        left: 8,
-                        right: 8,
-                        bottom: 10,
-                        child: Center(child: ScreenMouseBar(touch: c.touch)),
+                        !covered)
+                      Positioned.fill(
+                        child: ScreenMouseControls(touch: c.touch, inset: const EdgeInsets.fromLTRB(6, 6, 6, 10)),
                       ),
-                      Positioned(
-                        right: 6,
-                        top: 0,
-                        bottom: 0,
-                        child: Center(child: SizedBox(height: 168, child: ScreenScrollStrip(touch: c.touch))),
-                      ),
-                    ],
                     // The session's details, over the picture's top end corner.
                     // Not while recording mode covers the remote: its numbers
                     // are the session's own, but the card would sit on the cover.

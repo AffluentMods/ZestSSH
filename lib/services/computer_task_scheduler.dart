@@ -27,6 +27,7 @@ import 'dart:async';
 
 import 'package:zestssh/database/database.dart' show ScheduledTask;
 import 'package:zestssh/models/scheduled_task.dart';
+import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 
 /// WorkManager's least interval, which the app keeps to on every system.
@@ -112,8 +113,23 @@ class ComputerTaskScheduler {
   Timer? _timer;
   bool _busy = false;
 
+  /// Completes when the runs under way end (null while none are).
+  Completer<void>? _idle;
+
   /// Whether a run is under way.
   bool get busy => _busy;
+
+  void _begin() {
+    _busy = true;
+    _idle = Completer<void>();
+  }
+
+  void _end() {
+    _busy = false;
+    final idle = _idle;
+    _idle = null;
+    idle?.complete();
+  }
 
   /// Starts looking for due tasks (again after a lock): first after
   /// [firstAfter], then every [tickEvery].
@@ -171,7 +187,7 @@ class ComputerTaskScheduler {
   /// run is never started twice), or while nothing may run. The ids run.
   Future<List<String>> tick() async {
     if (_busy || !mayRun()) return const [];
-    _busy = true;
+    _begin();
     final ran = <String>[];
     try {
       final now = clock();
@@ -203,8 +219,39 @@ class ComputerTaskScheduler {
         ran.add(task.id);
       }
     } finally {
-      _busy = false;
+      _end();
     }
     return ran;
+  }
+
+  /// Runs [task] now (its Run now), as a look at the tasks runs one that is
+  /// due: through the same run, after the runs under way end and never beside
+  /// them, and counted as a run, so that its next time counts from this one
+  /// and a task that was due is not run again at the next look. The
+  /// automation path makes the same checks as for a run on time (the task
+  /// still there and on, Squeezed, automation on, its API key), refuses
+  /// where one fails, and says why. False when the task was deleted or
+  /// turned off while it waited.
+  Future<bool> runNow(ScheduledTask task) async {
+    while (_busy) {
+      await (_idle?.future ?? Future<void>.value());
+    }
+    _begin();
+    try {
+      if (!await stillOn(task.id)) {
+        AppLogger.info('Scheduled tasks: a task run by hand was deleted or turned off first; nothing ran');
+        return false;
+      }
+      AppLogger.info('Scheduled tasks: running a task by hand');
+      _startedAt[task.id] = clock();
+      try {
+        await run(task);
+      } catch (e) {
+        AppLogger.warning('Scheduled tasks: a run by hand ended with an error (${errorKind(e)})');
+      }
+      return true;
+    } finally {
+      _end();
+    }
   }
 }

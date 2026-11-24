@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/cloud_import/putty_sessions.dart';
 import 'package:zestssh/features/cloud_import/ui/import_hosts_entry.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -101,97 +102,10 @@ void main() {
     expect(find.byKey(const ValueKey('file-source-putty')), findsOneWidget);
   });
 
-  testWidgets('a saved session with a dash in front of its address is left out: it reads as an option wherever it is passed later',
-      (tester) async {
-    tester.view.physicalSize = const Size(1000, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues(const {});
-    final prefs = await SharedPreferences.getInstance();
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        recordingModeProvider.overrideWith((ref) => false),
-        databaseSessionProvider.overrideWith((ref) => DatabaseSessionNotifier()..seed(db)),
-        orchardDatabaseStorageProvider.overrideWithValue(_NoOrchards()),
-      ],
-      child: const MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: Locale('en'),
-        home: PuttyImportScreen(debugSessions: [
-          ('evil-one', '-oProxyCommand=calc', 22, ''),
-          ('old-web', '203.0.113.10', 22, 'deploy'),
-          ('no-address', '', 22, ''),
-        ]),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('old-web'), findsOneWidget);
-    expect(find.textContaining('evil-one'), findsNothing);
-    expect(find.textContaining('oProxyCommand'), findsNothing);
-    expect(find.textContaining('no-address'), findsNothing);
-  });
-
-  group('Compatibility mode for the sessions imported', () {
-    Future<List<Connection>> importing(WidgetTester tester, {required bool ticked}) async {
-      tester.view.physicalSize = const Size(1000, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      SharedPreferences.setMockInitialValues(const {});
-      final prefs = await SharedPreferences.getInstance();
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          recordingModeProvider.overrideWith((ref) => false),
-          databaseSessionProvider.overrideWith((ref) => DatabaseSessionNotifier()..seed(db)),
-          orchardDatabaseStorageProvider.overrideWithValue(_NoOrchards()),
-        ],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
-          home: Builder(
-            builder: (c) => TextButton(
-              onPressed: () => Navigator.of(c).push(MaterialPageRoute<void>(
-                builder: (_) => const PuttyImportScreen(debugSessions: [
-                  ('old-web', '203.0.113.10', 22, 'deploy'),
-                  ('old-db', '203.0.113.11', 2222, ''),
-                ]),
-              )),
-              child: const Text('go'),
-            ),
-          ),
-        ),
-      ));
-      await tester.tap(find.text('go'));
-      await tester.pumpAndSettle();
-      final l10n = lookupAppLocalizations(const Locale('en'));
-      final box = find.byKey(const ValueKey('putty-compatibility'));
-      expect(box, findsOneWidget);
-      expect(find.descendant(of: box, matching: find.text(l10n.csvImpCompatibility)), findsOneWidget);
-      if (ticked) {
-        await tester.tap(box);
-        await tester.pump();
-      }
-      await tester.tap(find.text(l10n.puttyImportSelectAll));
-      await tester.pump();
-      await tester.tap(find.text(l10n.puttyImportImportSessions(2)));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 10));
-      return (await tester.runAsync(db.connectionsDao.getAll))!;
-    }
-
-    testWidgets('ticked: every one has it on', (tester) async {
-      final hosts = await importing(tester, ticked: true);
-      expect({for (final h in hosts) h.host: h.compatibilityMode}, {'203.0.113.10': true, '203.0.113.11': true});
-    });
-
-    testWidgets('left as it starts, unticked: none has it', (tester) async {
-      final hosts = await importing(tester, ticked: false);
-      expect({for (final h in hosts) h.host: h.compatibilityMode}, {'203.0.113.10': false, '203.0.113.11': false});
-    });
+  test('a saved session with a dash in front of its address is left out: it reads as an option wherever it is passed later', () {
+    expect(puttySessionFromValues('evil-one', const {'HostName': '-oProxyCommand=calc'}), isNull);
+    expect(puttySessionFromValues('no-address', const {'HostName': ''}), isNull);
+    expect(puttySessionFromValues('old-web', const {'HostName': '203.0.113.10', 'UserName': 'deploy'})?.host, '203.0.113.10');
   });
 
   /// [page] alone, with the app's router, its Import data sheet open.

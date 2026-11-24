@@ -49,8 +49,8 @@ class _RecordingProtocol extends McpProtocol {
 
   @override
   Future<McpResponse> handle(String method, Map<String, String> headers, String body,
-      {required String Function() newSessionId}) async {
-    final answer = await super.handle(method, headers, body, newSessionId: newSessionId);
+      {required String Function() newSessionId, DateTime? arrivedAt}) async {
+    final answer = await super.handle(method, headers, body, newSessionId: newSessionId, arrivedAt: arrivedAt);
     String? rpcMethod;
     String? metaVersion;
     try {

@@ -13,6 +13,7 @@ import '../../../ui/widgets/zest_master_detail.dart';
 import '../../../utils/line_breaks.dart';
 import '../../../providers/connection_providers.dart';
 import '../../../providers/snippet_providers.dart';
+import '../../command_history/history_command_picker.dart';
 import '../../snippets/save_snippet.dart';
 import '../automation_tab.dart';
 import '../state/workflow_edit_controller.dart';
@@ -22,6 +23,7 @@ import '../workflow_run_gate.dart';
 import '../widgets/step_targets_dialog.dart';
 import '../widgets/workflow_detail_pane.dart';
 import '../widgets/workflow_list_pane.dart';
+import '../widgets/workflow_start_page.dart';
 import '../workflow_templates.dart';
 
 /// Sentinel selection id used while creating a brand-new workflow.
@@ -73,6 +75,11 @@ class _AutomationWorkflowsViewState
   /// Whether the page is one column (the editor a route of its own).
   bool _narrow = false;
 
+  /// The person chose something to open (a template, New workflow, or
+  /// commands of their history). Until then a page with no workflow is the
+  /// start page alone, full width, with no blank editor beside it.
+  bool _editorChosen = false;
+
   /// What the run last started goes by.
   _RanAs? _ranAs;
 
@@ -89,16 +96,18 @@ class _AutomationWorkflowsViewState
       setState(() {
         _selectedId = _kNewSelection;
         _templateInUse = null;
+        _editorChosen = false;
       });
     });
     _controller = kept?.editor ?? WorkflowEditController();
     if (kept != null) {
       _selectedId = kept.editor.original?.id ?? _kNewSelection;
       _templateInUse = kept.template;
+      _editorChosen = true;
     } else {
-      // The detail pane always shows the editor, so start on a blank NEW
-      // workflow - the right side is ready to fill out by default (no empty
-      // state).
+      // Where there are workflows the editor beside the list starts on a
+      // blank new one, ready to fill out. Where there are none, the start
+      // page shows alone until something is chosen (see [_editorChosen]).
       _bind(null);
       _selectedId = _kNewSelection;
     }
@@ -176,6 +185,39 @@ class _AutomationWorkflowsViewState
     setState(() {
       _selectedId = _kNewSelection;
       _templateInUse = null;
+      _editorChosen = true;
+    });
+    if (narrow && mounted) await _pushDetailRoute();
+  }
+
+  /// Commands of the person's history, picked in the order they should run,
+  /// opened in the editor as a workflow, unsaved: a step each, on the host it
+  /// ran on.
+  Future<void> _fromHistory({required bool narrow}) async {
+    final l10n = AppLocalizations.of(context)!;
+    if (!await _mayStopTheRun() || !mounted) return;
+    final proceed = await _controller.confirmDiscardIfDirty(context, onSave: _save);
+    if (!proceed || !mounted) return;
+    final picked = await pickHistoryCommands(
+      context,
+      title: l10n.histPickWorkflowTitle,
+      body: l10n.histPickWorkflowBody,
+      actionLabel: l10n.histPickWorkflowAction,
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final hosts = await ref.read(connectionsWithDetailsProvider.future);
+    if (!mounted) return;
+    final draft = buildHistoryWorkflow(
+      [for (final e in picked) (command: e.command, connectionId: e.connectionId)],
+      l10n,
+      savedHostIds: {for (final c in hosts) c.connection.id},
+    );
+    _controller.bindTemplate(draft);
+    _runController.reset();
+    setState(() {
+      _selectedId = _kNewSelection;
+      _templateInUse = null;
+      _editorChosen = true;
     });
     if (narrow && mounted) await _pushDetailRoute();
   }
@@ -228,6 +270,7 @@ class _AutomationWorkflowsViewState
     setState(() {
       _selectedId = _kNewSelection;
       _templateInUse = template;
+      _editorChosen = true;
     });
     if (narrow && mounted) await _pushDetailRoute();
   }
@@ -239,10 +282,15 @@ class _AutomationWorkflowsViewState
       onSave: _save,
     );
     if (!proceed || !mounted) return;
-    // Reset to a blank new workflow rather than an empty pane.
+    // Reset to a blank new workflow rather than an empty pane; with no
+    // workflow yet, back to the start page alone.
     _bind(null);
     _runController.reset();
-    setState(() => _selectedId = _kNewSelection);
+    setState(() {
+      _selectedId = _kNewSelection;
+      _templateInUse = null;
+      _editorChosen = false;
+    });
   }
 
   Workflow? _find(String id) {
@@ -312,10 +360,14 @@ class _AutomationWorkflowsViewState
     }
     if (!mounted) return;
     // Reset to a blank new workflow so the deleted workflow's now-stale draft
-    // can't later prompt a spurious "save?".
+    // can't later prompt a spurious "save?" (the start page alone, where it
+    // was the last one).
     _bind(null);
     _runController.reset();
-    setState(() => _selectedId = _kNewSelection);
+    setState(() {
+      _selectedId = _kNewSelection;
+      _editorChosen = false;
+    });
   }
 
   // ── Run now (drives the EXISTING WorkflowService, streams to the drawer) ──
@@ -442,6 +494,7 @@ class _AutomationWorkflowsViewState
     // "Automation" title, engine toggle and tab bar, so a second big title was
     // wasted vertical space. The workflow/scheduled count now surfaces as a
     // muted line under the list-pane search (see WorkflowListPane).
+    final noWorkflows = ref.watch(workflowsProvider).isEmpty;
     return ColoredBox(
       color: ZestTokens.surfaceBase,
       child: LayoutBuilder(
@@ -449,6 +502,20 @@ class _AutomationWorkflowsViewState
           final narrow =
               constraints.maxWidth < ZestSizing.singleColumnBreakpoint;
           _narrow = narrow;
+          // No workflow yet and nothing chosen: the start page, full width.
+          // The editor opens beside it only once the person picks a
+          // template, New workflow, or commands of their history.
+          if (noWorkflows && !_editorChosen) {
+            // The whole page, however tall its cards are.
+            return SizedBox.expand(
+              child: WorkflowStartPage(
+                key: const ValueKey('automation-start-page'),
+                onTemplate: (t) => _useTemplate(t, narrow: narrow),
+                onCreate: () => _createNew(narrow: narrow),
+                onFromHistory: () => _fromHistory(narrow: narrow),
+              ),
+            );
+          }
           return ZestMasterDetail(
             screenId: 'automation',
             // The list (the templates, when there is none) is the page; the
@@ -459,6 +526,7 @@ class _AutomationWorkflowsViewState
               onSelect: (id) => _select(id, narrow: narrow),
               onCreate: () => _createNew(narrow: narrow),
               onTemplate: (t) => _useTemplate(t, narrow: narrow),
+              onFromHistory: () => _fromHistory(narrow: narrow),
               templateInUse: _templateInUse,
             ),
             detailPane: WorkflowDetailPane(

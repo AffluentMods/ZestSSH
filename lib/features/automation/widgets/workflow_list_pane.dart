@@ -6,11 +6,11 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/workflow.dart';
 import '../../../providers/workflow_provider.dart';
 import '../../../theme/zest_tokens.dart';
-import '../../../ui/widgets/zest_button.dart';
 import '../../../ui/widgets/zest_status.dart';
 import '../state/workflow_run_status.dart';
 import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import '../workflow_templates.dart';
+import 'workflow_start_page.dart';
 
 /// The left-hand workflow list of the 1.7 Automation master/detail. Each row
 /// carries a last-run status pill (sourced from the session run summaries, with
@@ -23,6 +23,7 @@ class WorkflowListPane extends ConsumerStatefulWidget {
     required this.onSelect,
     required this.onCreate,
     this.onTemplate,
+    this.onFromHistory,
     this.templateInUse,
   });
 
@@ -38,6 +39,9 @@ class WorkflowListPane extends ConsumerStatefulWidget {
 
   /// Open a template in the editor (the empty page's cards); none, no cards.
   final ValueChanged<WorkflowTemplate>? onTemplate;
+
+  /// Make a workflow from commands of the history (the empty page's).
+  final VoidCallback? onFromHistory;
 
   /// The template open in the editor beside the list, outlined.
   final WorkflowTemplate? templateInUse;
@@ -97,59 +101,16 @@ class _WorkflowListPaneState extends ConsumerState<WorkflowListPane> {
     );
   }
 
-  /// The empty page : no workflows
-  /// yet, what workflows do, a card for each template, and an empty one.
-  Widget _templates(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(28, 32, 28, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            l10n.zestAutoListEmptyTitle,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
-          ),
-          const SizedBox(height: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Text(
-              l10n.autoEmptyBody,
-              style: TextStyle(fontSize: 13, height: 1.5, color: ZestTokens.textTertiary),
-            ),
-          ),
-          const SizedBox(height: 20),
-          LayoutBuilder(builder: (context, c) {
-            final columns = c.maxWidth >= 560 ? 2 : 1;
-            final width = (c.maxWidth - (columns - 1) * 12) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final t in WorkflowTemplate.values)
-                  SizedBox(
-                    width: width,
-                    child: _TemplateCard(
-                      template: t,
-                      inUse: widget.templateInUse == t,
-                      onUse: () => widget.onTemplate!(t),
-                    ),
-                  ),
-              ],
-            );
-          }),
-          const SizedBox(height: 16),
-          ZestButton(
-            key: const ValueKey('automation-from-scratch'),
-            label: l10n.autoTplScratch,
-            icon: LucideIcons.plus,
-            variant: ZestButtonVariant.ghost,
-            onPressed: widget.onCreate,
-          ),
-        ],
-      ),
-    );
-  }
+  /// The empty page beside the editor (a template, a new workflow or one
+  /// from the history was chosen): the same page as before anything was,
+  /// the template open beside it outlined.
+  Widget _templates(BuildContext context) => WorkflowStartPage(
+        onTemplate: widget.onTemplate!,
+        onCreate: widget.onCreate,
+        onFromHistory: widget.onFromHistory ?? () {},
+        templateInUse: widget.templateInUse,
+        editorOpen: true,
+      );
 
   Widget _emptyList(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -418,83 +379,4 @@ class _WorkflowRowState extends State<_WorkflowRow> {
 
   /// "N steps".
   String _metaLine(AppLocalizations l10n, Workflow wf) => l10n.zestAutoRowStepCount(wf.steps.length);
-}
-
-/// A template of the empty page: its icon, title and what it does, and Use
-/// template (or, where it is the one open beside the list, that it is).
-class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({required this.template, required this.inUse, required this.onUse});
-
-  final WorkflowTemplate template;
-  final bool inUse;
-  final VoidCallback onUse;
-
-  IconData get _icon => switch (template) {
-        WorkflowTemplate.updatePackages => LucideIcons.packageCheck,
-        WorkflowTemplate.restartContainer => LucideIcons.box,
-        WorkflowTemplate.checkDiskSpace => LucideIcons.hardDrive,
-        WorkflowTemplate.backUpFolder => LucideIcons.folderSync,
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Container(
-      key: ValueKey('automation-template-${template.name}'),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: inUse ? ZestTokens.brandSubtle : ZestTokens.surfaceRaised,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: inUse ? ZestTokens.brandBorder : ZestTokens.border, width: inUse ? 1.5 : 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(color: ZestTokens.brandIconBg, borderRadius: BorderRadius.circular(8)),
-            child: Icon(_icon, size: 16, color: ZestTokens.brandInk),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            template.title(l10n),
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
-          ),
-          const SizedBox(height: 4),
-          // Two lines tall whatever the system's text size, so the cards
-          // beside one another keep one height: 38 at the size the app is
-          // drawn at left two lines 38 of the 46 they need at 1.25 times.
-          SizedBox(
-            height: MediaQuery.textScalerOf(context).scale(38),
-            child: Text(
-              template.body(l10n),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, height: 1.45, color: ZestTokens.textTertiary),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (inUse)
-            SizedBox(
-              height: 32,
-              child: Row(
-                children: [
-                  Icon(LucideIcons.arrowRight, size: 14, color: ZestTokens.brandInk),
-                  const SizedBox(width: 6),
-                  Text(l10n.autoTplEditingRight,
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ZestTokens.brandInk)),
-                ],
-              ),
-            )
-          else
-            ZestButton(
-              label: l10n.autoTplUse,
-              variant: ZestButtonVariant.secondary,
-              onPressed: onUse,
-            ),
-        ],
-      ),
-    );
-  }
 }

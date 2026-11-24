@@ -28,6 +28,7 @@ import 'package:zestssh/features/snippets/save_snippet.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippet_detail_editor.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippet_detail_view.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/snippets_start_page.dart';
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
@@ -212,18 +213,30 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
   SnippetKeptEdit? _kept;
   int? _keptToken;
 
+  /// New snippet was chosen. With no snippet yet the page is the start page
+  /// alone, full width, until then: no blank editor beside it.
+  bool _composing = false;
+
+  /// The library had snippets when last drawn: emptied again (the last one
+  /// deleted), the page goes back to the start page alone.
+  bool _hadSnippets = false;
+
   @override
   void initState() {
     super.initState();
     // Unsaved edits kept as the page went (a terminal was shown in its
     // place): the same editor opens again, with them, as unsaved. A change
     // of profile builds the drafts anew, empty, and the form open here goes.
-    final kept = takeEditDraft(snippetDraftsProvider, onRenewed: _resetToNew);
+    final kept = takeEditDraft(snippetDraftsProvider, onRenewed: () {
+      _composing = false;
+      _resetToNew();
+    });
     if (kept != null) {
       _kept = kept;
       _keptToken = _editorToken;
       _selectedId = kept.snippetId ?? _kNewSelection;
       _editing = kept.snippetId != null;
+      _composing = true;
     }
   }
 
@@ -316,6 +329,14 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
     _reconcileSelection(snippetsAsync.valueOrNull);
     final selected = _resolveSelected(snippetsAsync.valueOrNull);
     final all = snippetsAsync.valueOrNull ?? const <Snippet>[];
+    final loadedEmpty = snippetsAsync.hasValue && all.isEmpty;
+    if (all.isNotEmpty) {
+      _hadSnippets = true;
+    } else if (loadedEmpty && _hadSnippets) {
+      // The last one went: the start page alone again.
+      _hadSnippets = false;
+      _composing = false;
+    }
 
     // The page as the design draws it: the header
     // row, the chips and the list on the left; on the right a snippet's
@@ -325,6 +346,11 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final narrow = constraints.maxWidth < ZestSizing.singleColumnBreakpoint;
+          // No snippet yet and New snippet not chosen: the start page, full
+          // width, with no editor beside it.
+          if (loadedEmpty && !_composing) {
+            return SnippetsStartPage(onNew: () => _newSnippet(narrow: narrow));
+          }
           return ZestMasterDetail(
             screenId: 'snippets',
             // The list is the page, the details beside it: the
@@ -355,8 +381,14 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
                     kept: _keptToken == _editorToken ? _kept : null,
                     existingCategories: _getExistingCategories(),
                     onRequestNew: _resetToNew,
-                    // Closing the editor of a snippet goes back to its details.
-                    onClose: selected != null ? () => setState(() => _editing = false) : _resetToNew,
+                    // Closing the editor of a snippet goes back to its details;
+                    // of a new one, with no snippet yet, to the start page alone.
+                    onClose: selected != null
+                        ? () => setState(() => _editing = false)
+                        : () {
+                            _composing = false;
+                            _resetToNew();
+                          },
                   ),
           );
         },
@@ -379,6 +411,12 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
     // so the pane's only control is that empty state's single (orange) CTA.
     final loadedEmpty =
         snippetsAsync.hasValue && (snippetsAsync.value?.isEmpty ?? false);
+    // No snippet yet, with a new one's editor beside it: the start page is
+    // the list pane, its starters and history still there to take.
+    if (loadedEmpty) {
+      publishShownItems(ref, TransferKinds.snippet, const []);
+      return SnippetsStartPage(onNew: () => _newSnippet(narrow: narrow), editorOpen: !narrow);
+    }
     // Snippets selected (3.4), as the hosts are: a box on each, the keys that
     // select, the selection's bar at the list's foot.
     final selection = ref.watch(snippetSelectionProvider);
@@ -454,11 +492,9 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
                 ),
                 data: (snippets) {
                   if (snippets.isEmpty) {
+                    // (The start page stands in this pane's place then.)
                     publishShownItems(ref, TransferKinds.snippet, const []);
-                    // Beside the list a new snippet's form is already open.
-                    return _EmptyState(
-                      onCreateFirst: narrow ? () => _newSnippet(narrow: narrow) : null,
-                    );
+                    return const SizedBox.shrink();
                   }
                   final filtered = _applyFilter(snippets);
                   if (filtered.isEmpty && _isNarrowed) {
@@ -655,6 +691,7 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
       await _pushDetail(null);
       return;
     }
+    _composing = true;
     _resetToNew();
   }
 
@@ -2291,24 +2328,6 @@ class _ContextMenuItem extends StatelessWidget {
 // ══════════════════════════════════════════════════════════════════
 // Empty states
 // ══════════════════════════════════════════════════════════════════
-
-class _EmptyState extends StatelessWidget {
-  final VoidCallback? onCreateFirst;
-
-  const _EmptyState({required this.onCreateFirst});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return ZestEmptyState(
-      icon: LucideIcons.code2,
-      title: l10n.snippetsNone,
-      message: l10n.snippetsEmptyMessage,
-      actionLabel: onCreateFirst == null ? null : l10n.zestSnippetsNewLabel,
-      onAction: onCreateFirst,
-    );
-  }
-}
 
 /// TIER 2 empty state: the library has snippets but the active search / filter
 /// matched none. One short italic line with an inline (non-orange) "Clear

@@ -16,10 +16,14 @@ import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/theme/ui_density.dart';
 import 'package:zestssh/ui/screens/desktop/desktop_shell.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/narrow_sidebar.dart';
+import 'package:zestssh/ui/screens/editor/editor_workspace.dart';
+import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
 import 'package:zestssh/ui/screens/home/home_screen.dart';
 import 'package:zestssh/ui/widgets/window_bar.dart' show WindowControls;
 import 'package:zestssh/utils/platform_utils.dart';
 
+import '../helpers/code_editor_text.dart';
+import '../helpers/fake_editor_source.dart';
 import '../helpers/quick_wins_fixture.dart';
 import 'sharing_ui_fakes.dart';
 
@@ -158,6 +162,39 @@ void main() {
         await settleQuickWins(tester);
         expect(find.byType(HomeScreen), findsOneWidget);
         expect(find.text('/terminal/s1'), findsNothing);
+        await unpumpQuickWins(tester);
+      } finally {
+        debugTouchLayout = null;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    // The file editor in front in the computer layout, turned upright: its
+    // files stayed in the app's tabs out of sight, with nothing on the tabs
+    // layout to bring them back.
+    testWidgets('turned with the file editor in front, the tabs show the editor with its unsaved text', (tester) async {
+      debugTouchLayout = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final s = await pumpQuickWins(tester, const AppHome(), const Size(1280, 800));
+        expect(find.byType(DesktopShell), findsOneWidget);
+        final file = FakeEditorSource('/srv/app.json', text: '{}\n');
+        await openInEditor(tester.element(find.byType(DesktopShell)), file);
+        await settleQuickWins(tester);
+        final ws = s.container.read(editorWorkspaceProvider);
+        expect(ws.front, isTrue);
+        expect(find.byKey(const ValueKey('editor-in-shell')), findsOneWidget);
+        editorCode(tester).text = '{"changed": true}\n';
+        await tester.pump(const Duration(milliseconds: 150));
+
+        tester.view.physicalSize = const Size(800, 1280);
+        await settleQuickWins(tester);
+        expect(find.byType(HomeScreen, skipOffstage: false), findsOneWidget);
+        expect(find.byType(TextEditorScreen), findsOneWidget, reason: 'the editor in front, as it was');
+        expect(editorCode(tester).text, '{"changed": true}\n');
+        expect(ws.front, isFalse, reason: 'a page now, not the shell\'s');
+        expect(ws.unsaved, hasLength(1));
+        expect(file.writes, isEmpty);
         await unpumpQuickWins(tester);
       } finally {
         debugTouchLayout = null;

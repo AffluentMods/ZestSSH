@@ -151,6 +151,49 @@ void main() {
         reason: "the jump host's key is looked for as itself, and stays so (not moved under the host's route)");
   });
 
+  // Test connection (the host editor's, the panel's, a network's): the way
+  // a session goes, through the jump host, for a host that is not saved yet
+  // as for one that is.
+  for (final network in [null, 'Office']) {
+    test("Test connection's way to a host not saved yet, behind a saved jump host${network == null ? '' : ', a network\'s chain'}: "
+        "through the jump host, signed in to as a session signs in to it, the host's key trusted on that way", () async {
+      if (!up) {
+        markTestSkipped('no test sshd at $sshHost:$jumpPort and $sshHost:$targetPort');
+        return;
+      }
+      await saved('h-bastion', jumpPort);
+      await known().trustHost(sshHost, jumpPort, hostKeys[jumpPort]!);
+
+      final tunnel = await sessions().openTestTunnel(
+          host: sshHost, port: targetPort, jumpChain: const ['h-bastion'], network: network);
+      expect(tunnel, isNotNull);
+      expect(tunnel!.viaScope, '${normalizeKnownHost(sshHost)}:$jumpPort');
+      SSHHostKey? shown;
+      final client = SSHClient(
+        tunnel.socket,
+        username: user,
+        identities: SSHKeyPair.fromPem(keyPem!),
+        onVerifyHostKey: (type, bytes) {
+          shown = SSHHostKey(type: type, bytes: Uint8List.fromList(bytes));
+          return true;
+        },
+      );
+      try {
+        await client.authenticated.timeout(const Duration(seconds: 20));
+        expect(shown?.bytes, hostKeys[targetPort]!.bytes, reason: 'the host behind the jump host answered');
+      } finally {
+        client.close();
+        tunnel.close();
+      }
+    });
+  }
+
+  test('Test connection with no Squeezed: no jump host, as a session goes then', () async {
+    container.read(isProProvider.notifier).state = false;
+    expect(
+        await sessions().openTestTunnel(host: sshHost, port: targetPort, jumpChain: const ['h-bastion']), isNull);
+  });
+
   test('a host the network the device is on has at another address, whose key there is not the one this device '
       'trusts: its card is marked under the address it is saved with', () async {
     if (!up) {

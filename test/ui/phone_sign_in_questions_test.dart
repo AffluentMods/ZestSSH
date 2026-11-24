@@ -9,9 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
+import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/connection_health_service.dart';
+import 'package:zestssh/services/ssh_auth_prompts.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/ui/screens/terminal/phone_sign_in_questions.dart';
 import 'package:zestssh/ui/screens/terminal/terminal_screen.dart';
@@ -232,5 +234,76 @@ void main() {
     expect(find.byType(PasswordPromptDialog), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 3));
+  });
+
+  testWidgets('a page opened over a password still asked (a host opened from its menu, Connecting): the password comes '
+      'above it, once, and its answer reaches the sign-in', (tester) async {
+    await phone(tester);
+    final request = askPassword();
+    await step(tester);
+    expect(find.byType(PasswordPromptDialog), findsOneWidget);
+    // The host's page opens a moment after its password was asked.
+    router.push('/keys');
+    await step(tester);
+    await step(tester);
+    expect(find.byType(PasswordPromptDialog), findsOneWidget, reason: 'asked again above the page, once');
+    expect(request.completer.isCompleted, isFalse, reason: 'taken away unanswered: still asked');
+    // Tapped where it is: it is the one on top.
+    await tester.enterText(find.descendant(of: find.byType(PasswordPromptDialog), matching: find.byType(TextField)).first, 'correct horse');
+    await tester.tap(find.text(en.commonConnect));
+    await step(tester);
+    expect((await request.completer.future)?.password, 'correct horse');
+    expect(find.byType(PasswordPromptDialog), findsNothing);
+    expect(find.text('a key, installing'), findsOneWidget, reason: 'the page opened stays');
+  });
+
+  testWidgets('a password asked over a page, and Back to the page under it: asked there, once', (tester) async {
+    await phone(tester);
+    router.push('/keys');
+    await step(tester);
+    askPassword();
+    await step(tester);
+    router.pop();
+    await step(tester);
+    await step(tester);
+    expect(find.byType(PasswordPromptDialog), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 3));
+  });
+
+  testWidgets("a server's second question (a password, then a code), a page opened over it: it comes above the page "
+      'too, and its answer reaches its sign-in', (tester) async {
+    await phone(tester);
+    ServerQuestion q(String prompt) => ServerQuestion(
+          name: '',
+          instruction: '',
+          prompts: [ServerPrompt(prompt, echo: false)],
+          round: 1,
+          withdrawn: Completer<void>().future,
+        );
+    final askers = Provider<List<ServerQuestionAsker>>((ref) => [
+          serverQuestionAsker(ref, host: 'one.example', port: 22, username: 'alice'),
+          serverQuestionAsker(ref, host: 'one.example', port: 22, username: 'alice'),
+        ]);
+    final ask = container.read(askers);
+    final first = ask[0](q('Password:'));
+    final second = ask[1](q('Verification code:'));
+    await step(tester);
+    expect(find.text('Password:'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'pw');
+    await tester.tap(find.text('Send'));
+    await step(tester);
+    expect(find.text('Verification code:'), findsOneWidget);
+    // The host's page opens over the second question.
+    router.push('/keys');
+    await step(tester);
+    await step(tester);
+    expect(find.text('Verification code:'), findsOneWidget, reason: 'asked again above the page, once');
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.tap(find.text('Send'));
+    await step(tester);
+    expect(await first, ['pw']);
+    expect(await second, ['123456']);
+    expect(find.text('a key, installing'), findsOneWidget, reason: 'the page opened stays');
   });
 }

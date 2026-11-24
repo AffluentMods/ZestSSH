@@ -262,10 +262,10 @@ void main() {
       AutomationBlocked.plaintextHost: (Routes.home, NavSection.hosts),
       // A remote screen: to the hosts too, where its person opens it.
       AutomationBlocked.screenHost: (Routes.home, NavSection.hosts),
-      // A phone's scheduled tasks; a computer's are under Automation's Runs (4.0).
+      // A phone's scheduled tasks; a computer's are Automation's Schedules tab.
       AutomationBlocked.taskGone: (Routes.scheduledTasks, NavSection.automation),
     });
-    expect(automationBlockedFix(en, AutomationBlocked.taskGone, phone: false).tab, AutomationTab.runs);
+    expect(automationBlockedFix(en, AutomationBlocked.taskGone, phone: false).tab, AutomationTab.schedules);
     expect(automationBlockedFix(en, AutomationBlocked.needsSqueezed, phone: false).route, Routes.upgrade);
     for (final why in [AutomationBlocked.keyNotKnown, AutomationBlocked.otherHost]) {
       expect(automationBlockedFix(en, why, phone: false).tab, AutomationTab.triggers);

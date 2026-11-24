@@ -9,6 +9,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "pointer_capture.h"
+#include "screen_texture.h"
 
 // The deep link channel's name, as lib/services/deep_link_service.dart has it.
 static const char kDeepLinkChannel[] = "com.affluentlabs.zestssh/deeplink";
@@ -32,6 +33,9 @@ struct _MyApplication {
   // Relative mouse on a remote screen (pointer_capture.h): this window's
   // pointer held, and given back.
   ZestPointerCapture* pointer_capture;
+
+  // A remote screen's picture as one texture (screen_texture.h).
+  ZestScreenTextures* screen_textures;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -152,6 +156,13 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), window,
       GTK_WIDGET(view));
 
+  g_autoptr(FlPluginRegistrar) texture_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),
+                                                  "ZestScreenTexture");
+  self->screen_textures = zest_screen_textures_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      fl_plugin_registrar_get_texture_registrar(texture_registrar));
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -245,6 +256,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   // The pointer first: given back before the channels go.
   g_clear_pointer(&self->pointer_capture, zest_pointer_capture_free);
+  g_clear_pointer(&self->screen_textures, zest_screen_textures_free);
   g_clear_object(&self->deep_link_channel);
   g_clear_pointer(&self->early_links, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

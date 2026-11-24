@@ -33,6 +33,17 @@ void main() {
           '(CommandText.quotedPaths)',
     ),
     (
+      'lib/features/terminal/send_to_server.dart',
+      'textInput(typed)',
+      'the quoted paths on the server of files and photos sent to it (4.3): one line, and none with a control '
+          'character (CommandText.quotedPaths)',
+    ),
+    (
+      'lib/features/terminal/send_to_server.dart',
+      "textInput(' ')",
+      'a space after those paths, for what is typed next',
+    ),
+    (
       'lib/ui/screens/desktop/widgets/desktop_terminal_area.dart',
       'textInput(sanitized)',
       'dropped text with every control character taken out: no line ends left',

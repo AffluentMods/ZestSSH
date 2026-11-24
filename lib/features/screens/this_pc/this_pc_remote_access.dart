@@ -15,10 +15,14 @@
 ///   same in every language.
 ///
 /// What is changed, only from a button, through Windows' administrator
-/// question (UAC), which the person may refuse: the same three things
-/// Windows' own Settings > System > Remote Desktop switch changes (Remote
-/// Desktop on, Network Level Authentication on, the group's firewall rules
-/// on), or off again. Nothing else, and nothing without that question.
+/// question (UAC), which the person may refuse: what Windows' own Settings >
+/// System > Remote Desktop switch changes (Remote Desktop on, the group's
+/// firewall rules on), or off again. Network Level Authentication is left as
+/// it is (an administrator may have turned it off on purpose); only where
+/// nothing ever set it is it turned on, as Windows' own default is. Where the
+/// firewall's part fails, Remote Desktop is put back as it was: it is never
+/// left on behind a closed firewall. Nothing else, and nothing without that
+/// question.
 library;
 
 import 'dart:convert';
@@ -42,6 +46,7 @@ class ThisPcState {
     required this.nla,
     required this.port,
     required this.firewallOpen,
+    this.microsoftAccount,
   });
 
   /// Windows' edition id (`EditionID`: Core, Professional, Enterprise,
@@ -58,6 +63,11 @@ class ThisPcState {
 
   /// Whether an inbound firewall rule of the Remote Desktop group is on.
   final bool firewallOpen;
+
+  /// The Microsoft account this Windows account signs in with (its email),
+  /// where it is one: Remote Desktop signs in with that, not the short user
+  /// name. Read from this PC alone; null for a local account.
+  final String? microsoftAccount;
 
   /// Windows Home (EditionID Core, CoreN, CoreSingleLanguage,
   /// CoreCountrySpecific): no Remote Desktop server.
@@ -78,6 +88,7 @@ class ThisPcState {
         nla: n(j['nla']) == 1,
         port: n(j['port']) ?? 3389,
         firewallOpen: (n(j['firewall']) ?? 0) > 0,
+        microsoftAccount: j['msa'] is String && (j['msa'] as String).contains('@') ? j['msa'] as String : null,
       );
     } on FormatException {
       return null;
@@ -104,6 +115,11 @@ Future<ProcessResult> _runPowerShell(List<String> arguments) =>
     // By its full path: a powershell.exe in the current folder is not run.
     Process.run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...arguments]);
 
+/// How long reading may take, and a change (which waits for the person to
+/// answer Windows' administrator question).
+const kThisPcReadTimeout = Duration(seconds: 30);
+const kThisPcChangeTimeout = Duration(minutes: 3);
+
 class ThisPcRemoteAccess {
   ThisPcRemoteAccess({PowerShellRunner? run}) : _run = run ?? _runPowerShell;
 
@@ -116,19 +132,23 @@ $ts = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rdp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
 $ed = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
 $fw = @(Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }).Count
-[pscustomobject]@{ edition = $ed; deny = $ts.fDenyTSConnections; nla = $rdp.UserAuthentication; port = $rdp.PortNumber; firewall = $fw } | ConvertTo-Json -Compress
+$msa = (Get-ChildItem 'HKCU:\Software\Microsoft\IdentityCRL\UserExtendedProperties' | Select-Object -First 1).PSChildName
+[pscustomobject]@{ edition = $ed; deny = $ts.fDenyTSConnections; nla = $rdp.UserAuthentication; port = $rdp.PortNumber; firewall = $fw; msa = $msa } | ConvertTo-Json -Compress
 ''';
 
   /// The script run as administrator to turn Remote Desktop [on] or off:
   /// what Windows' own switch changes, and nothing more.
   static String changeScript({required bool on}) => '''
 \$ErrorActionPreference = 'Stop'
+\$ts = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server'
+\$before = (Get-ItemProperty -Path \$ts -Name fDenyTSConnections -ErrorAction SilentlyContinue).fDenyTSConnections
 try {
-  Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' -Name fDenyTSConnections -Value ${on ? 0 : 1}
-  ${on ? "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name UserAuthentication -Value 1" : ''}
+  Set-ItemProperty -Path \$ts -Name fDenyTSConnections -Value ${on ? 0 : 1}
+  ${on ? r"$tcp = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'; if ($null -eq (Get-ItemProperty -Path $tcp -Name UserAuthentication -ErrorAction SilentlyContinue)) { Set-ItemProperty -Path $tcp -Name UserAuthentication -Value 1 }" : ''}
   ${on ? 'Enable' : 'Disable'}-NetFirewallRule -Group '$kRdpFirewallGroup'
   exit 0
 } catch {
+  if (\$null -ne \$before) { Set-ItemProperty -Path \$ts -Name fDenyTSConnections -Value \$before -ErrorAction SilentlyContinue }
   exit 2
 }
 ''';
@@ -143,7 +163,14 @@ try {
   \$p = Start-Process -FilePath "\$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','$encoded'
   exit \$p.ExitCode
 } catch {
-  exit $kElevationRefused
+  # The person's no to the question is Windows' ERROR_CANCELLED; anything else
+  # (a policy that blocks PowerShell, a failure) is a failure, not a no.
+  \$e = \$_.Exception
+  while (\$e) {
+    if (\$e.NativeErrorCode -eq $kElevationRefused) { exit $kElevationRefused }
+    \$e = \$e.InnerException
+  }
+  exit 3
 }
 ''';
   }
@@ -155,7 +182,7 @@ try {
   /// This PC's state, or null when it could not be read.
   Future<ThisPcState?> read() async {
     try {
-      final r = await _run(['-Command', readScript]);
+      final r = await _run(['-Command', readScript]).timeout(kThisPcReadTimeout);
       if (r.exitCode != 0) return null;
       return ThisPcState.fromJson('${r.stdout}');
     } catch (_) {
@@ -166,7 +193,7 @@ try {
   /// Turns Remote Desktop [on] or off, after Windows' administrator question.
   Future<ThisPcChange> change({required bool on}) async {
     try {
-      final r = await _run(['-Command', elevateScript(changeScript(on: on))]);
+      final r = await _run(['-Command', elevateScript(changeScript(on: on))]).timeout(kThisPcChangeTimeout);
       return switch (r.exitCode) {
         0 => ThisPcChange.done,
         kElevationRefused => ThisPcChange.refused,

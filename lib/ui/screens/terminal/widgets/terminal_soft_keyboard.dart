@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
@@ -50,6 +51,12 @@ class TerminalSoftKeyboard extends ConsumerStatefulWidget {
   /// END, PgUp, PgDn): a hardware keyboard is typed on, and Settings keeps
   /// those (the default on a tablet, 3.2.1).
   final bool onlyMissingKeys;
+
+  /// How long a key is held before it repeats, and how fast it repeats then.
+  /// It waited for a long press first (about half a second) and then 400 ms
+  /// more, every 80 ms after: holding a key felt slow (23 November 2026).
+  static const repeatDelay = Duration(milliseconds: 300);
+  static const repeatEvery = Duration(milliseconds: 50);
 
   const TerminalSoftKeyboard({
     super.key,
@@ -101,14 +108,16 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
     super.dispose();
   }
 
+  // Where the finger on a repeating key went down, and whether that press
+  // has repeated (its lifting then sends nothing more).
+  Offset _holdFrom = Offset.zero;
+  bool _repeated = false;
+
   void _startRepeat(VoidCallback action) {
     _repeatTimer?.cancel();
-    // Initial delay before repeat starts
-    _repeatTimer = Timer(const Duration(milliseconds: 400), () {
-      // Then repeat every 80ms
-      _repeatTimer = Timer.periodic(const Duration(milliseconds: 80), (_) {
-        action();
-      });
+    _repeatTimer = Timer(TerminalSoftKeyboard.repeatDelay, () {
+      action();
+      _repeatTimer = Timer.periodic(TerminalSoftKeyboard.repeatEvery, (_) => action());
     });
   }
 
@@ -530,7 +539,9 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
         return _micFace();
       case SoftKeyKind.send:
         final sequence = k.sequence ?? k.label;
-        if (k.repeatable) return _repeatableFace(k.label, sequence);
+        if (k.repeatable) {
+          return _repeatableFace(k.label, sequence, semanticLabel: id == 'del' ? l10n.softKbDeleteKey : null);
+        }
         final semantic = switch (id) {
           'tab' => l10n.softKbTabKey,
           'home' => l10n.softKbHomeKey,
@@ -613,26 +624,43 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
     );
   }
 
-  /// Arrow key with long-press key repeat.
-  Widget _repeatableFace(String label, String escapeSequence) {
+  /// A key that repeats while it is held (the arrows, DEL): a tap sends it
+  /// once; held [TerminalSoftKeyboard.repeatDelay], it repeats every
+  /// [TerminalSoftKeyboard.repeatEvery] until the
+  /// finger lifts, or moves (the row scrolling under it).
+  Widget _repeatableFace(String label, String escapeSequence, {String? semanticLabel}) {
     final l10n = AppLocalizations.of(context)!;
     return Semantics(
-      label: l10n.softKbArrowKeyLabel(label),
+      label: semanticLabel ?? l10n.softKbArrowKeyLabel(label),
       button: true,
       excludeSemantics: true,
       onTap: () => _sendEscape(escapeSequence),
-      child: GestureDetector(
-        onLongPressStart: (_) {
-          _sendEscape(escapeSequence);
-          _startRepeat(() => _sendEscape(escapeSequence, buzz: false));
+      child: Listener(
+        onPointerDown: (e) {
+          _holdFrom = e.position;
+          _repeated = false;
+          _startRepeat(() {
+            _sendEscape(escapeSequence, buzz: !_repeated);
+            _repeated = true;
+          });
         },
-        onLongPressEnd: (_) => _stopRepeat(),
-        onLongPressCancel: _stopRepeat,
+        onPointerMove: (e) {
+          if ((e.position - _holdFrom).distance > kTouchSlop) _stopRepeat();
+        },
+        onPointerUp: (_) => _stopRepeat(),
+        onPointerCancel: (_) => _stopRepeat(),
         child: Material(
           color: AppColors.surfaceLight,
           borderRadius: BorderRadius.circular(6),
           child: InkWell(
-            onTap: () => _sendEscape(escapeSequence),
+            onTap: () {
+              // A press that repeated sent all it should.
+              if (_repeated) {
+                _repeated = false;
+                return;
+              }
+              _sendEscape(escapeSequence);
+            },
             borderRadius: BorderRadius.circular(6),
             child: Center(child: _keyLabel(label)),
           ),

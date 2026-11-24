@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,7 +8,8 @@ import 'package:zestssh/features/mcp/mcp_server.dart';
 
 /// Who may reach ZestSSH's MCP server (4.1): this computer only (127.0.0.1),
 /// only with the token, and never a web page (an Origin of another site, a
-/// Host that is not this computer's loopback, a cross-site fetch).
+/// Host that is not this computer's loopback, a cross-site fetch). A body
+/// that is slow to come and requests past the limit are not held.
 void main() {
   const token = 'zmcp_test-token-123';
   late McpServer server;
@@ -111,6 +113,98 @@ void main() {
     expect(newMcpToken(), startsWith('zmcp_'));
     expect(newMcpToken(), isNot(newMcpToken()));
     expect(newMcpToken().length, greaterThan(40));
+  });
+
+  /// What a raw connection that sends [request] gets back, as text (empty
+  /// where the server closed it without an answer), or null where nothing
+  /// came in [wait].
+  Future<String?> raw(int port, String request, {Duration wait = const Duration(seconds: 5)}) async {
+    final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
+    socket.write(request);
+    await socket.flush();
+    try {
+      return await utf8.decoder.bind(socket).join().timeout(wait);
+    } on Exception {
+      return null;
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  test('a body that does not all arrive in time: 408, and the connection closed', () async {
+    final slow = McpServer(
+      protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
+      token: token,
+      port: 0,
+      bodyTimeout: const Duration(milliseconds: 300),
+    );
+    await slow.start();
+    addTearDown(slow.stop);
+    // Ten bytes of the hundred it says: before, it waited for the rest for
+    // as long as the client kept the connection.
+    for (final auth in ['Bearer $token', 'Bearer wrong']) {
+      final answer = await raw(
+        slow.boundPort!,
+        'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: $auth\r\nContent-Length: 100\r\n\r\n{"jsonrpc"',
+      );
+      expect(answer, startsWith('HTTP/1.1 408'), reason: auth);
+    }
+  });
+
+  test('at most so many requests at once: the next is refused with 503', () async {
+    final release = Completer<void>();
+    final waiting = McpServer(
+      protocol: McpProtocol(
+        serverName: 'x',
+        serverVersion: 'x',
+        instructions: '',
+        tools: () => [
+          McpTool(
+            name: 'wait',
+            title: 'Wait',
+            description: '',
+            inputSchema: const {'type': 'object'},
+            run: (_, _) async {
+              await release.future;
+              return const McpToolResult('done');
+            },
+          ),
+        ],
+      ),
+      token: token,
+      port: 0,
+      maxRequests: 2,
+    );
+    await waiting.start();
+    addTearDown(waiting.stop);
+    Future<int> call() async {
+      final c = HttpClient();
+      try {
+        final req = await c.postUrl(Uri.parse('http://127.0.0.1:${waiting.boundPort}/mcp'));
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'tools/call',
+          'params': {'name': 'wait', 'arguments': <String, Object?>{}},
+        }));
+        final res = await req.close();
+        await res.drain<void>();
+        return res.statusCode;
+      } finally {
+        c.close(force: true);
+      }
+    }
+
+    final first = call();
+    final second = call();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(await call(), 503);
+    release.complete();
+    expect(await first, 200);
+    expect(await second, 200);
+    expect(await call(), 200, reason: 'served again once the others are done');
   });
 
   test('a port in use: start throws, so Settings can say so', () async {

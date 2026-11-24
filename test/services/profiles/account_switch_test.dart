@@ -1512,6 +1512,8 @@ void main() {
 /// what a test sets, what is kept per database or client object and goes with it, a cache
 /// of a fixed computation, or a device's own state.
 const _nobodys = <String>{
+  // That the computer's monitors changed (a stream with nothing in it but the event): no person's.
+  'features/screens/desktop/screen_span.dart _changed',
   // Which build this is (the release or a community build), and the list of error codes: no person's.
   'config/official_identity.dart _official',
   'core/errors/error_codes.dart all',
@@ -1531,6 +1533,9 @@ const _nobodys = <String>{
   // The remote screen that takes the system keys now (4.1, Windows): one screen's controller, which
   // lets go when its view goes; a change of profile ends the sessions and their views.
   'features/screens/view/screen_key_grab.dart _owner',
+  // Whether this engine's runner has the picture's texture at all (4.3): a fact about the build of
+  // the app, nothing of a person.
+  'features/screens/view/screen_texture.dart _unavailable',
   // The conversation with a security key: it holds what one sign-in asks while it runs (a label, the PIN
   // typed for it) and nothing once it ends; a change of profile ends the sessions that could ask.
   'services/fido/fido_signer.dart fidoSigner',
@@ -1667,7 +1672,6 @@ const _nobodys = <String>{
   'ui/screens/security/lock_curtain.dart _current',
   'ui/screens/settings/phone_settings_search.dart kPhoneSettingsIndex',
   'ui/screens/settings/widgets/custom_theme_builder.dart _quickSwatches',
-  'ui/screens/sftp/sftp_dual_pane_screen.dart _binaryExtensions',
   'ui/screens/sftp/widgets/sftp_file_icon.dart _compoundExtensions',
   'ui/screens/sftp/widgets/sftp_file_icon.dart _extensions',
   'ui/screens/sftp/widgets/sftp_file_icon.dart _specialFilenames',

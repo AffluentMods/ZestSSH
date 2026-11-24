@@ -43,6 +43,8 @@ import 'package:zestssh/ui/screens/settings/settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/sftp_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/sync_backend_screen.dart';
 import 'package:zestssh/ui/screens/settings/terminal_settings_screen.dart';
+import 'package:zestssh/providers/desktop_providers.dart' show RecordingEntry;
+import 'package:zestssh/ui/screens/replay/session_replay_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcripts_screen.dart';
 import 'package:zestssh/ui/screens/triggers/triggers_screen.dart';
 
@@ -99,6 +101,19 @@ void main() {
     'help': () => const HelpSupportScreen(),
     'supportHub': () => SupportHubScreen(onClose: () {}),
     'transcripts': () => const TranscriptsScreen(),
+    // Opened from Saved transcripts: its header and its controls are its own.
+    'replay': () => SessionReplayScreen(
+          data: SessionReplayData(
+            sessionId: 's0',
+            connectionLabel: 'web-01',
+            address: 'deploy@192.168.10.21',
+            startedAt: DateTime(2026, 11, 20, 14, 2),
+            entries: const [
+              RecordingEntry(timestamp: Duration.zero, data: 'deploy@web-01:~\$ '),
+              RecordingEntry(timestamp: Duration(seconds: 2), data: 'uptime\r\n'),
+            ],
+          ),
+        ),
     'automationGuide': () => const AutomationGuideScreen(),
     'automationHistory': () => const AutomationHistoryScreen(),
     'automationWizard': () => const AutomationWizardScreen(),
@@ -135,7 +150,6 @@ void main() {
     'guides': 'an AppBar on a phone',
     'guide': 'an AppBar on a phone; its picture viewer in a SafeArea',
     'shareView': 'its own SafeArea (share_view_screen.dart)',
-    'replay': 'nothing opens it (no push of /replay)',
     'transcriptView': 'an AppBar on a phone',
     'sftpRemote': 'an AppBar on a phone',
     'workflowEditor': 'an AppBar on a phone',

@@ -199,6 +199,7 @@ class _TmuxSessionViewState extends ConsumerState<TmuxSessionView> {
               child: TmuxWorkspace(
                 controller: c,
                 connectionId: _connectionId,
+                sessionId: widget.host.sessionId,
                 onDetach: widget.onLeave,
                 findOpen: widget.findOpen,
                 findAsk: widget.findAsk,

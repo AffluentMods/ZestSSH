@@ -11,6 +11,7 @@ import 'package:zestssh/features/hosts/quick_target.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/identity_providers.dart' show identityCrudProvider;
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -196,11 +197,14 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
         return;
       }
 
-      // A key whose user is the one typed, where there is one.
+      // A key whose user is the one typed, where there is one that sends no
+      // password: a password key is for the server it was saved for, and
+      // taken by its user alone it gave that password to whatever address
+      // was typed next with that user.
       String? keyOfUser;
       if (user != null) {
         final identities = await ref.read(identitiesDaoProvider).getAll();
-        keyOfUser = identities.where((i) => i.username == user).firstOrNull?.id;
+        keyOfUser = identities.where((i) => i.username == user && kKeysThatSendNoPassword.contains(i.authMethod)).firstOrNull?.id;
       }
 
       // A host saved with this address and port is connected to, not saved
@@ -209,12 +213,33 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
       final saved = await dao.findByHostPort(target.host, target.port);
       final String? sessionId;
       if (saved == null) {
-        final connectionId = await ref.read(connectionCrudProvider).create(
-              label: input,
-              host: target.host,
-              port: target.port,
-              identityId: keyOfUser,
-            );
+        // A host keeps its user in its key: with no key of the user typed, a
+        // password key of that user is made for it, with no password (asked
+        // at sign-in, and kept where its person ticks Save, as a typed host's
+        // password is). Without it the host, opened again from the list,
+        // signed in as the default user (root), the user typed forgotten.
+        var identityId = keyOfUser;
+        String? made;
+        if (identityId == null && user != null) {
+          identityId = made = await ref.read(identityCrudProvider).create(
+                label: '$user@${target.host}',
+                username: user,
+                authMethod: 'password',
+              );
+        }
+        final String connectionId;
+        try {
+          connectionId = await ref.read(connectionCrudProvider).create(
+                label: input,
+                host: target.host,
+                port: target.port,
+                identityId: identityId,
+              );
+        } catch (_) {
+          // No host, so no key for it either.
+          if (made != null) await ref.read(identityCrudProvider).delete(made);
+          rethrow;
+        }
         final connection = await dao.getById(connectionId);
         if (connection == null || !mounted) return;
         sessionId = ref.read(activeSessionsProvider.notifier).startSession(connection, usernameOverride: user);
@@ -333,3 +358,8 @@ ConnectionWithDetails? savedHostNamedAs(List<ConnectionWithDetails> hosts, Strin
   if (byAddress.isNotEmpty) return onlyOne(byAddress);
   return onlyOne(hosts.where((h) => hostMatchesQuery(h, typed)).toList());
 }
+
+/// The kinds of key a user typed in the bar may sign in with on any address:
+/// none of them sends a password (a key file, a certificate, a hardware key,
+/// a team's certificate).
+const Set<String> kKeysThatSendNoPassword = {'publicKey', 'certificate', 'hardwareToken', 'teamCertificate'};

@@ -18,10 +18,11 @@ import 'package:zestssh/ui/screens/help/ask_astryx_screen.dart';
 import 'package:zestssh/ui/screens/help/contact_support_screen.dart';
 import 'package:zestssh/ui/widgets/tab_focus_traversal.dart';
 
-/// Where Ask Astryx is in the desktop Help panel (4.0): its own row at the top
-/// with the Preview label, a level of the panel, and "Open a ticket with this"
-/// landing on the filled-in support form inside the same panel, whose Back
-/// returns to the conversation.
+/// Where Ask Astryx is in the desktop Help panel: a card at the top with the
+/// question field itself and the Preview label (4.2.x), a level of the panel
+/// that asks what was typed there, and "Open a ticket with this" (after No to
+/// "Did that fix it?") landing on the filled-in support form inside the same
+/// panel, whose Back returns to the conversation.
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
   late SharedPreferences prefs;
@@ -31,12 +32,14 @@ void main() {
     forgetContactSupportDraft();
   });
 
-  Widget harness(HelpPage page) {
+  Widget harness(HelpPage page, {List<Map<String, dynamic>>? asked}) {
     final client = MockClient((r) async {
       if (r.url.path.endsWith('/assistant/status')) {
         return http.Response(
             jsonEncode({'preview': true, 'available': true, 'reason': null, 'daily_limit': 10, 'left_today': 10}), 200);
       }
+      if (r.url.path.endsWith('/assistant/feedback')) return http.Response('', 204);
+      asked?.add(jsonDecode(r.body) as Map<String, dynamic>);
       return http.Response(
           jsonEncode({
             'status': 'ok',
@@ -80,20 +83,47 @@ void main() {
     );
   }
 
-  testWidgets('Help has an Ask Astryx row with the Preview label, above the common questions', (tester) async {
+  testWidgets('Help has an Ask Astryx card with the field, the Preview label and suggestions, above the '
+      'common questions', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(harness(HelpPage.home));
     await tester.pumpAndSettle();
-    final row = find.byKey(const ValueKey('help-ask-astryx'));
-    expect(row, findsOneWidget);
-    expect(find.descendant(of: row, matching: find.byType(AstryxPreviewBadge)), findsOneWidget);
-    expect(find.text(en.astryxRowSub), findsOneWidget);
-    expect(tester.getTopLeft(row).dy, lessThan(tester.getTopLeft(find.text(en.helpFaqImport)).dy));
-    await tester.tap(row);
+    final card = find.byKey(const ValueKey('help-ask-astryx'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byType(AstryxPreviewBadge)), findsOneWidget);
+    expect(find.text(en.astryxHomeBody), findsOneWidget);
+    expect(find.text(en.astryxLeftShort(10)), findsOneWidget);
+    for (final s in [en.astryxSuggestConnect, en.astryxSuggestSync, en.astryxSuggestTmux]) {
+      expect(find.descendant(of: card, matching: find.text(s)), findsOneWidget, reason: s);
+    }
+    expect(tester.getTopLeft(card).dy, lessThan(tester.getTopLeft(find.text(en.helpFaqImport)).dy));
+    // Send with nothing typed: the level, empty.
+    await tester.tap(find.byKey(const ValueKey('help-astryx-send')));
     await tester.pumpAndSettle();
     expect(find.byType(AskAstryxScreen), findsOneWidget);
-    expect(find.text(en.astryxLeftToday(10, 10)), findsOneWidget);
+    expect(find.text(en.astryxEmptyTitle), findsOneWidget);
+  });
+
+  testWidgets('a question typed in the card is asked as the level opens; a suggestion too', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final asked = <Map<String, dynamic>>[];
+    await tester.pumpWidget(harness(HelpPage.home, asked: asked));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('help-astryx-field')), 'my NAS refuses SSH');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+    expect(find.byType(AskAstryxScreen), findsOneWidget);
+    expect(asked.single['question'], 'my NAS refuses SSH');
+    expect(find.text(en.astryxAnsweredBy('Claude Sonnet')), findsOneWidget);
+    expect(find.text('my NAS refuses SSH'), findsOneWidget);
+    // Back to Help and a suggestion: asked as it is.
+    await tester.tap(find.bySemanticsLabel(en.back).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(en.astryxSuggestTmux));
+    await tester.pumpAndSettle();
+    expect(asked.last['question'], en.astryxSuggestTmux);
   });
 
   testWidgets('"Open a ticket with this" opens the filled-in form in the panel; Back returns', (tester) async {
@@ -105,6 +135,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('astryx-ask')));
     await tester.pumpAndSettle();
     expect(find.text(en.astryxAnsweredBy('Claude Sonnet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('astryx-open-ticket')), findsNothing, reason: 'only after No');
+    await tester.tap(find.byKey(const ValueKey('astryx-fixed-no')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('astryx-open-ticket')));
     await tester.pumpAndSettle();
     expect(find.byType(ContactSupportScreen), findsOneWidget);

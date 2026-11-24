@@ -92,6 +92,40 @@ final computerTaskSchedulerProvider = Provider<ComputerTaskScheduler>((ref) {
   return scheduler;
 });
 
+/// The tasks being run by hand now (their Run now), by id: their row shows
+/// that it runs and offers no second Run now.
+final scheduledTasksRunningProvider = StateProvider<Set<String>>((ref) => const {});
+
+/// Runs [task] now, as its scheduler would run it on time: a computer's
+/// through its scheduler ([ComputerTaskScheduler.runNow], after any run under
+/// way and counted as a run), Android's through the automation path its
+/// worker hands a task to, with the same payload ([scheduledRunPayload]).
+/// Either way the same refusals hold and the task's last run is written. The
+/// automation path says why where it refuses. False when the task was
+/// deleted or turned off first.
+Future<bool> runScheduledTaskNow(Ref ref, ScheduledTask task) async {
+  final running = ref.read(scheduledTasksRunningProvider.notifier);
+  if (running.state.contains(task.id)) return false;
+  running.state = {...running.state, task.id};
+  try {
+    if (scheduledTasksHere == ScheduledTasksHere.computer) {
+      return await ref.read(computerTaskSchedulerProvider).runNow(task);
+    }
+    await ref.read(automationProvider.notifier).handleAutomation(scheduledRunPayload(task));
+    return true;
+  } finally {
+    // (The page may be gone by the time a long run ends.)
+    try {
+      running.state = {...running.state}..remove(task.id);
+    } catch (_) {}
+  }
+}
+
+/// [runScheduledTaskNow] for a page, which holds a [WidgetRef].
+final runScheduledTaskNowProvider = Provider<Future<bool> Function(ScheduledTask task)>(
+  (ref) => (task) => runScheduledTaskNow(ref, task),
+);
+
 /// Reactive stream of all scheduled tasks (newest first).
 final scheduledTasksStreamProvider =
     StreamProvider<List<ScheduledTask>>((ref) {

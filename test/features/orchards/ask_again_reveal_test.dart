@@ -125,6 +125,7 @@ void main() {
         identityCrudProvider.overrideWithValue(crud),
         localAuthProvider.overrideWithValue(auth),
         recordingModeProvider.overrideWith((ref) => false),
+        defaultUsernameProvider.overrideWith((ref) => 'root'),
         recordingRedactLevelProvider.overrideWith((ref) => RedactLevel.layout),
       ],
       child: MaterialApp(

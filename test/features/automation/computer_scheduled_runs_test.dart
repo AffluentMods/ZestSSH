@@ -9,6 +9,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/models/automation_api_key.dart';
+import 'package:zestssh/models/scheduled_task.dart' show ScheduledRunOutcome;
 import 'package:zestssh/providers/automation_provider.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
@@ -37,6 +38,10 @@ class _Service implements AutomationService {
     bool unattended = false,
   }) async {
     ran.add('$connectionId: $command${unattended ? ' (unattended)' : ''}');
+    if (command == 'exit 3') {
+      return const AutomationResult(
+          success: false, output: '', error: 'Permission denied (publickey)', exitCode: 3, elapsed: Duration.zero);
+    }
     return const AutomationResult(success: true, output: 'ok', error: '', exitCode: 0, elapsed: Duration.zero);
   }
 
@@ -122,7 +127,8 @@ void main() {
     expect(service.ran, ['web-1: df -h / (unattended)']);
     final task = (await tree.scheduledTasksDao.getById('disk'))!;
     expect(task.lastRunAt, isNotNull);
-    expect(task.lastResult, 'success');
+    expect(ScheduledRunOutcome.parse(task.lastResult)?.ok, isTrue);
+    expect(ScheduledRunOutcome.parse(task.lastResult)?.took, isNotNull, reason: 'how long it took is kept');
     expect(await scheduler.tick(), isEmpty);
     expect(scheduler.nextDue(task).isAfter(DateTime.now().add(const Duration(minutes: 29))), isTrue);
   });
@@ -146,7 +152,10 @@ void main() {
     expect(await scheduler.tick(), ['no-key']);
     expect(service.ran, isEmpty);
     expect(container.read(automationProvider).blocked, AutomationBlocked.keyNotKnown);
-    expect((await tree.scheduledTasksDao.getById('no-key'))?.lastResult, 'failed');
+    final outcome = ScheduledRunOutcome.parse((await tree.scheduledTasksDao.getById('no-key'))?.lastResult);
+    expect(outcome?.ok, isFalse);
+    expect(outcome?.refusal, AutomationBlocked.keyNotKnown.name, reason: 'why it was refused, to be said in the language');
+    expect(outcome?.reason, 'Invalid or missing automation API key.');
     expect(await scheduler.tick(), isEmpty);
   });
 
@@ -158,5 +167,40 @@ void main() {
     await container.read(scheduledTasksProvider.notifier).deleteTask('gone');
     expect(await scheduler.tick(), isEmpty);
     expect(service.ran, isEmpty);
+  });
+
+  test('Run now runs a task as its scheduler would, and the next look does not run it again', () async {
+    debugScheduledTasksHere = ScheduledTasksHere.computer;
+    addTearDown(() => debugScheduledTasksHere = null);
+    await addTask('disk');
+    final task = (await tree.scheduledTasksDao.getById('disk'))!;
+    expect(await container.read(runScheduledTaskNowProvider)(task), isTrue);
+    expect(service.ran, ['web-1: df -h / (unattended)'], reason: 'unattended, as on time');
+    final after = (await tree.scheduledTasksDao.getById('disk'))!;
+    expect(after.lastRunAt, isNotNull);
+    expect(ScheduledRunOutcome.parse(after.lastResult)?.ok, isTrue);
+    expect(await container.read(computerTaskSchedulerProvider).tick(), isEmpty, reason: 'it was due, and it ran');
+    expect(container.read(scheduledTasksRunningProvider), isEmpty);
+  });
+
+  test('Run now of a task turned off runs nothing', () async {
+    debugScheduledTasksHere = ScheduledTasksHere.computer;
+    addTearDown(() => debugScheduledTasksHere = null);
+    await addTask('disk');
+    await tree.scheduledTasksDao.setEnabled('disk', false);
+    final task = (await tree.scheduledTasksDao.getById('disk'))!;
+    expect(await container.read(runScheduledTaskNowProvider)(task), isFalse);
+    expect(service.ran, isEmpty);
+  });
+
+  test('a run that failed keeps why, its exit status and how long it took', () async {
+    await addTask('denied', command: 'exit 3');
+    expect(await container.read(computerTaskSchedulerProvider).tick(), ['denied']);
+    final outcome = ScheduledRunOutcome.parse((await tree.scheduledTasksDao.getById('denied'))?.lastResult)!;
+    expect(outcome.ok, isFalse);
+    expect(outcome.reason, 'Permission denied (publickey)');
+    expect(outcome.exitCode, 3);
+    expect(outcome.took, isNotNull);
+    expect(outcome.refusal, isNull, reason: 'it ran, and the host said no');
   });
 }

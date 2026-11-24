@@ -172,6 +172,8 @@ class ZestConfirmDialog extends StatelessWidget {
     required this.body,
     this.bullets,
     this.warning,
+    this.detail,
+    this.warningFirst = false,
     this.confirmLabel,
     this.cancelLabel,
     this.showCancel = true,
@@ -198,6 +200,15 @@ class ZestConfirmDialog extends StatelessWidget {
   /// The one sentence that warns, in amber under the body ([ZestCallout]):
   /// the only place a question shows amber.
   final String? warning;
+
+  /// What the question is about, shown as it must be read (a command, in a
+  /// box of its own), under the body and the bullets.
+  final Widget? detail;
+
+  /// The [warning] right under the body, before the bullets and the
+  /// [detail]: where what it warns about can be long, so that it is read
+  /// first and never scrolled out of sight under it.
+  final bool warningFirst;
 
   /// Confirm-button label.  Defaults to the localized "Confirm" - override
   /// with the actual verb ("Delete", "Sign out", "Discard").
@@ -241,6 +252,8 @@ class ZestConfirmDialog extends StatelessWidget {
     required String body,
     List<String>? bullets,
     String? warning,
+    Widget? detail,
+    bool warningFirst = false,
     String? confirmLabel,
     String? cancelLabel,
     bool showCancel = true,
@@ -254,6 +267,8 @@ class ZestConfirmDialog extends StatelessWidget {
       body: body,
       bullets: bullets,
       warning: warning,
+      detail: detail,
+      warningFirst: warningFirst,
       confirmLabel: confirmLabel,
       cancelLabel: cancelLabel,
       showCancel: showCancel,
@@ -344,8 +359,12 @@ class ZestConfirmDialog extends StatelessWidget {
                 color: AppColors.v3TextSecondary.withValues(alpha: 0.9),
               ),
             ),
+          if (warning != null && warningFirst) ...[
+            if (body.isNotEmpty) const SizedBox(height: 12),
+            ZestCallout(warning!),
+          ],
           if (bullets != null && bullets!.isNotEmpty) ...[
-            if (body.isNotEmpty) const SizedBox(height: 10),
+            if (body.isNotEmpty || (warning != null && warningFirst)) const SizedBox(height: 10),
             for (final b in bullets!) ...[
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,8 +395,13 @@ class ZestConfirmDialog extends StatelessWidget {
               const SizedBox(height: 4),
             ],
           ],
-          if (warning != null) ...[
-            if (body.isNotEmpty || (bullets?.isNotEmpty ?? false)) const SizedBox(height: 12),
+          if (detail != null) ...[
+            if (body.isNotEmpty || (bullets?.isNotEmpty ?? false) || (warning != null && warningFirst))
+              const SizedBox(height: 10),
+            detail!,
+          ],
+          if (warning != null && !warningFirst) ...[
+            if (body.isNotEmpty || (bullets?.isNotEmpty ?? false) || detail != null) const SizedBox(height: 12),
             ZestCallout(warning!),
           ],
         ],
@@ -2409,16 +2433,20 @@ class _ClosedWhenState extends State<_ClosedWhen> {
   @override
   void initState() {
     super.initState();
-    unawaited(widget.closeWhen.then((_) {
-      if (!mounted) return;
-      final route = ModalRoute.of(context);
-      if (route == null || !route.isActive) return;
-      if (route.isCurrent) {
-        Navigator.of(context).pop();
-      } else {
-        Navigator.of(context).removeRoute(route);
-      }
-    }));
+    // A future that fails closes it too: the question it stood for is over
+    // either way, and its error was an uncaught one in the app's zone.
+    unawaited(widget.closeWhen.then((_) => _close(), onError: (Object _) => _close()));
+  }
+
+  void _close() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    if (route.isCurrent) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   @override

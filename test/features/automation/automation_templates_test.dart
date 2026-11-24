@@ -165,7 +165,7 @@ void main() {
       ),
     ));
     await settle();
-    expect(find.text(en.zestAutoListEmptyTitle), findsOneWidget);
+    expect(find.text(en.autoStartTitle), findsOneWidget);
     for (final t in WorkflowTemplate.values) {
       expect(find.text(t.title(en)), findsOneWidget);
     }
@@ -194,7 +194,7 @@ void main() {
     expect(saved.steps, hasLength(2));
     expect(saved.enabled, isFalse, reason: 'When it runs: manually');
     // Saved, the page lists it, and no template is shown.
-    expect(find.text(en.zestAutoListEmptyTitle), findsNothing);
+    expect(find.text(en.autoStartTitle), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));

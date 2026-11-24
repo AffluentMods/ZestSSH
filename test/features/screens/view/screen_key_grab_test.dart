@@ -204,4 +204,58 @@ void main() {
     k.grabbedKey(PhysicalKeyboardKey.metaLeft, ScreenKey.superLeft, down: true);
     expect(sent.single, (0xffeb, 0, true));
   });
+
+  testWidgets('the hook could not be set: the Windows key stays on this computer, as it does with no full screen',
+      (tester) async {
+    grabber.refuse = true;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    final rig = await ScreenRig.connect(tester);
+    final c = rig.controller
+      ..systemKeysWanted = true
+      ..keyboardFocused = true;
+    await tester.pump();
+    expect(c.keyGrab.wanted, isTrue);
+    expect(c.keyGrab.grabbing, isFalse);
+    final local = c.keyboard.keepSuperLocal;
+    grabber.refuse = false;
+    debugDefaultTargetPlatformOverride = null;
+    expect(local, isTrue, reason: 'asked for and not taken: the key went to both computers');
+  });
+
+  test("the app's channel is listened to once, and a screen that stops listening does not take it from the others",
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = EventChannel('zestssh/key_grab/events');
+    var listens = 0;
+    var cancels = 0;
+    MockStreamHandlerEventSink? sink;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(
+      channel,
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          listens++;
+          sink = events;
+        },
+        onCancel: (_) => cancels++,
+      ),
+    );
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(channel, null));
+    expect(identical(ChannelKeyGrabber(), ChannelKeyGrabber()), isTrue, reason: 'one for the app');
+    final a = <(int, int, bool, bool)>[];
+    final b = <(int, int, bool, bool)>[];
+    final first = ChannelKeyGrabber().keys.listen(a.add);
+    final second = ChannelKeyGrabber().keys.listen(b.add);
+    await Future<void>.delayed(Duration.zero);
+    sink!.success([0x5B, 0x5B, true, true]);
+    await Future<void>.delayed(Duration.zero);
+    expect([a.length, b.length], [1, 1]);
+    // One screen goes (its tab closed): the other still hears the keys.
+    await first.cancel();
+    sink!.success([0x5B, 0x5B, true, false]);
+    await Future<void>.delayed(Duration.zero);
+    expect(b.length, 2);
+    expect(cancels, 0, reason: 'the native part is not told to stop for the other screens');
+    expect(listens, 1);
+    await second.cancel();
+  });
 }

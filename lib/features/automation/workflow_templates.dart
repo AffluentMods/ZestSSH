@@ -156,6 +156,52 @@ Workflow buildTemplateWorkflow(
   );
 }
 
+/// What [template]'s steps do, a line each, as its card shows them before it
+/// is chosen: the command a step runs (its snippet's, for a snippet step) and
+/// the notice it gives. Built from the same steps [buildTemplateWorkflow]
+/// makes, so a card never says something its workflow does not do.
+List<String> templateStepLines(WorkflowTemplate template, AppLocalizations l10n) {
+  final wf = buildTemplateWorkflow(template, l10n, groups: const [], connections: const []);
+  final snippet = template.snippet(l10n);
+  return [
+    for (final s in wf.steps)
+      switch (s.type) {
+        WorkflowStepType.snippet => snippet?.command ?? s.snippetName ?? '',
+        WorkflowStepType.execute => (s.command ?? '').split('\n').first,
+        WorkflowStepType.notify => l10n.autoTplStepNotify(s.command ?? ''),
+        // No template waits; a label is all a wait would say.
+        WorkflowStepType.delay => s.label ?? '',
+      },
+  ]..removeWhere((line) => line.isEmpty);
+}
+
+/// [entries] of the person's command history as a workflow, unsaved: a step
+/// for each, in their order, running its command on the host it ran on (none
+/// chosen where that host is not saved any more), stopping at a failure.
+Workflow buildHistoryWorkflow(
+  List<({String command, String? connectionId})> entries,
+  AppLocalizations l10n, {
+  required Set<String> savedHostIds,
+}) {
+  const uuid = Uuid();
+  return Workflow(
+    id: uuid.v4(),
+    name: l10n.autoHistoryWorkflowName,
+    steps: [
+      for (final e in entries)
+        WorkflowStep(
+          id: uuid.v4(),
+          type: WorkflowStepType.execute,
+          command: e.command.trim(),
+          connectionId: savedHostIds.contains(e.connectionId) ? e.connectionId : null,
+        ),
+    ],
+    createdAt: DateTime.now(),
+    notifyOnFailure: true,
+    notifyOnSuccess: false,
+  );
+}
+
 /// The person's snippet named [label] (upper and lower case alike), or null.
 Snippet? snippetNamed(List<Snippet> snippets, String label) {
   final lower = label.toLowerCase();

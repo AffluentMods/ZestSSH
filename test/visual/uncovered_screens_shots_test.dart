@@ -14,8 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zest_ssh_core/dartssh2.dart' show SftpFileAttrs;
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/cloud_import/putty_sessions.dart';
 import 'package:zestssh/features/onboarding/data/lan_scan_service.dart';
-import 'package:zestssh/features/onboarding/widgets/lan_scan_view.dart';
+import 'package:zestssh/features/onboarding/lan_scan_screen.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/automation_api_key.dart';
 import 'package:zestssh/providers/auth_providers.dart';
@@ -119,10 +120,12 @@ class _DemoSftp implements SftpService {
 }
 
 /// A made-up home network: its scope is fixed, and a scan finds four SSH
-/// servers at once.
+/// servers at once, with the names the network gives them and the lines their
+/// servers send (web-01 is saved already).
 class _DemoNetwork extends LanScanService {
   @override
-  Future<LanScanScope?> resolveScope() async => const LanScanScope(cidr: '192.168.10.0/24', hostCount: 254);
+  Future<LanScanScope?> resolveScope() async =>
+      const LanScanScope(cidr: '192.168.10.0/24', hostCount: 254, networkName: 'Home Wi-Fi');
 
   @override
   Future<void> scan({
@@ -130,8 +133,14 @@ class _DemoNetwork extends LanScanService {
     required void Function(LanScanHit hit) onHit,
     required void Function(int scanned, int total) onProgress,
   }) async {
-    for (final (host, ms) in const [('192.168.10.21', 3), ('192.168.10.22', 4), ('192.168.10.30', 2), ('192.168.10.50', 7)]) {
-      onHit(LanScanHit(host: host, latencyMs: ms));
+    const ubuntu = 'SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5';
+    for (final hit in const [
+      LanScanHit(host: '192.168.10.9', latencyMs: 3, banner: ubuntu, name: 'nas.local'),
+      LanScanHit(host: '192.168.10.30', latencyMs: 2, banner: 'SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3', name: 'pihole'),
+      LanScanHit(host: '192.168.10.1', latencyMs: 2, banner: 'SSH-2.0-dropbear_2022.83'),
+      LanScanHit(host: '192.168.10.21', latencyMs: 3, banner: ubuntu),
+    ]) {
+      onHit(hit);
     }
     onProgress(scope.hostCount, scope.hostCount);
   }
@@ -297,30 +306,9 @@ void main() {
     }, skip: !shotsEnabled);
 
     testWidgets('the local network scan before Start and after it, on a phone and a computer, $themeId', (tester) async {
-      // As LanScanScreen draws it (lib/features/onboarding/lan_scan_screen.dart),
-      // on a made-up network: the screen probes this computer's own.
-      Widget screen() => Builder(builder: (context) {
-            return Scaffold(
-              backgroundColor: AppColors.background,
-              appBar: AppBar(
-                  title: Text(en.networkScanTitle), backgroundColor: Colors.transparent, elevation: 0),
-              body: SafeArea(
-                child: LayoutBuilder(builder: (context, constraints) {
-                  final width = constraints.maxWidth < 560 ? constraints.maxWidth : 560.0;
-                  return Center(
-                    child: SizedBox(
-                      width: width,
-                      height: constraints.maxHeight,
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: LanScanView(service: _DemoNetwork(), onAdded: (_, _) {}),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            );
-          });
+      // The screen itself, on a made-up network (it probes this computer's own
+      // otherwise).
+      Widget screen() => LanScanScreen(service: _DemoNetwork());
       for (final phone in [true, false]) {
         final (key, _) = await pumpScreen(tester, themeId, screen(), phone: phone);
         final tag = phone ? 'phone-lan-scan' : 'lan-scan-computer';
@@ -359,17 +347,38 @@ void main() {
     }, skip: !shotsEnabled);
 
     testWidgets("a computer: PuTTY's saved sessions to import, $themeId", (tester) async {
+      // Two of them are saved already (web-01 and db-primary, in the demo
+      // hosts); old-nas's settings call for older algorithms, and its key file
+      // is not where they say.
+      late BuildContext context;
       final (key, _) = await pumpScreen(
         tester,
         themeId,
-        const PuttyImportScreen(debugSessions: [
-          ('web-01', '192.168.10.21', 22, 'deploy'),
-          ('web-02', '192.168.10.22', 22, 'deploy'),
-          ('db-primary', '192.168.10.31', 22, 'deploy'),
-          ('edge-router', '192.168.20.1', 2222, 'admin'),
-          ('build-runner', '192.168.10.50', 22, 'ci'),
-        ]),
+        Scaffold(body: Builder(builder: (c) {
+          context = c;
+          return const SizedBox.expand();
+        })),
       );
+      // ignore: discarded_futures
+      showPuttyImport(context, debugSessions: const [
+        PuttySession(
+            name: 'build-runner',
+            host: '192.168.10.50',
+            user: 'ci',
+            keyFile: r'C:\Users\alex\keys\ci.ppk',
+            signIn: PuttySignIn.keyFound),
+        PuttySession(name: 'edge-router', host: '192.168.20.1', port: 2222, user: 'admin'),
+        PuttySession(
+            name: 'old-nas',
+            host: '192.168.10.9',
+            user: 'root',
+            keyFile: r'C:\Users\alex\keys\nas.ppk',
+            signIn: PuttySignIn.keyMissing,
+            oldServer: true),
+        PuttySession(name: 'web-01', host: '192.168.10.21', user: 'deploy'),
+        PuttySession(name: 'db-primary', host: '192.168.10.31', user: 'deploy'),
+      ]);
+      await settle(tester);
       await shot(tester, key, 'putty-import-$themeId');
       await finish(tester);
     }, skip: !shotsEnabled);
@@ -416,10 +425,9 @@ void main() {
       });
       for (final phone in [false, true]) {
         final (key, _) = await pumpScreen(tester, themeId, SessionReplayScreen(data: data), phone: phone);
-        // Moved to the seventh of its ten pieces.
-        final slider = find.byType(Slider);
-        final box = tester.getRect(slider);
-        await tester.tapAt(Offset(box.left + 24 + (box.width - 48) * 0.7, box.center.dy));
+        // Moved to 00:45, after its fourth command.
+        final box = tester.getRect(find.byKey(const ValueKey('replay-timeline')));
+        await tester.tapAt(Offset(box.left + box.width * 0.7, box.center.dy));
         await settle(tester);
         await shot(tester, key, '${phone ? 'phone-replay' : 'replay-computer'}-$themeId', phone: phone);
         await finish(tester);

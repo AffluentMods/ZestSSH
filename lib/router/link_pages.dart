@@ -11,9 +11,11 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/config/official_identity.dart';
+import 'package:zestssh/features/automation/automation_tab.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/settings_jump_provider.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
@@ -28,6 +30,47 @@ void openShellSection(WidgetRef ref, NavSection section) {
   ref.read(v3ActiveSessionTabProvider.notifier).state = null;
   ref.read(activeSidebarNavProvider.notifier).state = section;
   ref.read(workTabsProvider.notifier).clearActiveTab();
+}
+
+/// Switches a computer's shell to Automation, with its tab [tab] open.
+void openAutomationTab(WidgetRef ref, AutomationTab tab) {
+  openShellSection(ref, NavSection.automation);
+  ref.read(automationTabWantedProvider.notifier).state = tab;
+}
+
+/// Stands in for a phone's page that a computer's shell has as a part of
+/// its own (the scheduled tasks, a tab of Automation): reached by its route,
+/// it [open]s that part and goes back off itself, so that an old route still
+/// leads there and no phone's page covers the shell.
+class OpenInShell extends ConsumerStatefulWidget {
+  const OpenInShell({super.key, required this.open});
+
+  /// Opens the shell's part (given the page's ref).
+  final void Function(WidgetRef ref) open;
+
+  @override
+  ConsumerState<OpenInShell> createState() => _OpenInShellState();
+}
+
+class _OpenInShellState extends ConsumerState<OpenInShell> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.open(ref);
+      final router = GoRouter.maybeOf(context);
+      if (router == null) return;
+      if (router.canPop()) {
+        router.pop();
+      } else {
+        router.go(Routes.home);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// Opens the page [route] names, as DeepLinkService.uriToRoute gives it:
@@ -48,6 +91,8 @@ Future<void> openLinkPage(WidgetRef ref, GoRouter router, String route, {bool? o
       openShellSection(ref, NavSection.snippets);
     case Routes.identityList:
       openShellSection(ref, NavSection.keys);
+    case Routes.scheduledTasks:
+      openAutomationTab(ref, AutomationTab.schedules);
     case Routes.profile:
       jumpToDesktopSettings(ref, SettingsJumpTarget.account);
     case Routes.connectionEdit:

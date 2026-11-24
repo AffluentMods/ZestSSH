@@ -47,6 +47,27 @@ void main() {
     sub.close();
   });
 
+  test('with AI apps off no token is made or kept', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(const {});
+    final prefs = await SharedPreferences.getInstance();
+    final tree = AppDatabase.forTesting(NativeDatabase.memory());
+    final container = ProviderContainer(overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      isProProvider.overrideWith((ref) => _Plan(true)),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await tree.close();
+    });
+    container.read(databaseSessionProvider.notifier).seed(tree);
+    final sub = container.listen(mcpServerProvider, (_, _) {}, fireImmediately: true);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(container.read(mcpServerProvider), isA<McpOff>());
+    expect(await const FlutterSecureStorage().read(key: kMcpTokenKey), isNull);
+    sub.close();
+  });
+
   test('the switch starts and stops it; an AI app with the token lists the tools', () async {
     final free = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = free.port;

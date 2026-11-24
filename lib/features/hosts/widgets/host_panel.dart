@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:zestssh/providers/settings_providers.dart' show defaultUsernameProvider;
 import 'package:zestssh/features/hosts/host_card_face.dart' show localHostLine;
 import 'package:zestssh/features/hosts/widgets/host_panel_sections.dart';
 import 'package:zestssh/features/hosts/widgets/host_test_views.dart';
@@ -160,7 +161,8 @@ class HostPanel extends ConsumerWidget {
     // Only hosts reached over SSH can be watched (the monitor reads them so).
     final watchable = conn.protocol.toLowerCase() == 'ssh';
     final hostName = conn.label.isNotEmpty ? conn.label : conn.host;
-    final user = item.identity?.username ?? 'root';
+    // No key chosen: the default user in Settings, as a session signs in.
+    final String user = item.identity?.username ?? ref.watch(defaultUsernameProvider);
     // A remote screen is signed in to by no user: its card's own line, which
     // says where it listens and the host it is reached through.
     final address = ConnectionProtocol.storedIsScreen(conn.protocol)

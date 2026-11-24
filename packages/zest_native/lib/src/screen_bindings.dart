@@ -98,6 +98,30 @@ external int zestScreenNowUsC();
 @Native<Void Function(Uint64)>(symbol: 'zest_screen_close')
 external void zestScreenCloseC(int handle);
 
+/// A texture a Flutter engine draws a picture from, updated in place (4.3, rust/src/screen/texture.rs):
+/// its number, or 0.
+@Native<Uint64 Function()>(symbol: 'zest_texture_open', isLeaf: true)
+external int zestTextureOpenC();
+
+/// One tile of a frame into a texture: 1 where it was taken.
+@Native<Int32 Function(Uint64, Uint32, Uint32, Uint32, Uint32, Uint32, Uint32, Pointer<Uint8>, Size)>(
+  symbol: 'zest_texture_put',
+  isLeaf: true,
+)
+external int zestTexturePutC(int id, int width, int height, int x, int y, int w, int h, Pointer<Uint8> pixels, int len);
+
+@Native<Void Function(Uint64)>(symbol: 'zest_texture_clear', isLeaf: true)
+external void zestTextureClearC(int id);
+
+@Native<Void Function(Uint64)>(symbol: 'zest_texture_free', isLeaf: true)
+external void zestTextureFreeC(int id);
+
+/// A Windows engine's pixel buffer texture callback (size_t width, size_t height, void* user_data).
+typedef TexturePixelBufferC = Pointer<Void> Function(Size, Size, Pointer<Void>);
+
+@Native<TexturePixelBufferC>(symbol: 'zest_texture_pixel_buffer')
+external Pointer<Void> zestTexturePixelBufferC(int width, int height, Pointer<Void> userData);
+
 /// rust/src/screen/framebuffer.rs FrameTile.
 final class ScreenFrameTileC extends Struct {
   @Uint32()

@@ -20,7 +20,15 @@ import 'package:zestssh/utils/type_name.dart';
 // is in the app.
 //
 //   GET  /v1/assistant/status  -> whether this account can ask now, and how many are left
-//   POST /v1/assistant/ask     {question, history, images} -> the answer and its doc links
+//   POST /v1/assistant/ask     {question, history, images, setup} -> the answer and its doc links
+//   POST /v1/assistant/feedback {helpful, model, setup} -> whether an answer fixed it (a count)
+//
+// The setup details (4.2.x): the person may share the Setup lines a support
+// ticket's diagnostics carry (SupportSetup.lines: the device, the settings
+// changed from their defaults, the session in front; never a host, a name, a
+// key or anything typed) with one question, by a chip in the box or when
+// Astryx asks for them ("wants_setup", which is not counted). An answer says
+// which of those lines it used and which settings to open.
 //
 // What leaves the device is what the person sees under "See exactly what is sent":
 // the question and the earlier turns after ReportScrub (keys, tokens, passwords,
@@ -71,6 +79,9 @@ class AssistantStatus {
     this.imagesMax = 3,
     this.imageMaxBytes = 2621440,
     this.questionMax = 4000,
+    this.setupLinesMax = 0,
+    this.setupLineMax = 300,
+    this.setupTotalMax = 8000,
   });
 
   final bool available;
@@ -82,6 +93,15 @@ class AssistantStatus {
   final int imagesMax;
   final int imageMaxBytes;
   final int questionMax;
+
+  /// How many setup lines ZestSSH Cloud takes with a question; 0 where it
+  /// takes none (a server from before the setup details: the chip is hidden).
+  final int setupLinesMax;
+  final int setupLineMax;
+  final int setupTotalMax;
+
+  /// Whether the setup details can go with a question.
+  bool get takesSetup => setupLinesMax > 0;
 
   static AssistantStatus fromJson(Map<String, dynamic> j) {
     final limits = j['limits'] is Map<String, dynamic> ? j['limits'] as Map<String, dynamic> : const <String, dynamic>{};
@@ -95,6 +115,9 @@ class AssistantStatus {
       imagesMax: _int(limits['images_max'], 3),
       imageMaxBytes: _int(limits['image_max_bytes'], 2621440),
       questionMax: _int(limits['question_max'], 4000),
+      setupLinesMax: _int(limits['setup_lines_max'], 0),
+      setupLineMax: _int(limits['setup_line_max'], 300),
+      setupTotalMax: _int(limits['setup_total_max'], 8000),
     );
   }
 }
@@ -133,10 +156,15 @@ class AssistantAnswer {
     this.imagesRead = false,
     this.leftToday,
     this.dailyLimit,
+    this.setupReason = '',
+    this.setupUsed = const [],
+    this.settings = const [],
+    this.feedbackToken,
   });
 
   /// ok: an answer; declined: off-topic or a greeting; degraded: no model answered,
-  /// [docs] holds the closest pages.
+  /// [docs] holds the closest pages; wantsSetup: the answer depends on the
+  /// person's setup, and Astryx asks for it ([setupReason] says why; not counted).
   final AssistantAnswerKind kind;
   final String text;
   final List<AssistantDoc> sources;
@@ -153,12 +181,27 @@ class AssistantAnswer {
   final int? leftToday;
   final int? dailyLimit;
 
+  /// Why Astryx asks for the setup details (wantsSetup), in its words.
+  final String setupReason;
+
+  /// The setup lines (by place in those sent) the answer relied on.
+  final List<int> setupUsed;
+
+  /// Settings the answer names for the person to open, in English as the
+  /// settings catalogue names them ("Keyboard and mouse > Right-click paste").
+  final List<String> settings;
+
+  /// What "Did that fix it?" sends back for this answer (single use); null
+  /// where the server gave none.
+  final String? feedbackToken;
+
   static AssistantAnswer fromJson(Map<String, dynamic> j) {
     final images = j['images'] is Map<String, dynamic> ? j['images'] as Map<String, dynamic> : const <String, dynamic>{};
     return AssistantAnswer(
       kind: switch (j['status']) {
         'declined' => AssistantAnswerKind.declined,
         'degraded' => AssistantAnswerKind.degraded,
+        'wants_setup' => AssistantAnswerKind.wantsSetup,
         _ => AssistantAnswerKind.ok,
       },
       text: (j['answer'] as String? ?? '').trim(),
@@ -180,11 +223,23 @@ class AssistantAnswer {
       imagesRead: images['read'] == true,
       leftToday: j['left_today'] is int ? j['left_today'] as int : null,
       dailyLimit: j['daily_limit'] is int ? j['daily_limit'] as int : null,
+      setupReason: (j['setup_reason'] as String? ?? '').trim(),
+      setupUsed: [
+        for (final i in (j['setup_used'] is List ? j['setup_used'] as List : const []))
+          if (i is int && i >= 0) i,
+      ],
+      settings: [
+        for (final s in _strings(j['settings']))
+          if (s.trim().isNotEmpty && s.length <= 120) s.trim(),
+      ].take(3).toList(),
+      feedbackToken: j['feedback_token'] is String && (j['feedback_token'] as String).length <= 64
+          ? j['feedback_token'] as String
+          : null,
     );
   }
 }
 
-enum AssistantAnswerKind { ok, declined, degraded }
+enum AssistantAnswerKind { ok, declined, degraded, wantsSetup }
 
 /// What went wrong when asking, if it was not an answer.
 enum AssistantFailureKind {
@@ -276,6 +331,9 @@ class AssistantService {
   /// Earlier turns sent with a follow-up; Astryx reads at most six.
   static const historyMax = 6;
 
+  /// The longest earlier turn ZestSSH Cloud takes (an answer can be longer).
+  static const historyTurnMax = 4000;
+
   /// The longest question ZestSSH Cloud takes.
   static const questionMax = 4000;
 
@@ -289,21 +347,68 @@ class AssistantService {
 
   /// The request for [question], exactly as it is sent: the words after ReportScrub,
   /// the last [historyMax] turns, and [images] as base64. The preview shows this.
+  ///
+  /// [setup]: the Setup lines the person chose to share (each scrubbed again,
+  /// and cut to what ZestSSH Cloud takes), [setupCanShare]: the app can ask the
+  /// person for them, [setupDeclined]: the person chose to answer without them.
   static Map<String, dynamic> request({
     required String question,
     List<AssistantTurn> history = const [],
     List<Uint8List> images = const [],
+    List<String> setup = const [],
+    bool setupCanShare = false,
+    bool setupDeclined = false,
+    int setupLinesMax = AssistantService.setupLinesMax,
+    int setupLineMax = AssistantService.setupLineMax,
+    int setupTotalMax = AssistantService.setupTotalMax,
   }) {
     final turns = history.length > historyMax ? history.sublist(history.length - historyMax) : history;
+    final lines = setupLinesForRequest(setup, linesMax: setupLinesMax, lineMax: setupLineMax, totalMax: setupTotalMax);
     return {
       'question': ReportScrub.scrub(question.trim()),
       'history': [
         for (final t in turns)
-          {'role': t.fromAstryx ? 'assistant' : 'user', 'content': t.fromAstryx ? t.content : ReportScrub.scrub(t.content)},
+          {
+            'role': t.fromAstryx ? 'assistant' : 'user',
+            'content': _cut(t.fromAstryx ? t.content : ReportScrub.scrub(t.content), historyTurnMax),
+          },
       ],
       if (images.isNotEmpty) 'images': [for (final png in images) {'media_type': 'image/png', 'data': base64Encode(png)}],
+      if (lines.isNotEmpty) 'setup': lines,
+      if (lines.isEmpty && setupCanShare && !setupDeclined) 'setup_can_share': true,
+      if (lines.isEmpty && setupDeclined) 'setup_declined': true,
     };
   }
+
+  /// The most setup lines that go, the longest, and all of them together
+  /// (ZestSSH Cloud's own limits, where its status says none).
+  static const setupLinesMax = 80;
+  static const setupLineMax = 300;
+  static const setupTotalMax = 8000;
+
+  /// [setup] as it goes: each line through ReportScrub (they hold nothing to
+  /// scrub, and are scrubbed anyway), cut to [lineMax], at most [linesMax] of
+  /// them and [totalMax] characters together. Lines are only ever left off at
+  /// the end (an empty one goes as "-"), so the places an answer gives back
+  /// are the places of the lines the person was shown.
+  static List<String> setupLinesForRequest(
+    List<String> setup, {
+    int linesMax = setupLinesMax,
+    int lineMax = setupLineMax,
+    int totalMax = setupTotalMax,
+  }) {
+    final out = <String>[];
+    var used = 0;
+    for (final line in setup.take(linesMax)) {
+      final clean = line.trim().isEmpty ? '-' : _cut(ReportScrub.scrub(line), lineMax);
+      if (used + clean.length > totalMax) break;
+      used += clean.length;
+      out.add(clean);
+    }
+    return out;
+  }
+
+  static String _cut(String s, int max) => s.length <= max ? s : s.substring(0, max);
 
   /// [request] as the person reads it: the pictures named by size, not spelled out.
   static String previewOf(Map<String, dynamic> request) {
@@ -350,12 +455,28 @@ class AssistantService {
     required String question,
     List<AssistantTurn> history = const [],
     List<Uint8List> images = const [],
+    List<String> setup = const [],
+    bool setupCanShare = false,
+    bool setupDeclined = false,
+    int setupLinesMax = AssistantService.setupLinesMax,
+    int setupLineMax = AssistantService.setupLineMax,
+    int setupTotalMax = AssistantService.setupTotalMax,
   }) async {
     if (!assistantOfferedIn(await _storeCountry())) {
       throw const AssistantFailure(AssistantFailureKind.blocked, block: AssistantBlock.region);
     }
     final headers = await _headers();
-    final payload = request(question: question, history: history, images: images);
+    final payload = request(
+      question: question,
+      history: history,
+      images: images,
+      setup: setup,
+      setupCanShare: setupCanShare,
+      setupDeclined: setupDeclined,
+      setupLinesMax: setupLinesMax,
+      setupLineMax: setupLineMax,
+      setupTotalMax: setupTotalMax,
+    );
     final http.Response r;
     try {
       r = await _client
@@ -367,6 +488,27 @@ class AssistantService {
     final body = _json(r.body);
     if (r.statusCode == 200 && body != null) return AssistantAnswer.fromJson(body);
     throw _failureOf(r.statusCode, body);
+  }
+
+  /// Whether an answer fixed the problem: [token] is the answer's own
+  /// ([AssistantAnswer.feedbackToken]); ZestSSH counts it by which model wrote
+  /// that answer and whether setup details went with it, nothing else. Never
+  /// throws: true where it was taken.
+  Future<bool> feedback({required bool helpful, required String token}) async {
+    try {
+      if (!assistantOfferedIn(await _storeCountry())) return false;
+      final headers = await _headers();
+      final r = await _client
+          .post(
+            Uri.parse('$base/assistant/feedback'),
+            headers: headers,
+            body: jsonEncode({'helpful': helpful, 'token': token}),
+          )
+          .timeout(statusTimeout);
+      return r.statusCode == 204 || r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
   }
 
   static AssistantFailure _failureOf(int status, Map<String, dynamic>? body) {

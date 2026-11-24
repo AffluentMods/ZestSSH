@@ -6,11 +6,12 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_breadcrumb_bar.dart';
 
-/// The path bar of a file pane: which folders of a long path it shows, and
-/// the list behind its "…" (the list had the
-/// folder nearest to the current one at the bottom).
+/// The path bar of a file pane: which folders of a long path it shows for its
+/// width, and the list behind its "…" (the list had the folder nearest to the
+/// current one at the bottom). In a test every letter is as wide as the font
+/// is high, so 300 pixels hold the root and the last two of these paths.
 void main() {
-  Future<List<String>> pumpBar(WidgetTester tester, String path) async {
+  Future<List<String>> pumpBar(WidgetTester tester, String path, {double width = 300}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final went = <String>[];
@@ -22,7 +23,7 @@ void main() {
         home: Scaffold(
           body: Align(
             alignment: Alignment.topLeft,
-            child: SizedBox(width: 600, child: SftpBreadcrumbBar(path: path, onNavigate: went.add)),
+            child: SizedBox(width: width, child: SftpBreadcrumbBar(path: path, onNavigate: went.add)),
           ),
         ),
       ),
@@ -46,7 +47,8 @@ void main() {
   testWidgets('the list behind "…" has the folder nearest to the current one at the top, and each goes to its folder',
       (tester) async {
     final went = await pumpBar(tester, '/srv/www/site/static/img/icons');
-    // Shown: the root and the last two. The four between them are behind "…".
+    // In 300 pixels: the root and the last two. The four between them are
+    // behind "…".
     for (final shown in ['/', 'img', 'icons']) {
       expect(find.text(shown), findsOneWidget);
     }
@@ -98,7 +100,7 @@ void main() {
     expect(went, [r'C:\Users\alex']);
   });
 
-  testWidgets('the shortest path that hides anything hides two folders; a path of four parts or fewer hides nothing',
+  testWidgets('in 300 pixels a path of five parts hides two folders, one of four parts hides nothing',
       (tester) async {
     var went = await pumpBar(tester, '/srv/www/site/static');
     for (final shown in ['/', 'site', 'static']) {
@@ -123,5 +125,33 @@ void main() {
     await tester.tap(find.text('site'));
     await tester.pump();
     expect(went, ['/srv/www']);
+  });
+
+  testWidgets('a wide bar shows every folder of a deep path, with no "…"', (tester) async {
+    await pumpBar(tester, r'C:\Users\alex\Projects\recipes-backend\scripts', width: 1200);
+    expect(find.text('…'), findsNothing);
+    for (final shown in ['C:', 'Users', 'alex', 'Projects', 'recipes-backend', 'scripts']) {
+      expect(find.text(shown), findsOneWidget);
+    }
+  });
+
+  testWidgets('a bar between narrow and wide keeps as many of the folders nearest the current one as fit',
+      (tester) async {
+    // The root, "…" and the last three take 353 pixels; the last four 425.
+    await pumpBar(tester, '/srv/www/site/static/img/icons', width: 380);
+    for (final shown in ['/', 'static', 'img', 'icons', '…']) {
+      expect(find.text(shown), findsOneWidget);
+    }
+    for (final hidden in ['srv', 'www', 'site']) {
+      expect(find.text(hidden), findsNothing);
+    }
+  });
+
+  testWidgets('the current folder is never shortened to show a folder above it', (tester) async {
+    // With the current folder whole, only the root and it fit: the folder
+    // above goes behind "…" instead of squeezing the current one.
+    await pumpBar(tester, '/srv/a-rather-long-folder/current-folder-name', width: 330);
+    expect(find.text('a-rather-long-folder'), findsNothing);
+    expect(tester.getSize(find.text('current-folder-name')).width, greaterThanOrEqualTo(19 * 13.0), reason: 'its whole name');
   });
 }

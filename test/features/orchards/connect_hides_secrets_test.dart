@@ -97,6 +97,7 @@ void main() {
         identitiesDaoProvider.overrideWithValue(db.identitiesDao),
         identityCrudProvider.overrideWithValue(crud),
         recordingModeProvider.overrideWith((ref) => false),
+        defaultUsernameProvider.overrideWith((ref) => 'root'),
         recordingRedactLevelProvider.overrideWith((ref) => RedactLevel.layout),
       ],
       child: MaterialApp(

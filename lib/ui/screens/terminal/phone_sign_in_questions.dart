@@ -52,6 +52,70 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
   bool _passwordDialogShowing = false;
   bool _passphraseDialogShowing = false;
 
+  /// Each question on screen, as its route. A page opened after it lies over
+  /// it: the question stays with the page it was asked over (a dialog goes
+  /// with the page under it), so a host opened from its menu showed
+  /// Connecting for good, its password asked behind it until Back (a tablet
+  /// upright, 22 November 2026).
+  final Set<Route<dynamic>> _asking = {};
+
+  /// The navigator's top route (a predicate true at once pops none).
+  Route<dynamic>? get _top {
+    Route<dynamic>? top;
+    widget.router.routerDelegate.navigatorKey.currentState?.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
+  /// Shows a question with [show], noted until it is answered or taken away.
+  Future<T> _asked<T>(Future<T> Function() show) async {
+    final future = show();
+    // The route just pushed is the top one.
+    final route = _top;
+    if (route is PopupRoute) _asking.add(route);
+    var failed = false;
+    try {
+      return await future;
+    } catch (_) {
+      // A dialog that could not be shown is not tried again every frame.
+      failed = true;
+      rethrow;
+    } finally {
+      _asking.remove(route);
+      // Taken away with the page under it (Back): asked again where the app
+      // is now, once this one has finished. One answered asks nothing.
+      if (!failed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _askWhatWaits();
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
+    }
+  }
+
+  /// A page opened over a question still to be answered: the question is
+  /// taken away there and asked again above the page (taken away unanswered,
+  /// each leaves its request to be asked again). Over another dialog or
+  /// sheet it is left as it is.
+  void _bringQuestionsForward() {
+    final navigator = widget.router.routerDelegate.navigatorKey.currentState;
+    if (navigator == null || _asking.isEmpty) return;
+    if (_top is! PageRoute) return;
+    var taken = false;
+    for (final route in _asking.toList()) {
+      if (route.isCurrent || !route.isActive) continue;
+      _asking.remove(route);
+      navigator.removeRoute(route);
+      taken = true;
+    }
+    if (!taken) return;
+    // Asked again once the one taken away has finished.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askWhatWaits());
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -65,7 +129,11 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     super.dispose();
   }
 
-  void _onMoved() => WidgetsBinding.instance.addPostFrameCallback((_) => _askWhatWaits());
+  void _onMoved() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _bringQuestionsForward();
+        _askWhatWaits();
+      });
 
   /// Where a question is shown: the navigator's, while the app is open and
   /// not on its lock screen; else null, and nothing is asked.
@@ -82,9 +150,9 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
   void _askWhatWaits() {
     if (_at == null) return;
     final password = ref.read(passwordPromptProvider);
-    if (password != null) _showPasswordPromptDialog(password);
+    if (password != null && !password.completer.isCompleted) _showPasswordPromptDialog(password);
     final passphrase = ref.read(passphrasePromptProvider);
-    if (passphrase != null) _showPassphrasePromptDialog(passphrase);
+    if (passphrase != null && !passphrase.completer.isCompleted) _showPassphrasePromptDialog(passphrase);
     if (ref.read(hostKeyVerificationProvider) != null) _showHostKeyDialog();
     if (ref.read(serverQuestionProvider) != null) _showServerQuestions();
     if (ref.read(signInNoticeProvider) != null) _showSignInNotices();
@@ -180,7 +248,8 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
       while (verification != null && mounted) {
         final at = _at;
         if (at == null) break;
-        final accepted = await _askHostKey(at, verification);
+        final asked = verification;
+        final accepted = await _asked(() => _askHostKey(at, asked));
         if (accepted == null) {
           // The dialog was TORN DOWN without an answer (the page under it was
           // replaced, e.g. by the lock-screen redirect), not answered: every
@@ -231,7 +300,8 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     if (_serverQuestionsShowing || at == null) return;
     _serverQuestionsShowing = true;
     try {
-      await showServerQuestions(at, ref, isMounted: () => mounted && at.mounted);
+      // Each dialog of the run is noted, not only the first (a password, then a code).
+      await showServerQuestions(at, ref, isMounted: () => mounted && at.mounted, track: _asked);
     } finally {
       _serverQuestionsShowing = false;
     }
@@ -244,7 +314,7 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     if (_signInNoticesShowing || at == null) return;
     _signInNoticesShowing = true;
     try {
-      await showSignInNotices(at, ref, isMounted: () => mounted && at.mounted);
+      await showSignInNotices(at, ref, isMounted: () => mounted && at.mounted, track: _asked);
     } finally {
       _signInNoticesShowing = false;
     }
@@ -256,7 +326,7 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     if (_passwordDialogShowing || at == null) return;
     _passwordDialogShowing = true;
     try {
-      await showPasswordPrompt(at, request);
+      await _asked(() => showPasswordPrompt(at, request));
     } catch (e) {
       // If the dialog fails (e.g., context no longer valid), complete
       // the completer to unblock the connection attempt.
@@ -276,7 +346,7 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     if (_passphraseDialogShowing || at == null) return;
     _passphraseDialogShowing = true;
     try {
-      await showPassphrasePrompt(at, request);
+      await _asked(() => showPassphrasePrompt(at, request));
     } catch (e) {
       AppLogger.error('Failed to show passphrase dialog', e);
       if (!request.completer.isCompleted) {

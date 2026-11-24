@@ -1,5 +1,5 @@
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere;
+import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere, showPuttyImport;
 import 'package:zestssh/ui/screens/settings/widgets/settings_section.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -192,7 +192,7 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
                 title: Text(l10n.settingsMobPuttySessions),
                 onTap: () {
                   Navigator.pop(ctx);
-                  context.push(Routes.puttyImport);
+                  showPuttyImport(context);
                 },
               ),
             const SizedBox(height: 8),

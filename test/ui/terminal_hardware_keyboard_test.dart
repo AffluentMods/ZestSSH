@@ -218,12 +218,12 @@ void main() {
       expect(row, findsNothing);
 
       // The text a hardware key types comes a moment after its key event.
-      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '  l', selection: TextSelection.collapsed(offset: 3)));
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '      l', selection: TextSelection.collapsed(offset: 7)));
       await tester.pump();
       expect(row, findsNothing);
 
       now = now.add(const Duration(seconds: 2));
-      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '  x', selection: TextSelection.collapsed(offset: 3)));
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '      x', selection: TextSelection.collapsed(offset: 7)));
       await tester.pump();
       expect(row, findsOneWidget, reason: 'the on-screen keyboard is typed on');
       await finish(tester);

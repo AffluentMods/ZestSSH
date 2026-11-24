@@ -286,4 +286,44 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(ran, ['a', 'a']);
   });
+
+  group('Run now', () {
+    test('runs a task at once, and counts it as a run: one that was due is not run again at the next look', () async {
+      final s = scheduler();
+      tasks.add(task('a', every: 30, made: now.subtract(const Duration(hours: 2))));
+      expect(s.nextDue(tasks.single).isAfter(now), isFalse, reason: 'due');
+      expect(await s.runNow(tasks.single), isTrue);
+      expect(ran, ['a']);
+      expect(await s.tick(), isEmpty);
+      expect(s.nextDue(tasks.single), now.add(const Duration(minutes: 30)));
+    });
+
+    test('waits for a run under way and never runs beside it', () async {
+      final s = scheduler();
+      tasks.add(task('slow', every: 30, made: now.subtract(const Duration(hours: 1))));
+      tasks.add(task('b', every: 30, made: now.subtract(const Duration(hours: 1)), last: now));
+      holding = Completer<void>();
+      final first = s.tick();
+      await Future<void>.delayed(Duration.zero);
+      expect(s.busy, isTrue);
+      final byHand = s.runNow(tasks[1]);
+      await Future<void>.delayed(Duration.zero);
+      expect(ran, ['slow'], reason: 'it waits for the run under way');
+      holding!.complete();
+      holding = null;
+      expect(await first, ['slow']);
+      expect(await byHand, isTrue);
+      expect(ran, ['slow', 'b']);
+      expect(s.busy, isFalse);
+    });
+
+    test('runs nothing for a task turned off or deleted', () async {
+      final s = scheduler();
+      final off = task('off', made: now.subtract(const Duration(hours: 1)), on: false);
+      tasks.add(off);
+      expect(await s.runNow(off), isFalse);
+      expect(await s.runNow(task('gone', made: now)), isFalse);
+      expect(ran, isEmpty);
+    });
+  });
 }

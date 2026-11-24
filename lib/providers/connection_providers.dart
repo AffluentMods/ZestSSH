@@ -10,6 +10,9 @@ import 'package:zestssh/database/daos/port_forward_rules_dao.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
+import 'package:zestssh/utils/error_kind.dart';
+import 'package:zestssh/utils/logger.dart';
 
 // ── Search filter ────────────────────────────────────────────────
 
@@ -79,6 +82,8 @@ final connectionCrudProvider =
     ref.watch(connectionsDaoProvider),
     ref.watch(portForwardRulesDaoProvider),
     ref.watch(connectionTagsDaoProvider),
+    // What this device agreed a local host may run (4.2) goes with the host.
+    onDeleted: (id) => LocalProgramTrust(ref.read(sharedPreferencesProvider)).forget(id),
   );
 });
 
@@ -87,8 +92,13 @@ class ConnectionCrudNotifier {
   final PortForwardRulesDao _portForwardRulesDao;
   final ConnectionTagsDao _tagsDao;
 
-  ConnectionCrudNotifier(
-      this._dao, this._portForwardRulesDao, this._tagsDao);
+  /// Told of a host once it is deleted, for what this device keeps of it
+  /// outside the database.
+  final Future<void> Function(String id)? _onDeleted;
+
+  ConnectionCrudNotifier(this._dao, this._portForwardRulesDao, this._tagsDao,
+      {Future<void> Function(String id)? onDeleted})
+      : _onDeleted = onDeleted;
 
   Future<String> create({
     required String label,
@@ -303,9 +313,16 @@ class ConnectionCrudNotifier {
   /// not delete) leaves its tags, port forwards, other accounts, the hosts
   /// that jump through it and the tombstone as they were. They were written
   /// one by one before the host, and a refused delete still lost them.
-  Future<void> delete(String id) {
+  Future<void> delete(String id) async {
     final db = _dao.attachedDatabase;
-    return db.transaction(() => _delete(db, id));
+    await db.transaction(() => _delete(db, id));
+    try {
+      await _onDeleted?.call(id);
+    } catch (e) {
+      // The host is gone either way: what is left of it here is a line that
+      // names an id nothing has any more.
+      AppLogger.warning('A deleted host\'s local agreement was not forgotten: ${errorKind(e)}');
+    }
   }
 
   Future<void> _delete(AppDatabase db, String id) async {

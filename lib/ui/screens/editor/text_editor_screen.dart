@@ -21,6 +21,8 @@ import 'package:zestssh/ui/screens/editor/editor_codec.dart';
 import 'package:zestssh/ui/screens/editor/editor_dialogs.dart';
 import 'package:zestssh/ui/screens/editor/editor_document.dart';
 import 'package:zestssh/ui/screens/editor/editor_drafts.dart';
+import 'package:zestssh/ui/screens/editor/editor_file_picker.dart';
+import 'package:zestssh/ui/screens/editor/editor_open_files.dart';
 import 'package:zestssh/ui/screens/editor/editor_hosts.dart';
 import 'package:zestssh/ui/screens/editor/editor_language.dart';
 import 'package:zestssh/ui/screens/editor/editor_look.dart';
@@ -169,38 +171,43 @@ enum _SaveConflictChoice { cancel, reload, saveAnyway }
 /// shows no editor (none, not even minimized) and a window of its own has
 /// one, the file opens there; else it joins the main window's editor, shown
 /// again where it was minimized.
-Future<void> openInEditor(BuildContext context, EditorSource source, {Uint8List? bytes, FileVersion? version}) async {
+///
+/// Whether the file is in a tab now (opened, or open already and brought to
+/// the front): false where it could not be read, or the question of which
+/// tab to close for it was answered Cancel (several files opened at once
+/// stop there).
+Future<bool> openInEditor(BuildContext context, EditorSource source, {Uint8List? bytes, FileVersion? version}) async {
   final container = ProviderScope.containerOf(context);
   final ws = container.read(editorWorkspaceProvider);
   final open = ws.byIdentity(source.identity);
   if (open != null) {
     ws.activate(open);
     if (context.mounted) showEditorTabs(context);
-    return;
+    return true;
   }
   final windows = EditorWindows.instance;
   if (isDesktopPlatform && windows.hasWindows) {
     final there = await windows.windowShowing(source.identity);
     if (there != null) {
       await windows.focusTab(there, source.identity);
-      return;
+      return true;
     }
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
   }
   var data = bytes;
   try {
     data ??= await source.read();
   } catch (e) {
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
     showTopSnackBar(
       context,
       AppLocalizations.of(context)!.sftpNotOpened(sftpErrorMessage(e, name: source.fileName, op: SftpOp.download)),
       isError: true,
       details: '$e',
     );
-    return;
+    return false;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   final doc = EditorDocument.fromBytes(source, data, version: version ?? FileVersion.of(data));
   if (isDesktopPlatform && windows.hasWindows && ws.isEmpty) {
     final target = await windows.windowForNewFile();
@@ -209,15 +216,18 @@ Future<void> openInEditor(BuildContext context, EditorSource source, {Uint8List?
       if (sent != EditorMoveResult.failed) {
         // In that window now, or its question there was answered Cancel.
         doc.dispose();
-        return;
+        return sent != EditorMoveResult.refused;
       }
     }
     if (!context.mounted) {
       doc.dispose();
-      return;
+      return false;
     }
   }
-  if (!await takeIntoEditor(context, doc)) doc.dispose();
+  if (await takeIntoEditor(context, doc)) return true;
+  doc.dispose();
+  // Open already (its tab is in front now), or Cancel was said.
+  return ws.byIdentity(source.identity) != null;
 }
 
 /// Puts [doc] in the editor's tabs of [context]'s window and shows them;
@@ -363,6 +373,18 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     }
     _ws.addListener(_onWorkspace);
     _syncDocs();
+    // Hosted in the shell, the editor comes in front of a terminal that may
+    // hold the keyboard: the code's own autofocus does nothing while
+    // something else in the window has focus, so it takes the keys here.
+    if (widget.hosted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final doc = _doc;
+        if (!mounted || _phone || doc == null) return;
+        // (A dialog over the window, a draft's question, keeps its keys.)
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+        _focusOf(doc).requestFocus();
+      });
+    }
     unawaited(_loadPrefs());
     // A host that drops greys its tabs: looked at every few seconds (the
     // file service has no word of its own for it).
@@ -1114,29 +1136,18 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     }
   }
 
-  /// The tab strip's "+": another file on the current file's host.
-  Future<void> _openSibling() async {
-    final doc = _doc;
-    if (doc == null) return;
+  /// Open files (the tab strip's "+", More's Open files): a folder of the
+  /// current file's host, another host connected now, or this computer, its
+  /// files ticked and opened, each in a tab of its own. The main window's
+  /// alone: a window of its own has no connection to list a folder with.
+  bool get _canOpenFiles => widget.tabs && _inMainWindow;
+
+  Future<void> _openFiles() async {
+    if (!_canOpenFiles) return;
     final l10n = AppLocalizations.of(context)!;
-    final path = doc.source.path;
-    final slash = path.lastIndexOf('/');
-    final folder = slash < 0 ? '' : path.substring(0, slash + 1);
-    final picked = await showZestInputDialog(
-      context: context,
-      title: l10n.editorOpenFileTitle,
-      subtitle: doc.source.hostLabel == null ? null : Redactable.host(doc.source.hostLabel!).display,
-      icon: LucideIcons.filePlus,
-      fieldLabel: l10n.editorOpenFilePath,
-      initialValue: folder,
-      selectOnFocus: ZestFieldSelect.end,
-      confirmLabel: l10n.editorOpenFileAction,
-      validator: (v) => v.trim().isEmpty || v.trim().endsWith('/') ? l10n.editorOpenFileNeedsName : null,
-    );
-    if (picked == null || !mounted) return;
-    final sibling = doc.source.sibling(picked.trim());
-    if (sibling == null) return;
-    await openInEditor(context, sibling);
+    final picked = await showEditorFilePicker(context, places: editorPickPlaces(ref, l10n, _doc?.source));
+    if (picked == null || picked.isEmpty || !mounted) return;
+    await openFilesInEditor(context, picked);
   }
 
   // ── Find, go to line, keys ────────────────────────────────────────
@@ -1467,7 +1478,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
           workspace: _ws,
           onClose: _closeTab,
           onReconnect: _reconnect,
-          onOpenFile: widget.tabs && doc.source.sibling('') != null ? _openSibling : null,
+          onOpenFile: _canOpenFiles ? _openFiles : null,
           onMenu: _link == null ? null : _tabMenu,
           onDraggedOut: _link == null ? null : (d) => _moveTo(d, dragged: true),
           onReorder: _ws.move,
@@ -1709,9 +1720,15 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
             unawaited(_goToLine());
           case 'keys':
             unawaited(_showKeys());
+          case 'open':
+            unawaited(_openFiles());
         }
       },
       itemBuilder: (_) => [
+        if (_canOpenFiles) ...[
+          PopupMenuItem(key: const ValueKey('editor-more-open'), value: 'open', child: Text(l10n.editorOpenFilesMenu)),
+          const PopupMenuDivider(),
+        ],
         PopupMenuItem(value: 'line', child: Text(l10n.editorGoToLineTitle)),
         if (doc.source.canReload) PopupMenuItem(value: 'reload', child: Text(l10n.textEditorReload)),
         const PopupMenuDivider(),
@@ -2136,7 +2153,13 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
             ),
           ),
         ),
-        EditorTabStrip(workspace: _ws, onClose: _closeTab, onReconnect: _reconnect, compact: true),
+        EditorTabStrip(
+          workspace: _ws,
+          onClose: _closeTab,
+          onReconnect: _reconnect,
+          onOpenFile: _canOpenFiles ? _openFiles : null,
+          compact: true,
+        ),
         _findBar(doc),
         ..._notices(doc),
         Expanded(child: _code(doc, look)),
@@ -2240,6 +2263,16 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
                     ],
                   ),
                 ),
+                if (_canOpenFiles)
+                  EditorSheetRow(
+                    key: const ValueKey('editor-sheet-open'),
+                    icon: LucideIcons.folderOpen,
+                    title: l10n.editorOpenFilesMenu,
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      unawaited(_openFiles());
+                    },
+                  ),
                 EditorSheetRow(
                   key: const ValueKey('editor-sheet-line'),
                   icon: LucideIcons.hash,

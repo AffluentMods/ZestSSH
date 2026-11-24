@@ -7,6 +7,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
+import 'package:zestssh/services/transcript_file.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/load_error_state.dart';
 import 'package:zestssh/ui/widgets/responsive_scaffold.dart';
@@ -27,9 +28,11 @@ class TranscriptViewerScreen extends ConsumerStatefulWidget {
 
 class _TranscriptViewerScreenState extends ConsumerState<TranscriptViewerScreen> {
   Object? _why;
+  // The words alone: a recording that can be replayed keeps its output's
+  // timing after them, which is for Replay, not for reading.
   late final Future<String?> _text = SessionTranscriptService.readFromFile(widget.path).then((text) {
     _why = SessionTranscriptService.lastReadError;
-    return text;
+    return text == null ? null : TranscriptFile.text(text);
   });
 
   @override

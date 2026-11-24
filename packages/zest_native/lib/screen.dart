@@ -24,7 +24,8 @@ import 'dart:typed_data';
 
 import 'src/screen_native.dart';
 
-export 'src/screen_native.dart' show RustScreenNative, ScreenFrame, ScreenNative, ScreenNativeEvent, ScreenTile;
+export 'src/screen_native.dart'
+    show RustScreenNative, ScreenFrame, ScreenNative, ScreenNativeEvent, ScreenTexturePixels, ScreenTile;
 
 /// Words a remote screen's server chose (its desktop's name, why it refused or ended a session, its
 /// certificate's subject), made fit to show and log: control characters (C0, DEL, C1) become

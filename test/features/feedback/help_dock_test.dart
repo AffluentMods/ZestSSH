@@ -56,7 +56,8 @@ void main() {
 
   testWidgets('the common questions sit above the three action rows',
       (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    // Tall enough for the whole home: Ask Astryx's card is at its top (4.2.x).
+    await tester.binding.setSurfaceSize(const Size(1200, 1300));
     await tester.pumpWidget(harness(HelpPage.home));
     await tester.pumpAndSettle();
     final l10n = AppLocalizations.of(

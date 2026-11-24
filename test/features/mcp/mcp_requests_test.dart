@@ -64,4 +64,65 @@ void main() {
       async.flushMicrotasks();
     });
   });
+
+  test('at most three wait behind the one on screen: the next is not asked at all', () {
+    fakeAsync((async) {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final shown = run('one');
+      askMcp(container.read, shown);
+      async.flushMicrotasks();
+      final waiting = [for (var i = 0; i < kMcpMaxWaiting; i++) run('waiting $i')];
+      for (final r in waiting) {
+        askMcp(container.read, r);
+        async.flushMicrotasks();
+      }
+      Object? refused;
+      askMcp(container.read, run('one too many')).catchError((Object e) {
+        refused = e;
+        return false;
+      });
+      async.flushMicrotasks();
+      expect(refused, isA<McpQuestionsWaiting>());
+      expect(container.read(mcpRequestProvider), same(shown));
+
+      // Once one is answered, there is room again.
+      shown.reply(true);
+      async.elapse(kMcpQuestionGap * 2);
+      Object? later;
+      askMcp(container.read, run('now')).catchError((Object e) {
+        later = e;
+        return false;
+      });
+      async.flushMicrotasks();
+      expect(later, isNull);
+      async.elapse(kMcpRequestTimeout + const Duration(seconds: 1));
+    });
+  });
+
+  test('a question\'s two minutes count from when its request arrived, while it waits its turn too', () {
+    fakeAsync((async) {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final first = run('uptime');
+      askMcp(container.read, first);
+      async.flushMicrotasks();
+      // Its request came 110 seconds ago (it waited on the server meanwhile).
+      final stale = McpRunRequest(
+        caller: McpCaller(name: 'Claude Code', arrivedAt: DateTime.now().subtract(const Duration(seconds: 110))),
+        hostName: 'web-01',
+        command: 'reboot',
+      );
+      bool? answer;
+      askMcp(container.read, stale).then((a) => answer = a);
+      async.elapse(const Duration(seconds: 9));
+      expect(answer, isNull);
+      async.elapse(const Duration(seconds: 2));
+      expect(answer, isFalse, reason: 'its time ran out behind the question on screen');
+      expect(first.isOpen, isTrue);
+      first.reply(true);
+      async.elapse(kMcpQuestionGap * 2);
+      expect(container.read(mcpRequestProvider), isNull, reason: 'what ran out never comes up');
+    });
+  });
 }

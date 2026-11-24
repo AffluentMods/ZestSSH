@@ -8,6 +8,12 @@
 // in, disposing the ones they replace. While paused (the tab not in front, the
 // window hidden) nothing is taken and the server sends nothing.
 //
+// Where the engine takes a texture of its own (Windows and Linux, 4.3: screen_texture.dart)
+// the tiles go into one picture it keeps and updates in place instead, and no
+// image is made per tile: a screen that changes fast made hundreds of GPU
+// textures a second, and a graphics driver that fell over under that took the
+// app with it.
+//
 // Input: the mouse ([ScreenMouse]), fingers ([ScreenTouch]) and keys
 // ([ScreenKeyboard]) through one [ScreenViewport], in remote pixels.
 //
@@ -34,6 +40,7 @@ import 'screen_pointer.dart';
 import 'screen_key_grab.dart';
 import 'screen_pointer_hold.dart';
 import 'screen_sound_gate.dart';
+import 'screen_texture.dart';
 import 'screen_touch.dart';
 import 'screen_viewport.dart';
 
@@ -95,8 +102,23 @@ enum ScreenCursorDraw {
 }
 
 class ScreenController extends ChangeNotifier {
-  ScreenController(this.session, {ScreenTileDecoder? decodeTile, PointerCapture? capture})
+  ScreenController(this.session, {ScreenTileDecoder? decodeTile, PointerCapture? capture, ScreenTextureOpener? texture})
       : _decode = decodeTile ?? decodeScreenTile {
+    // A texture of the engine's own where there is one: no frame is taken
+    // until it is known whether there is (a channel's answer away).
+    final opening = (texture ?? debugTexture ?? EngineScreenTexture.open)();
+    if (opening != null) {
+      _textureDeciding = true;
+      opening.then<ScreenTextureTarget?>((t) => t, onError: (Object _) => null).then((t) {
+        if (_disposed) {
+          t?.dispose();
+          return;
+        }
+        _texture = t;
+        _textureDeciding = false;
+        _schedule();
+      });
+    }
     hold = ScreenPointerHold(capture: capture ?? debugCapture ?? ChannelPointerCapture(), send: session.pointerRelative)
       ..addListener(notifyListeners);
     // Places are the shown display's; the remote takes the whole desktop's.
@@ -140,6 +162,7 @@ class ScreenController extends ChangeNotifier {
   late final ScreenKeyGrab keyGrab = ScreenKeyGrab(
     grabber: debugKeyGrabber ?? ChannelKeyGrabber(),
     onKey: (physical, key, down) => keyboard.grabbedKey(physical, key, down: down),
+    onGrabbing: _keepSuperWhereTaken,
   );
 
   /// The computer's part that takes system keys, for tests (the app's own
@@ -168,8 +191,14 @@ class ScreenController extends ChangeNotifier {
   /// The system keys are taken only while all of it holds.
   void _updateKeyGrab() {
     keyGrab.wanted = !_disposed && _systemKeysWanted && _keyboardFocused && !_viewOnly && !_paused && !_idle;
-    // On Windows the Windows key is the remote's only while the hook takes it.
-    keyboard.keepSuperLocal = defaultTargetPlatform == TargetPlatform.windows && !keyGrab.wanted;
+    _keepSuperWhereTaken();
+  }
+
+  /// On Windows the Windows key is the remote's only while the hook really
+  /// takes it: asked for and not taken (the hook could not be set), it went
+  /// to both computers.
+  void _keepSuperWhereTaken() {
+    keyboard.keepSuperLocal = defaultTargetPlatform == TargetPlatform.windows && !keyGrab.grabbing;
   }
 
   /// The computer's part that holds the pointer, for tests (the app's own
@@ -177,6 +206,17 @@ class ScreenController extends ChangeNotifier {
   @visibleForTesting
   static PointerCapture? debugCapture;
   late final StreamSubscription<ScreenEvent> _sub;
+
+  /// What opens the picture's texture for the controllers made from now
+  /// on, for tests (the engine's own on Windows and Linux otherwise).
+  @visibleForTesting
+  static ScreenTextureOpener? debugTexture;
+
+  // The engine's texture the picture goes into (null: the tiles' images),
+  // whether it is still being asked for, and whether it holds a picture.
+  ScreenTextureTarget? _texture;
+  bool _textureDeciding = false;
+  bool _texturePicture = false;
 
   final Map<int, ScreenPictureTile> _tiles = {};
   int _tilesWidth = 0;
@@ -230,7 +270,11 @@ class ScreenController extends ChangeNotifier {
   int get height => viewport.remoteHeight;
 
   /// Some picture has arrived.
-  bool get hasPicture => _tiles.isNotEmpty;
+  bool get hasPicture => _tiles.isNotEmpty || _texturePicture;
+
+  /// The engine's texture the picture is drawn from, while it holds one
+  /// (null: the picture is [tiles]).
+  int? get pictureTexture => _texturePicture ? _texture?.textureId : null;
   bool get isPaused => _paused;
   bool get isClosed => _closed;
 
@@ -578,7 +622,9 @@ class ScreenController extends ChangeNotifier {
   // Frames, at most one a vsync.
 
   void _schedule() {
-    if (_scheduled || _taking || _paused || _idle || _closed || _disposed || !_pending || _gate != null) return;
+    if (_scheduled || _taking || _textureDeciding || _paused || _idle || _closed || _disposed || !_pending || _gate != null) {
+      return;
+    }
     _scheduled = true;
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       _scheduled = false;
@@ -592,6 +638,17 @@ class ScreenController extends ChangeNotifier {
     final epoch = _epoch;
     final frame = session.takeFrame();
     if (frame == null) return;
+    final texture = _texture;
+    if (texture != null) {
+      // Copied in at once: nothing is waited on, so nothing changes meanwhile.
+      try {
+        _applyTexture(frame, texture);
+      } finally {
+        frame.free();
+      }
+      _paced();
+      return;
+    }
     _taking = true;
     List<ui.Image> images;
     try {
@@ -617,6 +674,11 @@ class ScreenController extends ChangeNotifier {
       return;
     }
     if (images.isNotEmpty) _apply(frame, images);
+    _paced();
+  }
+
+  /// After a frame: the next one, at the frame rate limit's pace.
+  void _paced() {
     // A limit: the next frame not before its time. What the server sends
     // meanwhile is merged by the engine, so nothing is lost, only drawn later.
     if (_frameLimit > 0) {
@@ -664,11 +726,30 @@ class ScreenController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A frame into the engine's texture: as [_apply], with no image made.
+  void _applyTexture(ScreenFrame frame, ScreenTextureTarget texture) {
+    if (frame.width != _tilesWidth || frame.height != _tilesHeight) {
+      _clearTiles();
+      _tilesWidth = frame.width;
+      _tilesHeight = frame.height;
+      if (frame.width != width || frame.height != height) viewport.setRemote(frame.width, frame.height);
+    }
+    texture.put(frame);
+    texture.frameReady();
+    _texturePicture = true;
+    framesShown++;
+    notifyListeners();
+  }
+
   void _clearTiles() {
     for (final t in _tiles.values) {
       t.image.dispose();
     }
     _tiles.clear();
+    if (_texturePicture) {
+      _texturePicture = false;
+      _texture?.clear();
+    }
   }
 
   Future<void> _takeCursor(ScreenCursor c) async {
@@ -1094,6 +1175,8 @@ class ScreenController extends ChangeNotifier {
     touch.dispose();
     keyboard.dispose();
     _clearTiles();
+    _texture?.dispose();
+    _texture = null;
     _cursor?.image?.dispose();
     _cursor = null;
     super.dispose();

@@ -196,7 +196,7 @@ const List<SoftKey> allSoftKeys = [
   SoftKey(id: 'ins', label: 'INS', sequence: '\x1B[2~',
       semanticLabel: 'Insert key'),
   SoftKey(id: 'del', label: 'DEL', sequence: '\x1B[3~',
-      semanticLabel: 'Delete key'),
+      semanticLabel: 'Delete key', repeatable: true),
 
   // Function keys (less commonly needed - most users will disable some).
   SoftKey(id: 'f1', label: 'F1', sequence: '\x1BOP'),

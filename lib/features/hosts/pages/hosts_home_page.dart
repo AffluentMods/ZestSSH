@@ -619,6 +619,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         final changedHostKeys = ref.watch(changedHostKeysProvider);
         final tmuxCounts = ref.watch(tmuxSessionCountsProvider);
         final kexRefused = ref.watch(kexRefusedHostsProvider);
+        final defaultUser = ref.watch(defaultUsernameProvider);
         final hostRules = ItemRules.of(ref, 'host');
 
 
@@ -627,7 +628,8 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
           final identity = c.identity;
           final group = c.group;
 
-          final user = identity?.username ?? 'root';
+          // No key chosen: the default user in Settings, as a session signs in.
+          final user = identity?.username ?? defaultUser;
           // Lean subtitle: just `user@host`, in mono. The protocol suffix is
           // appended ONLY for non-SSH transports (Mosh / Telnet / Serial /
           // Local) \u2014 "SSH" is the default and never shown. Tags no longer ride

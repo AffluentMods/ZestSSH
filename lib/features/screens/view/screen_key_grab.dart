@@ -37,8 +37,19 @@ abstract interface class KeyGrabber {
 
 /// [KeyGrabber] over the app's channel `zestssh/key_grab` (windows/runner).
 /// Where the runner has no such channel every call does nothing.
+///
+/// One for the app: an event channel has one listener, so each screen
+/// listening to it on its own took it from the one before, and one screen's
+/// cancel took it from all of them and stopped the native part (with two
+/// screens, the keys a full screen took reached neither computer). The
+/// channel is listened to once, for the app's life, and each screen gets a
+/// branch of it that it may cancel freely.
 class ChannelKeyGrabber implements KeyGrabber {
-  ChannelKeyGrabber();
+  factory ChannelKeyGrabber() => _app;
+
+  ChannelKeyGrabber._();
+
+  static final ChannelKeyGrabber _app = ChannelKeyGrabber._();
 
   static const _methods = MethodChannel('zestssh/key_grab');
   static const _events = EventChannel('zestssh/key_grab/events');
@@ -70,15 +81,21 @@ class ChannelKeyGrabber implements KeyGrabber {
     unawaited(_methods.invokeMethod<void>('renew').catchError((Object _) {}));
   }
 
+  final _branches = StreamController<(int, int, bool, bool)>.broadcast();
+  StreamSubscription<Object?>? _channel;
+
   @override
-  late final Stream<(int, int, bool, bool)> keys = _events
-      .receiveBroadcastStream()
-      .handleError((Object _) {})
-      .where((e) => e is List && e.length == 4 && e[0] is int && e[1] is int && e[2] is bool && e[3] is bool)
-      .map((e) {
-    final l = e! as List;
-    return (l[0] as int, l[1] as int, l[2] as bool, l[3] as bool);
-  });
+  Stream<(int, int, bool, bool)> get keys {
+    _channel ??= _events
+        .receiveBroadcastStream()
+        .handleError((Object _) {})
+        .where((e) => e is List && e.length == 4 && e[0] is int && e[1] is int && e[2] is bool && e[3] is bool)
+        .listen((e) {
+      final l = e! as List;
+      _branches.add((l[0] as int, l[1] as int, l[2] as bool, l[3] as bool));
+    });
+    return _branches.stream;
+  }
 }
 
 /// The keys the native part takes, by Windows' virtual key: the key this
@@ -98,10 +115,14 @@ const Map<int, (PhysicalKeyboardKey, ScreenKey)> kGrabbedKeys = {
 /// Asks for the system keys for one screen while [wanted], and hands each
 /// key taken to [onKey].
 class ScreenKeyGrab {
-  ScreenKeyGrab({required this.grabber, required this.onKey});
+  ScreenKeyGrab({required this.grabber, required this.onKey, this.onGrabbing});
 
   final KeyGrabber grabber;
   final void Function(PhysicalKeyboardKey physical, ScreenKey key, bool down) onKey;
+
+  /// Told each time [grabbing] may have changed: the native part took the
+  /// keys, could not, or let go.
+  final VoidCallback? onGrabbing;
 
   /// How often the native part is told the app is still there (it lets go
   /// after two seconds without).
@@ -116,8 +137,8 @@ class ScreenKeyGrab {
   Timer? _renew;
   StreamSubscription<(int, int, bool, bool)>? _sub;
 
-  /// Whether the native part takes keys for this screen.
-  @visibleForTesting
+  /// Whether the native part takes keys for this screen (the controller
+  /// keeps the Windows key local while it does not).
   bool get grabbing => identical(_owner, this) && _renew != null;
 
   bool get wanted => _wanted;
@@ -143,9 +164,13 @@ class ScreenKeyGrab {
       if (ok && identical(_owner, this)) await grabber.stop();
       return;
     }
-    if (!ok) return;
+    if (!ok) {
+      onGrabbing?.call();
+      return;
+    }
     _renew?.cancel();
     _renew = Timer.periodic(renewEvery, (_) => grabber.renew());
+    onGrabbing?.call();
   }
 
   void _stop() {
@@ -155,6 +180,7 @@ class ScreenKeyGrab {
       _owner = null;
       unawaited(grabber.stop());
     }
+    onGrabbing?.call();
   }
 
   void _key((int, int, bool, bool) e) {

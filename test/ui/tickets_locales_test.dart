@@ -144,7 +144,8 @@ void main() {
     testWidgets('the Help panel levels fit in ${locale.languageCode}', (tester) async {
       await seed(tester);
       final l10n = lookupAppLocalizations(locale);
-      tester.view.physicalSize = const Size(900, 720);
+      // Tall enough for the whole home: Ask Astryx's card is at its top (4.2.x).
+      tester.view.physicalSize = const Size(900, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final container = ProviderContainer(overrides: overrides(HelpPage.home));
@@ -268,6 +269,8 @@ void main() {
       expect(find.text(l10n.ticketsTitle), findsOneWidget);
 
       // The Get help sheet: everything on it reachable, nothing cut off.
+      await tester.ensureVisible(find.text(l10n.helpSupport));
+      await tester.pump();
       await tester.tap(find.text(l10n.helpSupport));
       await settle(tester);
       await tester.pump(const Duration(milliseconds: 400));

@@ -453,6 +453,16 @@ void main() {
       await tester.pump();
       expect(rig.takePointers(), isEmpty);
       expect(c.mouseCursor, SystemMouseCursors.basic);
+
+      // A press on a bar dragged onto the picture and back off: it moves the
+      // remote pointer and presses nothing there, so no button is left held.
+      await mouse.down(const Offset(40, 120));
+      await mouse.moveTo(const Offset(200.5, 120.5));
+      await mouse.moveTo(const Offset(40, 120));
+      await mouse.up();
+      final sent = rig.takePointers();
+      expect(sent, isNotEmpty);
+      expect(sent.every((p) => p.$3 == 0), isTrue, reason: 'no button pressed on the remote: $sent');
     });
   });
 

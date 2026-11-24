@@ -152,6 +152,8 @@ void main() {
   test('every plain copy to the clipboard is one somebody looked at', () {
     const plain = {
       'lib/features/automation/widgets/run_output_drawer.dart': 1,
+      // The command that installs what reads waiting updates (a phone's server page): a package name.
+      'lib/ui/screens/desktop/widgets/monitor_detail_pane.dart': 1,
       'lib/features/cloud_import/ui/import_hosts_dialog.dart': 2,
       'lib/features/hosts/pages/hosts_home_page.dart': 1,
       'lib/features/hosts/phone/phone_hosts_view.dart': 1,
@@ -194,7 +196,9 @@ void main() {
       'lib/ui/screens/desktop/widgets/snippets_library_view.dart': 1,
       'lib/ui/screens/editor/text_editor_screen.dart': 1,
       // Copy answer (4.0): Astryx's answer, written from the public docs.
-      'lib/ui/screens/help/ask_astryx_screen.dart': 1,
+      // An answer of Astryx's; What is sent as text (the question as it goes,
+      // after redaction, and the setup lines, which hold no secret).
+      'lib/ui/screens/help/ask_astryx_screen.dart': 2,
       'lib/ui/screens/help/contact_support_screen.dart': 1,
       'lib/ui/screens/help/guide_markdown_view.dart': 1,
       'lib/ui/screens/help/report_issue_screen.dart': 1,
@@ -211,6 +215,9 @@ void main() {
       'lib/ui/screens/identity/key_generation_screen.dart': 1,
       'lib/ui/screens/profile/profile_screen.dart': 1,
       'lib/ui/screens/purchase/entitlement_diagnostic_dialog.dart': 1,
+      // Copy text of a replay: the recorded session's words, as its saved
+      // transcript's Copy all copies them.
+      'lib/ui/screens/replay/session_replay_screen.dart': 1,
       'lib/ui/screens/settings/help_support_screen.dart': 1,
       'lib/ui/screens/sftp/sftp_browser_screen.dart': 1,
       'lib/ui/screens/sftp/widgets/sftp_pane.dart': 2,

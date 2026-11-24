@@ -22,6 +22,7 @@ import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust, localHostRunOf;
 import 'package:zestssh/services/mosh_service.dart';
 import 'package:zestssh/services/ssh_service.dart';
 
@@ -279,9 +280,14 @@ void main() {
           startupCommand: const Value('echo hello'),
           createdAt: at,
           updatedAt: at));
+      // Saved in the host form on this device, which agrees to what it runs
+      // here (a local host that arrived from elsewhere asks first:
+      // local_host_run_gate_test).
+      final row = (await tree.connectionsDao.getById('mine'))!;
+      await LocalProgramTrust(await SharedPreferences.getInstance()).agree('mine', (await localHostRunOf(tree, row)).fingerprint);
       final shell = _Shell();
       final sessions = mine.read(activeSessionsProvider.notifier)..debugShellFor = (_) => shell;
-      final id = sessions.startSession((await tree.connectionsDao.getById('mine'))!)!;
+      final id = sessions.startSession(row)!;
       await until(() => shell.typed.contains('echo hello'), what: 'its own command');
       expect(mine.read(activeSessionsProvider)[id]?.status, SessionStatus.connected);
       expect(mine.read(teamCommandsRequestProvider), isNull, reason: 'its owner is not asked about their own');

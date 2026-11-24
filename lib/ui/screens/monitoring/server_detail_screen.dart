@@ -178,13 +178,15 @@ class _ServerDetailScreenState extends ConsumerState<ServerDetailScreen> {
         // The pane carries its own header (host name, status pill, host:port,
         // refresh + close), so it is the screen chrome here - no redundant
         // AppBar. Its close acts as "back"; the system back gesture also works.
-        // When the host has no data yet, the pane naturally shows an empty
-        // "No history yet" chart plus N/A metric cards - the same sensible
-        // empty state the desktop shows, never the old "coming soon" text.
+        // When the host has no data yet, the pane says nothing is read yet
+        // over an empty "No history yet" chart; a number the host does not
+        // report has no tile but is said once, with what reading it needs.
         return Scaffold(
           backgroundColor: AppColors.background,
           body: SafeArea(
             child: MonitorDetailPane(
+              // A phone's page: the numbers first, what is not read said once.
+              phoneLayout: true,
               details: details,
               view: view,
               stats: statsMap[_id],

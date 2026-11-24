@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "monitor_span.cpp"
   "pointer_hold.cpp"
+  "screen_texture.cpp"
   "single_instance.cpp"
   "utils.cpp"
   "view_windows.cpp"

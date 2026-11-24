@@ -6,6 +6,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
@@ -55,6 +56,17 @@ Future<bool?> showMcpRequest(BuildContext context, McpRequest request) {
   final l10n = AppLocalizations.of(context)!;
   final app = request.caller.shownName ?? l10n.mcpUnknownApp;
   return switch (request) {
+    McpOpenRequest r => ZestConfirmDialog.show(
+        context,
+        tone: ZestDialogTone.neutral,
+        icon: LucideIcons.bot,
+        title: l10n.mcpOpenTitle(app, r.hostName),
+        body: l10n.mcpOpenBody,
+        confirmLabel: l10n.mcpOpenAllow,
+        cancelLabel: l10n.mcpDeny,
+        autofocusConfirm: false,
+        closeWhen: request.answer,
+      ),
     McpReadRequest r => ZestConfirmDialog.show(
         context,
         tone: ZestDialogTone.neutral,
@@ -72,12 +84,113 @@ Future<bool?> showMcpRequest(BuildContext context, McpRequest request) {
         icon: LucideIcons.bot,
         title: l10n.mcpRunTitle(app),
         body: l10n.mcpRunBody(r.hostName),
-        bullets: [r.command],
+        // The warning first: under a long command it was scrolled away.
         warning: r.dangers.isEmpty ? null : l10n.mcpRunDanger,
+        warningFirst: true,
+        detail: McpCommandBox(r.command),
         confirmLabel: l10n.mcpRunAllow,
         cancelLabel: l10n.mcpDeny,
         autofocusConfirm: false,
         closeWhen: request.answer,
       ),
   };
+}
+
+/// A command this long (in characters) has its length shown over it.
+const kMcpLongCommand = 200;
+
+/// Characters a command may still hold (spacing, control and format
+/// characters are refused before it is asked about) that would show as
+/// nothing, or as part of the character before: combining marks, variation
+/// selectors, letters drawn blank (the Hangul fillers, the blank Braille
+/// pattern), private and unassigned ones.
+final _unseen = RegExp(r'[\p{M}\p{Co}\p{Cn}ᅟᅠㅤﾠ⠀]', unicode: true);
+
+/// [command] in pieces as the question shows it: the text as it is, and
+/// each character of [_unseen] as its code (`U+3164`, the piece's second
+/// field true), so that what is read is all that runs.
+List<(String, bool)> mcpCommandPieces(String command) {
+  final out = <(String, bool)>[];
+  var from = 0;
+  for (final m in _unseen.allMatches(command)) {
+    if (m.start > from) out.add((command.substring(from, m.start), false));
+    final code = m.group(0)!.runes.first.toRadixString(16).toUpperCase().padLeft(4, '0');
+    out.add(('U+$code', true));
+    from = m.end;
+  }
+  if (from < command.length) out.add((command.substring(from), false));
+  return out;
+}
+
+/// The command an AI app asks to run, as it must be read: in the terminal's
+/// font, in a box of a bounded height that scrolls (its scrollbar always
+/// showing, so a command taller than the box says so), with [_unseen]
+/// characters written as their codes and, for a long one, its length.
+class McpCommandBox extends StatefulWidget {
+  const McpCommandBox(this.command, {super.key});
+
+  final String command;
+
+  @override
+  State<McpCommandBox> createState() => _McpCommandBoxState();
+}
+
+class _McpCommandBoxState extends State<McpCommandBox> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final style = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12.5, height: 1.45, color: AppColors.v3TextPrimary);
+    final codeStyle = style.copyWith(
+      color: AppColors.v3TextSecondary,
+      backgroundColor: AppColors.v3BorderSubtle,
+      fontWeight: FontWeight.w700,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.command.length > kMcpLongCommand) ...[
+          Text(
+            l10n.mcpRunLength(widget.command.length),
+            key: const ValueKey('mcp-command-length'),
+            style: TextStyle(fontFamily: 'GeistSans', fontSize: 12, color: AppColors.v3TextTertiary),
+          ),
+          const SizedBox(height: 4),
+        ],
+        Container(
+          key: const ValueKey('mcp-command'),
+          width: double.infinity,
+          constraints: const BoxConstraints(maxHeight: 168),
+          decoration: BoxDecoration(
+            color: AppColors.v3Background,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.v3BorderSubtle),
+          ),
+          child: Scrollbar(
+            controller: _scroll,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
+              child: Text.rich(
+                TextSpan(children: [
+                  for (final (text, code) in mcpCommandPieces(widget.command))
+                    TextSpan(text: code ? ' $text ' : text, style: code ? codeStyle : null),
+                ]),
+                style: style,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

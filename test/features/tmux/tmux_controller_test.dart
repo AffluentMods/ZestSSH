@@ -329,20 +329,20 @@ void main() {
   });
 
   group('argument quoting', () {
-    test('single-quotes names and escapes embedded quotes', () {
-      expect(TmuxController.quoteArg("it's; kill-server"),
-          r"'it'\''s; kill-server'");
+    test('double-quotes names, a quote as itself, \\ " and \$ escaped', () {
+      expect(TmuxController.quoteArg("it's; kill-server"), '"it\'s; kill-server"');
+      expect(TmuxController.quoteArg(r'a "b" $HOME \ c'), r'"a \"b\" \$HOME \\ c"');
     });
 
     test('strips control characters so a newline cannot end the command',
         () {
       expect(TmuxController.quoteArg('a\nkill-server\x1b[0m'),
-          "'akill-server[0m'");
+          '"akill-server[0m"');
     });
 
     test('doubles # so format expansion cannot run a shell command', () {
       expect(TmuxController.quoteFormatArg('#(rm -rf ~) #{x}'),
-          "'##(rm -rf ~) ##{x}'");
+          '"##(rm -rf ~) ##{x}"');
     });
 
     test('launchCommand attaches by id or creates a named session', () {
@@ -535,7 +535,7 @@ void main() {
       final p = c.windows.last.panes.values.single;
       expect(p.awaitingCapture, isFalse);
       expect(_bufferText(p.terminal), contains('\$ '));
-      expect(tmux.commands, contains("new-window -n 'build'"));
+      expect(tmux.commands, contains('new-window -n "build"'));
     });
 
     test('split and close pane follow the layout notifications', () async {
@@ -591,7 +591,7 @@ void main() {
       await settle();
       await c.renameWindow('@0', "it's; kill-server #(id)");
       await settle();
-      expect(tmux.commands.last, r"rename-window -t @0 'it'\''s; kill-server ##(id)'");
+      expect(tmux.commands.last, 'rename-window -t @0 "it\'s; kill-server ##(id)"');
       expect(c.windows.single.name, "it's; kill-server #(id)");
     });
 
@@ -737,6 +737,55 @@ void main() {
       expect(tmux.commands.any((x) => x.contains('pause-after')), isFalse);
       // capture-pane -N is unknown there: the fallback without it is used.
       expect(_paneText(c, '@0'), contains('legacy'));
+    });
+
+    // tmux before 3.0 has no send-keys -H: every key was refused, and the
+    // panes showed but took no key (a report from a phone and a tablet).
+    for (final old in ['2.6', '2.8', '']) {
+      test('keys reach a pane on tmux "${old.isEmpty ? 'no version' : old}" as codes', () async {
+        tmux = FakeTmux(version: old, flowControl: false);
+        c.dispose();
+        c = TmuxController(sendBytes: tmux.receive, scrollback: 50);
+        tmux.controller = c;
+        final s = tmux.addSession('main');
+        tmux.addWindow(s, 'bash');
+        tmux.attach(s);
+        await settle();
+        const typed = 'ls -la \'a b\';\x03\x1b[A\x7f\r héllo ✓ 日';
+        c.windows.single.activeTerminal!.onOutput!(typed);
+        await settle();
+        expect(tmux.typed['%0'], utf8.encode(typed));
+        expect(tmux.commands.where((x) => x.startsWith('send-keys') && x.contains('-H')), isEmpty);
+        expect(tmux.commands.where((x) => x.startsWith('send-keys')), isNotEmpty);
+      });
+    }
+
+    test('keys typed before an old tmux said its version are sent again as codes', () async {
+      tmux = FakeTmux(version: '2.8', flowControl: false);
+      c.dispose();
+      c = TmuxController(sendBytes: tmux.receive, scrollback: 50);
+      tmux.controller = c;
+      final s = tmux.addSession('main');
+      tmux.addWindow(s, 'bash');
+      tmux.attach(s);
+      // Before any reply: the version is not known yet, so -H is tried.
+      c.sendText('%0', 'ab');
+      await settle();
+      c.sendText('%0', 'cé');
+      await settle();
+      expect(tmux.typed['%0'], utf8.encode('abcé'));
+      expect(tmux.commands.where((x) => x.contains('-H')).length, 1, reason: 'one refused -H, then codes');
+    });
+
+    test('tmux 3.x keeps send-keys -H', () async {
+      final s = tmux.addSession('main');
+      tmux.addWindow(s, 'bash');
+      tmux.attach(s);
+      await settle();
+      c.sendText('%0', 'xé');
+      await settle();
+      expect(tmux.typed['%0'], utf8.encode('xé'));
+      expect(tmux.commands.lastWhere((x) => x.startsWith('send-keys')), contains('-H'));
     });
 
     test('in-band: bytes before the marker and after the terminator pass through',

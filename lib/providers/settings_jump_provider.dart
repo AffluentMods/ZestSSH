@@ -45,6 +45,14 @@ enum SettingsJumpTarget {
 /// it, so it fires once.
 final settingsJumpProvider = StateProvider<SettingsJumpTarget?>((_) => null);
 
+/// A one-shot request to show one setting's row, named in English as
+/// "Page > Name" (the computer's Settings, as the settings catalogue Ask
+/// Astryx reads names it): Ask Astryx's button under an answer that names a
+/// setting. A computer's Settings scrolls to the row and flashes it; a
+/// phone's Settings opens with its search showing it. Consumed and cleared by
+/// whichever Settings opens next.
+final settingsRowJumpProvider = StateProvider<String?>((_) => null);
+
 /// Whether the desktop Settings pop-up is asked for, or open. Setting it to
 /// true is how anything opens Settings on a computer: the desktop shell shows
 /// the pop-up over whatever is on screen (a terminal stays where it is), and

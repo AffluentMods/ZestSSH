@@ -262,6 +262,17 @@ String? _screenOptionsOpt(dynamic v, String protocol) =>
 /// restores as none, and the host opens the system's own shell.
 String? _localProgramOpt(dynamic v, String protocol) => protocol == 'localShell' ? LocalProgram.sanitize(v) : null;
 
+/// A Local shell host's program as a host from the blob ([map]) writes it
+/// over the one here. A version before 4.2 does not know the field and sends
+/// the host without it (its copy differs from the store's, so it sends it on
+/// any change): the key missing is no word on the program, which stays as it
+/// is here (absent). An explicit null clears it, as any value replaces it; a
+/// host that is no local shell has none.
+Value<String?> _localProgramFrom(Map<dynamic, dynamic> map, String protocol) =>
+    protocol == 'localShell' && !map.containsKey('localProgram')
+        ? const Value.absent()
+        : Value(_localProgramOpt(map['localProgram'], protocol));
+
 String? _capTextOpt(dynamic v, int maxLen) {
   final s = _strOpt(v);
   return s == null ? null : _capText(s, maxLen);
@@ -1151,9 +1162,12 @@ class SyncDataService {
   static Map<String, dynamic> hostJson(Connection c) {
     final json = c.toJson();
     if (json['screenOptions'] == null) json.remove('screenOptions');
-    // What a local session runs (4.2): carried only where it is set, on a
-    // Local shell host.
-    if (json['localProgram'] == null) json.remove('localProgram');
+    // What a local session runs (4.2): carried on a Local shell host only,
+    // and there even while it is null. A version before 4.2 sends the host
+    // with no such key at all, having dropped what it did not know; a
+    // missing key leaves the program here as it is, and only an explicit
+    // null takes it away ([_localProgramFrom]).
+    if (json['localProgram'] == null && c.protocol != 'localShell') json.remove('localProgram');
     json.remove('sharedPins');
     return json;
   }
@@ -2245,7 +2259,7 @@ class SyncDataService {
                 iconColor: Value(HostIconColor.fromOutside(map['iconColor'])),
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
-                localProgram: Value(_localProgramOpt(map['localProgram'], protocol)),
+                localProgram: _localProgramFrom(map, protocol),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),

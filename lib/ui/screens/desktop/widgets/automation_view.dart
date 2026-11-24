@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/automation/automation_switch.dart';
 import 'package:zestssh/features/automation/automation_tab.dart';
@@ -10,8 +9,10 @@ import 'package:zestssh/features/automation/widgets/triggers_view.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
-import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/providers/workflow_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/screens/automation/scheduled_tasks_screen.dart'
+    show ScheduledTasksBody, ScheduledTasksScreen, showNewScheduledTask;
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
@@ -23,10 +24,11 @@ import 'package:zestssh/ui/widgets/guide_help_button.dart';
 // ══════════════════════════════════════════════════════════════════
 // Automation View - desktop content view.
 //
-// 1.7 collapsed the old 5 tabs (Workflows / API Keys / Webhooks / Schedule /
-// History) down to THREE:
-//   * Workflows - the master/detail editor (unchanged, still tab index 0).
+// Four tabs:
+//   * Workflows - the master/detail editor (still tab index 0).
 //   * Runs      - a day-grouped timeline merging Schedule + History.
+//   * Schedules - the scheduled tasks as a table, with Run now (they were a
+//                 phone's page of their own, reached from Runs).
 //   * Triggers  - API keys (+ scope) + deep links + a webhooks placeholder.
 // ══════════════════════════════════════════════════════════════════
 
@@ -36,6 +38,7 @@ import 'package:zestssh/ui/widgets/guide_help_button.dart';
 enum _AutoTab {
   workflows('Workflows'),
   runs('Runs'),
+  schedules('Schedules'),
   triggers('Triggers');
 
   const _AutoTab(this.label);
@@ -93,6 +96,7 @@ class _AutomationViewState extends ConsumerState<AutomationView> {
             children: const [
               AutomationWorkflowsView(),
               RunsTimeline(),
+              ScheduledTasksBody(table: true),
               TriggersView(),
             ],
           ),
@@ -188,7 +192,9 @@ class _AutomationHeader extends ConsumerWidget {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-              if (selectedTab == _AutoTab.workflows) ...[
+              // With no workflow yet New workflow is the start page's own
+              // (one orange button on the page, not two).
+              if (selectedTab == _AutoTab.workflows && ref.watch(workflowsProvider).isNotEmpty) ...[
                 ZestButton(
                   key: const ValueKey('automation-new-workflow'),
                   label: l10n.zestAutoNewLabel,
@@ -198,16 +204,16 @@ class _AutomationHeader extends ConsumerWidget {
                 ),
                 const SizedBox(width: 16),
               ],
-              // Runs: the scheduled tasks, which a computer runs itself from
-              // 4.0 while ZestSSH is open or in the tray (a phone has them
-              // under Settings, Automation). Their page says what Squeezed
-              // gives before it is bought, as Android's does.
-              if (selectedTab == _AutoTab.runs) ...[
+              // Schedules: a new scheduled task, where tasks run on this
+              // device and Squeezed is there (before it, the tab says what
+              // Squeezed gives).
+              if (selectedTab == _AutoTab.schedules && isPro && ScheduledTasksScreen.tasksRunHere) ...[
                 ZestButton(
-                  key: const ValueKey('automation-scheduled-tasks'),
-                  label: l10n.schedTaskTitle,
-                  icon: LucideIcons.calendarClock,
-                  onPressed: () => GoRouter.maybeOf(context)?.push(Routes.scheduledTasks),
+                  key: const ValueKey('automation-new-schedule'),
+                  label: l10n.zestAutoNewSchedule,
+                  icon: LucideIcons.plus,
+                  variant: ZestButtonVariant.primary,
+                  onPressed: () => showNewScheduledTask(context),
                 ),
                 const SizedBox(width: 16),
               ],
@@ -297,6 +303,7 @@ class _TabBar extends StatelessWidget {
   String _labelFor(AppLocalizations l10n, _AutoTab tab) => switch (tab) {
         _AutoTab.workflows => l10n.zestAutoTabWorkflows,
         _AutoTab.runs => l10n.zestAutoTabRuns,
+        _AutoTab.schedules => l10n.zestAutoTabSchedules,
         _AutoTab.triggers => l10n.zestAutoTabTriggers,
       };
 

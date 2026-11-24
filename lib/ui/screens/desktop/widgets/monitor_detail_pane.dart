@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:zestssh/core/widgets/os_icon.dart';
@@ -20,6 +21,7 @@ import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/monitoring/monitor_thresholds_dialog.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
 import 'package:zestssh/utils/byte_size.dart';
@@ -139,7 +141,14 @@ class MonitorDetailPane extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onRefresh,
     required this.onViewFailedUnits,
+    this.phoneLayout = false,
   });
+
+  /// A phone's page (its Server monitor's host page): the six numbers first,
+  /// the chart under them with its range as chips, what the host does not
+  /// report said once with what reading it needs, and the system in words.
+  /// A computer's pane otherwise.
+  final bool phoneLayout;
 
   final ConnectionWithDetails details;
   final MonitorHostView view;
@@ -234,14 +243,25 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
               padding: const EdgeInsets.fromLTRB(14, 13, 14, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _historySection(context, l10n),
-                  const SizedBox(height: 18),
-                  _nowSection(context, l10n),
-                  const SizedBox(height: 18),
-                  _filesystemsSection(context, l10n),
-                  _systemSection(context, l10n),
-                ],
+                children: widget.phoneLayout
+                    ? [
+                        _phoneTiles(context, l10n),
+                        const SizedBox(height: 18),
+                        _phoneHistory(context, l10n),
+                        ..._phoneNotRead(context, l10n),
+                        const SizedBox(height: 18),
+                        _filesystemsSection(context, l10n),
+                        _systemSection(context, l10n, osLine: false),
+                        ..._phoneSystemWords(context, l10n),
+                      ]
+                    : [
+                        _historySection(context, l10n),
+                        const SizedBox(height: 18),
+                        _nowSection(context, l10n),
+                        const SizedBox(height: 18),
+                        _filesystemsSection(context, l10n),
+                        _systemSection(context, l10n),
+                      ],
               ),
             ),
           ),
@@ -382,8 +402,9 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
   Widget _chart(
     BuildContext context,
     AppLocalizations l10n,
-    List<MonitorSample> samples,
-  ) {
+    List<MonitorSample> samples, {
+    double height = 110,
+  }) {
     // Axis mode: percentage 0-100 by default; Load or Temp ALONE rescales to
     // its own range (spec §2.1).
     final visiblePercent = _visible.where((s) => s.isPercent).toList();
@@ -514,7 +535,7 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
         border: Border.all(color: AppColors.v3BorderSubtle, width: 1),
       ),
       child: SizedBox(
-        height: 110,
+        height: height,
         child: empty
             ? Center(
                 child: Text(
@@ -782,6 +803,248 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
     return _fmtRate(bytesPerSec);
   }
 
+  // ── A phone's page ───────────────────────────────────────────────────
+
+  /// The numbers first: CPU, RAM, disk, load, ping and uptime, then swap,
+  /// temperature, network and disk I/O where the host reports them. A number
+  /// the host does not report has no tile: [_phoneNotRead] says it once.
+  Widget _phoneTiles(BuildContext context, AppLocalizations l10n) {
+    final stats = widget.stats;
+    if (stats == null) {
+      return _PhoneNote(
+        key: const ValueKey('monitor-phone-nothing-yet'),
+        title: l10n.zestMonNothingYet,
+      );
+    }
+    // The six, in their order, then what else is read ([_phoneReadings]'s
+    // order); network and disk I/O two to a row, their values being long.
+    final ordered = <Widget>[];
+    final io = <Widget>[];
+    for (final r in _phoneReadings(l10n)) {
+      switch (r) {
+        case _PercentReading():
+          ordered.add(_TrackCard(
+              key: ValueKey('monitor-phone-tile-${r.key}'),
+              label: r.label,
+              value: r.value,
+              severity: r.severity,
+              crit: r.crit,
+              l10n: l10n,
+              large: true));
+        case _ValueReading():
+          (r.wide ? io : ordered).add(_ValueCard(
+            key: ValueKey('monitor-phone-tile-${r.key}'),
+            label: r.label,
+            valueText: r.text,
+            severity: r.severity,
+            extraSmall: r.wide,
+            large: true,
+          ));
+      }
+    }
+    Widget rows(List<Widget> items, int perRow) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < items.length; i += perRow) ...[
+              if (i > 0) const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (var j = i; j < i + perRow; j++) ...[
+                    if (j > i) const SizedBox(width: 8),
+                    Expanded(child: j < items.length ? items[j] : const SizedBox.shrink()),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        );
+    return Column(
+      key: const ValueKey('monitor-phone-tiles'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        rows(ordered, 3),
+        if (io.isNotEmpty) ...[const SizedBox(height: 8), rows(io, 2)],
+      ],
+    );
+  }
+
+  /// What the host reports now, each a tile's label and value.
+  List<_Reading> _phoneReadings(AppLocalizations l10n) {
+    final stats = widget.stats;
+    if (stats == null) return const [];
+    final out = <_Reading>[];
+    void percent(String key, String label, MonitorMetric metric, double? value) {
+      if (value == null) return;
+      final e = widget.view.metricEval(metric);
+      out.add(_PercentReading(key, label, value, e?.value == null ? null : e?.severity, e?.crit ?? 85));
+    }
+
+    percent('cpu', l10n.zestMonMetricCpu, MonitorMetric.cpu, widget.view.metricEval(MonitorMetric.cpu)?.value);
+    percent('ram', l10n.zestMonMetricRam, MonitorMetric.ram, widget.view.metricEval(MonitorMetric.ram)?.value);
+    percent('disk', l10n.zestMonMetricDisk, MonitorMetric.disk, widget.view.metricEval(MonitorMetric.disk)?.value);
+    if (stats.load1 != null || stats.load5 != null || stats.load15 != null) {
+      out.add(_ValueReading('load', l10n.zestMonSeriesLoad, _loadText(stats)));
+    }
+    final pingV = stats.pingMs?.toDouble();
+    if (pingV != null) {
+      final lat = widget.view.metricEval(MonitorMetric.latency);
+      out.add(_ValueReading(
+        'ping',
+        l10n.zestMonMetricPing,
+        pingV < 1 ? '<1ms' : '${formatDecimal(pingV, digits: 0, l10n: l10n)}ms',
+        severity: lat == null ? null : _sev(pingV, lat.warn, lat.crit),
+      ));
+    }
+    if (stats.uptimeSeconds != null || stats.uptime != null) {
+      out.add(_ValueReading('up', l10n.zestMonMetricUp, _uptimeText(stats, l10n)));
+    }
+    percent('swap', l10n.zestMonMetricSwap, MonitorMetric.swap, widget.view.metricEval(MonitorMetric.swap)?.value);
+    final temp = widget.view.metricEval(MonitorMetric.temp);
+    if (temp?.value case final t?) {
+      out.add(_ValueReading('temp', l10n.zestMonMetricTemp, '${formatDecimal(t, digits: 0, l10n: l10n)}°C',
+          severity: temp!.severity));
+    }
+    if (stats.netRxBytesPerSec != null || stats.netTxBytesPerSec != null) {
+      out.add(_ValueReading('net', l10n.zestMonMetricNetwork,
+          l10n.zestMonNetworkValue(_rate(stats.netRxBytesPerSec, l10n), _rate(stats.netTxBytesPerSec, l10n)),
+          wide: true));
+    }
+    if (stats.diskReadBytesPerSec != null || stats.diskWriteBytesPerSec != null) {
+      out.add(_ValueReading('diskIo', l10n.zestMonMetricDiskIo,
+          l10n.zestMonDiskIoValue(_rate(stats.diskReadBytesPerSec, l10n), _rate(stats.diskWriteBytesPerSec, l10n)),
+          wide: true));
+    }
+    return out;
+  }
+
+  /// The chart under the numbers: the range as chips, the legend to show or
+  /// hide a line.
+  Widget _phoneHistory(BuildContext context, AppLocalizations l10n) {
+    final samples =
+        ref.watch(monitorHistorySamplesProvider((_connectionId, _range))).valueOrNull ?? const <MonitorSample>[];
+    final title = switch (_range) {
+      MonitorHistoryRange.twoHours => l10n.zestMonLast2h,
+      MonitorHistoryRange.twentyFourHours => l10n.zestMonLast24h,
+      MonitorHistoryRange.sevenDays => l10n.zestMonLast7d,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ZestSectionHeader(
+          label: title,
+          trailing: _RangeChips(range: _range, onChanged: (r) => setState(() => _range = r)),
+        ),
+        const SizedBox(height: 10),
+        _chart(context, l10n, samples, height: 150),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 14,
+          runSpacing: 6,
+          children: [
+            for (final s in _kSeriesOrder)
+              _LegendItem(
+                label: s.label(l10n),
+                valueText: null,
+                color: s.color,
+                visible: _visible.contains(s),
+                onTap: () => _toggleSeries(s),
+                large: true,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// What the host does not report, said once: which numbers, what reading
+  /// them needs, and the install command where installing a package is what
+  /// it takes. Nothing where everything is read (or nothing is yet).
+  List<Widget> _phoneNotRead(BuildContext context, AppLocalizations l10n) {
+    final stats = widget.stats;
+    if (stats == null) return const [];
+    final read = {for (final r in _phoneReadings(l10n)) r.key};
+    final os = ref.watch(detectedOsProvider(_connectionId));
+    final notLinux = os != null && _kNotLinux.contains(os);
+    final ubuntu = (os != null && _kUbuntuFamily.contains(os)) ||
+        (os == null && (stats.osName?.toLowerCase().contains('ubuntu') ?? false));
+    final names = <String>[
+      for (final (key, name) in [
+        ('cpu', l10n.zestMonMetricCpu),
+        ('ram', l10n.zestMonMetricRam),
+        ('disk', l10n.zestMonMetricDisk),
+        ('load', l10n.zestMonSeriesLoad),
+        ('ping', l10n.zestMonMetricPing),
+        ('up', l10n.zestMonMetricUp),
+      ])
+        if (!read.contains(key)) name,
+      if (!read.contains('swap') && !stats.noSwap) l10n.zestMonMetricSwap,
+      if (!read.contains('temp')) l10n.zestMonMetricTemp,
+      if (!read.contains('net')) l10n.zestMonMetricNetwork,
+      if (!read.contains('diskIo')) l10n.zestMonMetricDiskIo,
+      if (ubuntu && stats.updatesTotal == null) l10n.zestMonMetricUpdates,
+    ];
+    if (names.isEmpty) return const [];
+    final ioMissing = !read.contains('net') || !read.contains('diskIo');
+    final needs = <String>[
+      if (notLinux) l10n.zestMonNeedLinux,
+      if (!notLinux && !read.contains('temp')) l10n.zestMonNeedTemp,
+      if (!notLinux && ioMissing) l10n.zestMonNeedIoNext,
+      if (ubuntu && stats.updatesTotal == null) l10n.zestMonNeedUpdates(_kUpdatesPackage),
+    ];
+    final install = ubuntu && stats.updatesTotal == null ? _kUpdatesInstall : null;
+    return [
+      const SizedBox(height: 14),
+      _PhoneNote(
+        key: const ValueKey('monitor-phone-not-read'),
+        title: l10n.zestMonNotRead(names.join(l10n.zestMonSysJoin)),
+        lines: needs,
+        actionLabel: install == null ? null : l10n.zestMonCopyInstall,
+        onAction: install == null
+            ? null
+            : () async {
+                await Clipboard.setData(const ClipboardData(text: _kUpdatesInstall));
+                if (context.mounted) showTopSnackBar(context, l10n.zestMonInstallCopied, isSuccess: true);
+              },
+      ),
+    ];
+  }
+
+  /// The system in words, from what the monitor reads: its name, kernel and
+  /// memory, each left out where it is not known.
+  List<Widget> _phoneSystemWords(BuildContext context, AppLocalizations l10n) {
+    final stats = widget.stats;
+    final kernel = stats?.kernel == null ? null : RegExp(r'^\d+\.\d+').firstMatch(stats!.kernel!)?.group(0);
+    final ram = stats?.ramTotalMB;
+    final parts = <String>[
+      if (stats?.osName case final os? when os.trim().isNotEmpty) os.trim(),
+      if (kernel != null) l10n.zestMonSysKernel(kernel),
+      if (ram != null && ram > 0)
+        l10n.zestMonSysMemory(formatByteSize(ram * 1024 * 1024, digits: SizeDigits.belowTen, l10n: l10n)),
+    ];
+    return [
+      const SizedBox(height: 14),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: parts.isEmpty
+                ? const SizedBox.shrink()
+                : Text(
+                    parts.join(l10n.zestMonSysJoin),
+                    key: const ValueKey('monitor-phone-system'),
+                    style: TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.v3TextTertiary),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          _SectionAction(
+            label: l10n.zestMonEditThresholds,
+            onTap: () => showMonitorThresholds(context, hostId: _connectionId),
+          ),
+        ],
+      ),
+    ];
+  }
+
   // ── Filesystems ──────────────────────────────────────────────────────
 
   Widget _filesystemsSection(BuildContext context, AppLocalizations l10n) {
@@ -826,7 +1089,9 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
 
   // ── System ───────────────────────────────────────────────────────────
 
-  Widget _systemSection(BuildContext context, AppLocalizations l10n) {
+  /// The System rows; [osLine] false leaves out the OS line (a phone says
+  /// the system in words under them, [_phoneSystemWords]).
+  Widget _systemSection(BuildContext context, AppLocalizations l10n, {bool osLine = true}) {
     final stats = widget.stats;
     if (stats == null) return const SizedBox.shrink();
 
@@ -869,15 +1134,18 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
       ));
     }
     // OS line - always last.
-    rows.add(_SystemRow(
-      icon: LucideIcons.info,
-      text: l10n.zestMonOsLine(
-        stats.osName ?? l10n.zestMonNotAvailable,
-        stats.kernel ?? l10n.zestMonNotAvailable,
-        _uptimeText(stats, l10n),
-      ),
-      mono: true,
-    ));
+    if (osLine) {
+      rows.add(_SystemRow(
+        icon: LucideIcons.info,
+        text: l10n.zestMonOsLine(
+          stats.osName ?? l10n.zestMonNotAvailable,
+          stats.kernel ?? l10n.zestMonNotAvailable,
+          _uptimeText(stats, l10n),
+        ),
+        mono: true,
+      ));
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1050,6 +1318,7 @@ class _LegendItem extends StatelessWidget {
     required this.color,
     required this.visible,
     required this.onTap,
+    this.large = false,
   });
 
   final String label;
@@ -1058,6 +1327,9 @@ class _LegendItem extends StatelessWidget {
   final bool visible;
   final VoidCallback onTap;
 
+  /// A phone's: larger, with room for a finger around it.
+  final bool large;
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -1065,11 +1337,13 @@ class _LegendItem extends StatelessWidget {
       onTap: onTap,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: Row(
+        child: Padding(
+          padding: large ? const EdgeInsets.symmetric(vertical: 6) : EdgeInsets.zero,
+          child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 9,
+              width: large ? 12 : 9,
               height: 2,
               decoration: BoxDecoration(
                 color: visible ? color : AppColors.v3TextTertiary,
@@ -1080,7 +1354,7 @@ class _LegendItem extends StatelessWidget {
             Text(
               valueText == null ? label : '$label $valueText',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: large ? 12.5 : 11,
                 color: visible
                     ? AppColors.v3TextSecondary
                     : AppColors.v3TextTertiary,
@@ -1088,6 +1362,170 @@ class _LegendItem extends StatelessWidget {
             ),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// A phone's page: its readings, range chips and notes
+// ══════════════════════════════════════════════════════════════════════
+
+/// The systems the monitor's reading of swap, temperature and I/O (from
+/// /proc and /sys) does not reach.
+const Set<OsKind> _kNotLinux = {OsKind.macos, OsKind.freebsd, OsKind.openbsd, OsKind.netbsd, OsKind.windows};
+
+/// The systems that have [_kUpdatesPackage], whose file the monitor reads
+/// the waiting updates from (/var/lib/update-notifier/updates-available).
+const Set<OsKind> _kUbuntuFamily = {OsKind.ubuntu, OsKind.mint, OsKind.pop};
+const String _kUpdatesPackage = 'update-notifier-common';
+const String _kUpdatesInstall = 'sudo apt-get install -y $_kUpdatesPackage';
+
+/// One number a phone's page shows as a tile.
+sealed class _Reading {
+  const _Reading(this.key, this.label);
+
+  /// Stable id: cpu, ram, disk, load, ping, up, swap, temp, net, diskIo.
+  final String key;
+  final String label;
+}
+
+/// A percentage, with a track and its critical tick.
+class _PercentReading extends _Reading {
+  const _PercentReading(super.key, super.label, this.value, this.severity, this.crit);
+
+  final double value;
+  final MetricSeverity? severity;
+  final double crit;
+}
+
+/// A value in words: load, ping, uptime, temperature, network, disk I/O.
+class _ValueReading extends _Reading {
+  const _ValueReading(super.key, super.label, this.text, {this.severity, this.wide = false});
+
+  final String text;
+  final MetricSeverity? severity;
+
+  /// Long (network, disk I/O): two to a row.
+  final bool wide;
+}
+
+/// The chart's range as chips: 2h, 24h, 7d.
+class _RangeChips extends StatelessWidget {
+  const _RangeChips({required this.range, required this.onChanged});
+
+  final MonitorHistoryRange range;
+  final ValueChanged<MonitorHistoryRange> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Widget chip(MonitorHistoryRange r, String label) {
+      final on = r == range;
+      return Semantics(
+        selected: on,
+        button: true,
+        child: GestureDetector(
+          key: ValueKey('monitor-range-${r.name}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onChanged(r),
+          // A finger's room around a chip drawn smaller.
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 0, 8),
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: on ? AppColors.v3AccentPrimary.withValues(alpha: 0.14) : AppColors.v3Surface,
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(
+                    color: on ? AppColors.v3AccentPrimary.withValues(alpha: 0.5) : AppColors.v3BorderSubtle),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                  color: on ? AppColors.v3AccentInk : AppColors.v3TextSecondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        chip(MonitorHistoryRange.twoHours, l10n.zestMonRange2h),
+        chip(MonitorHistoryRange.twentyFourHours, l10n.zestMonRange24h),
+        chip(MonitorHistoryRange.sevenDays, l10n.zestMonRange7d),
+      ],
+    );
+  }
+}
+
+/// A note on a phone's page: a line in bold, the lines under it, and an
+/// action (Copy the install command).
+class _PhoneNote extends StatelessWidget {
+  const _PhoneNote({super.key, required this.title, this.lines = const [], this.actionLabel, this.onAction});
+
+  final String title;
+  final List<String> lines;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: AppColors.v3Surface,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(LucideIcons.info, size: 16, color: AppColors.v3TextTertiary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(fontSize: 13, height: 1.45, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary),
+                ),
+                for (final line in lines) ...[
+                  const SizedBox(height: 4),
+                  Text(line, style: TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.v3TextSecondary)),
+                ],
+                if (actionLabel != null && onAction != null) ...[
+                  const SizedBox(height: 4),
+                  TextButton.icon(
+                    key: const ValueKey('monitor-copy-install'),
+                    onPressed: onAction,
+                    icon: Icon(LucideIcons.copy, size: 15, color: AppColors.v3AccentInk),
+                    label: Text(actionLabel!),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.v3AccentInk,
+                      padding: const EdgeInsets.symmetric(horizontal: 0),
+                      minimumSize: const Size(0, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1101,11 +1539,13 @@ class _LegendItem extends StatelessWidget {
 /// fill + threshold tick (spec §2.2 row 1).
 class _TrackCard extends StatelessWidget {
   const _TrackCard({
+    super.key,
     required this.label,
     required this.value,
     required this.severity,
     required this.crit,
     required this.l10n,
+    this.large = false,
   });
 
   final String label;
@@ -1114,12 +1554,15 @@ class _TrackCard extends StatelessWidget {
   final double crit;
   final AppLocalizations l10n;
 
+  /// A phone's tile: its words and number larger.
+  final bool large;
+
   @override
   Widget build(BuildContext context) {
     final v = value;
     final color = _severityColor(severity);
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+      padding: large ? const EdgeInsets.fromLTRB(12, 10, 12, 11) : const EdgeInsets.fromLTRB(10, 9, 10, 10),
       decoration: BoxDecoration(
         color: AppColors.v3Surface,
         borderRadius: BorderRadius.circular(8),
@@ -1129,13 +1572,15 @@ class _TrackCard extends StatelessWidget {
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 10, color: AppColors.v3TextTertiary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: large ? 12 : 10, color: AppColors.v3TextTertiary),
           ),
           const SizedBox(height: 2),
           Text(
             v == null ? l10n.zestMonNotAvailable : formatPercentNumber(v, l10n: l10n),
             style: TextStyle(
-              fontSize: 15,
+              fontSize: large ? 19 : 15,
               fontFamily: 'JetBrainsMono',
               color: v == null ? AppColors.v3TextTertiary : color,
             ),
@@ -1167,11 +1612,13 @@ class _TrackCard extends StatelessWidget {
 /// A value-only card (spec §2.2 row 2 + wide row): label + mono value, no track.
 class _ValueCard extends StatelessWidget {
   const _ValueCard({
+    super.key,
     required this.label,
     required this.valueText,
     this.severity,
     this.small = false,
     this.extraSmall = false,
+    this.large = false,
   });
 
   final String label;
@@ -1179,6 +1626,9 @@ class _ValueCard extends StatelessWidget {
   final MetricSeverity? severity;
   final bool small;
   final bool extraSmall;
+
+  /// A phone's tile: its words and number larger.
+  final bool large;
 
   @override
   Widget build(BuildContext context) {
@@ -1188,8 +1638,9 @@ class _ValueCard extends StatelessWidget {
         : (severity != null
             ? _severityColor(severity)
             : AppColors.v3TextSecondary);
+    final size = extraSmall ? 12.0 : (small ? 13.0 : 15.0);
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+      padding: large ? const EdgeInsets.fromLTRB(12, 10, 12, 11) : const EdgeInsets.fromLTRB(10, 9, 10, 10),
       decoration: BoxDecoration(
         color: AppColors.v3Surface,
         borderRadius: BorderRadius.circular(8),
@@ -1199,19 +1650,38 @@ class _ValueCard extends StatelessWidget {
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 10, color: AppColors.v3TextTertiary),
-          ),
-          SizedBox(height: extraSmall ? 3 : (small ? 4 : 2)),
-          Text(
-            valueText,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: extraSmall ? 12 : (small ? 13 : 15),
-              fontFamily: 'JetBrainsMono',
-              color: color,
-            ),
+            style: TextStyle(fontSize: large ? 12 : 10, color: AppColors.v3TextTertiary),
           ),
+          SizedBox(height: extraSmall ? 3 : (small ? 4 : 2)),
+          if (large)
+            // A phone's tile is narrow: the whole value, made smaller where it
+            // must be, rather than cut ("0.4 0.4…"); every tile one height.
+            SizedBox(
+              width: double.infinity,
+              height: MediaQuery.textScalerOf(context).scale((size + 4) * 1.3),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  valueText,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: size + 4, fontFamily: 'JetBrainsMono', color: color),
+                ),
+              ),
+            )
+          else
+            Text(
+              valueText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: size,
+                fontFamily: 'JetBrainsMono',
+                color: color,
+              ),
+            ),
         ],
       ),
     );

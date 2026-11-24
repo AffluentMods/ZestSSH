@@ -664,13 +664,19 @@ class _SecurityLockScreenState extends ConsumerState<SecurityLockScreen> with Ti
     final shown = ref.watch(lockSessionsShownProvider);
     // The connected sessions' names, in order; only their count where the
     // setting says how many, nothing where it says nothing.
-    final names = shown == LockSessionsShown.off
-        ? const <String>[]
-        : ref.watch(activeSessionsProvider.select((all) => [
+    // Watched as a record of their count and names joined, which compares by
+    // what it holds: a new list each time made every change to any session
+    // (one on its way, a byte counted) build the lock screen again.
+    final (sessions, joined) = shown == LockSessionsShown.off
+        ? (0, '')
+        : ref.watch(activeSessionsProvider.select((all) {
+            final connected = [
               for (final s in all.values)
                 if (s.status == SessionStatus.connected) s.connectionLabel,
-            ]));
-    final sessions = names.length;
+            ];
+            return (connected.length, connected.join('\u0000'));
+          }));
+    final names = sessions == 0 ? const <String>[] : joined.split('\u0000');
     _sessionNames = shown == LockSessionsShown.names ? names : const [];
 
     final body = _touch

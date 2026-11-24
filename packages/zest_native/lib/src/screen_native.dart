@@ -89,6 +89,74 @@ class ScreenFrame {
   }
 }
 
+/// A picture kept whole in native memory for a Flutter engine of this process to draw as one
+/// texture it updates in place (4.3, rust/src/screen/texture.rs), where the app registers it
+/// with its engine (a pixel buffer texture on Windows and Linux, with [pixelBufferCallback] and
+/// [id]).
+/// Each frame's tiles are copied in with [put]; the engine is then told a frame is ready, and
+/// copies what changed into the texture it keeps. No image is made per tile, so a screen that
+/// changes fast makes no GPU textures by the hundred a second.
+class ScreenTexturePixels {
+  ScreenTexturePixels._(this.id);
+
+  /// A new one with no picture, or null where the library has none to give (too many open, or
+  /// a library built without remote screens).
+  static ScreenTexturePixels? open() {
+    try {
+      final id = zestTextureOpenC();
+      return id == 0 ? null : ScreenTexturePixels._(id);
+    } on ArgumentError {
+      // No such function in this library.
+      return null;
+    }
+  }
+
+  /// The number the engine's callback is given, as its user data.
+  final int id;
+  bool _disposed = false;
+
+  bool get isDisposed => _disposed;
+
+  /// The address of the function a pixel buffer texture asks for the picture with
+  /// (Windows' FlutterDesktopPixelBufferTextureCallback; the Linux runner calls it the same way),
+  /// [id] its user data.
+  static int get pixelBufferCallback => Native.addressOf<NativeFunction<TexturePixelBufferC>>(zestTexturePixelBufferC).address;
+
+  /// The frame's tiles, at their places in a picture of the frame's size (a frame of another
+  /// size first makes the picture that size, black). False where a tile was not taken.
+  bool put(ScreenFrame frame) {
+    if (_disposed) return false;
+    var all = true;
+    for (final t in frame.tiles) {
+      final taken = zestTexturePutC(
+        id,
+        frame.width,
+        frame.height,
+        t.x,
+        t.y,
+        t.width,
+        t.height,
+        t.pixels.address,
+        t.pixels.length,
+      );
+      all = all && taken == 1;
+    }
+    return all;
+  }
+
+  /// No picture until the next frame.
+  void clear() {
+    if (!_disposed) zestTextureClearC(id);
+  }
+
+  /// Lets it go: an engine that is reading it keeps what it reads until it is done. Twice is once.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    zestTextureFreeC(id);
+  }
+}
+
 /// The native screen engine, one handle per session.
 abstract interface class ScreenNative {
   /// Starts a session from [requestJson] (rust/src/screen/mod.rs OpenRequest, UTF-8 JSON; it may

@@ -1,6 +1,8 @@
 // A local host's program on this device (4.2): where it is found, what it is
 // given, what is said when it cannot start, and what a device has agreed to
 // run.
+import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -57,6 +59,20 @@ void main() {
       expect(find(r'~\bin\mine.exe'), r'C:\Users\alex\bin\mine.exe');
     });
 
+    test('a dot in a name is an ending only where PATHEXT has it: python3.12 is python3.12.exe', () {
+      final there = {r'D:\Python312\python3.12.exe', r'D:\Python312\python3.12', r'C:\Tools\tool.py'};
+      String? at(String name, {String pathExt = '.COM;.EXE;.BAT;.CMD'}) => resolveLocalProgram(
+          name, {'PATH': r'D:\Python312;C:\Tools', 'PATHEXT': pathExt},
+          exists: there.contains, windows: true);
+      expect(at('python3.12'), r'D:\Python312\python3.12.exe',
+          reason: 'not the file with no ending, which Windows does not start');
+      expect(at('python3.12.exe'), r'D:\Python312\python3.12.exe');
+      expect(at('tool.py'), isNull, reason: '.py is not in this PATHEXT');
+      expect(at('tool.py', pathExt: '.EXE;.PY'), r'C:\Tools\tool.py');
+      expect(at('tool', pathExt: '.EXE;.PY'), r'C:\Tools\tool.py');
+      expect(at('python3.12', pathExt: ''), r'D:\Python312\python3.12.exe', reason: 'an empty PATHEXT is the default');
+    });
+
     test('on a Mac and on Linux: the PATH with colons, no endings added', () {
       const posix = {'PATH': '/usr/local/bin:.:/usr/bin', 'HOME': '/home/alex'};
       final there = {'/usr/bin/bash', '/usr/local/bin/python3', '/home/alex/bin/tool', './bash'};
@@ -103,6 +119,10 @@ void main() {
         localProgramFailureText(en, const LocalProgramFailure(LocalProgramFailureKind.noneHere)),
         allOf(contains('iPhone or iPad'), endsWith('(ZS-1011)')),
       );
+      expect(
+        localProgramFailureText(en, const LocalProgramFailure(LocalProgramFailureKind.batchFile, program: 'build')),
+        allOf(contains('build is a batch file'), endsWith('(ZS-1012)')),
+      );
     });
 
     test('the codes are on the list, and the failure names its kind and nothing of the host', () {
@@ -110,6 +130,7 @@ void main() {
         ErrorCodes.localProgramNotFound,
         ErrorCodes.localProgramFolderMissing,
         ErrorCodes.localProgramNotForThisDevice,
+        ErrorCodes.localProgramBatchFile,
       ]) {
         expect(ErrorCodes.all, contains(code));
         expect(code.since, '4.2');
@@ -149,6 +170,97 @@ void main() {
             .having((e) => e.folder, 'folder', nowhere)),
       );
     }, skip: !(Platform.isWindows || Platform.isMacOS || Platform.isLinux));
+
+    test('a batch file is not started on Windows: cmd would read its arguments again as commands', () async {
+      final dir = await Directory.systemTemp.createTemp('zest-bat-');
+      addTearDown(() => dir.delete(recursive: true));
+      for (final name in ['run.cmd', 'Build.BAT']) {
+        final file = File('${dir.path}\\$name')..writeAsStringSync('@echo %1\r\n');
+        await expectLater(
+          LocalShellService(program: LocalProgram(program: file.path, arguments: '"a & calc"')).connect(),
+          throwsA(isA<LocalProgramFailure>()
+              .having((e) => e.kind, 'kind', LocalProgramFailureKind.batchFile)
+              .having((e) => e.program, 'program', file.path)),
+          reason: name,
+        );
+      }
+      // Named without its ending, it is found by PATHEXT and refused the same.
+      await expectLater(
+        LocalShellService(program: LocalProgram(program: '${dir.path}\\run')).connect(),
+        throwsA(isA<LocalProgramFailure>().having((e) => e.kind, 'kind', LocalProgramFailureKind.batchFile)),
+      );
+      expect(isWindowsBatchFile(r'C:\x\tool.exe'), isFalse);
+      expect(isWindowsBatchFile(r'C:\x\tool.Cmd'), isTrue);
+    }, skip: !Platform.isWindows);
+  });
+
+  group('on Windows, through the PTY', () {
+    // The plugin's native library is built with the app (flutter build
+    // windows); a test run has none of its own. Loaded here by its full path,
+    // Windows gives the plugin the same module when it asks by name.
+    final built = [
+      for (final mode in ['Debug', 'Profile', 'Release'])
+        File('build${Platform.pathSeparator}windows${Platform.pathSeparator}x64${Platform.pathSeparator}runner'
+            '${Platform.pathSeparator}$mode${Platform.pathSeparator}flutter_pty.dll'),
+    ].where((f) => Platform.isWindows && f.existsSync()).firstOrNull;
+    // Dart itself, from the SDK the test runs with: its main reads its
+    // arguments as every Windows program does (CommandLineToArgvW). The test
+    // runs in bin\cache\artifacts\engine\windows-x64\flutter_tester.exe.
+    final cache = File(Platform.resolvedExecutable).parent.parent.parent.parent;
+    final sdkDart = File('${cache.path}\\dart-sdk\\bin\\dart.exe');
+
+    test('a program gets its arguments whole and as typed, never its own path again, and a path with spaces and '
+        'text beyond ASCII come through', () async {
+      DynamicLibrary.open(built!.absolute.path);
+      final dir = await Directory.systemTemp.createTemp('zest-pty-');
+      addTearDown(() async {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {/* The child may hold its folder a moment longer. */}
+      });
+      // A folder with a space and a letter beyond ASCII, reaching the SDK's
+      // own folder (a junction, which needs no administrator), so that the
+      // program's path has both.
+      final sdk = sdkDart.parent.parent.path;
+      final link = '${dir.path}\\My Tools \u00e9';
+      final made = await Process.run('cmd', ['/c', 'mklink', '/J', link, sdk]);
+      expect(made.exitCode, 0, reason: '${made.stdout}${made.stderr}');
+      final script = File('${dir.path}\\args.dart')
+        ..writeAsStringSync("import 'dart:convert';\n"
+            "void main(List<String> args) => print('ARGS:' + jsonEncode([for (final a in args) a.codeUnits]) + ':END');\n");
+      final program = '$link\\bin\\dart.exe';
+      // Each as the host form takes it, and what the program must get.
+      final cases = <String, List<String>>{
+        '"${script.path}" plain "two words" "say \\"hi\\"" "a & calc" \'C:\\dir\\\' "" caf\u00e9 \u65e5\u672c': [
+          'plain',
+          'two words',
+          'say "hi"',
+          'a & calc',
+          r'C:\dir\',
+          '',
+          'caf\u00e9',
+          '\u65e5\u672c',
+        ],
+      };
+      for (final MapEntry(key: arguments, value: wanted) in cases.entries) {
+        final shell = LocalShellService(program: LocalProgram(program: program, arguments: arguments))
+          ..resize(1000, 50);
+        final out = StringBuffer();
+        shell.stdout.listen((data) => out.write(String.fromCharCodes(data)));
+        await shell.connect();
+        final deadline = DateTime.now().add(const Duration(seconds: 60));
+        while (!out.toString().contains(':END') && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        await shell.disconnect();
+        final text = out.toString().replaceAll(RegExp(r'\x1b\[[0-9;?]*[A-Za-z]'), '').replaceAll(RegExp(r'[\r\n]'), '');
+        final found = RegExp(r'ARGS:(.*?):END').firstMatch(text);
+        expect(found, isNotNull, reason: 'what the program printed: $text');
+        final got = [for (final a in jsonDecode(found!.group(1)!) as List) String.fromCharCodes((a as List).cast<int>())];
+        expect(got, wanted);
+      }
+    }, skip: built == null ? 'no flutter_pty.dll built yet (flutter build windows --debug), or not Windows' : false,
+        timeout: const Timeout(Duration(minutes: 3)));
   });
 
   test('what a device agreed to run: one fingerprint a host, this device only', () async {
@@ -156,13 +268,13 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final trust = LocalProgramTrust(prefs);
     const tool = LocalProgram(program: 'python', arguments: 'app.py');
-    final print = tool.fingerprint('');
+    final print = const LocalHostRun(program: tool).fingerprint;
     expect(trust.agreed('h1', print), isFalse);
     await trust.agree('h1', print);
     expect(trust.agreed('h1', print), isTrue);
     expect(LocalProgramTrust(prefs).agreed('h1', print), isTrue, reason: 'kept');
     expect(trust.agreed('h2', print), isFalse, reason: 'another host asks for itself');
-    expect(trust.agreed('h1', tool.copyWith(arguments: 'other.py').fingerprint('')), isFalse,
+    expect(trust.agreed('h1', LocalHostRun(program: tool.copyWith(arguments: 'other.py')).fingerprint), isFalse,
         reason: 'changed since: asked again');
     await trust.forget('h1');
     expect(trust.agreed('h1', print), isFalse);

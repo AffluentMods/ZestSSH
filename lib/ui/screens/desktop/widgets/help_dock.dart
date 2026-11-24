@@ -139,6 +139,11 @@ class HelpDock extends ConsumerWidget {
               onWrite: () => writeToSupport(HelpPage.support)),
         );
       case HelpPage.askAstryx:
+        // A question typed in Help's card goes with the level, once.
+        final typed = ref.read(helpDockAstryxQuestionProvider);
+        if (typed != null) {
+          Future.microtask(() => ref.read(helpDockAstryxQuestionProvider.notifier).state = null);
+        }
         return DockPanel(
           title: l10n.astryxTitle,
           onBack: () => go(HelpPage.home),
@@ -146,6 +151,7 @@ class HelpDock extends ConsumerWidget {
           headerAction: const AstryxPreviewBadge(),
           child: AskAstryxScreen(
             embedded: true,
+            initialQuestion: typed,
             captureScreenshot: captureScreenshot,
             // The filled-in support form, inside the panel; Back returns here.
             onOpenTicket: () => writeToSupport(HelpPage.askAstryx),
@@ -322,19 +328,18 @@ class _HelpHome extends ConsumerWidget {
           ),
         // Ask Astryx (4.0, a named preview): its own group at the top. Every
         // account sees it; the level says who it is for.
-        if (zestHasCloud && ref.watch(assistantOfferedHereProvider).valueOrNull != false) ...[
-          _SectionLabel(l10n.astryxTitle),
-          _HelpRow(
-            key: const ValueKey('help-ask-astryx'),
-            icon: LucideIcons.sparkles,
-            iconColor: ZestTokens.brand,
-            title: l10n.astryxTitle,
-            subtitle: l10n.astryxRowSub,
-            trailingWidget: const AstryxPreviewBadge(),
-            chevron: true,
-            onTap: () => ref.read(helpDockProvider.notifier).state = HelpPage.askAstryx,
+        // Ask Astryx (4.2.x): the question field itself, right under the search.
+        if (zestHasCloud && ref.watch(assistantOfferedHereProvider).valueOrNull != false)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: AstryxAskCard(
+              key: const ValueKey('help-ask-astryx'),
+              onAsk: (q) {
+                ref.read(helpDockAstryxQuestionProvider.notifier).state = q.isEmpty ? null : q;
+                ref.read(helpDockProvider.notifier).state = HelpPage.askAstryx;
+              },
+            ),
           ),
-        ],
         if (kZestDocsOrigin != '') ...[
           _SectionLabel(l10n.helpGroupCommonQuestions),
           _HelpRow(

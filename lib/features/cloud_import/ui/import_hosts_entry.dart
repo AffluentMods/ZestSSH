@@ -14,6 +14,7 @@ import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/connection/share_link_add.dart';
 import 'package:zestssh/ui/screens/desktop/dialogs/get_connected_dialogs.dart';
+import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show showPuttyImport;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -39,7 +40,7 @@ Future<void> openImportHosts(BuildContext context, {bool chooseFile = false}) as
     case ImportTermiusGuide():
       await showTermiusGuide(context);
     case ImportFromPutty():
-      await context.push(Routes.puttyImport);
+      await showPuttyImport(context);
     case ImportFromCsv(:final kind):
       await openCsvImport(context, kind: kind);
     case ImportAskForSource():

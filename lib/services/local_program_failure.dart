@@ -2,8 +2,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import 'package:zestssh/core/errors/error_codes.dart';
+import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/snippet_providers.dart' show commandWithDefaults, snippetRunsUnattended;
 import 'package:zestssh/utils/type_name.dart';
 
 /// Why a local session did not start (4.2).
@@ -19,6 +21,12 @@ enum LocalProgramFailureKind {
 
   /// This device runs no local program at all (an iPhone, an iPad).
   noneHere,
+
+  /// The program is a Windows batch file (.bat or .cmd). Windows starts one
+  /// through cmd, which reads the whole command line again by rules of its
+  /// own (`&`, `|`, `%` and quotes), so no quoting of its arguments keeps them
+  /// arguments: one would run as a command.
+  batchFile,
 }
 
 /// A local session that did not start: its program is not here, its folder
@@ -30,7 +38,8 @@ class LocalProgramFailure implements Exception, HasTypeName {
 
   final LocalProgramFailureKind kind;
 
-  /// What the host names as its program ([LocalProgramFailureKind.notFound]).
+  /// What the host names as its program ([LocalProgramFailureKind.notFound],
+  /// [LocalProgramFailureKind.batchFile]).
   final String program;
 
   /// The folder it was to start in ([LocalProgramFailureKind.folderMissing]).
@@ -52,6 +61,7 @@ ErrorCode localProgramFailureCode(LocalProgramFailure e) => switch (e.kind) {
       LocalProgramFailureKind.notFound => ErrorCodes.localProgramNotFound,
       LocalProgramFailureKind.folderMissing => ErrorCodes.localProgramFolderMissing,
       LocalProgramFailureKind.otherSystem || LocalProgramFailureKind.noneHere => ErrorCodes.localProgramNotForThisDevice,
+      LocalProgramFailureKind.batchFile => ErrorCodes.localProgramBatchFile,
     };
 
 /// A system as its maker writes it; these are names and are not translated.
@@ -75,17 +85,41 @@ String localProgramFailureText(AppLocalizations l10n, LocalProgramFailure e) {
         localSystemName(LocalProgram.thisSystem),
       ),
     LocalProgramFailureKind.noneHere => l10n.localProgramNoneHere,
+    LocalProgramFailureKind.batchFile => l10n.localProgramBatchFile(e.program),
   };
   return ErrorCodes.withCode(said, localProgramFailureCode(e));
 }
 
+/// What the personal host [connection] of the database [db] runs on this
+/// device as it opens ([LocalHostRun]): its snippet on connect by the text it
+/// types, read now, and only where it runs by itself (one that asks for input
+/// or for a yes is not typed as a session starts).
+Future<LocalHostRun> localHostRunOf(AppDatabase db, Connection connection) async {
+  String? snippet;
+  final snippetId = connection.snippetId;
+  if (snippetId != null && snippetId.isNotEmpty) {
+    final row = await db.snippetsDao.getById(snippetId);
+    if (row != null && snippetRunsUnattended(row.command, confirmBeforeRun: row.confirmBeforeRun)) {
+      snippet = commandWithDefaults(row.command);
+    }
+  }
+  return LocalHostRun.of(
+    localProgram: connection.localProgram,
+    envVars: connection.envVars,
+    startupCommand: connection.startupCommand,
+    snippet: snippet,
+  );
+}
+
 /// What this device has agreed to run (4.2): for each local host, the
-/// fingerprint of the program, arguments, folder and variables its person
-/// said yes to here ([LocalProgram.fingerprint]). A host that names a program
-/// is asked about before it first runs on a device, and again after what it
-/// would run changes anywhere else: a host arrives by sync, a restore, an
-/// import or a link, and nothing that arrives runs unread. Saving the host
-/// in the host form on this device is agreeing to it: its person typed it.
+/// fingerprint of everything it runs here that its person said yes to
+/// ([LocalHostRun.fingerprint]: the program, arguments, folder, variables,
+/// startup command and snippet). A host with any of that is asked about
+/// before it first runs on a device, and again after any of it changes
+/// anywhere else: a host arrives by sync, a restore, an import or a link, and
+/// nothing that arrives runs unread. Saving the host in the host form on this
+/// device, with what it runs changed there, is agreeing to it: its person
+/// typed it.
 ///
 /// This device's own, never synced: agreeing on one device says nothing of
 /// another.

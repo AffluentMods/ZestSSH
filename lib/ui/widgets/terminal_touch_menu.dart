@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
+import 'package:zestssh/features/terminal/send_to_server.dart';
 
 /// A finger's press on a terminal, told from raw pointer events, for a
 /// terminal with no menu of its own for touch (4.2): a pane of the computer
@@ -87,8 +88,9 @@ Future<void> showTerminalTouchMenu(
   WidgetRef ref,
   Offset at,
   Terminal terminal,
-  TerminalController controller,
-) async {
+  TerminalController controller, {
+  String? sendTo,
+}) async {
   final l10n = AppLocalizations.of(context)!;
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
   final picked = await showMenu<String>(
@@ -98,6 +100,9 @@ Future<void> showTerminalTouchMenu(
       if (controller.selection != null)
         PopupMenuItem(key: const ValueKey('pane-touch-copy'), value: 'copy', child: Text(l10n.copy)),
       PopupMenuItem(key: const ValueKey('pane-touch-paste'), value: 'paste', child: Text(l10n.terminalPaste)),
+      // A file or a photo to the server, its path typed (4.3).
+      if (sendTo != null)
+        PopupMenuItem(key: const ValueKey('pane-touch-send-file'), value: 'send', child: Text(l10n.terminalSendFile)),
     ],
   );
   if (!context.mounted) return;
@@ -106,6 +111,9 @@ Future<void> showTerminalTouchMenu(
       copySelectionAndClear(terminal, controller);
     case 'paste':
       controller.clearSelection();
-      await pasteClipboardIntoTerminal(context, ref, terminal);
+      await pasteClipboardIntoTerminal(context, ref, terminal, sendTo: sendTo);
+    case 'send':
+      controller.clearSelection();
+      await pickAndSendToTerminal(context, ref, sessionId: sendTo!, terminal: terminal);
   }
 }

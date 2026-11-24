@@ -10,6 +10,8 @@
 // menu where the pointer is otherwise; a program that asked for the mouse is
 // sent the click; a middle click pastes where Middle-click paste is on.
 
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/features/terminal/send_to_server.dart' show readPastedImage;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -124,6 +127,26 @@ void main() {
     expect(sent, isEmpty);
     expect(find.text(_en.terminalPasteNothingIos), findsOneWidget);
     expect(_en.terminalPasteNothingIos, contains('Paste from Other Apps'));
+    await finish(tester);
+  });
+
+  // 4.3: with no text but an image on the clipboard (a photo copied on an
+  // iPad), a paste sends the image to the server and types its path; a
+  // session with no SFTP says it takes no files, and types nothing.
+  testWidgets('a paste of an image goes to the image path: a session with no SFTP says it cannot take files',
+      (tester) async {
+    clipboard = '';
+    final before = readPastedImage;
+    readPastedImage = () async => Uint8List.fromList(const [0x89, 0x50, 0x4e, 0x47]);
+    addTearDown(() => readPastedImage = before);
+    debugTopSnackBarOnPhone = true;
+    addTearDown(() => debugTopSnackBarOnPhone = null);
+    await pumpScreen(tester);
+    await click(tester, cell(tester, 3, 0), kSecondaryMouseButton);
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text(_en.sendFileNoSftp), findsOneWidget);
+    expect(find.text(_en.terminalPasteNothing), findsNothing);
     await finish(tester);
   });
 

@@ -2008,8 +2008,9 @@ abstract final class ErrorCodes {
       'If the program is for another system, tick the systems it runs on under Runs on, so other devices say so.',
       'Leave Program empty for this system\'s own shell.',
     ],
-    support: 'On Windows the names tried are the name as typed and the name with each ending of PATHEXT, in each '
-        'folder of the PATH that is a full path. Copy details says the kind of failure, never the program\'s name.',
+    support: 'On Windows the name is tried as typed where it ends in one of the endings of PATHEXT, and otherwise with '
+        'each of them added (so python3.12 is looked for as python3.12.exe), in each folder of the PATH that is a full '
+        'path. Copy details says the kind of failure, never the program\'s name.',
     since: '4.2',
   );
 
@@ -2038,6 +2039,21 @@ abstract final class ErrorCodes {
     since: '4.2',
   );
 
+  static const localProgramBatchFile = ErrorCode(
+    'ZS-1012',
+    title: 'A local host names a batch file as its program',
+    means: 'The host is a local one and its program is a Windows batch file (.bat or .cmd). Windows starts a batch '
+        'file through cmd, which reads its whole command line again by rules of its own, so a character such as & or | '
+        'in an argument could run as a command of its own. A local host does not start one. Nothing was started.',
+    fix: [
+      'Edit the host and leave Program empty, then run the batch file in the shell that opens.',
+      'Or set Program to cmd and Arguments to /c and the batch file, where you can read all that cmd will run.',
+    ],
+    support: 'The program found on this device ends in .bat or .cmd, however it was named (a bare name is tried with '
+        'each ending of PATHEXT).',
+    since: '4.2',
+  );
+
   /// Every code, in the order of the page.
   static final List<ErrorCode> all = [
     moshNotInstalled,
@@ -2051,6 +2067,7 @@ abstract final class ErrorCodes {
     localProgramNotFound,
     localProgramFolderMissing,
     localProgramNotForThisDevice,
+    localProgramBatchFile,
     cloudNotResponding,
     deviceOffline,
     cloudFault,

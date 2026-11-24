@@ -354,6 +354,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   final _inspectorTabFormKeys =
       List.generate(5, (_) => GlobalKey<FormState>());
   final _labelController = TextEditingController();
+  // Whom a host with no key chosen signs in as, typed on the form; Save makes
+  // a key that holds the name for it ([_signInAsTyped]).
+  final _usernameController = TextEditingController();
   final _hostController = TextEditingController();
   final _portController = TextEditingController(text: '22');
   final _noteController = TextEditingController();
@@ -384,6 +387,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// The kinds of host that sign in with a key or a password of the app's:
   /// SSH, SFTP only, and those reached over SSH (Mosh, Eternal Terminal,
   /// Serial).
+  /// The form asks whom the host signs in as: a host that signs in with a
+  /// key, none chosen, and not a remote screen (its key holds its password).
+  bool get _typesUsername => _signsInWithKey && !_screen && _identityId == null;
+
   bool get _signsInWithKey => const {
         ConnectionProtocol.ssh,
         ConnectionProtocol.sftp,
@@ -718,6 +725,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     // [_hydrating] so the load-time writes below don't trip it.
     for (final c in [
       _labelController,
+      _usernameController,
       _hostController,
       _portController,
       _noteController,
@@ -895,6 +903,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   void dispose() {
     if (ConnectionEditScreen._dockedClose == _askToClose) ConnectionEditScreen._dockedClose = null;
     _labelController.dispose();
+    _usernameController.dispose();
     _hostController.dispose();
     _socketController.dispose();
     _localProgramController.dispose();
@@ -1286,7 +1295,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           Expanded(
             child: AnimatedBuilder(
               animation: Listenable.merge(
-                  [_labelController, _hostController, _portController]),
+                  [_labelController, _hostController, _portController, _usernameController]),
               builder: (context, _) {
                 final label = _labelController.text.trim();
                 final host = _hostController.text.trim();
@@ -1445,7 +1454,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   }
 
   String _resolveUsername(AsyncValue<List<Identity>> identitiesAsync) {
-    if (_identityId == null) return '';
+    // None chosen: the name typed in Username, if any.
+    if (_identityId == null) return _typesUsername ? _usernameController.text.trim() : '';
     final identities = identitiesAsync.valueOrNull ?? const <Identity>[];
     final id = identities.where((i) => i.id == _identityId).firstOrNull;
     return id?.username ?? '';
@@ -1583,6 +1593,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         // Identity / key - hidden for protocols that don't use one
         // (telnet, local shell).
         _buildIdentityDropdown(l10n, identitiesAsync),
+        if (_typesUsername) ...[
+          const SizedBox(height: 7),
+          ZestField.custom(
+            label: l10n.identityUsername,
+            child: _usernameBox(_kValStyle, _fieldDecoration(hintText: ref.watch(defaultUsernameProvider))),
+          ),
+        ],
         if (_screen) ...[
           _screenNote(_rdp ? l10n.connectionEditRdpPasswordNote : l10n.connectionEditScreenPasswordNote,
               key: const ValueKey('host-edit-screen-password-note')),
@@ -2274,7 +2291,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                     )
                   : host.isEmpty
                   ? l10n.connectionPreviewNoAddress
-                  : hostCardSubtitle(username.isEmpty ? 'root' : username, host, _protocol.name),
+                  : hostCardSubtitle(username.isEmpty ? ref.watch(defaultUsernameProvider) : username, host, _protocol.name),
               osId: _detectedOsId,
               iconId: _shownIconId,
               customIcon: _customIcon,
@@ -3137,24 +3154,77 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               },
               frame: (value) => PhoneFormBox(child: value),
             ),
-            // None chosen: whom it signs in as, and that the password is
-            // asked for (a screen's own note says what its key holds).
-            if (_identityId == null && !_screen)
-              Padding(
-                key: const ValueKey('host-form-sign-in-default'),
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  l10n.hostFormSignsInAsDefault(
-                      Redactable.username(ref.watch(defaultUsernameProvider)).displayIn(ref)),
-                  style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textMuted),
-                ),
+            // None chosen: whom it signs in as, typed here or Settings'
+            // default user, and that the password is asked for (a screen's
+            // own note says what its key holds).
+            if (_typesUsername) ...[
+              const SizedBox(height: 10),
+              PhoneFormLabel(l10n.identityUsername),
+              PhoneFormBox(
+                child: _usernameBox(
+                    phoneFormValueStyle(), _phoneDecoration(ref.watch(defaultUsernameProvider))),
               ),
+              ListenableBuilder(
+                listenable: _usernameController,
+                builder: (context, _) {
+                  final typed = _usernameController.text.trim();
+                  return Padding(
+                    key: const ValueKey('host-form-sign-in-default'),
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      typed.isEmpty
+                          ? l10n.hostFormSignsInAsDefault(
+                              Redactable.username(ref.watch(defaultUsernameProvider)).displayIn(ref))
+                          : l10n.hostFormSignsInAsTyped(Redactable.username(typed).displayIn(ref)),
+                      style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textMuted),
+                    ),
+                  );
+                },
+              ),
+            ],
           ],
         );
       },
       loading: () => const LinearProgressIndicator(),
       error: (_, _) => Text(l10n.connectionErrorLoadingIdentities),
     );
+  }
+
+  /// Username, where no key is chosen: masked while recording mode is on, as
+  /// a user name is everywhere.
+  Widget _usernameBox(TextStyle style, InputDecoration decoration) => RecordingMaskedFormField(
+        controller: _usernameController,
+        mask: (raw) => Redactable.username(raw).display,
+        style: style,
+        decoration: decoration,
+        child: TextFormField(
+          key: const ValueKey('host-form-username'),
+          controller: _usernameController,
+          style: style,
+          decoration: decoration,
+          autocorrect: false,
+          enableSuggestions: false,
+          autofillHints: const [AutofillHints.username],
+          keyboardType: TextInputType.visiblePassword,
+        ),
+      );
+
+  /// A user name typed with no key chosen (a report: a host's user was root
+  /// unless a key was made for it in the key editor): a key that holds that
+  /// name and no password is made, named user@host, and chosen, so the host
+  /// signs in as it and asks for the password when it connects, which can be
+  /// saved then. Nothing for Settings' default user, whom a host with no key
+  /// signs in as already.
+  Future<void> _signInAsTyped(String host) async {
+    final user = _usernameController.text.trim();
+    if (!_typesUsername || user.isEmpty || user == ref.read(defaultUsernameProvider)) return;
+    final id = await ref.read(identityCrudProvider).create(
+          label: '$user@$host',
+          username: user,
+          authMethod: 'password',
+        );
+    ref.invalidate(identitiesProvider);
+    _identityId = id;
   }
 
   /// A phone's Nickname, said to be optional (the address names a host that
@@ -4460,14 +4530,16 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   // ── Test Connection logic ──────────────────────────────────────
 
   /// The host's BASE connection as an [EffectiveTestConfig] - what the footer
-  /// "Test connection" buttons probe. Username is left null so the full-auth
-  /// test derives it from the selected identity exactly as it did before the
-  /// probes were parameterised.
+  /// "Test connection" buttons probe. The user name is the one typed in
+  /// Username where no key is chosen (the host signs in as it once saved);
+  /// otherwise null, and the full test takes the key's, or Settings' default
+  /// user where there is none.
   EffectiveTestConfig _baseTestConfig() {
+    final typed = _typesUsername ? _usernameController.text.trim() : '';
     return EffectiveTestConfig(
       host: _hostController.text.trim(),
       port: int.tryParse(_portController.text.trim()) ?? 0,
-      username: null,
+      username: typed.isEmpty ? null : typed,
       identityKeyId: _identityId,
       jumpChain:
           _connectViaId == null ? const <String>[] : <String>[_connectViaId!],
@@ -4964,19 +5036,39 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   bool get _mayDelete =>
       widget.connectionId != null && mayChangeItem(ref, 'host', widget.connectionId!, delete: true);
 
+  /// What a local host runs on this device, typed in this form here: agreed
+  /// to, so it is not asked about when it is opened here (a device it
+  /// arrives on asks: LocalProgramTrust). Only where the person changed what
+  /// it runs (its program, arguments, folder, variables, startup command or
+  /// snippet), or made the host here: a save for a new name is no reading
+  /// of a program that came from somewhere else. And only where what was
+  /// saved is what the form shows: a sync that changed any of it while the
+  /// form was open kept its change ([keptFromSync]), which nobody here read.
+  Future<void> _agreeToLocalRun(String hostId) async {
+    final dao = ref.read(connectionsDaoProvider);
+    final saved = await dao.getById(hostId);
+    if (saved == null || saved.protocol != ConnectionProtocol.localShell.name) return;
+    final db = dao.attachedDatabase;
+    final startup = _startupController.text.trim();
+    final shown = await localHostRunOf(
+        db,
+        saved.copyWith(
+          localProgram: Value(_localProgramOfForm.encode()),
+          envVars: _serializeEnvVars(),
+          startupCommand: Value(startup.isEmpty ? null : startup),
+          snippetId: Value(_snippetId),
+        ));
+    final run = await localHostRunOf(db, saved);
+    if (!run.asks || run.fingerprint != shown.fingerprint) return;
+    final loaded = _loadedRow;
+    if (loaded != null && (await localHostRunOf(db, loaded)).fingerprint == shown.fingerprint) return;
+    await LocalProgramTrust(ref.read(sharedPreferencesProvider)).agree(hostId, run.fingerprint);
+  }
+
   /// A host's overrides per network, tags and other accounts, from the
   /// editor's fields, written for [resolvedHostId].
   Future<void> _writeHostParts(String resolvedHostId) async {
-    // A local session's program, typed or kept in this form on this device:
-    // agreed to here, so it is not asked about when it is opened here (a
-    // device it arrives on asks: LocalProgramTrust).
-    if (_protocol == ConnectionProtocol.localShell) {
-      final program = _localProgramOfForm;
-      if (program.commandLine.isNotEmpty || program.startIn.isNotEmpty) {
-        await LocalProgramTrust(ref.read(sharedPreferencesProvider))
-            .agree(resolvedHostId, program.fingerprint(_serializeEnvVars()));
-      }
-    }
+    if (_protocol == ConnectionProtocol.localShell) await _agreeToLocalRun(resolvedHostId);
     // Per-network overrides - bake the in-memory drafts and ask the
     // repository to atomically replace the host's row set. Safe to call
     // even when the user hasn't touched the section: the bake returns an
@@ -5099,6 +5191,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       // Saved in another place than where the screen is ("Save in"): its name.
       String? savedIn;
 
+      // A user name typed with no key chosen: the key that holds it, chosen.
+      if (!isLocal) await _signInAsTyped(effectiveHost);
+
       if (widget.connectionId != null) {
         // A team's host keeps its kind class (FTPS 3.4, screens 4.0): said here, before
         // anything is written (its pills offer no other; the team's
@@ -5173,8 +5268,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           // A remote screen's options; none for any other host.
           screenOptions: screenOptions,
           setScreenOptions: true,
-          // What a local session runs (4.2); none for any other host.
-          localProgram: _localProgramOfForm.encode(),
+          // What a local session runs (4.2); none for any other host. Kept as
+          // a sync left it where the form's is still the one it read.
+          localProgram: kept(_localProgramOfForm.encode(), (c) => LocalProgram.decode(c.localProgram).encode()),
           setLocalProgram: true,
           colorIndex: kept(_colorIndex, (c) => c.colorIndex),
           colorValue: colorValue,

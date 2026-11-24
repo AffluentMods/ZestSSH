@@ -166,6 +166,47 @@ class SetupSetting {
   }
 
   static String _number(num v) => v is double && v == v.roundToDouble() ? '${v.toInt()}' : '$v';
+
+  /// Its name in English as a computer's Settings says it ("Keyboard and
+  /// mouse > Right-click paste").
+  String get computerLabel => '${_page(_en)} > ${_name(_en)}';
+
+  /// Its name as Settings shows it in [l]'s language: a phone's ([phone])
+  /// or a computer's.
+  String nameIn(AppLocalizations l, {required bool phone}) => ((phone ? _phoneName : null) ?? _name)(l);
+
+  /// Its name in English as a phone's Settings says it, where that differs
+  /// from [computerLabel]; null where it does not.
+  String? get phoneLabel {
+    final label = '${(_phonePage ?? _page)(_en)} > ${(_phoneName ?? _name)(_en)}';
+    return label == computerLabel ? null : label;
+  }
+}
+
+String _normLabel(String s) => s.replaceAll(RegExp(r'\s*>\s*'), ' > ').trim().toLowerCase();
+
+/// The setting of [kSetupSettings] that [label] names, by a computer's name
+/// or a phone's ("Keyboard and mouse > Copy on select"); null where none.
+SetupSetting? setupSettingFor(String label) {
+  final want = _normLabel(label);
+  for (final s in kSetupSettings) {
+    if (_normLabel(s.computerLabel) == want) return s;
+    final phone = s.phoneLabel;
+    if (phone != null && _normLabel(phone) == want) return s;
+  }
+  return null;
+}
+
+/// The computer's name of the setting a phone's Settings calls [label] (a
+/// Setup line of a phone names it so, and Astryx may name it so too); null
+/// where no setting of [kSetupSettings] is called that on a phone.
+String? setupComputerLabelFor(String label) {
+  final want = _normLabel(label);
+  for (final s in kSetupSettings) {
+    final phone = s.phoneLabel;
+    if (phone != null && _normLabel(phone) == want) return s.computerLabel;
+  }
+  return null;
 }
 
 // The pages of Settings, as both Settings name them.
@@ -384,6 +425,7 @@ const Set<String> kSetupNeverKeys = {
   'sftp_rail_split', 'workflow_run_panel_fraction', 'host_card_settings', 'hosts_list_columns', 'hosts_view_list',
   'hosts_view_mode', 'monitor_chart_series_v1', 'monitor_column_widths_v1', 'monitor_columns_v1', 'monitor_sort_mode',
   'monitor_threshold_config_v1', 'screen_display_strip', 'screen_panel_folded', 'screen_bar_kept', 'screen_mouse_bar',
+  'screen_mouse_bar_at', 'screen_scroll_strip_at',
   // Chosen elsewhere than Settings (an editor's menu, a screen's menu, a dialog), or a row Settings no longer has.
   'editor_minimap', 'editor_nano_keys', 'editor_terminal_look', 'editor_text_size', 'screen_cmd_as_ctrl',
   'screen_smooth_scaling', 'copy_screen_lines', 'terminal_read_aloud', 'command_history_enabled',

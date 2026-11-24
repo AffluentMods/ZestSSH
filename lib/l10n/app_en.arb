@@ -1712,8 +1712,6 @@
   "@identityDisplayNameRequired": {"description": "Placeholder text in an empty field in the key editor."},
   "identityUsername": "Username",
   "@identityUsername": {"description": "Label in a key's detail pane (Keys), and in 2 other places."},
-  "identityUsernameHint": "root",
-  "@identityUsernameHint": {"description": "Placeholder text in an empty field in a key's detail pane (Keys), and in the key editor."},
   "identityUsernameRequired": "Username is required",
   "@identityUsernameRequired": {"description": "Placeholder text in an empty field in the key editor."},
   "identityAuthSection": "AUTHENTICATION",
@@ -2048,6 +2046,22 @@
   "@terminalCopySelection": {"description": "Label in a terminal session (terminal action)."},
   "terminalPaste": "Paste",
   "@terminalPaste": {"description": "Button label in the question asked before a paste, and in 2 other places."},
+  "terminalSendFile": "Send a file or photo…",
+  "@terminalSendFile": {"description": "An action of a terminal's menu and of the command palette: the person picks a file or a photo, ZestSSH uploads it to the server the session is signed in to, and types its path in the terminal (for Claude Code and the like, which read a file by its path)."},
+  "sendFileTitle": "Send to the server",
+  "@sendFileTitle": {"description": "Title of the small sheet that offers Choose a photo and Choose a file."},
+  "sendFileExplain": "It goes to a private folder in your home on the server, and its path is typed where the cursor is, for a program such as Claude Code to read.",
+  "@sendFileExplain": {"description": "Under the title of that sheet: where the file goes (a private folder, ~/.cache/zestssh/sent, on the server) and that its path is typed into the terminal."},
+  "sendFileChoosePhoto": "Choose a photo",
+  "@sendFileChoosePhoto": {"description": "A choice of that sheet: opens the device's photo library."},
+  "sendFileChooseFile": "Choose a file",
+  "@sendFileChooseFile": {"description": "A choice of that sheet: opens the device's files."},
+  "sendFileSending": "Sending {name} to the server…",
+  "@sendFileSending": {"placeholders": {"name": {"type": "String"}}, "description": "A notice while a file goes to the server; {name} is the file name."},
+  "sendFileFailed": "{name} was not sent to the server.",
+  "@sendFileFailed": {"placeholders": {"name": {"type": "String"}}, "description": "An error notice (with Copy details) when the upload failed; {name} is the file name."},
+  "sendFileNoSftp": "This session cannot take files: it has no SFTP. Files and photos go to SSH sessions and local terminals.",
+  "@sendFileNoSftp": {"description": "When files are sent to a Telnet, serial or Mosh session, which has no SFTP to take them."},
   "terminalExportTranscript": "Export transcript",
   "@terminalExportTranscript": {"description": "Error text in a terminal session."},
   "terminalShareTranscript": "Share transcript",
@@ -2106,6 +2120,17 @@
   "@snippetsLabel": {"description": "Label in a snippet's editor (Snippets), and in the two-pane SFTP file browser."},
   "snippetsLabelHint": "Restart Docker",
   "@snippetsLabelHint": {"description": "Placeholder text in an empty field in a snippet's editor (Snippets)."},
+  "snippetsExampleHint": "e.g. {example}",
+  "@snippetsExampleHint": {
+    "description": "A snippet editor's empty field: its hint, saying it is an example, never a value filled in. {example} is the example (a name, a command or a folder).",
+    "placeholders": {
+      "example": {
+        "type": "String"
+      }
+    }
+  },
+  "snippetsAboutHint": "Optional: what it does, in a few words",
+  "@snippetsAboutHint": {"description": "A snippet editor's About field: its hint while it is empty."},
   "snippetsCommand": "Command",
   "@snippetsCommand": {"description": "Text in the snippet editor."},
   "snippetsCategory": "Category (optional)",
@@ -4610,6 +4635,41 @@
       }
     }
   },
+  "networkScanAddN": "{count, plural, =1{Add 1 host} other{Add {count} hosts}}",
+  "@networkScanAddN": {
+    "description": "Main button of the local network scan. {count} is how many hosts are ticked; it also picks the plural form.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "networkScanSavedCount": "Saved ({count})",
+  "@networkScanSavedCount": {
+    "description": "Filter chip in the local network scan. {count} is how many found hosts are saved already.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "networkScanAlreadySaved": "already saved",
+  "@networkScanAlreadySaved": {"description": "Under a found host in the local network scan that is saved already."},
+  "networkScanRouterGuess": "a router?",
+  "@networkScanRouterGuess": {"description": "Under a found host in the local network scan whose SSH server is one routers run."},
+  "networkScanDoneIn": "done in {seconds} s",
+  "@networkScanDoneIn": {
+    "description": "In the local network scan, after a scan. {seconds} is how long it took.",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "networkScanPort": "port 22",
+  "@networkScanPort": {"description": "In the local network scan's line of what was scanned: the port."},
+  "networkScanHow": "Names come from this network's own names (mDNS, reverse DNS). What answered on port 22 says which SSH server it runs. Nothing signs in.",
+  "@networkScanHow": {"description": "Note under the local network scan's results."},
   "sessionDetailsTitle": "Session details",
   "@sessionDetailsTitle": {"description": "Title in the session info dialog."},
   "sessionDetailsClosePanel": "Close panel",
@@ -4778,8 +4838,76 @@
   "@portForwardEmptyMessage": {"description": "Message text in the port forward list (empty)."},
   "portForwardFilterEmptyTitle": "No matching rules",
   "@portForwardFilterEmptyTitle": {"description": "Message text in the port forward list (filter empty)."},
-  "snippetsEmptyMessage": "Save commands you use often for one-click execution.",
-  "@snippetsEmptyMessage": {"description": "Message text in the Snippets library (empty)."},
+  "snippetsStartTitle": "Commands you type again and again",
+  "@snippetsStartTitle": {"description": "Snippets page with no snippets yet: its title."},
+  "snippetsStartBody": "Save a command once, then run it on any host from here or from a terminal's Snippets button. {variable} in a command asks for a value when it runs.",
+  "@snippetsStartBody": {
+    "description": "Snippets page with no snippets yet: what a snippet is, where it runs, and how a variable works. {variable} is a variable as written in a command, ${NAME}.",
+    "placeholders": {
+      "variable": {
+        "type": "String"
+      }
+    }
+  },
+  "snippetsStartPick": "Take a few to start",
+  "@snippetsStartPick": {"description": "Snippets page with no snippets yet: the small heading over the starter snippets to tick (shown in capitals)."},
+  "snippetsStartAdd": "{count, plural, =0{Add snippets} =1{Add 1 snippet} other{Add {count} snippets}}",
+  "@snippetsStartAdd": {
+    "description": "Snippets page with no snippets yet: the button that adds the ticked starter snippets. {count} is how many are ticked.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "snippetsStartAdded": "{count, plural, =1{1 snippet added} other{{count} snippets added}}",
+  "@snippetsStartAdded": {
+    "description": "Notice once snippets were added from the empty Snippets page (starters or the history). {count} is how many.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "snippetsFromHistory": "Save from your history",
+  "@snippetsFromHistory": {"description": "Snippets page with no snippets yet: the button that saves commands already run (the command history) as snippets."},
+  "histPickSnippetsTitle": "Save snippets from your history",
+  "@histPickSnippetsTitle": {"description": "Title of the dialog that picks commands of the history to save as snippets."},
+  "histPickSnippetsBody": "Tick the commands to keep as snippets. Each is named after its command; rename it any time.",
+  "@histPickSnippetsBody": {"description": "Line under the title of the dialog that picks commands of the history to save as snippets."},
+  "histPickSnippetsAction": "{count, plural, =0{Save snippets} =1{Save 1 snippet} other{Save {count} snippets}}",
+  "@histPickSnippetsAction": {
+    "description": "The main button of the dialog that picks commands of the history to save as snippets. {count} is how many are ticked.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "snippetsStarterDiskUsage": "Disk usage",
+  "@snippetsStarterDiskUsage": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs df -h. Saved as the snippet's name."},
+  "snippetsStarterServiceLog": "Follow a service's log",
+  "@snippetsStarterServiceLog": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs journalctl -u SERVICE -f. Saved as the snippet's name."},
+  "snippetsStarterRestartContainer": "Restart a container",
+  "@snippetsStarterRestartContainer": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs docker restart NAME. Saved as the snippet's name."},
+  "snippetsStarterContainers": "Running containers",
+  "@snippetsStarterContainers": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs docker ps. Saved as the snippet's name."},
+  "snippetsStarterListening": "Who is listening",
+  "@snippetsStarterListening": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs sudo ss -tlnp. Saved as the snippet's name."},
+  "snippetsStarterPing": "Ping a host",
+  "@snippetsStarterPing": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs ping -c 4 HOST. Saved as the snippet's name."},
+  "snippetsStarterBiggestFolders": "Biggest folders here",
+  "@snippetsStarterBiggestFolders": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs du -sh * | sort -h | tail. Saved as the snippet's name."},
+  "snippetsStarterFollowFile": "Follow a log file",
+  "@snippetsStarterFollowFile": {"description": "Snippets page with no snippets yet: the name of a starter snippet to tick, which runs tail -f FILE. Saved as the snippet's name."},
+  "snippetsCatSystem": "System",
+  "@snippetsCatSystem": {"description": "A folder (category) the starter snippets of the empty Snippets page are saved in, and shown beside each."},
+  "snippetsCatDocker": "Docker",
+  "@snippetsCatDocker": {"description": "A folder (category) the starter snippets of the empty Snippets page are saved in, and shown beside each."},
+  "snippetsCatNetwork": "Network",
+  "@snippetsCatNetwork": {"description": "A folder (category) the starter snippets of the empty Snippets page are saved in, and shown beside each."},
+  "snippetsCatFiles": "Files",
+  "@snippetsCatFiles": {"description": "A folder (category) the starter snippets of the empty Snippets page are saved in, and shown beside each."},
   "snippetsSortNameAsc": "Name A-Z",
   "@snippetsSortNameAsc": {"description": "Text shown for SnippetSortMode.nameAsc in the Snippets library."},
   "snippetsSortNameDesc": "Name Z-A",
@@ -5941,6 +6069,10 @@
   "@zestAutoTabWorkflows": {"description": "Text shown for AutoTab.workflows in Automation on a computer."},
   "zestAutoTabRuns": "Runs",
   "@zestAutoTabRuns": {"description": "Text shown for AutoTab.runs in Automation on a computer."},
+  "zestAutoTabSchedules": "Schedules",
+  "@zestAutoTabSchedules": {"description": "Tab of Automation on a computer: the scheduled tasks, as a table."},
+  "zestAutoNewSchedule": "New schedule",
+  "@zestAutoNewSchedule": {"description": "The main button of Automation's head on a computer while Schedules is open: makes a new scheduled task."},
   "zestAutoTabTriggers": "API keys",
   "@zestAutoTabTriggers": {"description": "Text shown for AutoTab.triggers in Automation on a computer."},
   "zestAutoEngineHelpBody": "Automation is a Squeezed feature. This engine governs external triggers, API keys, deep links, and scheduled runs. Building, editing, and running workflows here works with it off.",
@@ -11410,28 +11542,6 @@
   "@puttyImportScanFailed": {"description": "Text in the PuTTY import."},
   "puttyImportWindowsOnly": "PuTTY session import is only available on Windows.",
   "@puttyImportWindowsOnly": {"description": "Text in the PuTTY import."},
-  "puttyImportFoundSessions": "{count, plural, one{Found {count} PuTTY session in the registry.} other{Found {count} PuTTY sessions in the registry.}}",
-  "@puttyImportFoundSessions": {
-    "description": "Text in the PuTTY import. {count} is the number of results; it also picks the plural form.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "puttyImportSelectAll": "Select all",
-  "@puttyImportSelectAll": {"description": "Text in the PuTTY import."},
-  "puttyImportDeselectAll": "Deselect all",
-  "@puttyImportDeselectAll": {"description": "Text in the PuTTY import."},
-  "puttyImportImportSessions": "{count, plural, one{Import {count} session} other{Import {count} sessions}}",
-  "@puttyImportImportSessions": {
-    "description": "Button label in the PuTTY import. {count} is a number; it also picks the plural form.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "puttyImportImportedSessions": "{count, plural, one{Imported {count} PuTTY session.} other{Imported {count} PuTTY sessions.}}",
   "@puttyImportImportedSessions": {
     "description": "Short notice (toast) in the PuTTY import. {count} is a number; it also picks the plural form.",
@@ -11441,6 +11551,109 @@
       }
     }
   },
+  "puttyImpTitle": "Import from PuTTY",
+  "@puttyImpTitle": {"description": "Title of the PuTTY import dialog."},
+  "puttyImpFound": "{count, plural, =1{1 session found in this PC's PuTTY settings} other{{count} sessions found in this PC's PuTTY settings}}",
+  "@puttyImpFound": {
+    "description": "Subtitle of the PuTTY import dialog. {count} is how many saved sessions were found; it also picks the plural form.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "puttyImpSelected": "{count, plural, =0{None selected} =1{1 new selected} other{{count} new selected}}",
+  "@puttyImpSelected": {
+    "description": "Next to the select-all box of the PuTTY import. {count} is how many new hosts are ticked; it also picks the plural form.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "puttyImpHereAs": "already in ZestSSH as {name}",
+  "@puttyImpHereAs": {
+    "description": "At the end of a PuTTY import row whose host is saved already. {name} is the saved host's name.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpPassword": "password",
+  "@puttyImpPassword": {"description": "Tag on a PuTTY import row: the session names no key file, so it signs in with a password."},
+  "puttyImpKeyFound": "key: {file}, found",
+  "@puttyImpKeyFound": {
+    "description": "Tag on a PuTTY import row. {file} is the key file's name; the file is on this computer.",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpKeyMissing": "key: {path}, not found",
+  "@puttyImpKeyMissing": {
+    "description": "Tag on a PuTTY import row. {path} is the key file's path, which does not exist.",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpKeyLocked": "key: {file}, has a passphrase",
+  "@puttyImpKeyLocked": {
+    "description": "Tag on a PuTTY import row. {file} is the key file's name; it has a passphrase.",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpKeyLockedTip": "This key has a passphrase, so it cannot be converted here. The host keeps the file's path in its note; add the key under Keys.",
+  "@puttyImpKeyLockedTip": {"description": "Tooltip of the tag for a PuTTY key with a passphrase."},
+  "puttyImpKeyAway": "key: {file}, on another computer",
+  "@puttyImpKeyAway": {
+    "description": "Tag on a PuTTY import row. {file} is the key file's name; it is on a network share.",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpKeyAwayTip": "The key file is on a network share and is not opened: opening it would sign this PC in to that computer. The host keeps the path in its note.",
+  "@puttyImpKeyAwayTip": {"description": "Tooltip of the tag for a PuTTY key file on a network share."},
+  "puttyImpOldServer": "Old server?",
+  "@puttyImpOldServer": {"description": "Warning pill on a PuTTY import row whose PuTTY settings allow older algorithms."},
+  "puttyImpOldServerTip": "Its PuTTY settings allow older algorithms that only old servers need. It is imported with Compatibility mode on; untick it to import it without.",
+  "@puttyImpOldServerTip": {"description": "Tooltip of the Old server? pill in the PuTTY import."},
+  "puttyImpCompat": "Compatibility mode",
+  "@puttyImpCompat": {"description": "Small checkbox label on a PuTTY import row: turn on Compatibility mode for this host."},
+  "puttyImpInto": "Into",
+  "@puttyImpInto": {"description": "Label before the group picker of the PuTTY import (into which group)."},
+  "puttyImpGroupName": "Imported from PuTTY",
+  "@puttyImpGroupName": {"description": "Name of the group the PuTTY import makes for the hosts it imports."},
+  "puttyImpGroupNew": "New group: {name}",
+  "@puttyImpGroupNew": {
+    "description": "Choice in the PuTTY import's group picker. {name} is the group's name, made on import.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpGroupNamed": "Group: {name}",
+  "@puttyImpGroupNamed": {
+    "description": "Choice in the PuTTY import's group picker. {name} is an existing group's name.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "puttyImpNoGroup": "No group",
+  "@puttyImpNoGroup": {"description": "Choice in the PuTTY import's group picker: the hosts go into no group."},
+  "puttyImpFooter": "Keys in PuTTY's .ppk format are converted on import. Compatibility mode is offered per host when a host needs it.",
+  "@puttyImpFooter": {"description": "Footer text of the PuTTY import dialog."},
   "textEditorCouldNotOpenWindow": "Could not open a new window",
   "@textEditorCouldNotOpenWindow": {"description": "Error notice (toast) in the text editor (remote files)."},
   "textEditorFileChangedTitle": "File changed on the server",
@@ -12234,6 +12447,12 @@
   "@tmuxPickerShellHint": {"description": "Text in the tmux sessions view (session picker)."},
   "cmdhOffWhileRecording": "Off while recording",
   "@cmdhOffWhileRecording": {"description": "Tooltip on the Command history page, and on the Command history page on a computer."},
+  "histPickNone": "Your history is empty so far. The commands you run in a terminal show here.",
+  "@histPickNone": {"description": "The dialog that picks commands of the history, when command history is kept but holds nothing yet."},
+  "histPickNoneOff": "Command history is off, so there is nothing to pick yet. Turn it on in History and the commands you run in a terminal show here.",
+  "@histPickNoneOff": {"description": "The dialog that picks commands of the history, when command history is off (it is kept only once turned on in History)."},
+  "histPickNoHost": "no saved host",
+  "@histPickNoHost": {"description": "The dialog that picks commands of the history: shown where a command ran on no saved host."},
   "trgPattern": "Pattern",
   "@trgPattern": {"description": "Label in the Triggers view on a computer (alert editor pane)."},
   "trgTestLineHint": "Paste a line of terminal output",
@@ -12608,10 +12827,6 @@
   "@transcriptsEmpty": {"description": "Text on the Transcripts page."},
   "transcriptsNotListed": "The saved transcripts could not be listed.",
   "@transcriptsNotListed": {"description": "Message text on the Transcripts page."},
-  "transcriptsEncrypted": "Encrypted",
-  "@transcriptsEncrypted": {"description": "Text on the Transcripts page."},
-  "transcriptsPlainText": "Plain text",
-  "@transcriptsPlainText": {"description": "Text on the Transcripts page."},
   "transcriptsDeleteTitle": "Delete this transcript?",
   "@transcriptsDeleteTitle": {"description": "Title on the Transcripts page."},
   "transcriptsDeleteBody": "{name} is deleted from this device. This cannot be undone.",
@@ -12620,6 +12835,32 @@
   "@transcriptsNotDeleted": {"description": "Error notice (toast) on the Transcripts page."},
   "transcriptsPickerFailed": "The file dialog did not open.",
   "@transcriptsPickerFailed": {"description": "Error notice (toast) on the Transcripts page."},
+  "transcriptsThisWeek": "This week",
+  "@transcriptsThisWeek": {"description": "Group label on the Transcripts page: transcripts recorded this calendar week."},
+  "transcriptsEarlier": "Earlier",
+  "@transcriptsEarlier": {"description": "Group label on the Transcripts page: transcripts recorded before this week."},
+  "transcriptsTagReplay": "Replay",
+  "@transcriptsTagReplay": {"description": "Tag on a row of the Transcripts page: this transcript can be played back."},
+  "transcriptsTagText": "Text",
+  "@transcriptsTagText": {"description": "Tag on a row of the Transcripts page: this transcript is text only and opens to read."},
+  "transcriptsReplay": "Replay",
+  "@transcriptsReplay": {"description": "Action in a transcript row's menu: play the recorded session back."},
+  "transcriptsOpenAsText": "Open as text",
+  "@transcriptsOpenAsText": {"description": "Action in a transcript row's menu: open the transcript to read as text."},
+  "transcriptsShare": "Share",
+  "@transcriptsShare": {"description": "Action in a transcript row's menu: share the transcript as a text file."},
+  "transcriptsActions": "Actions for this transcript",
+  "@transcriptsActions": {"description": "Tooltip of the three-dots button on a row of the Transcripts page."},
+  "transcriptsFooter": "Kept on this device only. One marked Replay plays the session back; a Text one opens to read.",
+  "@transcriptsFooter": {"description": "Note under the list on the Transcripts page. Replay and Text are the two tags rows carry."},
+  "transcriptsUnfinished": "not finished",
+  "@transcriptsUnfinished": {"description": "Added to a transcript row's details when its recording never finished (lower case, it follows a dot)."},
+  "transcriptsFind": "Find a host",
+  "@transcriptsFind": {"description": "Tooltip of the search button and placeholder of the search field on the Transcripts page."},
+  "transcriptsNoMatch": "No saved transcript matches.",
+  "@transcriptsNoMatch": {"description": "Shown on the Transcripts page when nothing matches the search."},
+  "transcriptsNotShared": "The transcript could not be shared.",
+  "@transcriptsNotShared": {"description": "Error notice when sharing a transcript failed."},
   "transcriptCopyAll": "Copy all",
   "@transcriptCopyAll": {"description": "Tooltip in the transcript viewer."},
   "transcriptCopied": "Transcript copied",
@@ -14618,6 +14859,10 @@
   "@sftpFollowLink": {"description": "Label in a pane of the SFTP file browser."},
   "sftpOpenInEditor": "Open in editor",
   "@sftpOpenInEditor": {"description": "Text in a pane of the SFTP file browser."},
+  "sftpOpenSeveralInEditor": "Open {count} in editor",
+  "@sftpOpenSeveralInEditor": {"description": "Menu item and footer link in a pane of the SFTP file browser with several files selected: opens each in a tab of the text editor. {count} is how many files.", "placeholders": {"count": {"type": "int"}}},
+  "sftpOpenSeveralSkipsFolders": "Open {count} in editor (folders skipped)",
+  "@sftpOpenSeveralSkipsFolders": {"description": "Menu item and footer link in a pane of the SFTP file browser with several files and some folders selected: opens each file in a tab of the text editor; the folders are left. {count} is how many files.", "placeholders": {"count": {"type": "int"}}},
   "sftpFollowLiveTail": "Follow (live tail)",
   "@sftpFollowLiveTail": {"description": "Label in a pane of the SFTP file browser."},
   "sftpOpenTerminalHere": "Open terminal here",
@@ -16496,6 +16741,24 @@
   "@cloudImpStNew": {"description": "Text shown for CsvRowStatus.fresh in the CSV host import, and in the Import hosts dialog."},
   "cloudImpStHere": "Already here",
   "@cloudImpStHere": {"description": "Text shown for CsvRowStatus.here in the CSV host import, and in the Import hosts dialog."},
+  "importPickNewCount": "New ({count})",
+  "@importPickNewCount": {
+    "description": "Filter chip in an import's host list, and in the local network scan. {count} is how many hosts are new.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importPickHereCount": "Already here ({count})",
+  "@importPickHereCount": {
+    "description": "Filter chip in an import's host list. {count} is how many hosts are saved already.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "cloudImpStHereTip": "A host with this address is here already. Ticking it links that host instead of adding another.",
   "@cloudImpStHereTip": {"description": "Text shown for CloudRowStatus.here in the Import hosts dialog."},
   "cloudImpStImported": "Imported",
@@ -20404,6 +20667,12 @@
   "@localProgramOtherSystem": {"description": "Error: a local session is for other systems than this device's. {systems} is a list like Windows, Linux; {system} is this device's system.", "placeholders": {"systems": {"type": "String"}, "system": {"type": "String"}}},
   "localProgramNoneHere": "An iPhone or iPad cannot run a local program: iOS lets no app start one. This host opens on a computer or an Android device.",
   "@localProgramNoneHere": {"description": "Error on an iPhone or iPad: a local session cannot run there."},
+  "localProgramAskStartup": "Startup command",
+  "@localProgramAskStartup": {"description": "In the question before a local host first runs on this device: the label before the startup command it types into what starts."},
+  "localProgramAskSnippet": "Snippet on connect",
+  "@localProgramAskSnippet": {"description": "In the question before a local host first runs on this device: the label before the text of the snippet it runs on connect."},
+  "localProgramBatchFile": "{program} is a batch file (.bat or .cmd), which a local host does not start: Windows would read its arguments again as commands. Leave Program empty and run it in the shell, or name cmd as the program.",
+  "@localProgramBatchFile": {"description": "Error: the program a local host names is a Windows batch file, which is not started. {program} is what the host names; cmd is a program name and not translated.", "placeholders": {"program": {"type": "String"}}},
   "connMoshMissing": "Mosh is not installed on this computer, so this host cannot open over Mosh. Install it with the command below for your system, then connect again. The host needs mosh-server as well.",
   "@connMoshMissing": {"description": "A Mosh host could not open: the mosh program is not installed on this computer (macOS or Linux). The commands that install it follow on lines of their own, untranslated, after the error code."},
   "connMoshMissingWindows": "On Windows, Mosh runs through WSL, and it is not installed there. Install WSL and then Mosh with the commands below, then connect again. The host needs mosh-server as well.",
@@ -21058,8 +21327,6 @@
   "@pfStatusRunning": {"description": "Status bar on the Port forwarding page: how many forwards run. {count} is a number; it also picks the plural form.", "placeholders": {"count": {"type": "int"}}},
   "autoAutomationsOn": "Automations on",
   "@autoAutomationsOn": {"description": "A computer's Automation page head: the label beside the switch that turns all automation on or off."},
-  "autoEmptyBody": "Start from a template, or build one from scratch. Workflows run from here, from your phone, or from other apps with an API key.",
-  "@autoEmptyBody": {"description": "Automation page with no workflows: the line under \"No workflows yet\", above the templates."},
   "autoTplUpdateTitle": "Update packages on a group",
   "@autoTplUpdateTitle": {"description": "Automation template card: its title."},
   "autoTplUpdateBody": "Runs apt on each host, one at a time, and stops at the first failure.",
@@ -21076,12 +21343,42 @@
   "@autoTplBackupTitle": {"description": "Automation template card: its title."},
   "autoTplBackupBody": "Copies a folder to another host with rsync over SSH.",
   "@autoTplBackupBody": {"description": "Automation template card: what it does."},
-  "autoTplUse": "Use template",
+  "autoTplUse": "Use this",
   "@autoTplUse": {"description": "Automation template card: its button, which opens the template in the editor."},
   "autoTplEditingRight": "Editing on the right",
   "@autoTplEditingRight": {"description": "Automation template card: shown instead of its button on the card opened in the editor beside it."},
-  "autoTplScratch": "Or start from scratch",
-  "@autoTplScratch": {"description": "Automation page with no workflows: the button under the templates for an empty workflow."},
+  "autoStartTitle": "Automate what you do by hand",
+  "@autoStartTitle": {"description": "Automation page with no workflows yet: its title, over the templates."},
+  "autoStartBody": "A workflow is steps on your hosts: commands, snippets, a wait, a notice. Run it from here, on a schedule, from your phone, or from another app.",
+  "@autoStartBody": {"description": "Automation page with no workflows yet: the line under its title saying what a workflow is and where it runs from."},
+  "emptyStartOr": "or",
+  "@emptyStartOr": {"description": "The small word between two ways to start on an empty page (Automation: New workflow or Make one from your history; Snippets: Add snippets or Save from your history)."},
+  "autoFromHistory": "Make one from your history",
+  "@autoFromHistory": {"description": "Automation page with no workflows yet: the button that makes a workflow from commands already run (the command history)."},
+  "autoTplStepNotify": "Tell me: {text}",
+  "@autoTplStepNotify": {
+    "description": "Automation template card: one of its steps, a notice it gives. {text} is what the notice says.",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "autoHistoryWorkflowName": "From my history",
+  "@autoHistoryWorkflowName": {"description": "The name a workflow made from commands of the history starts with (the person can change it before saving)."},
+  "histPickWorkflowTitle": "Make a workflow from your history",
+  "@histPickWorkflowTitle": {"description": "Title of the dialog that picks commands of the history to make a workflow from."},
+  "histPickWorkflowBody": "Tick the commands in the order they should run. Each runs on the host it ran on.",
+  "@histPickWorkflowBody": {"description": "Line under the title of the dialog that picks commands of the history to make a workflow from."},
+  "histPickWorkflowAction": "{count, plural, =0{Use commands} =1{Use 1 command} other{Use {count} commands}}",
+  "@histPickWorkflowAction": {
+    "description": "The main button of the dialog that picks commands of the history for a workflow. {count} is how many are ticked.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "autoTplSnippetUpdate": "Update packages",
   "@autoTplSnippetUpdate": {"description": "The name of the snippet the Update packages template adds and runs."},
   "autoTplSnippetRestart": "Restart a container",
@@ -22098,6 +22395,66 @@
   "@guideLoading": {"description": "A guide in the reader while it is being fetched (read out by screen readers beside the spinner)."},
   "zestMonLegendHintTap": "Tap a metric to show or hide it. The dashed line is the critical threshold for the top metric.",
   "@zestMonLegendHintTap": {"description": "Server monitor, a host's history chart on a phone or tablet: the hint under the chart's legend. The touch-screen form of zestMonLegendHint (which says click, for a computer): tapping a metric in the legend shows or hides its line."},
+  "zestMonMetricUp": "Up",
+  "@zestMonMetricUp": {"description": "A phone's server detail in Server monitor: the label of the tile with how long the host has been up."},
+  "zestMonMetricUpdates": "Updates waiting",
+  "@zestMonMetricUpdates": {"description": "A phone's server detail: the name of the waiting package updates, in the list of what the host does not report."},
+  "zestMonLast2h": "Last 2 hours",
+  "@zestMonLast2h": {"description": "A phone's server detail: the heading over the chart when its range is 2 hours."},
+  "zestMonLast24h": "Last 24 hours",
+  "@zestMonLast24h": {"description": "A phone's server detail: the heading over the chart when its range is 24 hours."},
+  "zestMonLast7d": "Last 7 days",
+  "@zestMonLast7d": {"description": "A phone's server detail: the heading over the chart when its range is 7 days."},
+  "zestMonNothingYet": "Nothing read from this server yet. Its numbers show after the first check.",
+  "@zestMonNothingYet": {"description": "A phone's server detail, before anything was read from the host: in place of the numbers."},
+  "zestMonNotRead": "Not read on this server: {metrics}.",
+  "@zestMonNotRead": {
+    "description": "A phone's server detail: the line saying, once, which numbers the host does not report (they have no tile). {metrics} is their names, joined.",
+    "placeholders": {
+      "metrics": {
+        "type": "String"
+      }
+    }
+  },
+  "zestMonNeedTemp": "Temperature needs a sensor the kernel lists in /sys/class/thermal. A virtual machine usually has none.",
+  "@zestMonNeedTemp": {"description": "A phone's server detail: what reading a host's temperature needs (the monitor reads the kernel's thermal zones)."},
+  "zestMonNeedIoNext": "Network and disk I/O show from the next check: a rate takes two readings.",
+  "@zestMonNeedIoNext": {"description": "A phone's server detail: why network and disk I/O are not shown yet (a rate is worked out from two readings)."},
+  "zestMonNeedLinux": "These are read on Linux hosts only.",
+  "@zestMonNeedLinux": {"description": "A phone's server detail on a host that is not Linux (macOS, BSD, Windows): why some numbers are not read."},
+  "zestMonNeedUpdates": "Updates waiting need the {package} package.",
+  "@zestMonNeedUpdates": {
+    "description": "A phone's server detail on an Ubuntu host: what reading its waiting updates needs. {package} is the package's name (update-notifier-common).",
+    "placeholders": {
+      "package": {
+        "type": "String"
+      }
+    }
+  },
+  "zestMonCopyInstall": "Copy the install command",
+  "@zestMonCopyInstall": {"description": "A phone's server detail: the button that copies the command that installs what reading a number needs."},
+  "zestMonInstallCopied": "Install command copied",
+  "@zestMonInstallCopied": {"description": "A phone's server detail: the notice once the install command was copied."},
+  "zestMonSysKernel": "kernel {version}",
+  "@zestMonSysKernel": {
+    "description": "A phone's server detail: the kernel in the system line. {version} is its version (6.8).",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "zestMonSysMemory": "{size} RAM",
+  "@zestMonSysMemory": {
+    "description": "A phone's server detail: the memory in the system line. {size} is how much (8 GB).",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "zestMonSysJoin": ", ",
+  "@zestMonSysJoin": {"description": "A phone's server detail: what goes between the parts of the system line, and between the names of the numbers not read (a comma and a space in English)."},
   "monitorOtherHosts": "Other hosts",
   "@monitorOtherHosts": {"description": "Server monitor on a phone or tablet: the section label over the hosts that need nothing, below the section of those that need attention (problems first). A short label, shown in capitals."},
   "monitorShowMoreHosts": "{count, plural, =1{Show one more} other{Show {count} more}}",
@@ -23801,14 +24158,32 @@
   "@editorNotUtf8Title": {"description": "Title in the text editor (remote files)."},
   "editorOpenFile": "Open a file",
   "@editorOpenFile": {"description": "Tooltip in the text editor's toolbar and status line."},
-  "editorOpenFileAction": "Open",
-  "@editorOpenFileAction": {"description": "Button label in the text editor (remote files)."},
-  "editorOpenFileNeedsName": "Enter the path of a file.",
-  "@editorOpenFileNeedsName": {"description": "Error shown under a field in the text editor (remote files)."},
-  "editorOpenFilePath": "Path",
-  "@editorOpenFilePath": {"description": "Text in the text editor (remote files)."},
-  "editorOpenFileTitle": "Open a file",
-  "@editorOpenFileTitle": {"description": "Title in the text editor (remote files)."},
+  "editorOpenFilesTitle": "Open files",
+  "@editorOpenFilesTitle": {"description": "Title of the text editor's Open files dialog, which lists a folder of the current file's host, another connected host or this computer."},
+  "editorOpenFilesMenu": "Open files…",
+  "@editorOpenFilesMenu": {"description": "Item in the text editor's More menu (and a phone's More sheet) that shows the Open files dialog."},
+  "editorPickCurrentFile": "Current file",
+  "@editorPickCurrentFile": {"description": "In the text editor's Open files dialog: a small line under the host of the file being edited, in the list of places."},
+  "editorPickConnectedHosts": "Connected hosts",
+  "@editorPickConnectedHosts": {"description": "In the text editor's Open files dialog: heading over the other hosts connected now, in the list of places."},
+  "editorPickPathHint": "Type a path, then press Enter",
+  "@editorPickPathHint": {"description": "In the text editor's Open files dialog: hint in the path field over the folder listing. A folder's path goes to it; a file's path opens it."},
+  "editorPickOpenCount": "{count, plural, =0{Open} =1{Open {count} file} other{Open {count} files}}",
+  "@editorPickOpenCount": {"description": "Main button of the text editor's Open files dialog. {count} is how many files are ticked; it also picks the plural form (0: the button is off).", "placeholders": {"count": {"type": "int"}}},
+  "editorPickSelectedCount": "{count, plural, =1{{count} file selected} other{{count} files selected}}",
+  "@editorPickSelectedCount": {"description": "In the footer of the text editor's Open files dialog, beside Clear. {count} is how many files are ticked; it also picks the plural form.", "placeholders": {"count": {"type": "int"}}},
+  "editorPickBrowse": "Browse…",
+  "@editorPickBrowse": {"description": "In the text editor's Open files dialog, while This computer is shown: opens the system's own file picker to choose several files."},
+  "editorPickNothingAt": "Nothing is at {path}.",
+  "@editorPickNothingAt": {"description": "In the text editor's Open files dialog, under the path field: the path typed names no file or folder. {path} is that path.", "placeholders": {"path": {"type": "String"}}},
+  "editorPickInTab": "In a tab",
+  "@editorPickInTab": {"description": "In the text editor's Open files dialog: a small tag on a file that is open in an editor tab already (opening it again brings that tab to the front)."},
+  "editorPickNoPlaces": "Connect to a host to open its files here.",
+  "@editorPickNoPlaces": {"description": "In the text editor's Open files dialog when there is nowhere to list files from (no host connected, and a phone has no This computer)."},
+  "editorOpenCap": "{count} files are selected. Up to {max} open at once: select fewer and try again.",
+  "@editorOpenCap": {"description": "Said in the text editor's Open files dialog and in the SFTP file browser when more files are selected than open at once. {count} is how many are selected (always more than {max}); {max} is the most that open at once.", "placeholders": {"count": {"type": "int"}, "max": {"type": "int"}}},
+  "editorOpenSomeNotOpened": "{opened} of {total} files opened. Not opened: {names}",
+  "@editorOpenSomeNotOpened": {"description": "Notice after several files were opened in the text editor at once and some were not (too large, not text, or could not be read; the details say why for each). {opened} is how many opened, {total} how many were asked for (two or more), {names} the names of those not opened, comma separated.", "placeholders": {"opened": {"type": "int"}, "total": {"type": "int"}, "names": {"type": "String"}}},
   "editorPickEncoding": "Pick an encoding",
   "@editorPickEncoding": {"description": "Button label in the text editor (remote files)."},
   "editorReconnect": "Reconnect",
@@ -24473,9 +24848,13 @@
   "@screenMouseRight": {"description": "Name of the on-screen right mouse button of a remote screen."},
   "screenMouseScroll": "Scroll: slide up or down",
   "@screenMouseScroll": {"description": "Name of the on-screen strip of a remote screen that scrolls like a mouse wheel when a finger slides along it."},
+  "screenMouseMoveBar": "Move the mouse buttons",
+  "@screenMouseMoveBar": {"description": "Name and tooltip of the grip at the end of a remote screen's on-screen mouse buttons: drag it to move the buttons, tap it to send them to the next corner."},
+  "screenMouseMoveStrip": "Move the scroll strip",
+  "@screenMouseMoveStrip": {"description": "Name and tooltip of the grip on a remote screen's scroll strip: drag it to move the strip, tap it to send it to the other side."},
   "screenHelpKeepBar": "The bar over the picture stays instead of hiding itself.",
   "@screenHelpKeepBar": {"description": "Line under the switch Keep the bar shown in a remote screen's session panel on a phone, saying what it does."},
-  "screenHelpMouseButtons": "Left, middle and right buttons under the picture and a strip that scrolls. Hold a button while moving the pointer to drag with it.",
+  "screenHelpMouseButtons": "Left, middle and right buttons under the picture and a strip that scrolls. Hold a button while moving the pointer to drag with it. Drag the grip at the end of either to move it, or tap the grip: the buttons go to the next corner, the strip to the other side. Where you leave them is kept on this device.",
   "@screenHelpMouseButtons": {"description": "Line under the switch Mouse buttons and scroll strip in a remote screen's session panel on a phone, saying what it does."},
   "screenFiles": "Files",
   "@screenFiles": {"description": "Action in a remote screen's session panel (group Clipboard and files): opens the files of the SSH host the screen is reached through, in the app's SFTP file browser."},
@@ -24913,6 +25292,8 @@
   "@hostFormChoosePassword": {"description": "What the list under 'Signs in with' says on a phone's host form while Password is the segment chosen and no saved password is chosen."},
   "hostFormSignsInAsDefault": "With none chosen, it signs in as {user}, the default user in Settings, and asks for the password when it connects.",
   "@hostFormSignsInAsDefault": {"placeholders": {"user": {"type": "String"}}, "description": "Under the list of keys on a phone's host form while none is chosen: {user} is the default user name set in Settings (root unless changed). The password is then asked for each time it connects."},
+  "hostFormSignsInAsTyped": "It signs in as {user} and asks for the password when it connects.",
+  "@hostFormSignsInAsTyped": {"placeholders": {"user": {"type": "String"}}, "description": "Under the Username box of a host form while a name is typed there and no key is chosen: {user} is that name. Saving makes a sign-in (a key holding a user name, with no password) for it; the password is asked for when it connects and can be saved then."},
   "hostFormOptional": "Optional",
   "@hostFormOptional": {"description": "At the end of the line naming a field that may be left empty (Nickname) on a phone's host form."},
   "hostFormMoreOptions": "More options",
@@ -25179,6 +25560,38 @@
   "@replayPlay": {"description": "Tooltip of the button that starts or resumes playing a recorded terminal session."},
   "replayPause": "Pause",
   "@replayPause": {"description": "Tooltip of the button that pauses the playing of a recorded terminal session."},
+  "replayRecordedAt": "Recorded {when}",
+  "@replayRecordedAt": {"description": "Replay header: when the session was recorded. {when} is a date and time such as \"Thu, Nov 20 14:02\".", "placeholders": {"when": {"type": "String"}}},
+  "replayFindHint": "Find in the recording",
+  "@replayFindHint": {"description": "Placeholder of the field that searches the text of a recorded session in its replay; also the tooltip of the button that opens it on a phone."},
+  "replayFindCount": "{current} of {total}",
+  "@replayFindCount": {"description": "Beside the replay search field: which match is shown ({current}) and how many there are ({total}), as \"2 of 5\".", "placeholders": {"current": {"type": "int"}, "total": {"type": "int"}}},
+  "replayCopyText": "Copy text",
+  "@replayCopyText": {"description": "Replay header button: copies the whole recorded session as text."},
+  "replayTextCopied": "The recording's text was copied",
+  "@replayTextCopied": {"description": "Notice after Copy text in a replay."},
+  "replaySaveFile": "Save as file",
+  "@replaySaveFile": {"description": "Replay header button and the title of its save dialog: saves the recorded session as a text file."},
+  "replaySavedTo": "Saved to {path}",
+  "@replaySavedTo": {"description": "Notice after a replay was saved as a text file. {path} is where it went.", "placeholders": {"path": {"type": "String"}}},
+  "replayNotSaved": "The file was not saved.",
+  "@replayNotSaved": {"description": "Error notice when saving a replay as a file failed."},
+  "replayChapters": "Commands, as chapters",
+  "@replayChapters": {"description": "Title of the list of commands typed in a recorded session, each a place in the replay to jump to; also the tooltip of the phone button that opens the list."},
+  "replayChaptersNone": "No commands found. A command typed at a prompt shows here, a place to jump to.",
+  "@replayChaptersNone": {"description": "Shown in place of the list of commands of a replay when none were found."},
+  "replayChapterExitCode": "Ended with exit code {code}",
+  "@replayChapterExitCode": {"description": "Under a command in the replay list whose shell reported a non-zero exit code. {code} is that number.", "placeholders": {"code": {"type": "int"}}},
+  "replayPreviousCommand": "Previous command",
+  "@replayPreviousCommand": {"description": "Tooltip of the replay button that goes back to the previous command typed in the recording."},
+  "replayNextCommand": "Next command",
+  "@replayNextCommand": {"description": "Tooltip of the replay button that goes to the next command typed in the recording."},
+  "replaySkipPauses": "Skip pauses",
+  "@replaySkipPauses": {"description": "Replay toggle chip: long stretches with no output play in a moment."},
+  "replaySkipPausesHint": "A long stretch with no output plays in a moment",
+  "@replaySkipPausesHint": {"description": "Tooltip of the Skip pauses chip in a replay."},
+  "replayNotOpened": "This recording cannot be played here.",
+  "@replayNotOpened": {"description": "Error shown when a saved recording cannot be opened as a replay."},
   "termTbConnectedFor": "Connected for {duration}",
   "@termTbConnectedFor": {"description": "The terminal's bar: what the timer beside the host's name counts, said in its tooltip and to a screen reader. {duration} is a compact length such as '12m 7s' or '2h 5m'.", "placeholders": {"duration": {"type": "String", "example": "12m 7s"}}},
   "keyDeleteUsersMore": "{count, plural, one{and {count} more host} other{and {count} more hosts}}",
@@ -25583,8 +25996,6 @@
   "@astryxTitle": {"description": "Ask Astryx: the name of the in-app help assistant's panel and its Ask button. Astryx is a name, never translated."},
   "astryxPreview": "Preview",
   "@astryxPreview": {"description": "The label that says Ask Astryx is a preview (shown in capitals). One word."},
-  "astryxRowSub": "Answers from the docs in seconds",
-  "@astryxRowSub": {"description": "Subtitle of the Ask Astryx row in Help."},
   "astryxLeftToday": "{left} of {limit} questions left today",
   "@astryxLeftToday": {"description": "How many Ask Astryx questions are left today out of the daily number. {limit} is the limit.", "placeholders": {"left": {"type": "int"}, "limit": {"type": "int"}}},
   "astryxIntro": "Astryx answers from the ZestSSH docs. It can be wrong, so check before you change anything important.",
@@ -25625,10 +26036,6 @@
   "@astryxNewQuestion": {"description": "Starts a new conversation with Astryx."},
   "astryxYouAsked": "You asked",
   "@astryxYouAsked": {"description": "Screen reader label of the person's own question in the conversation."},
-  "astryxStillStuck": "Still stuck?",
-  "@astryxStillStuck": {"description": "Heading of the card that offers a support ticket after an answer."},
-  "astryxStillStuckBody": "Open a private support ticket with your question and this answer. You can edit both first.",
-  "@astryxStillStuckBody": {"description": "Under 'Still stuck?'."},
   "astryxOpenTicket": "Open a ticket with this",
   "@astryxOpenTicket": {"description": "Button that opens the support form filled in with the question and the answer."},
   "astryxTicketFilledIn": "Filled in from Ask Astryx. A person reads this ticket, and it stays private between you and ZestSSH support.",
@@ -25689,6 +26096,86 @@
   "@astryxBusyBody": {"description": "Under the too-many title."},
   "astryxPaletteDesc": "Ask a question about ZestSSH and get an answer from the docs",
   "@astryxPaletteDesc": {"description": "Description of the command palette entry that opens Ask Astryx."},
+  "astryxHomeHint": "Ask about ZestSSH in your own words",
+  "@astryxHomeHint": {"description": "Hint of the question field in the Ask Astryx card at the top of Help."},
+  "astryxHomeBody": "Astryx answers from the docs, and from your setup when you share it.",
+  "@astryxHomeBody": {"description": "The line in the Ask Astryx card at the top of Help."},
+  "astryxSuggestConnect": "Why can't I connect to my server?",
+  "@astryxSuggestConnect": {"description": "A suggested question in Ask Astryx (the same for everyone)."},
+  "astryxSuggestSync": "How do I get my hosts on another device?",
+  "@astryxSuggestSync": {"description": "A suggested question in Ask Astryx (the same for everyone)."},
+  "astryxSuggestTmux": "Why doesn't scrolling work in tmux?",
+  "@astryxSuggestTmux": {"description": "A suggested question in Ask Astryx (the same for everyone)."},
+  "astryxEmptyTitle": "What can I help with?",
+  "@astryxEmptyTitle": {"description": "Heading of an empty Ask Astryx conversation."},
+  "astryxLeftShort": "{left} left",
+  "@astryxLeftShort": {"description": "The small meter in the Ask Astryx header: how many questions are left today.", "placeholders": {"left": {"type": "int"}}},
+  "astryxChipScreenshot": "Screenshot",
+  "@astryxChipScreenshot": {"description": "Chip in the Ask Astryx box that attaches a redacted screenshot."},
+  "astryxChipSetup": "Share my setup",
+  "@astryxChipSetup": {"description": "Chip in the Ask Astryx box that sends the setup details with this question."},
+  "astryxChipSetupOn": "Your setup details go with this question. Tap to leave them out.",
+  "@astryxChipSetupOn": {"description": "Tooltip of the Share my setup chip while it is on."},
+  "astryxChipSetupOff": "Send your setup details with this question: your device, the settings you changed and the session in front. Never names, addresses or keys.",
+  "@astryxChipSetupOff": {"description": "Tooltip of the Share my setup chip while it is off."},
+  "astryxPrivacyShort": "Redacted, answered by Claude, never kept",
+  "@astryxPrivacyShort": {"description": "The one privacy line under the Ask Astryx box."},
+  "astryxWhatIsSentLink": "What is sent",
+  "@astryxWhatIsSentLink": {"description": "Link under the Ask Astryx box that shows what is sent."},
+  "astryxWantsTitle": "This depends on how your app is set up",
+  "@astryxWantsTitle": {"description": "Title of the card where Astryx asks to read the setup details."},
+  "astryxWantsBody": "Can I read your setup details? Then I can answer for your app, not in general.",
+  "@astryxWantsBody": {"description": "The question in the card where Astryx asks to read the setup details."},
+  "astryxWantsHas": "In them: your device and layout, the settings you changed from their defaults, and the session in front (the kind of connection, tmux, whether a program holds the mouse).",
+  "@astryxWantsHas": {"description": "What the setup details hold, in the card where Astryx asks for them."},
+  "astryxWantsNever": "Never in them: host names, addresses, user names, keys, passwords, or what is in your terminal.",
+  "@astryxWantsNever": {"description": "What the setup details never hold, in the card where Astryx asks for them."},
+  "astryxWantsShare": "Share and answer",
+  "@astryxWantsShare": {"description": "Button: send the setup details and get the answer."},
+  "astryxWantsWithout": "Answer without them",
+  "@astryxWantsWithout": {"description": "Button: answer without the setup details."},
+  "astryxWantsSee": "See them first",
+  "@astryxWantsSee": {"description": "Button: show the setup details before they go."},
+  "astryxWantsFree": "Answering with them does not use another question.",
+  "@astryxWantsFree": {"description": "Note in the card where Astryx asks for the setup details."},
+  "astryxFromYourSetup": "From your setup",
+  "@astryxFromYourSetup": {"description": "Heading over the setup lines an answer used."},
+  "astryxOpenSetting": "Open {name}",
+  "@astryxOpenSetting": {"description": "Button under an answer that opens the setting it names. {name} is the setting as Settings names it.", "placeholders": {"name": {"type": "String"}}},
+  "astryxCopy": "Copy",
+  "@astryxCopy": {"description": "Button that copies an Astryx answer."},
+  "astryxDidItHelp": "Did that fix it?",
+  "@astryxDidItHelp": {"description": "Question at the end of an Astryx answer."},
+  "astryxYes": "Yes",
+  "@astryxYes": {"description": "Answer to Did that fix it."},
+  "astryxNo": "No",
+  "@astryxNo": {"description": "Answer to Did that fix it."},
+  "astryxGladItHelped": "Glad it helped.",
+  "@astryxGladItHelped": {"description": "Shown after the person says an answer fixed it."},
+  "astryxNotFixedTitle": "Sorry it did not",
+  "@astryxNotFixedTitle": {"description": "Shown after the person says an answer did not fix it."},
+  "astryxNotFixedBody": "Open a private support ticket with your question, this answer and your setup details. You can edit everything first, and a person answers.",
+  "@astryxNotFixedBody": {"description": "Offer of a support ticket after an answer did not fix it."},
+  "astryxSetupTag": "Setup details",
+  "@astryxSetupTag": {"description": "Tag on a question that was sent with the setup details."},
+  "astryxSentTitle": "What is sent",
+  "@astryxSentTitle": {"description": "Title of the dialog showing what an Ask Astryx question sends."},
+  "astryxSentSetup": "Your setup details",
+  "@astryxSentSetup": {"description": "Section of the What is sent dialog: the setup details."},
+  "astryxSentNothing": "Nothing yet: type a question.",
+  "@astryxSentNothing": {"description": "The What is sent dialog before anything was typed."},
+  "astryxSentRemove": "Remove",
+  "@astryxSentRemove": {"description": "Button in the What is sent dialog that leaves a part out."},
+  "astryxSentCopy": "Copy as text",
+  "@astryxSentCopy": {"description": "Button in the What is sent dialog that copies it as text."},
+  "astryxSentCopied": "Copied what is sent",
+  "@astryxSentCopied": {"description": "Notice after copying what is sent."},
+  "astryxSentShowRequest": "Show the request",
+  "@astryxSentShowRequest": {"description": "Link in the What is sent dialog that shows the raw request."},
+  "astryxTicketSetupHeading": "My setup details:",
+  "@astryxTicketSetupHeading": {"description": "Heading over the setup details in a ticket filled in from Ask Astryx."},
+  "astryxSetupFailed": "Your setup details could not be read just now. Nothing was sent.",
+  "@astryxSetupFailed": {"description": "Notice when the setup details could not be gathered for an Ask Astryx question; nothing was sent."},
   "databaseNewerTitle": "This data is from a newer ZestSSH",
   "@databaseNewerTitle": {"description": "Title of the start screen when the data on this device was saved by a newer version of ZestSSH than the one running."},
   "databaseNewerBody": "The data on this device was saved by a newer version of ZestSSH than this one, which cannot read it safely.",
@@ -25721,8 +26208,74 @@
   "@lockedScheduledComputer": {"description": "A benefit line of the locked scheduled tasks page on a computer, in place of the phone's line about running in the background."},
   "schedTaskNextRun": "Next: {time}",
   "@schedTaskNextRun": {"description": "On a computer's scheduled task card: when it runs next. {time} is a time.", "placeholders": {"time": {"type": "String"}}},
+  "schedTaskDueNow": "Next: within a minute (it was due)",
+  "@schedTaskDueNow": {"description": "A scheduled task whose time has passed (missed while the app was closed, or just due): it runs within a minute."},
   "schedTaskDeleteNamed": "Delete {name}",
   "@schedTaskDeleteNamed": {"description": "The Delete button on a computer's scheduled task card, for a screen reader and on hover. {name} is the task name.", "placeholders": {"name": {"type": "String"}}},
+  "schedColSchedule": "Schedule",
+  "@schedColSchedule": {"description": "Column head of the Schedules table on a computer: the task's name and what it runs."},
+  "schedColRuns": "Runs",
+  "@schedColRuns": {"description": "Column head of the Schedules table on a computer: when the task runs (Daily at 03:00, Every 30 min)."},
+  "schedColOn": "On",
+  "@schedColOn": {"description": "Column head of the Schedules table on a computer: the host the task runs on."},
+  "schedColLastRun": "Last run",
+  "@schedColLastRun": {"description": "Column head of the Schedules table on a computer: when the task last ran and how it went."},
+  "schedColNext": "Next",
+  "@schedColNext": {"description": "Column head of the Schedules table on a computer: when the task runs next."},
+  "schedRunNow": "Run now",
+  "@schedRunNow": {"description": "Button on a scheduled task: runs it now, as its scheduler would."},
+  "schedRunNowNamed": "Run {name} now",
+  "@schedRunNowNamed": {"description": "Run now on a scheduled task, for a screen reader and on hover. {name} is the task name.", "placeholders": {"name": {"type": "String"}}},
+  "schedRunNowOff": "Turn this schedule on to run it",
+  "@schedRunNowOff": {"description": "On hover over Run now of a scheduled task that is switched off."},
+  "schedRunning": "Running",
+  "@schedRunning": {"description": "On a scheduled task while Run now runs it."},
+  "schedTryAgain": "Try again",
+  "@schedTryAgain": {"description": "Button on a scheduled task whose last run failed: runs it again now."},
+  "schedNotRunYet": "Not run yet",
+  "@schedNotRunYet": {"description": "Last run of a scheduled task that has never run."},
+  "schedFailedAt": "Failed, {time}",
+  "@schedFailedAt": {"description": "Last run of a scheduled task that failed. {time} is when (Sun 04:00).", "placeholders": {"time": {"type": "String"}}},
+  "schedTookUnderSecond": "took under a second",
+  "@schedTookUnderSecond": {"description": "Under a scheduled task's last run: how long it took, less than a second."},
+  "schedTookSeconds": "{count, plural, =1{took 1 s} other{took {count} s}}",
+  "@schedTookSeconds": {"description": "Under a scheduled task's last run: how long it took. {count} is a number of seconds; it also picks the plural form.", "placeholders": {"count": {"type": "int"}}},
+  "schedTookMinutes": "took {minutes} min {seconds} s",
+  "@schedTookMinutes": {"description": "Under a scheduled task's last run: how long it took, a minute or more. {minutes} is the whole minutes, {seconds} the seconds left over.", "placeholders": {"minutes": {"type": "int"}, "seconds": {"type": "int"}}},
+  "schedWithinMinute": "Within a minute",
+  "@schedWithinMinute": {"description": "Next run of a scheduled task that is already due (missed while the app was closed, or its time just came)."},
+  "schedNextOff": "Off",
+  "@schedNextOff": {"description": "Next run of a scheduled task that is switched off."},
+  "schedWhenYesterday": "Yesterday {time}",
+  "@schedWhenYesterday": {"description": "A scheduled task's run yesterday. {time} is the time of day.", "placeholders": {"time": {"type": "String"}}},
+  "schedWhenTomorrow": "Tomorrow {time}",
+  "@schedWhenTomorrow": {"description": "A scheduled task's next run tomorrow. {time} is the time of day.", "placeholders": {"time": {"type": "String"}}},
+  "schedWorkflowSteps": "{count, plural, =1{Workflow, 1 step} other{Workflow, {count} steps}}",
+  "@schedWorkflowSteps": {"description": "Under the name of a scheduled task that runs a workflow: that it does, and its number of steps. {count} is the number of steps; it also picks the plural form.", "placeholders": {"count": {"type": "int"}}},
+  "schedSnippetNamed": "Snippet: {name}",
+  "@schedSnippetNamed": {"description": "Under the name of a scheduled task that runs a snippet. {name} is the snippet's name.", "placeholders": {"name": {"type": "String"}}},
+  "schedHostGone": "Host not found",
+  "@schedHostGone": {"description": "Host of a scheduled task whose host is no longer saved."},
+  "schedNoHosts": "No hosts",
+  "@schedNoHosts": {"description": "Host of a scheduled task that runs a workflow none of whose steps runs on a host."},
+  "schedCardOn": "On {host}",
+  "@schedCardOn": {"description": "On a phone's scheduled task card: the host it runs on. {host} is the host's name.", "placeholders": {"host": {"type": "String"}}},
+  "schedFailedLine": "Failed: {reason}",
+  "@schedFailedLine": {"description": "On a phone's scheduled task card whose last run failed: why. {reason} is what the run said.", "placeholders": {"reason": {"type": "String"}}},
+  "schedReasonWithCode": "{reason} ({code})",
+  "@schedReasonWithCode": {"description": "Why a scheduled task's last run failed, with the error code it named. {reason} is the reason, {code} the code (ZS-1004).", "placeholders": {"reason": {"type": "String"}, "code": {"type": "String"}}},
+  "schedFailedNoReason": "It ended without saying why",
+  "@schedFailedNoReason": {"description": "Why a scheduled task's last run failed, where it said nothing."},
+  "schedDetails": "Details",
+  "@schedDetails": {"description": "Link beside why a scheduled task's last run failed: opens what it said, with Copy details."},
+  "schedDetailsTitle": "Why {name} failed",
+  "@schedDetailsTitle": {"description": "Title of what a scheduled task's failed last run said. {name} is the task name.", "placeholders": {"name": {"type": "String"}}},
+  "schedDetailsBody": "Its last run, {time}, did not go through. This is what it said:",
+  "@schedDetailsBody": {"description": "Above what a scheduled task's failed last run said. {time} is when it ran.", "placeholders": {"time": {"type": "String"}}},
+  "schedDetailsExit": "Exit status {code}",
+  "@schedDetailsExit": {"description": "Under what a scheduled task's failed last run said: the exit status it reported. {code} is that number (1, 255).", "placeholders": {"code": {"type": "int"}}},
+  "schedRunNowNotRun": "{name} was turned off or deleted, so it was not run.",
+  "@schedRunNowNotRun": {"description": "Said when Run now found its scheduled task turned off or deleted first. {name} is the task name.", "placeholders": {"name": {"type": "String"}}},
   "fidoSheetTitle": "Security key",
   "@fidoSheetTitle": {"description": "Title of the sheet shown on a phone while the app talks to a FIDO2 security key (a small hardware key such as a YubiKey)."},
   "fidoPresentBoth": "Hold your security key to the back of the phone, or plug it in.",
@@ -26025,6 +26578,14 @@
   "@mcpRunAllow": {"description": "Confirm button."},
   "mcpDeny": "Don't allow",
   "@mcpDeny": {"description": "Cancel button of the MCP dialogs."},
+  "mcpOpenTitle": "Let {app} open a session to {host}?",
+  "@mcpOpenTitle": {"description": "Dialog title. {app} is the name the AI app gave itself, {host} a host's name.", "placeholders": {"app": {"type": "String"}, "host": {"type": "String"}}},
+  "mcpOpenBody": "It opens as if you opened it: the host's start-up command runs and its automatic port forwards start. You are asked once for this host until ZestSSH locks, or AI apps are turned off or get a new token.",
+  "@mcpOpenBody": {"description": "Body of the dialog that asks whether an AI app may open a session to a host."},
+  "mcpOpenAllow": "Open it",
+  "@mcpOpenAllow": {"description": "Confirm button: lets the AI app open the session."},
+  "mcpRunLength": "Length: {count} characters",
+  "@mcpRunLength": {"description": "Over a long command in the run dialog. {count} is its length in characters (always more than 200).", "placeholders": {"count": {"type": "int"}}},
   "thisPcLabel": "Remote access to this PC",
   "@thisPcLabel": {"description": "Settings > Remote screens row (4.1, Windows): whether another device can reach this PC over Remote Desktop."},
   "thisPcDesc": "See whether another device can reach this PC's desktop over Remote Desktop, turn it on, and find the address to add.",

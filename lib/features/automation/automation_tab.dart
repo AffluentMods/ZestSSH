@@ -1,7 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The tabs of a computer's Automation section, in the order it shows them.
-enum AutomationTab { workflows, runs, triggers }
+/// Schedules holds the scheduled tasks, which were a page of their own.
+enum AutomationTab { workflows, runs, schedules, triggers }
 
 /// A tab of Automation that another part of the app sends the person to,
 /// taken (and cleared) by the Automation section: the notice of a request

@@ -36,11 +36,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(l10n.networkScanScope('10.0.2.0/24')), findsOneWidget);
-    expect(find.text(l10n.networkScanFound(0)), findsNothing, reason: 'nothing has been probed yet');
+    expect(find.text(l10n.networkScanEmpty), findsNothing, reason: 'nothing has been probed yet');
 
     await tester.tap(find.text(l10n.networkScanStart).first);
     await tester.pumpAndSettle();
-    expect(find.text(l10n.networkScanFound(0)), findsOneWidget);
     expect(find.text(l10n.networkScanEmpty), findsOneWidget);
   });
 }

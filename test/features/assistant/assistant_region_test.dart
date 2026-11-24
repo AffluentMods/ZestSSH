@@ -117,7 +117,7 @@ void main() {
       await tester.pumpWidget(harness(offered: false));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('help-ask-astryx')), findsNothing);
-      expect(find.text(en.astryxRowSub), findsNothing);
+      expect(find.text(en.astryxHomeHint), findsNothing);
       expect(find.text(en.helpFaqImport), findsOneWidget);
       expect(find.text(en.helpShortcuts), findsOneWidget);
     });

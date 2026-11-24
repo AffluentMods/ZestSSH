@@ -17,7 +17,7 @@ import 'package:flutter/foundation.dart';
 /// A host that runs a program is a way to run code, and hosts arrive from
 /// other devices (sync, a restore, an import, a link): what one would run is
 /// asked about on a device before it first runs there, and again after it
-/// changes ([fingerprint], `LocalProgramTrust`).
+/// changes ([LocalHostRun], `LocalProgramTrust`).
 @immutable
 class LocalProgram {
   const LocalProgram({this.program = '', this.arguments = '', this.startIn = '', this.runsOn = const {}});
@@ -80,16 +80,19 @@ class LocalProgram {
     try {
       final v = jsonDecode(json);
       if (v is! Map) return const LocalProgram();
-      String text(String key, int max) {
+      String text(String key, int max, {bool tabs = false}) {
         final s = v[key];
-        if (s is! String || s.length > max || _hasControl(s)) return '';
+        if (s is! String || s.length > max || _hasControl(tabs ? s.replaceAll('\t', ' ') : s)) return '';
         return s.trim();
       }
 
       final on = v['runsOn'];
       return LocalProgram(
         program: text('program', maxProgram),
-        arguments: text('arguments', maxArguments),
+        // A tab parts arguments as a space does ([splitArguments]), and one
+        // pasted into the field was saved: the arguments are kept with it,
+        // where they all went and the program started with none.
+        arguments: text('arguments', maxArguments, tabs: true),
         startIn: text('startIn', maxStartIn),
         runsOn: {
           if (on is List)
@@ -152,12 +155,6 @@ class LocalProgram {
   /// The line a person reads before it runs: the program and its arguments.
   String get commandLine => [if (hasProgram) program.trim(), if (arguments.trim().isNotEmpty) arguments.trim()].join(' ');
 
-  /// What stands for "this is what was agreed to run": the program, its
-  /// arguments, its folder and the variables it is given ([envVars], the
-  /// host's own JSON). A change to any of them is another fingerprint.
-  String fingerprint(String envVars) =>
-      sha256.convert(utf8.encode(jsonEncode([program.trim(), arguments.trim(), startIn.trim(), envVars.trim()]))).toString();
-
   @override
   bool operator ==(Object other) =>
       other is LocalProgram &&
@@ -168,6 +165,67 @@ class LocalProgram {
 
   @override
   int get hashCode => Object.hash(program, arguments, startIn, Object.hashAllUnordered(runsOn));
+}
+
+/// Everything a local host runs on this device as it opens (4.2): its
+/// program, arguments and folder ([program]), the variables it starts with
+/// ([environment]), its startup command ([startup]) and the text of its
+/// snippet on connect ([snippet], empty where it has none or one that does
+/// not run by itself). The startup command and the snippet are typed into
+/// what starts, so they run on this device as much as the program does, and
+/// the variables can too (PROMPT_COMMAND runs at every prompt): a host that
+/// came from somewhere else is asked about for all of it, and again after any
+/// of it changes ([fingerprint]).
+@immutable
+class LocalHostRun {
+  const LocalHostRun({
+    this.program = const LocalProgram(),
+    this.environment = const {},
+    this.startup = '',
+    this.snippet = '',
+  });
+
+  /// From a host's columns: its `localProgram` JSON, its variables' JSON, its
+  /// startup command, and the command its snippet on connect types.
+  factory LocalHostRun.of({String? localProgram, String envVars = '', String? startupCommand, String? snippet}) =>
+      LocalHostRun(
+        program: LocalProgram.decode(localProgram),
+        environment: localEnvironment(envVars),
+        startup: startupCommand?.trim() ?? '',
+        snippet: snippet?.trim() ?? '',
+      );
+
+  final LocalProgram program;
+  final Map<String, String> environment;
+  final String startup;
+  final String snippet;
+
+  /// Whether anything of its own runs: none of it is a plain local shell, the
+  /// system's shell as it always opened, which asks nothing.
+  bool get asks =>
+      program.commandLine.isNotEmpty ||
+      program.startIn.trim().isNotEmpty ||
+      environment.isNotEmpty ||
+      startup.isNotEmpty ||
+      snippet.isNotEmpty;
+
+  /// What stands for "this is what was agreed to run": all of the above but
+  /// the systems it is for, which run nothing. The snippet is in it by its
+  /// text, since snippets sync apart from hosts and the same id can come to
+  /// type something else. A change to any of it is another fingerprint.
+  String get fingerprint => sha256
+      .convert(utf8.encode(jsonEncode([
+        'zestssh-local-run-v2',
+        program.program.trim(),
+        program.arguments.trim(),
+        program.startIn.trim(),
+        [
+          for (final name in environment.keys.toList()..sort()) [name, environment[name]],
+        ],
+        startup,
+        snippet,
+      ])))
+      .toString();
 }
 
 /// The variables a local program starts with, from the host's own JSON

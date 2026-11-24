@@ -134,6 +134,9 @@ class LocalShellService implements ShellService {
     if (program.hasProgram) {
       final found = resolveLocalProgram(program.program, env);
       if (found == null) throw LocalProgramFailure(LocalProgramFailureKind.notFound, program: program.program);
+      if (Platform.isWindows && isWindowsBatchFile(found)) {
+        throw LocalProgramFailure(LocalProgramFailureKind.batchFile, program: program.program);
+      }
       exe = found;
       args = program.argv;
     } else if (program.arguments.trim().isNotEmpty) {
@@ -146,6 +149,10 @@ class LocalShellService implements ShellService {
       }
       workingDirectory = folder;
     }
+    // The host's variables go into the environment of what starts, for the
+    // system's shell as for a program of the host's own: never typed into it,
+    // where a value is read as code by the shell's own quoting rules
+    // (PowerShell's and fish's are not sh's).
     env.addAll(environment);
 
     final pty = Pty.start(
@@ -246,6 +253,13 @@ class LocalShellService implements ShellService {
   Stream<bool> get connectionState => _connectionStateController.stream;
 }
 
+/// Whether [path] is a Windows batch file, which a local host does not start
+/// ([LocalProgramFailureKind.batchFile]).
+bool isWindowsBatchFile(String path) {
+  final lower = path.toLowerCase();
+  return lower.endsWith('.bat') || lower.endsWith('.cmd');
+}
+
 /// [path] with a leading `~` put for the person's home folder, as a shell
 /// would; anything else as it is.
 String expandLocalHome(String path, Map<String, String> env) {
@@ -260,8 +274,10 @@ String expandLocalHome(String path, Map<String, String> env) {
 /// folders of [env]'s PATH that are full paths, in their order, and never in
 /// the current folder: on Windows the system's own search looks there first,
 /// so a program planted where the app was started from would run in the
-/// place of the one meant. On Windows a name with no ending is tried with
-/// each ending of PATHEXT too.
+/// place of the one meant. On Windows a name that does not end in one of
+/// the endings of PATHEXT is tried with each of them: `python3.12` is
+/// `python3.12.exe`, as the system's own search finds it, though `.12` looks
+/// like an ending.
 ///
 /// [exists] says whether a file is there (a test's; the disk's by default),
 /// [windows] which system's rules apply.
@@ -278,11 +294,12 @@ String? resolveLocalProgram(String name, Map<String, String> env, {bool Function
     return null;
   }
 
-  final endings = <String>[
-    '',
-    if (onWindows && !RegExp(r'\.[A-Za-z0-9]{1,5}$').hasMatch(wanted))
-      ...(value('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').where((e) => e.startsWith('.')).map((e) => e.toLowerCase()),
+  var pathExt = [
+    for (final e in (value('PATHEXT') ?? '').split(';'))
+      if (e.trim().startsWith('.')) e.trim().toLowerCase(),
   ];
+  if (pathExt.isEmpty) pathExt = const ['.com', '.exe', '.bat', '.cmd'];
+  final endings = !onWindows || pathExt.any(wanted.toLowerCase().endsWith) ? const [''] : pathExt;
   String? first(String base) {
     for (final ending in endings) {
       if (isFile(base + ending)) return base + ending;

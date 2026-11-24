@@ -30,6 +30,7 @@ import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/drag_ghost.dart';
+import 'package:zestssh/ui/widgets/hit_area.dart';
 import 'package:zestssh/ui/widgets/middle_ellipsis_text.dart';
 import 'package:zestssh/ui/widgets/update_pill.dart';
 import 'package:zestssh/ui/widgets/window_bar.dart';
@@ -2393,7 +2394,15 @@ class _SessionTabState extends State<_SessionTab> {
                       // close affordance is discoverable) and on hover for the
                       // rest. Pinned tabs show the pin glyph instead (above).
                       else if (_hovering || widget.isActive || _focused)
-                        Tooltip(message: AppLocalizations.of(context)!.shortcutNameCloseTab, excludeFromSemantics: true, child: Semantics(
+                        HitArea(
+                          // 40 wide to a finger. On a computer a mouse's 32
+                          // square: 26 wide as drawn and laid out (the name
+                          // keeps its room), the press reaching 6 over the
+                          // end of the name (past the tab's edge nothing is
+                          // pressed). (A finger's 48 would make the tab
+                          // higher than its 44.)
+                          grow: touch ? EdgeInsets.zero : const EdgeInsets.only(left: 6),
+                          child: Tooltip(message: AppLocalizations.of(context)!.shortcutNameCloseTab, excludeFromSemantics: true, child: Semantics(
                           // Which tab it closes, to a screen reader ("Close
                           // web-01"; it heard "Close tab" on each).
                           container: true,
@@ -2402,19 +2411,20 @@ class _SessionTabState extends State<_SessionTab> {
                           excludeSemantics: true,
                           onTap: widget.onClose,
                           child: GestureDetector(
+                          key: ValueKey('tab-close-${widget.sessionId}'),
                           onTap: widget.onClose,
-                          // The whole height of the tab and 40 wide to a
-                          // finger.
                           behavior: HitTestBehavior.opaque,
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(horizontal: touch ? 13 : 6),
-                            child: Icon(
-                              LucideIcons.x,
-                              size: 14,
-                              color: AppColors.v3TextSecondary,
-                            ),
-                          ),
-                        )))
+                          child: touch
+                              ? Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                                  child: Icon(LucideIcons.x, size: 14, color: AppColors.v3TextSecondary),
+                                )
+                              : SizedBox(
+                                  width: 26,
+                                  height: 32,
+                                  child: Icon(LucideIcons.x, size: 14, color: AppColors.v3TextSecondary),
+                                ),
+                        ))))
                       else
                         const SizedBox(width: 26),
                     ],
@@ -2610,22 +2620,34 @@ class _EditorTabState extends State<_EditorTab> {
                       decoration: BoxDecoration(color: AppColors.v3AccentPrimary, shape: BoxShape.circle),
                     ),
                   ],
-                  Tooltip(
-                    message: l10n.close,
-                    excludeFromSemantics: true,
-                    child: Semantics(
-                      container: true,
-                      button: true,
-                      label: l10n.close,
-                      excludeSemantics: true,
-                      onTap: widget.onClose,
-                      child: GestureDetector(
-                        key: const ValueKey('tab-editor-close'),
+                  // As a session tab's close: 40 wide to a finger; on a
+                  // computer 26 wide as drawn, the press reaching a mouse's
+                  // 32 square over the end of the name.
+                  HitArea(
+                    grow: widget.touch ? EdgeInsets.zero : const EdgeInsets.only(left: 6),
+                    child: Tooltip(
+                      message: l10n.close,
+                      excludeFromSemantics: true,
+                      child: Semantics(
+                        container: true,
+                        button: true,
+                        label: l10n.close,
+                        excludeSemantics: true,
                         onTap: widget.onClose,
-                        behavior: HitTestBehavior.opaque,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: widget.touch ? 13 : 6),
-                          child: Icon(LucideIcons.x, size: 14, color: AppColors.v3TextSecondary),
+                        child: GestureDetector(
+                          key: const ValueKey('tab-editor-close'),
+                          onTap: widget.onClose,
+                          behavior: HitTestBehavior.opaque,
+                          child: widget.touch
+                              ? Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                                  child: Icon(LucideIcons.x, size: 14, color: AppColors.v3TextSecondary),
+                                )
+                              : SizedBox(
+                                  width: 26,
+                                  height: 32,
+                                  child: Icon(LucideIcons.x, size: 14, color: AppColors.v3TextSecondary),
+                                ),
                         ),
                       ),
                     ),

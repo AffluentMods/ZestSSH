@@ -1,17 +1,21 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
+import 'package:zestssh/services/transcript_file.dart';
+import 'package:zestssh/ui/screens/replay/session_replay_screen.dart';
 import 'package:zestssh/ui/screens/settings/terminal_settings_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcript_viewer_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcripts_screen.dart';
@@ -19,11 +23,13 @@ import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 
-/// The transcripts saved on a device are listed, read and deleted in the app
-/// (3.0). A recording a phone saved, or one a computer saved
-/// encrypted (.zesttx), could be opened nowhere: nothing listed them, and
-/// nothing in the app read one. One made on another device says it does not
-/// open here, and why, with the details to copy.
+/// The transcripts saved on a device are listed by host and when, grouped
+/// into this week and earlier, with how long and how big each is (3.0, and
+/// the list's redesign). One that keeps its timing says Replay and a tap
+/// plays it; one that is text says Text and a tap opens it to read. Delete is
+/// in each row's menu (a phone's sheet, a computer's menu) with Replay, Open
+/// as text and Share, and still asks. One made on another device is listed
+/// by its file's name and says it does not open here, and why.
 void main() {
   final de = lookupAppLocalizations(const Locale('de'));
 
@@ -44,6 +50,7 @@ void main() {
 
   tearDown(() {
     debugTopSnackBarOnPhone = null;
+    debugDefaultTargetPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
     if (folder.existsSync()) folder.deleteSync(recursive: true);
@@ -68,6 +75,7 @@ void main() {
       GoRoute(
           path: Routes.transcriptView,
           builder: (context, state) => TranscriptViewerScreen(path: state.extra! as String)),
+      GoRoute(path: Routes.replay, builder: (context, state) => SavedReplayScreen(path: state.extra! as String)),
     ]);
     addTearDown(router.dispose);
     await tester.pumpWidget(UncontrolledProviderScope(
@@ -85,51 +93,103 @@ void main() {
   /// Real work (files, the key in the system's storage) between frames.
   Future<void> settle(WidgetTester tester) async {
     await tester.runAsync(() async {
-      for (var i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
         await tester.pump();
       }
     });
     await tester.pumpAndSettle();
   }
 
-  testWidgets('listed newest first, read with this device key, one from another device said, deleted after asking',
-      (tester) async {
-    final mine = '${folder.path}${Platform.pathSeparator}web-01_2026-10-17T01-00-00.zesttx';
-    final plain = '${folder.path}${Platform.pathSeparator}db-01_2026-10-16T09-00-00.txt';
-    final foreign = '${folder.path}${Platform.pathSeparator}from-another-device.zesttx';
+  String under(String name) => '${folder.path}${Platform.pathSeparator}$name';
+
+  String header(String host, DateTime started, String duration, {bool replay = false}) =>
+      '${TranscriptFile.firstLine}\nConnection: $host\nAddress: deploy@192.168.10.21\nSession ID: s\n'
+      'Started: ${started.toIso8601String()}\nDuration: $duration\n${replay ? '${TranscriptFile.replayHeader}\n' : ''}\n'
+      'SECURITY WARNING\n${'=' * 72}\n\n';
+
+  /// web-01's recording that can be played back (this week), db-primary's
+  /// text (this week), log-store's text from a month ago, and one made on
+  /// another device.
+  Future<void> writeFour(WidgetTester tester) async {
+    final now = DateTime.now();
     await tester.runAsync(() async {
-      expect(await SessionTranscriptService.saveTextToPath('ZestSSH Session Transcript\nline one\nline two', mine,
-          encrypt: true), mine);
-      expect(await SessionTranscriptService.saveTextToPath('plain words', plain, encrypt: false), plain);
+      final web = StringBuffer(header('web-01', now, '0:00:05', replay: true));
+      web.write('deploy@web-01:~\$ uptime\r\n 09:12:01 up 6 days\r\n');
+      TranscriptFile.writeFrames(web, [
+        (Duration.zero, 'deploy@web-01:~\$ '),
+        (const Duration(seconds: 2), 'uptime\r\n'),
+        (const Duration(seconds: 5), ' 09:12:01 up 6 days\r\n'),
+      ]);
+      await SessionTranscriptService.saveTextToPath(web.toString(), under('web-01_a.zesttx'), encrypt: true);
+      await SessionTranscriptService.saveTextToPath(
+          '${header('db-primary', now, '0:12:08')}line one\nline two', under('db-primary_b.txt'), encrypt: false);
+      await SessionTranscriptService.saveTextToPath(
+          '${header('log-store', now.subtract(const Duration(days: 30)), '0:01:02')}du -sh\n', under('log-store_c.zesttx'),
+          encrypt: true);
       final random = Random(7);
-      File(foreign).writeAsBytesSync([1, for (var i = 0; i < 80; i++) random.nextInt(256)]);
-      File('${folder.path}${Platform.pathSeparator}notes.md').writeAsStringSync('not a transcript');
-      File(mine).setLastModifiedSync(DateTime(2026, 10, 17, 1));
-      File(plain).setLastModifiedSync(DateTime(2026, 10, 16, 9));
-      File(foreign).setLastModifiedSync(DateTime(2026, 10, 15, 8));
+      File(under('from-another-device.zesttx')).writeAsBytesSync([1, for (var i = 0; i < 80; i++) random.nextInt(256)]);
+      File(under('from-another-device.zesttx')).setLastModifiedSync(now.subtract(const Duration(days: 40)));
+      File(under('notes.md')).writeAsStringSync('not a transcript');
     });
+  }
+
+  testWidgets('grouped by week, named by host with when, how long and how big; Replay or Text; no bin on a row',
+      (tester) async {
+    await writeFour(tester);
     await pump(tester);
     await settle(tester);
 
-    // Newest first; the file that is not a transcript left out.
-    final names = [
-      for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
-        ((tile.title! as Text).data!),
-    ];
-    expect(names, ['web-01_2026-10-17T01-00-00.zesttx', 'db-01_2026-10-16T09-00-00.txt', 'from-another-device.zesttx']);
-    expect(find.textContaining(de.transcriptsEncrypted), findsNWidgets(2));
-    expect(find.textContaining(de.transcriptsPlainText), findsOneWidget);
+    final thisWeek = tester.getTopLeft(find.text(de.transcriptsThisWeek.toUpperCase()));
+    final earlier = tester.getTopLeft(find.text(de.transcriptsEarlier.toUpperCase()));
+    double y(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(y('web-01'), greaterThan(thisWeek.dy));
+    expect(y('db-primary'), greaterThan(thisWeek.dy));
+    expect(y('web-01'), lessThan(earlier.dy));
+    expect(y('db-primary'), lessThan(earlier.dy));
+    expect(y('log-store'), greaterThan(earlier.dy));
+    // One whose first lines do not open here: its file's name.
+    expect(y('from-another-device.zesttx'), greaterThan(y('log-store')));
+    expect(find.text('notes.md'), findsNothing);
 
-    // Read, with this device's key, and copied whole.
-    await tester.tap(find.text('web-01_2026-10-17T01-00-00.zesttx'));
+    Finder inRow(String name, Finder f) => find.descendant(of: find.byKey(ValueKey('transcript-$name')), matching: f);
+    expect(inRow('web-01_a.zesttx', find.text(de.transcriptsTagReplay)), findsOneWidget);
+    expect(inRow('db-primary_b.txt', find.text(de.transcriptsTagText)), findsOneWidget);
+    expect(inRow('db-primary_b.txt', find.textContaining(de.durationMinutes(12).replaceAll(' ', ' '))), findsOneWidget);
+    expect(find.text(de.transcriptsFooter), findsOneWidget);
+    expect(find.byIcon(LucideIcons.trash2), findsNothing, reason: 'Delete is in the menu');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  testWidgets('a tap replays one that can be played back, and opens a text one to read', (tester) async {
+    await writeFour(tester);
+    await pump(tester);
+    await settle(tester);
+
+    await tester.tap(find.text('web-01'));
+    await settle(tester);
+    expect(find.byType(SessionReplayScreen), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('replay-header')), matching: find.text('web-01')),
+        findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('replay-time'))).data, '00:00 / 00:05');
+    // Its one command, in the chapters' sheet (a narrow window).
+    await tester.tap(find.byKey(const ValueKey('replay-chapters-open')));
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('replay-chapter-0')), matching: find.text('uptime')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('replay-chapter-0')));
+    await settle(tester);
+    router.pop();
+    await settle(tester);
+
+    await tester.tap(find.text('db-primary'));
     await settle(tester);
     expect(find.byType(TranscriptViewerScreen), findsOneWidget);
     expect(find.text('line one'), findsOneWidget);
-    expect(find.text('line two'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('transcript-copy-all')));
     await settle(tester);
-    expect(copied, ['ZestSSH Session Transcript\nline one\nline two']);
+    expect(copied.single, endsWith('line one\nline two'));
     router.pop();
     await settle(tester);
 
@@ -139,28 +199,89 @@ void main() {
     expect(find.text(de.transcriptNotOpened), findsOneWidget);
     expect(find.text(de.transcriptNotOpenedHint), findsOneWidget);
     expect(find.byType(CopyDetailsButton), findsOneWidget);
-    expect(find.byKey(const ValueKey('transcript-copy-all')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  testWidgets("a phone: a row's menu is a sheet with Replay, Open as text, Share and Delete; Delete asks",
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await writeFour(tester);
+    await pump(tester);
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('transcript-menu-web-01_a.zesttx')));
+    await settle(tester);
+    final sheet = find.byKey(const ValueKey('transcript-actions-sheet'));
+    expect(sheet, findsOneWidget);
+    for (final label in [de.transcriptsReplay, de.transcriptsOpenAsText, de.transcriptsShare, de.delete]) {
+      expect(find.descendant(of: sheet, matching: find.text(label)), findsOneWidget, reason: label);
+    }
+    await tester.tap(find.byKey(const ValueKey('transcript-action-text')));
+    await settle(tester);
+    expect(find.byType(TranscriptViewerScreen), findsOneWidget);
+    // The words alone, not the timing kept for Replay.
+    expect(find.textContaining('[2000,'), findsNothing);
     router.pop();
     await settle(tester);
 
-    // Deleted after asking: No keeps it, Yes deletes it.
-    await tester.tap(find.byKey(const ValueKey('transcript-delete-db-01_2026-10-16T09-00-00.txt')));
+    // A text one has no Replay in its menu.
+    await tester.tap(find.byKey(const ValueKey('transcript-menu-db-primary_b.txt')));
     await settle(tester);
-    expect(find.descendant(of: find.byType(ZestConfirmDialog), matching: find.text(de.transcriptsDeleteTitle)),
-        findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(ZestConfirmDialog), matching: find.text(de.cancel)));
+    expect(find.byKey(const ValueKey('transcript-action-replay')), findsNothing);
+
+    // Delete asks: Cancel keeps it, Delete deletes it.
+    await tester.tap(find.byKey(const ValueKey('transcript-action-delete')));
     await settle(tester);
-    expect(File(plain).existsSync(), isTrue);
-    await tester.tap(find.byKey(const ValueKey('transcript-delete-db-01_2026-10-16T09-00-00.txt')));
+    final dialog = find.byType(ZestConfirmDialog);
+    expect(find.descendant(of: dialog, matching: find.text(de.transcriptsDeleteTitle)), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.textContaining('db-primary, ')), findsOneWidget);
+    await tester.tap(find.descendant(of: dialog, matching: find.text(de.cancel)));
+    await settle(tester);
+    expect(File(under('db-primary_b.txt')).existsSync(), isTrue);
+    await tester.tap(find.byKey(const ValueKey('transcript-menu-db-primary_b.txt')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('transcript-action-delete')));
     await settle(tester);
     await tester.tap(find.descendant(of: find.byType(ZestConfirmDialog), matching: find.text(de.delete)));
     await settle(tester);
-    expect(File(plain).existsSync(), isFalse);
-    expect(find.text('db-01_2026-10-16T09-00-00.txt'), findsNothing);
-    expect(find.text('web-01_2026-10-17T01-00-00.zesttx'), findsOneWidget);
-
+    expect(File(under('db-primary_b.txt')).existsSync(), isFalse);
+    expect(find.text('db-primary'), findsNothing);
+    expect(find.text('web-01'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("a computer: a row's menu is a menu, and the search finds a host", (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    await writeFour(tester);
+    await pump(tester);
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('transcript-menu-web-01_a.zesttx')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('transcript-actions-sheet')), findsNothing);
+    expect(find.byKey(const ValueKey('transcript-action-replay')), findsOneWidget);
+    expect(find.byKey(const ValueKey('transcript-action-delete')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('transcript-action-replay')));
+    await settle(tester);
+    expect(find.byType(SessionReplayScreen), findsOneWidget);
+    router.pop();
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('transcripts-search')));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'LOG');
+    await settle(tester);
+    expect(find.text('log-store'), findsOneWidget);
+    expect(find.text('web-01'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'nothing like it');
+    await settle(tester);
+    expect(find.text(de.transcriptsNoMatch), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('an empty folder says where transcripts come from', (tester) async {

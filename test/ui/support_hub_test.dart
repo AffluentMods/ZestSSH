@@ -1804,7 +1804,8 @@ void main() {
         recordingModeProvider.overrideWith((ref) => false),
       ]);
       addTearDown(container.dispose);
-      await tester.binding.setSurfaceSize(const Size(1440, 1100));
+      // Tall enough for the whole home: Ask Astryx's card is at its top (4.2.x).
+      await tester.binding.setSurfaceSize(const Size(1440, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(UncontrolledProviderScope(
         container: container,

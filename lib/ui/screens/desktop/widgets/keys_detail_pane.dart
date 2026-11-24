@@ -161,6 +161,7 @@ class KeysDetailPane extends ConsumerWidget {
           rules: rules,
           authority: authority,
           authorityOfThis: authorityOfThis == null ? null : crateName(authorityOfThis.crateId),
+          defaultUser: ref.watch(defaultUsernameProvider),
         );
       },
     );
@@ -175,6 +176,7 @@ class KeysDetailPane extends ConsumerWidget {
     required ItemRules rules,
     CrateAuthorityView? authority,
     String? authorityOfThis,
+    required String defaultUser,
   }) {
     final l10n = AppLocalizations.of(context)!;
     final isCreating = controller.isCreating;
@@ -294,7 +296,7 @@ class KeysDetailPane extends ConsumerWidget {
               RecordingMaskedField(
                 label: l10n.identityUsername,
                 value: Redactable.username(controller.usernameController.text),
-                placeholder: l10n.identityUsernameHint,
+                placeholder: defaultUser,
                 isMono: true,
                 labelWidth: _keysLabelWidth(context, l10n),
               )
@@ -302,7 +304,7 @@ class KeysDetailPane extends ConsumerWidget {
               ZestField(
                 label: l10n.identityUsername,
                 controller: controller.usernameController,
-                placeholder: l10n.identityUsernameHint,
+                placeholder: defaultUser,
                 isMono: true,
                 labelWidth: _keysLabelWidth(context, l10n),
               ),

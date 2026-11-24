@@ -177,4 +177,73 @@ void main() {
     expect(a.kind, AssistantAnswerKind.degraded);
     expect(a.docs.map((d) => d.name), ['Connection errors']);
   });
+
+  test('the setup details go only when given, scrubbed and cut; asking for them and saying no are told apart', () {
+    final long = 'x' * 500;
+    var r = AssistantService.request(
+      question: 'q',
+      setup: ['Device: computer, computer layout', '', 'user=root password=hunter22', long, for (var i = 0; i < 100; i++) 'l$i'],
+      setupCanShare: true,
+    );
+    final lines = (r['setup'] as List).cast<String>();
+    expect(lines.first, 'Device: computer, computer layout');
+    expect(lines, isNot(contains('')));
+    expect(lines.join(' '), isNot(contains('hunter22')));
+    expect(lines.every((l) => l.length <= AssistantService.setupLineMax), isTrue);
+    expect(lines.length, lessThanOrEqualTo(AssistantService.setupLinesMax));
+    expect(r.containsKey('setup_can_share'), isFalse, reason: 'shared: nothing to ask for');
+    r = AssistantService.request(question: 'q', setupCanShare: true);
+    expect([r.containsKey('setup'), r['setup_can_share'], r.containsKey('setup_declined')], [false, true, false]);
+    r = AssistantService.request(question: 'q', setupCanShare: true, setupDeclined: true);
+    expect([r.containsKey('setup_can_share'), r['setup_declined']], [false, true]);
+    r = AssistantService.request(question: 'q');
+    expect(r.keys.toSet(), {'question', 'history'});
+  });
+
+  test('Astryx asking for the setup, the lines an answer used and the settings it names', () {
+    final w = AssistantAnswer.fromJson({'status': 'wants_setup', 'answer': '', 'setup_reason': ' A setting. '});
+    expect(w.kind, AssistantAnswerKind.wantsSetup);
+    expect(w.setupReason, 'A setting.');
+    final a = AssistantAnswer.fromJson({
+      'status': 'ok',
+      'answer': 'x',
+      'setup_used': [3, -1, 'x', 1],
+      'settings': ['Keyboard and mouse > Right-click paste', '', 7, 'y' * 200, 'b', 'c', 'd'],
+    });
+    expect(a.setupUsed, [3, 1]);
+    expect(a.settings, ['Keyboard and mouse > Right-click paste', 'b', 'c'], reason: 'the bad ones dropped, then three');
+  });
+
+  test('the status says whether the setup details can go', () {
+    expect(AssistantStatus.fromJson({'available': true, 'limits': {'setup_lines_max': 80}}).takesSetup, isTrue);
+    expect(AssistantStatus.fromJson({'available': true, 'limits': {}}).takesSetup, isFalse);
+  });
+
+  test('whether an answer helped: a count to POST /assistant/feedback, and never an error', () async {
+    late http.Request seen;
+    final s = service((r) async {
+      seen = r;
+      return http.Response('', 204);
+    });
+    expect(await s.feedback(helpful: false, token: 'abc'), isTrue);
+    expect(seen.url.toString(), '$base/assistant/feedback');
+    expect(jsonDecode(seen.body), {'helpful': false, 'token': 'abc'});
+    expect(await service((r) async => throw const SocketException('down')).feedback(helpful: true, token: 'a'), isFalse);
+    expect(await service((r) async => http.Response('', 204), token: null).feedback(helpful: true, token: 'a'), isFalse);
+    // The answer's token, read as it came.
+    expect(AssistantAnswer.fromJson({'status': 'ok', 'answer': 'x', 'feedback_token': 'f' * 32}).feedbackToken, 'f' * 32);
+    expect(AssistantAnswer.fromJson({'status': 'ok', 'answer': 'x', 'feedback_token': 'f' * 65}).feedbackToken, isNull);
+  });
+
+  test('a long answer goes back as history at what the server takes; setup lines only ever cut at the end', () {
+    final r = AssistantService.request(
+      question: 'and then?',
+      history: [const AssistantTurn.user('q'), AssistantTurn.astryx('a' * 6000)],
+    );
+    expect(((r['history'] as List).last as Map)['content'], hasLength(AssistantService.historyTurnMax));
+    final lines = AssistantService.setupLinesForRequest(
+        ['one', '', 'three', 'x' * 100, 'y' * 100],
+        totalMax: 120, lineMax: 300, linesMax: 80);
+    expect(lines, ['one', '-', 'three', 'x' * 100], reason: 'the empty line keeps its place; the last over the total is left off');
+  });
 }

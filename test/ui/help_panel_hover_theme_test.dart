@@ -98,7 +98,8 @@ void main() {
         cs.onBackgroundSubtle.toARGB32(),
       };
 
-      await tester.binding.setSurfaceSize(const Size(1200, 900));
+      // Tall enough for the whole home: Ask Astryx's card is at its top (4.2.x).
+      await tester.binding.setSurfaceSize(const Size(1200, 1300));
       await tester.pumpWidget(harness());
       await tester.pumpAndSettle();
       expect(rows(), findsAtLeast(8));

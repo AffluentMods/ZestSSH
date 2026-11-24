@@ -19,10 +19,15 @@ import 'package:zestssh/utils/logger.dart';
 /// replaced, for example by the lock screen) leaves its question queued for
 /// the next pending check, so nothing is lost and nothing is answered
 /// without the person.
+///
+/// [track], where given, wraps each dialog as it is shown (a phone's way of
+/// bringing a question back above a page opened over it: every dialog of a
+/// run, not only the first).
 Future<void> showServerQuestions(
   BuildContext context,
   WidgetRef ref, {
   required bool Function() isMounted,
+  Future<void> Function(Future<void> Function() show)? track,
 }) async {
   ServerQuestionRequest? next() => ref.read(serverQuestionProvider);
   var request = next();
@@ -30,8 +35,9 @@ Future<void> showServerQuestions(
     final current = request;
     if (current.isOpen) {
       try {
+        Future<void> show() => showServerQuestionDialog(context, current);
         await Future.any<void>([
-          showServerQuestionDialog(context, current),
+          track == null ? show() : track(show),
           // Withdrawn while showing: the dialog closes itself.
           current.answer.then((_) {}),
         ]);

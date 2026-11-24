@@ -41,6 +41,44 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "4.3.0",
+    date: "November 2026",
+    tag: "Ask Astryx",
+    sections: [
+      ChangelogSection(ChangelogCategory.security, [
+        ChangelogNote("Local hosts that run a startup command, a snippet, variables or a program ask once after this update before they run it. A local host's variables go into the program's environment and are never typed into it"),
+        ChangelogNote("AI apps (MCP, preview): a command with a hidden line break, a tab or an unusual space is refused, opening a session asks once for each host, and the queue and time limits are tighter", ChangelogTier.pro),
+      ]),
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Ask Astryx, redesigned and in the app: one conversation, your question at the top and the box at the bottom. It can ask for your setup details, which go only if you turn on Share my setup, and you can tell it whether the answer fixed it"),
+        ChangelogNote("Send a file or photo to the server: from a terminal's menu (Send a file or photo), the command palette, or by pasting an image. It goes to a private folder on the server and its path is typed where the cursor is, for Claude Code and other programs that read a file by its path. On a computer, files dropped on an SSH terminal go up the same way"),
+        ChangelogNote("The editor's Open a file is a real picker: this computer, the file's own server and every connected one, several files at once. A file pane opens the files you selected in the editor"),
+        ChangelogNote("Automation on a computer: Schedules is a tab with Run now, and a run that failed says why"),
+        ChangelogNote("Replay and Saved transcripts, redesigned: a replay lists its commands as chapters, finds text, marks errors, plays faster and skips pauses, and transcripts are grouped by week. Recordings made from 4.3 on replay with their timing"),
+        ChangelogNote("The new host form has a Username box when no key is chosen, so you no longer need a key to sign in as someone other than root. A phone's Settings has Default username (Terminal and SSH)"),
+        ChangelogNote("PuTTY import is a dialog that knows which hosts are here already, and a phone's network scan shows names and what answers on port 22"),
+        ChangelogNote("Empty Automation and Snippets pages start you off with templates, starters and your command history"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("Remote screens on Windows and Linux are much lighter on the graphics card. A fast-changing VNC or RDP screen could hang or crash the app with some graphics drivers"),
+        ChangelogNote("iPad and phones: holding delete keeps up with the keyboard, a hardware keyboard types at once without tapping the keyboard key first, and the key row's arrows and DEL repeat sooner and faster"),
+        ChangelogNote("Test connection goes the way a session goes: through Connect via and a network's route, with a key held by an SSH agent (1Password, Bitwarden, a security key), and as Settings' default user"),
+        ChangelogNote("Remote screens on phones and tablets: the mouse buttons and the scroll strip can be moved"),
+        ChangelogNote("File panes' path bar shows as many folders as fit"),
+        ChangelogNote("A phone's server page shows its numbers first"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("The mouse wheel and a finger's swipe scroll programs that read the mouse, such as Claude Code's chat. They were sent as the wheel with Shift held"),
+        ChangelogNote("tmux mode: the keyboard did nothing on servers with tmux older than 3.0, and window names with a quote work there too"),
+        ChangelogNote("A sign-in question that a page opened over comes back on top"),
+        ChangelogNote("A host saved from the phone's hosts bar as user@host keeps its user"),
+        ChangelogNote("A scheduled task that is already due says it runs within a minute"),
+        ChangelogNote("Set up this PC for remote screens: Network Level Authentication is only turned on where it is not set, and a change is rolled back if a later step fails"),
+        ChangelogNote("The file editor keeps the keyboard in the shell, and the lock screen, tmux, the SFTP dock, tabs and Back behave with it open"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "4.2.0",
     date: "November 2026",
     tag: "Local programs",

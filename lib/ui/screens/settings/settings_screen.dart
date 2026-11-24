@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/config/official_identity.dart';
-import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere;
+import 'package:zestssh/ui/screens/import/putty_import_screen.dart' show puttyImportHere, showPuttyImport;
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -35,6 +35,9 @@ import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show copySet
 import 'package:zestssh/ui/screens/security/security_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/language_picker.dart';
 import 'package:zestssh/ui/screens/settings/phone_settings_search.dart';
+import 'package:zestssh/providers/settings_jump_provider.dart' show settingsRowJumpProvider;
+import 'package:zestssh/ui/screens/desktop/widgets/settings_inline_view.dart' show settingRowNameFor;
+import 'package:zestssh/features/tickets/support_setup.dart' show setupSettingFor;
 import 'package:zestssh/ui/screens/settings/reachability_checks_setting.dart';
 import 'package:zestssh/ui/screens/settings/widgets/font_picker.dart';
 import 'package:zestssh/ui/screens/settings/widgets/theme_picker.dart';
@@ -140,10 +143,42 @@ class SettingsBody extends ConsumerStatefulWidget {
   ConsumerState<SettingsBody> createState() => _SettingsBodyState();
 }
 
+/// What a phone's Settings search finds the setting [label] names by
+/// ("Terminal and SSH > Scrollback buffer"): the name a phone's Settings
+/// gives it, else a computer's, whichever the search finds; null where it
+/// finds neither (Ask Astryx then shows no button for it).
+String? phoneSettingSearchFor(String label, AppLocalizations l10n) {
+  for (final name in [setupSettingFor(label)?.nameIn(l10n, phone: true), settingRowNameFor(label, l10n)]) {
+    if (name != null && searchPhoneSettings(name, l10n).isNotEmpty) return name;
+  }
+  return null;
+}
+
 class _SettingsBodyState extends ConsumerState<SettingsBody> {
   // The phone's search (3.0 UI): its field, and what is typed in it.
   final _search = TextEditingController();
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // One setting asked for (Ask Astryx's button under an answer): the search
+    // opens showing it, where the phone's search finds it by that name.
+    final label = ref.read(settingsRowJumpProvider);
+    if (label != null) {
+      Future.microtask(() {
+        if (!mounted) return;
+        ref.read(settingsRowJumpProvider.notifier).state = null;
+        final l10n = AppLocalizations.of(context);
+        final shown = l10n == null ? null : phoneSettingSearchFor(label, l10n);
+        if (shown == null) return;
+        setState(() {
+          _search.text = shown;
+          _query = shown;
+        });
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -1293,7 +1328,7 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
                 title: Text(l10n.settingsMobPuttySessions),
                 onTap: () {
                   Navigator.pop(ctx);
-                  context.push(Routes.puttyImport);
+                  showPuttyImport(context);
                 },
               ),
             const SizedBox(height: 8),

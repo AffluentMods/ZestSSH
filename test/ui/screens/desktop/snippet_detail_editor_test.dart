@@ -136,8 +136,8 @@ void main() {
 
     // Label + command make the snippet valid (Save enabled). A variable name
     // that does NOT collide with a column header ("Name"/"Default"/…).
-    await tester.enterText(fieldWithHint('Restart Docker'), 'Restart web');
-    await tester.enterText(fieldWithHint(r'docker restart ${NAME:-web}'),
+    await tester.enterText(fieldWithHint('e.g. Restart Docker'), 'Restart web');
+    await tester.enterText(fieldWithHint(r'e.g. docker restart ${NAME}'),
         r'docker restart ${CONTAINER}');
     await tester.pumpAndSettle();
 
@@ -147,7 +147,7 @@ void main() {
 
     // Defaults are edited in the command itself now (the Default column is
     // read-only). Add `:-web` to the command → the row updates live.
-    await tester.enterText(fieldWithHint(r'docker restart ${NAME:-web}'),
+    await tester.enterText(fieldWithHint(r'e.g. docker restart ${NAME}'),
         r'docker restart ${CONTAINER:-web}');
     await tester.pumpAndSettle();
 
@@ -180,8 +180,8 @@ void main() {
     await tester.pumpWidget(host(null));
     await tester.pumpAndSettle();
 
-    await tester.enterText(fieldWithHint('Restart Docker'), 'Logs');
-    await tester.enterText(fieldWithHint(r'docker restart ${NAME:-web}'),
+    await tester.enterText(fieldWithHint('e.g. Restart Docker'), 'Logs');
+    await tester.enterText(fieldWithHint(r'e.g. docker restart ${NAME}'),
         r'docker logs ${CONTAINER}');
     await tester.pumpAndSettle();
 

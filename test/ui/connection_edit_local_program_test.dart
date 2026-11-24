@@ -131,8 +131,8 @@ void main() {
     await settle(tester);
     final saved = LocalProgram.decode((await db.connectionsDao.getById('h-tool'))!.localProgram);
     expect(saved, kept.copyWith(arguments: 'app.py --port 9090', runsOn: {'linux', 'macos'}));
-    expect(LocalProgramTrust(prefs).agreed('h-tool', saved.fingerprint('')), isTrue,
-        reason: 'saved in the form here: not asked about when it is opened here');
+    expect(LocalProgramTrust(prefs).agreed('h-tool', LocalHostRun(program: saved).fingerprint), isTrue,
+        reason: 'changed in the form here: not asked about when it is opened here');
     await tester.pump(const Duration(seconds: 7));
     await finish(tester);
   });
@@ -169,7 +169,52 @@ void main() {
     final tool = (await db.select(db.connections).get()).singleWhere((c) => c.id.length > 8 && c.localProgram != null);
     expect(LocalProgram.decode(tool.localProgram),
         const LocalProgram(program: 'pwsh', startIn: r'C:\work', runsOn: {'windows'}));
-    expect(LocalProgramTrust(prefs).agreed(tool.id, LocalProgram.decode(tool.localProgram).fingerprint('')), isTrue);
+    expect(LocalProgramTrust(prefs).agreed(tool.id, LocalHostRun.of(localProgram: tool.localProgram).fingerprint),
+        isTrue);
+    await tester.pump(const Duration(seconds: 7));
+    await finish(tester);
+  });
+
+  // Found in a security review: any save of a host that came from somewhere
+  // else, a new name too, counted as agreeing to what it runs, unread; and
+  // the program was written from the form, over a sync's change made while
+  // the form was open.
+  Finder labelField(String text) =>
+      find.byWidgetPredicate((w) => w is TextFormField && w.controller?.text == text, skipOffstage: false);
+
+  testWidgets('a save that changes only the name agrees to nothing it runs', (tester) async {
+    debugHostFormOnComputer = true;
+    debugHostFormLocalShell = true;
+    await pump(tester, ConnectionEditScreen(connectionId: 'h-tool', inDialog: true, onClose: () {}));
+    await tester.enterText(labelField('h-tool').first, 'Tool');
+    await settle(tester);
+    await tester.tap(find.text(en.connectionSaveChanges));
+    await settle(tester);
+    final row = (await db.connectionsDao.getById('h-tool'))!;
+    expect(row.label, 'Tool');
+    expect(LocalProgramTrust(prefs).agreed('h-tool', LocalHostRun.of(localProgram: row.localProgram).fingerprint), isFalse,
+        reason: 'it came from somewhere else and nothing of what it runs was touched: it asks when opened');
+    await tester.pump(const Duration(seconds: 7));
+    await finish(tester);
+  });
+
+  testWidgets('a program a sync changed while the form was open stays as the sync left it', (tester) async {
+    debugHostFormOnComputer = true;
+    debugHostFormLocalShell = true;
+    await pump(tester, ConnectionEditScreen(connectionId: 'h-tool', inDialog: true, onClose: () {}));
+    final synced = kept.copyWith(arguments: 'app.py --port 7070').encode();
+    await (db.update(db.connections)..where((t) => t.id.equals('h-tool'))).write(ConnectionsCompanion(
+      localProgram: Value(synced),
+      updatedAt: Value(DateTime.utc(2026, 11, 22)),
+    ));
+    await tester.enterText(labelField('h-tool').first, 'Tool');
+    await settle(tester);
+    await tester.tap(find.text(en.connectionSaveChanges));
+    await settle(tester);
+    final row = (await db.connectionsDao.getById('h-tool'))!;
+    expect(row.label, 'Tool');
+    expect(row.localProgram, synced, reason: 'the form still held the program it read: the sync\'s change stands');
+    expect(LocalProgramTrust(prefs).agreed('h-tool', LocalHostRun.of(localProgram: synced).fingerprint), isFalse);
     await tester.pump(const Duration(seconds: 7));
     await finish(tester);
   });

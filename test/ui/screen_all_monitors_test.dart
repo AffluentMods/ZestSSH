@@ -56,6 +56,11 @@ class _Spanner implements MonitorSpanner {
 
   @override
   Future<void> unspan() async => calls.add('unspan');
+
+  final changes = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get displaysChanged => changes.stream;
 }
 
 // A 1920 x 1080 primary at 100%, and a 2560 x 1440 at 150% to its right, a little higher.
@@ -243,6 +248,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(engine.layouts.length, before);
       expect(layer, findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('a monitor taken away while on all monitors: the span is left, the window put back', (tester) async {
+      final (shell, _) = await connect(tester, ScreenProtocol.rdp);
+      await pump(tester, shell);
+      await openMenu(tester);
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(layer, findsOneWidget);
+      spanner.list = const [_primary];
+      spanner.changes.add(null);
+      await tester.pumpAndSettle();
+      expect(spanner.calls.last, 'unspan');
+      expect(layer, findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('a monitor plugged in after the screen opened: offered when the menu opens', (tester) async {
+      spanner.list = const [_primary];
+      final (shell, _) = await connect(tester, ScreenProtocol.rdp);
+      await pump(tester, shell);
+      spanner.list = const [_primary, _right];
+      await openMenu(tester);
+      await tester.pumpAndSettle();
+      expect(item, findsOneWidget, reason: 'counted again as the menu opens, not only when the pane did');
       await finish(tester);
     });
 

@@ -4,7 +4,13 @@
 // engine, in remote pixels, X keysyms and scancodes. The view's size goes too (RDP resizes the
 // desktop to it where the server allows). On phones: two touch modes (TouchMode), pinch to zoom
 // and pan, and the soft keyboard's text (SoftKeyboard).
+//
+// With ZS_TEXTURE=1 on Windows (4.3, the app's way there): no image per tile; the tiles go into
+// one picture the Rust library keeps (ScreenTexturePixels), which the engine copies into the one
+// texture it keeps (the app's windows/runner/screen_texture.cpp registers it).
 import 'dart:async';
+import 'dart:ffi' show Bool, Int64, NativeFunction, NativeFunctionPointer, Pointer, Void;
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -14,7 +20,45 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:zest_native/screen.dart';
 
+import 'env.dart';
 import 'keysyms.dart';
+
+typedef _MarkC = Bool Function(Pointer<Void>, Int64);
+typedef _Mark = bool Function(Pointer<Void>, int);
+
+/// The engine's texture the picture goes into (ZS_TEXTURE=1, Windows).
+class _Texture {
+  _Texture(this.pixels, this.id, this.registrar, this.mark);
+  static const channel = MethodChannel('zestssh/screen_texture');
+  final ScreenTexturePixels pixels;
+  final int id;
+  final Pointer<Void> registrar;
+  final _Mark mark;
+
+  static Future<_Texture?> open() async {
+    final pixels = ScreenTexturePixels.open();
+    if (pixels == null) return null;
+    final a = await channel.invokeMapMethod<String, Object?>('register', {
+      'callback': ScreenTexturePixels.pixelBufferCallback,
+      'data': pixels.id,
+    });
+    if (a == null) {
+      pixels.dispose();
+      return null;
+    }
+    return _Texture(
+      pixels,
+      a['texture']! as int,
+      Pointer<Void>.fromAddress(a['registrar']! as int),
+      Pointer<NativeFunction<_MarkC>>.fromAddress(a['mark']! as int).asFunction<_Mark>(isLeaf: true),
+    );
+  }
+
+  void dispose() {
+    channel.invokeMethod<void>('unregister', {'texture': id});
+    pixels.dispose();
+  }
+}
 
 class _Tile {
   _Tile(this.x, this.y, this.image);
@@ -41,7 +85,22 @@ class FrameTimes {
 class ScreenController extends ChangeNotifier {
   ScreenController(this.session) {
     _sub = session.events.listen(_onEvent);
+    if (Platform.isWindows && env['ZS_TEXTURE'] == '1') {
+      _deciding = true;
+      _Texture.open().then((t) {
+        texture = t;
+        stderr.writeln('ZS_TEXTURE: ${t == null ? 'none, tiles' : 'texture ${t.id}'}');
+        _deciding = false;
+        _pull();
+      });
+    }
   }
+
+  _Texture? texture;
+  bool _deciding = false;
+
+  /// The texture holds a picture.
+  bool get hasTexturePicture => texture != null && _tilesWidth > 0;
 
   final ScreenSession session;
   late final StreamSubscription<ScreenEvent> _sub;
@@ -88,6 +147,7 @@ class ScreenController extends ChangeNotifier {
   }
 
   Future<void> _pull() async {
+    if (_deciding) return;
     if (_busy) {
       _again = true;
       return;
@@ -98,6 +158,27 @@ class ScreenController extends ChangeNotifier {
         _again = false;
         final frame = session.takeFrame();
         if (frame == null) break;
+        final t = texture;
+        if (t != null) {
+          try {
+            t.pixels.put(frame);
+            final imagesUs = ScreenSession.nowUs();
+            _tilesWidth = width = frame.width;
+            _tilesHeight = height = frame.height;
+            t.mark(t.registrar, t.id);
+            final first = frame.firstChangeUs, done = frame.lastDoneUs, taken = frame.takenUs;
+            final n = frame.tiles.length, bytes = frame.bytes, updates = frame.updates;
+            SchedulerBinding.instance.addPostFrameCallback((_) {
+              painted.add(FrameTimes(first, done, taken, imagesUs, ScreenSession.nowUs(), n, bytes, updates));
+            });
+            notifyListeners();
+          } finally {
+            frame.free();
+          }
+          // One a frame, as the tiles' path paces itself by awaiting its images.
+          await SchedulerBinding.instance.endOfFrame;
+          continue;
+        }
         try {
           final images = await Future.wait(frame.tiles.map(_image));
           final imagesUs = ScreenSession.nowUs();
@@ -542,6 +623,7 @@ class ScreenController extends ChangeNotifier {
     _longPress?.cancel();
     _sub.cancel();
     _clear();
+    texture?.dispose();
     super.dispose();
   }
 }
@@ -729,7 +811,29 @@ class RemoteScreenView extends StatelessWidget {
           onPointerSignal: controller.scroll,
           child: ColoredBox(
             color: Colors.black,
-            child: CustomPaint(painter: _ScreenPainter(controller), size: Size.infinite),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) {
+                    final t = controller.texture;
+                    if (t == null || !controller.hasTexturePicture) return const SizedBox.shrink();
+                    final s = controller.scale;
+                    return Stack(children: [
+                      Positioned(
+                        left: controller.origin.dx,
+                        top: controller.origin.dy,
+                        width: controller.width * s,
+                        height: controller.height * s,
+                        child: Texture(textureId: t.id, filterQuality: s < 1 ? FilterQuality.low : FilterQuality.none),
+                      ),
+                    ]);
+                  },
+                ),
+                CustomPaint(painter: _ScreenPainter(controller), size: Size.infinite),
+              ],
+            ),
           ),
         ),
       ),

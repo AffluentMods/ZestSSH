@@ -8,7 +8,10 @@
 ///   command or anything a team keeps: a team's hosts are the team's, and
 ///   the preview offers none of them (a team's rules, its watched vaults and
 ///   its session logs were made for people at the keyboard).
-/// * See the sessions open on those hosts, and open one: the session opens
+/// * See the sessions open on those hosts, and open one: the person allows
+///   it once for each host until ZestSSH locks, or AI apps are turned off or
+///   get a new token (opening runs the host's start-up command and starts its
+///   port forwards), and the session opens
 ///   in ZestSSH as one the person opened would, asking them what it would ask
 ///   them (a host key, a password).
 /// * Read what a session's terminal shows: the person allows it once for
@@ -23,7 +26,8 @@
 ///
 /// The server runs only on a computer (Windows, macOS, Linux), only with
 /// Squeezed (or a team seat, which has the full app), only while the switch
-/// is on and the database open, and answers nothing while ZestSSH is locked.
+/// is on and the database open, and answers nothing while ZestSSH is locked:
+/// locking takes back every question and what was allowed for reading.
 /// A plan that ends stops it; the switch is kept for when it comes back.
 library;
 
@@ -35,7 +39,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
-import 'package:xterm/xterm.dart' show Terminal;
+import 'package:xterm/xterm.dart' show BufferLine, Terminal;
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
@@ -149,13 +153,19 @@ class McpServerController extends Notifier<McpStatus> {
     final enabled = ref.watch(mcpEnabledProvider);
     final port = ref.watch(mcpPortProvider);
     final dbReady = ref.watch(dbReadyProvider);
-    final token = ref.watch(mcpTokenProvider);
     final squeezed = ref.watch(isProProvider);
     if (!isDesktopPlatform || !enabled || !dbReady || !squeezed) return const McpOff();
-    final value = token.valueOrNull;
+    // Watched only now: the token is made the first time it is needed (AI
+    // apps turned on, or Settings showing it), never kept for a person who
+    // has not turned AI apps on.
+    final value = ref.watch(mcpTokenProvider).valueOrNull;
     if (value == null) return const McpStarting();
 
+    // These tools are this server's, and the server this token's: a new
+    // token, AI apps turned off or the plan ending make new ones, so what the
+    // person allowed under the old token is asked again.
     final tools = McpTools(ref);
+    ref.onDispose(tools.close);
     final server = McpServer(
       protocol: McpProtocol(
         serverName: 'ZestSSH',
@@ -170,6 +180,12 @@ class McpServerController extends Notifier<McpStatus> {
     ref.onDispose(() {
       disposed = true;
       unawaited(server.stop());
+    });
+    // A PIN lock alone leaves the database open, so the server keeps
+    // running while ZestSSH is locked; every call still running ends (its
+    // question is taken back), and calls that come answer that it is locked.
+    ref.listen<bool>(isAppLockedProvider, (_, locked) {
+      if (locked) server.protocol.cancelAll();
     });
     unawaited(() async {
       try {
@@ -191,7 +207,8 @@ class McpServerController extends Notifier<McpStatus> {
 const kMcpInstructions =
     'ZestSSH is the SSH client of the person you work for. These tools reach the hosts in their own (Personal) '
     'host list and the terminal sessions open in ZestSSH on this computer. Start with list_hosts or list_sessions. '
-    'open_session opens a host in ZestSSH, where the person can see it. read_output needs the person to allow '
+    'open_session opens a host in ZestSSH, where the person can see it, once they allow opening that host. '
+    'read_output needs the person to allow '
     'reading each session once; run_command types one command into a session and needs the person to allow that '
     'command, every time, in ZestSSH\'s window, so say what you are about to run and why. Passwords and keys are '
     'never given out. Team hosts are not offered.';
@@ -202,17 +219,77 @@ const kMcpInstructions =
 /// and overrides, zero-width characters.
 final _formatCharacter = RegExp(r'\p{Cf}', unicode: true);
 
+/// Any spacing but the plain space: a tab, a line break, the line and
+/// paragraph separators (U+2028, U+2029), the no-break and wide spaces, and
+/// the rest of Unicode's separators. A command of one line laid out as
+/// thousands of empty ones showed only its start in the question, with what
+/// it went on to run scrolled out of sight (found in a review).
+///
+/// A tab is refused too. Typed at a prompt it is completion, so what would
+/// run is whatever the shell completed, not what the person read; and no
+/// command needs one (a tab that is part of a word is written `$'\t'`).
+final _otherSpace = RegExp(r'(?! )[\s\p{Z}]', unicode: true);
+
 /// Protocols a session can be opened for and typed into: those with a
 /// terminal and an encrypted connection.
 const _openable = {'ssh', 'mosh', 'et'};
 
+/// How many lines of the end of the terminal [McpTools] looks at to tell
+/// whether a command's output has settled.
+const _tailLines = 64;
+
 class McpTools {
-  McpTools(this._ref);
+  McpTools(this._ref) {
+    // Locked: what is being asked is taken back, nothing allowed before
+    // still counts, and every call answers that ZestSSH is locked.
+    _ref.listen<bool>(isAppLockedProvider, (_, locked) {
+      if (locked) _halt();
+    });
+    // A session that ends takes what was allowed for it along.
+    _ref.listen<Map<String, SessionState>>(activeSessionsProvider, (_, sessions) {
+      _readable.removeWhere((id, _) {
+        final status = sessions[id]?.status;
+        return status == null || status == SessionStatus.disconnected || status == SessionStatus.error;
+      });
+    });
+  }
 
   final Ref _ref;
 
-  /// Sessions whose terminal the person let an AI app read, by session id.
-  final _readable = <String>{};
+  /// Sessions whose terminal the person let an AI app read: for each session
+  /// id, the apps it was allowed for, by the name each gave. These tools
+  /// last as long as one token (see [McpServerController]), so an approval
+  /// is for that token too.
+  final _readable = <String, Set<String>>{};
+
+  /// The hosts an AI app was let open a session to: the host's id and the
+  /// name the app gave, a line apart. Like [_readable], until ZestSSH locks,
+  /// AI apps get a new token or are turned off.
+  final _openAllowed = <String>{};
+
+  /// Ends when ZestSSH locks or these tools are put away ([_halt]): every
+  /// question asked under it is taken back, and an answer to one asked under
+  /// an older one does nothing.
+  Completer<void> _epoch = Completer<void>();
+
+  /// The server these tools were made for has stopped.
+  bool _closed = false;
+
+  /// The server stopped (AI apps turned off, a new token, the plan ended).
+  void close() {
+    _closed = true;
+    _halt();
+  }
+
+  void _halt() {
+    _readable.clear();
+    _openAllowed.clear();
+    final ended = _epoch;
+    _epoch = Completer<void>();
+    if (!ended.isCompleted) ended.complete();
+  }
+
+  static String _app(McpCaller caller) => caller.name ?? '';
 
   List<McpTool> all() => [
         McpTool(
@@ -246,7 +323,8 @@ class McpTools {
           name: 'open_session',
           title: 'Open a session',
           description: 'Opens a terminal session to a host (by its id from list_hosts) in ZestSSH, where the person '
-              'can see it, or returns the session already open to it. Waits up to 30 seconds for it to connect; '
+              'can see it, or returns the session already open to it. The person allows opening each host once '
+              'until ZestSSH locks or the token changes (no answer in 2 minutes is no). Waits up to 30 seconds for it to connect; '
               'ZestSSH may ask the person something first (a host key, a password).',
           inputSchema: const {
             'type': 'object',
@@ -308,6 +386,37 @@ class McpTools {
     if (!_ref.read(dbReadyProvider) || _ref.read(isAppLockedProvider)) {
       return 'ZestSSH is locked on this computer. Ask the person to unlock it, then try again.';
     }
+    return null;
+  }
+
+  /// Puts [request] to the person: null once they allowed it, else what to
+  /// answer ([refused] for a no).
+  ///
+  /// A yes counts only where nothing changed while the question was up: the
+  /// server still runs with the same token (these tools not put away),
+  /// ZestSSH did not lock (not even to be unlocked again) and is not locked.
+  /// A question a lock or a stop took back closes by itself, but the person
+  /// could have clicked in the same moment.
+  Future<McpToolResult?> _ask(McpRequest request, McpCaller caller, String refused) async {
+    final epoch = _epoch;
+    final bool allowed;
+    try {
+      allowed = await askMcp(
+        _ref.read,
+        request,
+        cancelled: Future.any([epoch.future, if (caller.cancelled != null) caller.cancelled!]),
+      );
+    } on McpQuestionsWaiting {
+      return const McpToolResult.error('The person has questions from AI apps waiting already, so nothing was asked. '
+          'Try again once they have answered those.');
+    }
+    if (!allowed) return McpToolResult.error(refused);
+    if (_closed || !identical(epoch, _epoch)) {
+      return const McpToolResult.error('ZestSSH locked, or AI apps were turned off or given a new token, while the '
+          'person was being asked. Nothing was done.');
+    }
+    final why = _blocked();
+    if (why != null) return McpToolResult.error(why);
     return null;
   }
 
@@ -434,6 +543,23 @@ class McpTools {
       return McpToolResult.error('${c.label} is a ${c.protocol} host; only SSH, Mosh and Eternal Terminal hosts can be '
           'opened from here. The person can open it in ZestSSH.');
     }
+    // Opening a host runs what the person set to run as it opens (its
+    // start-up command, the port forwards that start by themselves), so the
+    // person agrees first, once for each host and app until ZestSSH locks or
+    // AI apps get a new token or are turned off. A session already open is
+    // only handed back: nothing runs.
+    if (_openTerminalOf(c.id) == null) {
+      final key = '${c.id}\n${_app(caller)}';
+      if (!_openAllowed.contains(key)) {
+        final refusal = await _ask(McpOpenRequest(caller: caller, hostName: c.label), caller,
+            'The person did not allow opening a session to ${c.label}.');
+        if (refusal != null) {
+          _log('mcp_open_session', caller, connectionId: c.id, success: false);
+          return refusal;
+        }
+        _openAllowed.add(key);
+      }
+    }
     final id = _sessions.startSession(c, space: const TreeSpace());
     if (id == null) {
       _log('mcp_open_session', caller, connectionId: c.id, success: false);
@@ -452,6 +578,20 @@ class McpTools {
     };
     return McpToolResult(text,
         structured: {'session_id': id, 'host_id': c.id, 'status': status?.name ?? 'disconnected'}, isError: !ok && status != SessionStatus.connecting);
+  }
+
+  /// The terminal session open (or opening) to the host [hostId] that
+  /// [ActiveSessionsNotifier.startSession] would hand back rather than open
+  /// another: the host's own terminal, as its own account, in the Tree.
+  String? _openTerminalOf(String hostId) {
+    if (_sessions.spaceOfConnection(hostId) is OrchardSpace) return null;
+    for (final MapEntry(key: id, value: s) in _ref.read(activeSessionsProvider).entries) {
+      if (s.connectionId != hostId) continue;
+      if (s.status != SessionStatus.connected && s.status != SessionStatus.connecting) continue;
+      if (_sessions.accountOf(id) != null || _sessions.isFilesOnly(id) || _sessions.isScreen(id)) continue;
+      return id;
+    }
+    return null;
   }
 
   /// The session's status once it is no longer connecting, or after [limit].
@@ -473,14 +613,20 @@ class McpTools {
     final lines = args.optionalInt('lines', fallback: 100, min: 1, max: 2000);
     final own = await _ownSession(id);
     if (own == null) return McpToolResult.error('No terminal session $id on the person\'s own hosts (list_sessions).');
-    if (!_readable.contains(id)) {
-      final allowed = await askMcp(_ref.read, McpReadRequest(caller: caller, hostName: own.state.connectionLabel),
-          cancelled: caller.cancelled);
-      if (!allowed) {
+    if (!(_readable[id]?.contains(_app(caller)) ?? false)) {
+      final refusal = await _ask(McpReadRequest(caller: caller, hostName: own.state.connectionLabel), caller,
+          'The person did not allow reading this session.');
+      if (refusal != null) {
         _log('mcp_read_output', caller, connectionId: own.connectionId, success: false);
-        return const McpToolResult.error('The person did not allow reading this session.');
+        return refusal;
       }
-      _readable.add(id);
+      // (Unless the session ended meanwhile: what was allowed for it ends
+      // with it.)
+      final status = _ref.read(activeSessionsProvider)[id]?.status;
+      if (status == null || status == SessionStatus.disconnected || status == SessionStatus.error) {
+        return const McpToolResult.error('The session ended.');
+      }
+      _readable.putIfAbsent(id, () => <String>{}).add(_app(caller));
     }
     final terminal = _ref.read(activeSessionsProvider)[id]?.session?.terminal;
     if (terminal == null) return const McpToolResult.error('The session has no terminal yet (still connecting).');
@@ -498,6 +644,12 @@ class McpTools {
     final command = args.requireString('command');
     final waitSeconds = args.optionalInt('wait_seconds', fallback: 10, min: 0, max: 120);
     if (command.length > 4096) return const McpToolResult.error('The command is longer than 4096 characters.');
+    final space = _otherSpace.firstMatch(command)?.group(0);
+    if (space != null) {
+      final code = space.runes.first.toRadixString(16).toUpperCase().padLeft(4, '0');
+      return McpToolResult.error('The command has U+$code, a line break, tab or space other than the plain space; '
+          'send one line with plain spaces between its words.');
+    }
     if (!CommandText.mayBeTyped(command)) {
       return const McpToolResult.error('The command has a line break or another control character; send one line.');
     }
@@ -513,18 +665,23 @@ class McpTools {
       return McpToolResult.error('The session is ${own.state.status.name}, not connected.');
     }
     final dangers = [for (final m in DangerousCommandService.checkFilled(command)) m.pattern];
-    final allowed = await askMcp(
-      _ref.read,
+    final refusal = await _ask(
       McpRunRequest(caller: caller, hostName: own.state.connectionLabel, command: command, dangers: dangers),
-      cancelled: caller.cancelled,
+      caller,
+      'The person did not allow this command. Nothing was typed.',
     );
-    if (!allowed) {
+    if (refusal != null) {
       _log('mcp_run_command', caller, connectionId: own.connectionId, command: command, success: false);
-      return const McpToolResult.error('The person did not allow this command. Nothing was typed.');
+      return refusal;
     }
     final terminal = _ref.read(activeSessionsProvider)[id]?.session?.terminal;
     if (terminal == null) return const McpToolResult.error('The session has gone.');
-    final before = TerminalText.all(terminal);
+    // The line the command is typed on, which the terminal moves up as
+    // lines come and drops once its scrollback is full: where it is
+    // afterwards is where the command's output starts. (Counting lines
+    // before and after found nothing once the scrollback was full: the count
+    // stays the same.)
+    final mark = terminal.buffer.lines[terminal.buffer.absoluteCursorY];
     final sent = _sessions.sendInput(id, Uint8List.fromList(utf8.encode(CommandText.entered(command))));
     _log('mcp_run_command', caller, connectionId: own.connectionId, command: command, success: sent);
     if (!sent) return const McpToolResult.error('The session has no shell to type into.');
@@ -532,13 +689,56 @@ class McpTools {
     // rest of the session (its scrollback, what comes later) stays read_output's
     // own question.
     await _quiet(terminal, Duration(seconds: waitSeconds));
-    final after = TerminalText.all(terminal);
-    final start = before.isEmpty ? 0 : before.length - 1;
-    final printed = after.length >= before.length && start <= after.length
-        ? after.sublist(start)
-        : after.sublist(after.length > 200 ? after.length - 200 : 0);
-    final text = _capped(printed.join('\n'));
+    final text = _capped(_printedSince(terminal, mark).join('\n'));
     return McpToolResult(text.isEmpty ? '(nothing printed yet)' : text);
+  }
+
+  /// The terminal's lines from [mark] on, a line the terminal folded to fit
+  /// its width put back together. Where [mark] is gone (more came than the
+  /// scrollback keeps, the screen was cleared, the terminal was resized, or a
+  /// full-screen program's screen is up), the last 200 lines.
+  static List<String> _printedSince(Terminal terminal, BufferLine mark) {
+    final lines = terminal.buffer.lines;
+    if (!mark.attached || !identical(mark.owner, lines)) return TerminalText.all(terminal, last: 200);
+    final start = mark.index;
+    final out = <String>[];
+    for (var i = start; i < lines.length; i++) {
+      final line = lines[i];
+      final text = line.getText();
+      if (i > start && line.isWrapped && out.isNotEmpty) {
+        out[out.length - 1] = out.last + text;
+      } else {
+        out.add(text);
+      }
+    }
+    for (var i = 0; i < out.length; i++) {
+      out[i] = out[i].trimRight();
+    }
+    while (out.isNotEmpty && out.last.isEmpty) {
+      out.removeLast();
+    }
+    return out;
+  }
+
+  /// What [_quiet] compares: the end of the terminal ([_tailLines] lines),
+  /// where its cursor is, and which lines are its first and last (a line
+  /// that comes when the scrollback is full drops the first, so output that
+  /// repeats one line still counts as output). Not the whole scrollback:
+  /// thousands of lines made into one string five times a second, for as
+  /// long as two minutes.
+  static String _tail(Terminal terminal) {
+    final buffer = terminal.buffer;
+    final lines = buffer.lines;
+    final out = StringBuffer('${lines.length} ${buffer.cursorX} ${buffer.absoluteCursorY}');
+    if (lines.length > 0) {
+      out.write(' ${identityHashCode(lines[0])} ${identityHashCode(lines[lines.length - 1])}');
+    }
+    for (var i = lines.length > _tailLines ? lines.length - _tailLines : 0; i < lines.length; i++) {
+      out
+        ..write('\n')
+        ..write(lines[i].getText());
+    }
+    return out.toString();
   }
 
   /// Waits until the terminal's text has not changed for a second after it
@@ -546,12 +746,12 @@ class McpTools {
   Future<void> _quiet(Terminal terminal, Duration limit) async {
     if (limit == Duration.zero) return;
     final end = DateTime.now().add(limit);
-    var last = TerminalText.all(terminal).join('\n');
+    var last = _tail(terminal);
     var stillSince = DateTime.now();
     var changed = false;
     while (DateTime.now().isBefore(end)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
-      final now = TerminalText.all(terminal).join('\n');
+      final now = _tail(terminal);
       if (now != last) {
         last = now;
         changed = true;
