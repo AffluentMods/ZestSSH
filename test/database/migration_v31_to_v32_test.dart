@@ -31,6 +31,9 @@ const _stubTables = <String>[
   'CREATE TABLE host_network_overrides (id TEXT NOT NULL, PRIMARY KEY (id));',
   'CREATE TABLE connection_tags (id TEXT NOT NULL, PRIMARY KEY (id));',
   'CREATE TABLE monitor_samples (id TEXT NOT NULL, PRIMARY KEY (id));',
+  // Made at v28, so every v31 database has it (the check after an upgrade looks for every table).
+  'CREATE TABLE tombstones (entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, '
+      'PRIMARY KEY (entity_type, entity_id));',
 ];
 
 // The REAL v31 known_hosts schema (pre-viaScope), so TableMigration has every

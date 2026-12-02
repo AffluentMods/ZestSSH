@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -37,8 +38,13 @@ class WipeTargets {
   /// are theirs and are not listed. [everything]: every profile here goes
   /// (Delete all local data's Everything), and not only the one open.
   /// [handover] stands in for this Windows account's folders of the
-  /// Microsoft Store hand-over, in tests.
-  static Future<WipeTargets> onThisDevice({bool everything = false, StoreHandover? handover}) async {
+  /// Microsoft Store hand-over, in tests. [databaseFolder] stands in for a
+  /// phone's database folder, in tests.
+  static Future<WipeTargets> onThisDevice({
+    bool everything = false,
+    StoreHandover? handover,
+    @visibleForTesting Directory? databaseFolder,
+  }) async {
     // With no profile open there is no "this profile's", and the folders below
     // would be everyone's.
     if (Profiles.on && Profiles.current == null) return const WipeTargets();
@@ -94,6 +100,19 @@ class WipeTargets {
         directories.addAll(one == null ? h.leftovers() : h.leftoversOfProfile(one.id));
       } catch (e) {
         AppLogger.warning('Wipe: what the hand-over left was not looked at (${errorKind(e)})');
+      }
+    }
+    // On a phone, a database Reset set aside (AppDatabase.setAsideAndRecreate):
+    // every host, key and known host of before the reset, which the database
+    // key a wipe keeps opens. (On a computer a profile is set aside instead,
+    // and goes with that profile.)
+    if (!Profiles.on) {
+      try {
+        final folder =
+            databaseFolder ?? (Platform.isAndroid || Platform.isIOS ? await ProfilePaths.databaseDirectory() : null);
+        if (folder != null) directories.add(Directory(p.join(folder.path, AppDatabase.resetAsideFolder)));
+      } catch (e) {
+        AppLogger.warning('Wipe: no database folder (${errorKind(e)})');
       }
     }
     // The app's own log files are the device's: they go with everything on it.

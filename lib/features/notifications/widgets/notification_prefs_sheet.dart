@@ -1,6 +1,7 @@
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/providers/update_providers.dart' show updateCheckServiceProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/ui/screens/settings/reachability_checks_setting.dart';
@@ -93,14 +94,18 @@ class _NotificationPrefsBody extends ConsumerWidget {
         value: ref.watch(healthChecksEnabledProvider),
         onChanged: (v) => setReachabilityChecks(context, ref, v),
       ),
-      SwitchListTile(
-        dense: true,
-        secondary: const Icon(LucideIcons.download),
-        title: Text(l10n.notifPrefsUpdateAvailable),
-        subtitle: Text(l10n.notifPrefsUpdateAvailableDesc),
-        value: ref.watch(notifyUpdateAvailableProvider),
-        onChanged: (v) => updater.setNotifyUpdateAvailable(v),
-      ),
+      // Only where this build looks for updates (a phone's and a tablet's never do: platform parity
+      // audit, November 2026).
+      if (ref.watch(updateCheckServiceProvider).checksForUpdates)
+        SwitchListTile(
+          key: const ValueKey('notif-prefs-update'),
+          dense: true,
+          secondary: const Icon(LucideIcons.download),
+          title: Text(l10n.notifPrefsUpdateAvailable),
+          subtitle: Text(l10n.notifPrefsUpdateAvailableDesc),
+          value: ref.watch(notifyUpdateAvailableProvider),
+          onChanged: (v) => updater.setNotifyUpdateAvailable(v),
+        ),
     ];
 
     // The shell is its header, and it scrolls as one.

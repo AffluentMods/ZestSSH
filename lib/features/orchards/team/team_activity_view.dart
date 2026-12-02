@@ -69,7 +69,7 @@ class _TeamActivityViewState extends ConsumerState<TeamActivityView> {
     final kind = e.event.itemKind ?? '';
     final name = e.event.name;
     final item = crateItemName(kind, name == null || name.isEmpty ? l10n.crateItemUnnamed : name).displayIn(ref);
-    return teamActivityText(e.event.kind, l10n, who: who, item: item);
+    return teamActivityText(e.event.kind, l10n, who: who, item: item, why: e.event.why);
   }
 
   @override
@@ -137,7 +137,11 @@ class _TeamActivityViewState extends ConsumerState<TeamActivityView> {
             child: Row(
               children: [
                 Icon(
-                  e.event.kind == ActivityKind.connect
+                  e.event.kind == ActivityKind.logStopped
+                      ? LucideIcons.eyeOff
+                      : e.event.kind == ActivityKind.pinned
+                      ? LucideIcons.pin
+                      : e.event.kind == ActivityKind.connect
                       ? LucideIcons.terminal
                       : e.event.kind == ActivityKind.export
                           ? LucideIcons.share

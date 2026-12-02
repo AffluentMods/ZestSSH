@@ -91,10 +91,11 @@ class ScreenFrame {
 
 /// A picture kept whole in native memory for a Flutter engine of this process to draw as one
 /// texture it updates in place (4.3, rust/src/screen/texture.rs), where the app registers it
-/// with its engine (a pixel buffer texture on Windows and Linux, with [pixelBufferCallback] and
-/// [id]).
+/// with its engine: a pixel buffer texture on Windows and Linux ([pixelBufferCallback] and
+/// [id]); a surface the library posts to on Android ([post], 5.0); pixel buffers the runner keeps
+/// and the library writes on iOS and macOS ([sizeCallback], [writeCallback], 5.0).
 /// Each frame's tiles are copied in with [put]; the engine is then told a frame is ready, and
-/// copies what changed into the texture it keeps. No image is made per tile, so a screen that
+/// what changed is copied into what it draws. No image is made per tile, so a screen that
 /// changes fast makes no GPU textures by the hundred a second.
 class ScreenTexturePixels {
   ScreenTexturePixels._(this.id);
@@ -121,6 +122,41 @@ class ScreenTexturePixels {
   /// (Windows' FlutterDesktopPixelBufferTextureCallback; the Linux runner calls it the same way),
   /// [id] its user data.
   static int get pixelBufferCallback => Native.addressOf<NativeFunction<TexturePixelBufferC>>(zestTexturePixelBufferC).address;
+
+  /// The addresses of the functions iOS's and macOS's runners copy the picture with on the
+  /// engine's raster thread (rust/src/lib.rs zest_texture_size and zest_texture_write), [id] the
+  /// texture they are given.
+  static int get sizeCallback => Native.addressOf<NativeFunction<TextureSizeC>>(zestTextureSizeC).address;
+  static int get writeCallback => Native.addressOf<NativeFunction<TextureWriteC>>(zestTextureWriteC).address;
+
+  /// A frame is in: what changed is posted to the surface Android's runner gave the library
+  /// (rust/src/screen/texture_android.rs), on a thread of the library's. False where it has none.
+  bool post() => !_disposed && zestTexturePostC(id) == 1;
+
+  /// The times the picture really went into what the engine draws so far: a lend to a pixel
+  /// buffer texture, a runner's buffer written, a post to a surface. One that stands still while
+  /// [waiting] is a picture that does not reach the screen.
+  int get shown => _disposed ? 0 : zestTextureShownC(id);
+
+  /// Whether something of the picture was tried to be taken and is still owed: a surface that
+  /// was not posted all that changed, a runner that asked for the size and wrote no buffer.
+  /// False for a texture nothing draws (its view is hidden): nothing was tried.
+  bool get waiting => !_disposed && zestTextureWaitingC(id) == 1;
+
+  /// Why the picture last could not go into what the engine draws, in a few words for a log;
+  /// null where it always could.
+  String? get fault => _disposed
+      ? null
+      : switch (zestTextureFaultC(id)) {
+          0 => null,
+          1 => 'the surface took no buffers of the picture\'s size',
+          2 => 'the surface gave no buffer to draw into',
+          3 => 'the surface gave a buffer of another shape',
+          4 => 'the engine\'s buffer was too small for the picture',
+          5 => 'no buffer could be made for the picture',
+          6 => 'no thread could be started to post the picture',
+          final other => 'fault $other',
+        };
 
   /// The frame's tiles, at their places in a picture of the frame's size (a frame of another
   /// size first makes the picture that size, black). False where a tile was not taken.
@@ -182,9 +218,9 @@ abstract interface class ScreenNative {
   void key(int handle, int keysym, int scancode, {required bool down});
   void clipboard(int handle, String text);
 
-  /// Whether the clipboard is shared with the remote from now on. An RDP session with the
-  /// clipboard's channel: off wipes the text given by [clipboard] and takes none of the
-  /// server's. Nothing for VNC.
+  /// Whether the clipboard is shared with the remote from now on. Off wipes the text given by
+  /// [clipboard] in the engine and gives a server that asks for it none (VNC, and an RDP session
+  /// with the clipboard's channel, which also takes none of the server's).
   void clipboardShare(int handle, {required bool on});
 
   /// Whether the remote's sound is played from now on (an RDP session with the sound channel;
@@ -205,14 +241,26 @@ abstract interface class ScreenNative {
 
   /// Opens a view on the rectangle [x], [y], [width], [height] of the session's picture, its
   /// own picture [divide] times smaller a side (1 to 16): its number, or 0 (no such session,
-  /// sixteen open already, an empty rectangle).
-  int viewOpen(int handle, int x, int y, int width, int height, int divide);
+  /// sixteen open already, an empty rectangle). [owner] (not 0) names who opened it, a window:
+  /// [viewsClose] closes all of an owner's.
+  int viewOpen(int handle, int x, int y, int width, int height, int divide, {int owner = 0});
+
+  /// Closes every view of the session that [owner] opened (none for 0): how many it closed.
+  /// For whoever outlives the opener: a window whose engine ended without closing its views.
+  int viewsClose(int handle, int owner);
+
+  /// How many views the session has open (0 where it is gone).
+  int viewsOpen(int handle);
 
   /// A view's changed tiles, their places from the view's corner; null when none changed or
   /// the session or the view is gone ([viewAlive] tells which).
   ScreenFrame? viewTakeFrame(int handle, int view);
   bool viewAlive(int handle, int view);
-  void viewClose(int handle, int view);
+
+  /// Closes a view. One opened with an [owner] is closed with it: nothing happens where the
+  /// view of that number is not that owner's (its views were closed for it with [viewsClose],
+  /// and the number given to another view since).
+  void viewClose(int handle, int view, {int owner = 0});
   void fullRefresh(int handle);
   void pause(int handle);
   void resume(int handle);
@@ -354,8 +402,15 @@ class RustScreenNative implements ScreenNative {
   void show(int handle, int x, int y, int width, int height) => zestScreenShowC(handle, x, y, width, height);
 
   @override
-  int viewOpen(int handle, int x, int y, int width, int height, int divide) =>
-      zestScreenViewOpenC(handle, x, y, width, height, divide);
+  int viewOpen(int handle, int x, int y, int width, int height, int divide, {int owner = 0}) => owner == 0
+      ? zestScreenViewOpenC(handle, x, y, width, height, divide)
+      : zestScreenViewOpenOwnedC(handle, owner, x, y, width, height, divide);
+
+  @override
+  int viewsClose(int handle, int owner) => zestScreenViewsCloseC(handle, owner);
+
+  @override
+  int viewsOpen(int handle) => zestScreenViewsOpenC(handle);
 
   @override
   ScreenFrame? viewTakeFrame(int handle, int view) => _frame(zestScreenViewTakeFrameC(handle, view));
@@ -364,7 +419,8 @@ class RustScreenNative implements ScreenNative {
   bool viewAlive(int handle, int view) => zestScreenViewAliveC(handle, view) != 0;
 
   @override
-  void viewClose(int handle, int view) => zestScreenViewCloseC(handle, view);
+  void viewClose(int handle, int view, {int owner = 0}) =>
+      owner == 0 ? zestScreenViewCloseC(handle, view) : zestScreenViewCloseOwnedC(handle, view, owner);
 
   @override
   void fullRefresh(int handle) => zestScreenFullRefreshC(handle);

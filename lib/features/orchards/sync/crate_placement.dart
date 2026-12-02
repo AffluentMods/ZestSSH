@@ -87,6 +87,10 @@ class CratePlacement {
   Future<String?> crateOf(String kind, String key) async =>
       (await _metaCrate(kind, key)) ?? await defaultCrate();
 
+  /// The Crate the item [key] of [kind] is placed in, or null where none is
+  /// noted for it ([crateOf] answers the Crate new items go to then).
+  Future<String?> placedIn(String kind, String key) => _metaCrate(kind, key);
+
   /// Puts [copyKey], a copy of the item [sourceKey] of [kind] (Duplicate),
   /// into the source's Crate where this account can add there, so a copy
   /// stays beside what it was made from (it went to the Crate new items go

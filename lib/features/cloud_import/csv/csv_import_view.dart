@@ -321,6 +321,9 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
     setState(() {
       _destination = d;
       _busy = true;
+      // A tick let a key there send its password; another place's key of the
+      // same name is another key, asked about anew.
+      _passwordsAllowed.clear();
     });
     // What is "already here" depends on where they go; where that cannot be
     // read, they stay where they were going.

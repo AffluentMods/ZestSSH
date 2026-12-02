@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zestssh/utils/redactor.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
+import 'package:zestssh/features/session_logs/session_log_secrets.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/services/sudo_runner.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -10,7 +11,9 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 /// editor's Save as root, the files' Retry with sudo. It says what will run
 /// and where ([body]), and takes the sudo password for this one time: typed
 /// each time, never stored or synced, out of its field as soon as it is
-/// used, and gone with the dialog. [run] does the work with it; what it
+/// used, and gone with the dialog (but for the session logs open at that
+/// moment, which are told it so that they leave it out, and forget it when
+/// they end). [run] does the work with it; what it
 /// throws is said in the dialog ([said]), which stays, so a password typed
 /// wrong is typed again. True where [run] finished.
 Future<bool> askSudoPassword(
@@ -125,6 +128,11 @@ class _SudoPasswordDialogState extends State<_SudoPasswordDialog> {
     final typed = _password.text;
     // Typed for this one time: out of the field at once, whatever happens.
     _password.clear();
+    // It is the account's own password on that host: a session log open
+    // now leaves it out, should a session show it (typed again by hand at
+    // a prompt that shows what is typed). With no log open it is kept
+    // nowhere.
+    keepOutOfSessionLogs(typed);
     try {
       await widget.run(typed);
       if (mounted) zestDialogPop(context, true);

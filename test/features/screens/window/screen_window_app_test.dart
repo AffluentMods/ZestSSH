@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zest_native/screen.dart';
 import 'package:zest_native/screen_testing.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
+import 'package:zestssh/features/screens/view/screen_texture.dart';
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart';
 import 'package:zestssh/features/screens/window/screen_window_app.dart';
@@ -56,6 +57,7 @@ class _Rig {
 Future<_Rig> _pump(
   WidgetTester tester, {
   bool viewOnly = false,
+  bool engineTexture = true,
   bool locked = false,
   String locale = 'en',
   Size size = const Size(900, 640),
@@ -82,6 +84,7 @@ Future<_Rig> _pump(
       protocol: ScreenProtocol.rdp,
       info: const {'protocol': 'rdp', 'width': 800, 'height': 500},
       viewOnly: viewOnly,
+      engineTexture: engineTexture,
     ),
     raw: {'locale': locale},
     backend: backend,
@@ -196,6 +199,8 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const ValueKey('screen-panel-viewOnly')), -150, scrollable: list);
     await pick('viewOnly');
     expect(c.viewOnly, isTrue);
+    // View only is the session's: the main window is told, with a plain yes.
+    expect([for (final call in r.toMain) if (call.$2 == kScreenWindowViewOnlyMethod) call.$3], [true]);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('screen-window-ctrl-alt-del')), findsNothing);
@@ -469,6 +474,18 @@ void main() {
     expect(await answerScreenWindowCall(_windowId, kScreenWindowEventMethod, '{}'), isNull);
   });
 
+  testWidgets('drawing with the graphics card turned off in the main window: the window asks its engine for no texture',
+      (tester) async {
+    addTearDown(() => EngineScreenTexture.userOff = false);
+    EngineScreenTexture.userOff = false;
+    await _pump(tester);
+    expect(EngineScreenTexture.userOff, isFalse, reason: 'on: the window decides nothing');
+    await _close(tester);
+    await _pump(tester, engineTexture: false);
+    expect(EngineScreenTexture.userOff, isTrue, reason: 'its engine knows no setting: the payload says it');
+    await _close(tester);
+  });
+
   testWidgets('the session is gone before the window is up: it asks to go at once', (tester) async {
     final native = FakeScreenNative();
     final backend = FakeWindowBackend();
@@ -585,5 +602,55 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$locale');
       await _close(tester);
     }
+  });
+
+  testWidgets("zoomed in, the window's bar offers Show the whole screen, and so does full screen's bar; not zoomed, "
+      'neither does', (tester) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final r = await _pump(tester);
+    final view = find.byKey(const ValueKey('screen-window-view'));
+    final c = _controller(tester);
+    final whole = find.byKey(const ValueKey('screen-window-whole'));
+    expect(whole, findsNothing);
+
+    final pad = TestPointer(7, PointerDeviceKind.trackpad);
+    Future<void> pinch() async {
+      final at = tester.getCenter(view);
+      await tester.sendEventToBinding(pad.panZoomStart(at));
+      await tester.sendEventToBinding(pad.panZoomUpdate(at, scale: 2));
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await tester.pump();
+    }
+
+    await pinch();
+    expect(c.viewport.isZoomed, isTrue);
+    expect(whole, findsOneWidget);
+    expect(find.descendant(of: whole, matching: find.byTooltip(en.screenViewWholeScreen)), findsOneWidget);
+    await tester.tap(whole);
+    await tester.pump();
+    expect(c.viewport.isZoomed, isFalse, reason: 'the whole screen again');
+    expect(whole, findsNothing);
+
+    // Full screen: the window fills its monitor, and the bar at the top edge has it while zoomed.
+    await tester.tap(find.byKey(const ValueKey('screen-window-full-screen')));
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    await tester.pump();
+    expect(r.fullScreens, [true]);
+    await pinch();
+    expect(c.viewport.isZoomed, isTrue);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(640, 400));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(const Offset(640, 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    final barWhole = find.byKey(const ValueKey('screen-full-screen-whole'));
+    expect(barWhole, findsOneWidget);
+    await tester.tap(barWhole);
+    await tester.pump();
+    expect(c.viewport.isZoomed, isFalse);
+    await tester.pump(const Duration(seconds: 6));
+    await _close(tester);
   });
 }

@@ -17,13 +17,11 @@
 // session with no SFTP (Telnet, serial, Mosh) takes none, and says so.
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xterm/xterm.dart';
@@ -35,12 +33,13 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/services/session_ssh.dart';
 import 'package:zestssh/services/sftp_service.dart';
-import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/photo_or_file_sheet.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
-import 'package:zestssh/ui/widgets/zest_sheet.dart';
 import 'package:zestssh/utils/command_text.dart';
+import 'package:zestssh/utils/error_kind.dart' show errorKind;
 import 'package:zestssh/utils/error_report.dart';
+import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
 
 /// One file to send: its name, and its bytes or the path of it on this device.
@@ -169,19 +168,23 @@ Future<({SftpService? sftp, bool local})> _targetOf(WidgetRef ref, AppLocalizati
 
 /// Sends [files] for session [sessionId] and types their paths on the server
 /// (or on this device, for a local terminal) into [terminal], each in single
-/// quotes, a space after the last. Says what went wrong where it did.
+/// quotes, a space after the last. Says what went wrong where it did: in a
+/// notice here, or to [say] where one is given (files sent from a terminal
+/// window of its own: the words are that window's to show).
 Future<void> sendFilesToTerminal(
   BuildContext context,
   WidgetRef ref, {
   required String sessionId,
   required Terminal terminal,
   required List<FileToSend> files,
+  void Function(String text)? say,
 }) async {
   if (files.isEmpty) return;
   final l10n = AppLocalizations.of(context)!;
   final shown = files.length == 1 ? Redactable.freeText(files.single.name).displayIn(ref) : '${files.length}';
   // Said only where it takes a moment (a big file, a slow link), and briefly.
   final slow = Timer(const Duration(milliseconds: 600), () {
+    if (say != null) return say(l10n.sendFileSending(shown));
     if (context.mounted) {
       showTopSnackBar(context, l10n.sendFileSending(shown), isInfo: true, duration: const Duration(seconds: 3));
     }
@@ -200,8 +203,13 @@ Future<void> sendFilesToTerminal(
     terminal.textInput(typed);
     terminal.textInput(' ');
   } on SendRefused catch (e) {
+    if (say != null) return say(e.message);
     if (context.mounted) showTopSnackBar(context, e.message, isWarning: true);
   } catch (e, st) {
+    if (say != null) {
+      AppLogger.warning('A file from a terminal window was not sent to the server (${errorKind(e)})');
+      return say(l10n.sendFileFailed(shown));
+    }
     if (context.mounted) {
       showTopSnackBar(
         context,
@@ -228,7 +236,7 @@ Future<String> _onThisDevice(FileToSend f) async {
 /// A paste with no text: the image on the clipboard, where there is one, sent
 /// for [sessionId] as pasted-image.png. True where there was one.
 Future<bool> pasteImageToServer(BuildContext context, WidgetRef ref,
-    {required String sessionId, required Terminal terminal}) async {
+    {required String sessionId, required Terminal terminal, void Function(String text)? say}) async {
   Uint8List? image;
   try {
     image = await readPastedImage();
@@ -237,7 +245,7 @@ Future<bool> pasteImageToServer(BuildContext context, WidgetRef ref,
   }
   if (image == null || image.isEmpty || !context.mounted) return false;
   await sendFilesToTerminal(context, ref,
-      sessionId: sessionId, terminal: terminal, files: [FileToSend.bytes('pasted-image.png', image)]);
+      sessionId: sessionId, terminal: terminal, files: [FileToSend.bytes('pasted-image.png', image)], say: say);
   return true;
 }
 
@@ -248,11 +256,12 @@ Future<Uint8List?> Function() readPastedImage = () => Pasteboard.image;
 /// Send a file or photo: on a phone or a tablet a sheet offers a photo or a
 /// file; on a computer the files are chosen at once. Then [sendFilesToTerminal].
 Future<void> pickAndSendToTerminal(BuildContext context, WidgetRef ref,
-    {required String sessionId, required Terminal terminal}) async {
+    {required String sessionId, required Terminal terminal, void Function(String text)? say}) async {
   final phone = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
   var type = FileType.any;
   if (phone) {
-    final picked = await _askPhotoOrFile(context);
+    final l10n = AppLocalizations.of(context)!;
+    final picked = await askPhotoOrFile(context, title: l10n.sendFileTitle, explain: l10n.sendFileExplain);
     if (picked == null) return;
     type = picked;
   }
@@ -265,49 +274,11 @@ Future<void> pickAndSendToTerminal(BuildContext context, WidgetRef ref,
       else if (f.bytes != null)
         FileToSend.bytes(f.name, f.bytes!),
   ];
-  await sendFilesToTerminal(context, ref, sessionId: sessionId, terminal: terminal, files: files);
+  await sendFilesToTerminal(context, ref, sessionId: sessionId, terminal: terminal, files: files, say: say);
 }
 
 /// The file picker, for tests.
 @visibleForTesting
 Future<FilePickerResult?> Function(FileType type)? debugPickFiles;
 
-Future<FileType?> _askPhotoOrFile(BuildContext context) {
-  final l10n = AppLocalizations.of(context)!;
-  return showZestSheet<FileType>(
-    context: context,
-    child: ZestSheetFrame(
-      child: Column(
-        key: const ValueKey('send-file-sheet'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-            child: Text(l10n.sendFileTitle,
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(l10n.sendFileExplain,
-                style: TextStyle(fontSize: 13, height: 1.4, color: ZestTokens.textSecondary)),
-          ),
-          for (final (type, icon, label) in [
-            (FileType.image, LucideIcons.image, l10n.sendFileChoosePhoto),
-            (FileType.any, LucideIcons.file, l10n.sendFileChooseFile),
-          ])
-            Builder(
-              builder: (context) => ListTile(
-                key: ValueKey('send-file-${type.name}'),
-                minTileHeight: 52,
-                leading: Icon(icon, color: ZestTokens.textSecondary),
-                title: Text(label, style: TextStyle(color: ZestTokens.textPrimary)),
-                onTap: () => Navigator.pop(context, type),
-              ),
-            ),
-          SizedBox(height: math.max(8, MediaQuery.paddingOf(context).bottom)),
-        ],
-      ),
-    ),
-  );
-}
+

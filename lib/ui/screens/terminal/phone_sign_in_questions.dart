@@ -6,7 +6,14 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart' show dbReadyProvider;
 import 'package:zestssh/providers/desktop_providers.dart'
-    show HostKeyAutoAcceptEvent, HostKeyProvenanceEvent, hostKeyAutoAcceptProvider, hostKeyProvenanceProvider;
+    show
+        HostCertificateNoticeEvent,
+        HostKeyAutoAcceptEvent,
+        HostKeyProvenanceEvent,
+        hostCertificateNoticeProvider,
+        hostKeyAutoAcceptProvider,
+        hostKeyProvenanceProvider;
+import 'package:zestssh/features/host_cas/host_cert_words.dart';
 import 'package:zestssh/providers/security_providers.dart' show isAppLockedProvider;
 import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart' show notifySecurityAlertsProvider;
@@ -184,6 +191,9 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
     ref.listen<HostKeyProvenanceEvent?>(hostKeyProvenanceProvider, (prev, next) {
       if (next != null) _tellKeysTrusted();
     });
+    ref.listen<HostCertificateNoticeEvent?>(hostCertificateNoticeProvider, (prev, next) {
+      if (next != null) _tellKeysTrusted();
+    });
     return widget.child;
   }
 
@@ -213,6 +223,12 @@ class _PhoneSignInQuestionsState extends ConsumerState<PhoneSignInQuestions> {
           if (there != null) SecuritySettingsScreen.show(there);
         },
       );
+    }
+    // A host certificate that did not count (5.0): told why.
+    final certificate = ref.read(hostCertificateNoticeProvider);
+    if (certificate != null) {
+      ref.read(hostCertificateNoticeProvider.notifier).state = null;
+      showTopSnackBar(at, hostCertificateNoticeText(l10n, certificate), isWarning: true, duration: const Duration(seconds: 10));
     }
     final adopted = ref.read(hostKeyProvenanceProvider);
     if (adopted != null) {

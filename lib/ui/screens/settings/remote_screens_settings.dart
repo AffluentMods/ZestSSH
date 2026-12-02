@@ -68,6 +68,13 @@ class RemoteScreensSettingsScreen extends ConsumerWidget {
                   value: ref.watch(screenClipboardDefaultProvider),
                   onChanged: (v) => ref.read(screenClipboardDefaultProvider.notifier).set(v),
                 ),
+                SwitchListTile(
+                  key: const ValueKey('screen-settings-gpu-drawing'),
+                  secondary: const PhoneIconTile(LucideIcons.cpu),
+                  title: FoldedHelpTitle(setting: l10n.settingsScreenGpuDrawing, help: l10n.settingsScreenGpuDrawingDesc),
+                  value: ref.watch(screenEngineTextureProvider),
+                  onChanged: (v) => ref.read(screenEngineTextureProvider.notifier).set(on: v),
+                ),
               ],
             ),
           ),

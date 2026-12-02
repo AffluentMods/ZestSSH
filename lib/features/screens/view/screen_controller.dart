@@ -8,7 +8,8 @@
 // in, disposing the ones they replace. While paused (the tab not in front, the
 // window hidden) nothing is taken and the server sends nothing.
 //
-// Where the engine takes a texture of its own (Windows and Linux, 4.3: screen_texture.dart)
+// Where the engine takes a texture of its own (Windows and Linux since 4.3;
+// Android, iOS and macOS since 5.0: screen_texture.dart, ScreenTextureKind)
 // the tiles go into one picture it keeps and updates in place instead, and no
 // image is made per tile: a screen that changes fast made hundreds of GPU
 // textures a second, and a graphics driver that fell over under that took the
@@ -34,6 +35,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/model/screen_displays.dart';
 import 'package:zestssh/features/screens/model/screen_session_details.dart';
 import 'package:zestssh/features/screens/model/screen_view_size.dart';
+import 'package:zestssh/features/screens/session/screen_session_views.dart';
 
 import 'screen_keyboard.dart';
 import 'screen_pointer.dart';
@@ -115,6 +117,7 @@ class ScreenController extends ChangeNotifier {
           return;
         }
         _texture = t;
+        t?.onFailed = _textureFailed;
         _textureDeciding = false;
         _schedule();
       });
@@ -126,6 +129,8 @@ class ScreenController extends ChangeNotifier {
     keyboard = ScreenKeyboard((keysym, scancode, down) => session.key(keysym, down: down, scancode: scancode));
     // On Windows the Windows key stays this computer's until full screen's hook takes it.
     keyboard.keepSuperLocal = defaultTargetPlatform == TargetPlatform.windows;
+    // RDP takes a shortcut's key only as a key (a scancode), never as a character.
+    keyboard.shortcutsAsUsKeys = session.options.protocol == ScreenProtocol.rdp;
     mouse = ScreenMouse(viewport: viewport, pointer: pointer, changed: notifyListeners);
     touch = ScreenTouch(viewport: viewport, pointer: pointer, changed: notifyListeners)
       // A phone's Mouse pointer mode with relative mouse on: movement as movement.
@@ -143,9 +148,22 @@ class ScreenController extends ChangeNotifier {
       if (!viewport.hasRemote) _desktop(c.width, c.height, c.displays);
     }, onError: (Object _) {});
     _closed = session.isClosed;
+    // This view shows the picture from now on: a session that was paused
+    // because no view was left sends again, and one that another view still
+    // shows (the pane this one replaces, gone only after this one is made)
+    // is asked for the whole picture, since this view holds none of it.
+    _views.seenBy(this, fresh: true);
     _pending = true;
     _schedule();
   }
+
+  /// What the views of the session share: who sees it decides whether the
+  /// server sends ([pause], [resume], [idle]).
+  late final ScreenSessionViews _views = ScreenSessionViews.of(session);
+
+  /// What sees the session for this view while its picture is shown
+  /// elsewhere ([idle]).
+  final Object _elsewhere = Object();
 
   final ScreenSession session;
   final ScreenTileDecoder _decode;
@@ -208,7 +226,7 @@ class ScreenController extends ChangeNotifier {
   late final StreamSubscription<ScreenEvent> _sub;
 
   /// What opens the picture's texture for the controllers made from now
-  /// on, for tests (the engine's own on Windows and Linux otherwise).
+  /// on, for tests (the engine's own where the platform has one otherwise, ScreenTextureKind).
   @visibleForTesting
   static ScreenTextureOpener? debugTexture;
 
@@ -741,6 +759,32 @@ class ScreenController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The texture showed nothing of the picture it was given
+  /// ([ScreenTextureTarget.onFailed]): it goes, for this view's life, and the
+  /// picture is the tiles' images from here on, starting with all of it (the
+  /// engine holds the whole picture: the part shown is asked for again, the
+  /// server is not).
+  void _textureFailed(String reason) {
+    final texture = _texture;
+    if (_disposed || texture == null) return;
+    _texture = null;
+    _texturePicture = false;
+    texture.dispose();
+    // A frame taken before this is not of the picture that starts now.
+    _epoch++;
+    _tilesWidth = 0;
+    _tilesHeight = 0;
+    if (_partShown) {
+      session.showPart(_shownX, _shownY, width, height);
+    } else {
+      session.showAll();
+    }
+    session.onLog?.call('screen: drawing fell back to images: $reason');
+    _pending = true;
+    _schedule();
+    notifyListeners();
+  }
+
   void _clearTiles() {
     for (final t in _tiles.values) {
       t.image.dispose();
@@ -803,8 +847,10 @@ class ScreenController extends ChangeNotifier {
     touch.cancel();
     // (After the keys and buttons held were let go: their release is sent.)
     _gateInput();
-    // Shown elsewhere meanwhile: the server goes on sending for that window.
-    if (!_idle) session.pause();
+    // The server stops sending once no view sees the session. Shown
+    // elsewhere meanwhile, this view was not among them: the server goes on
+    // sending for that window.
+    if (!_idle) _views.unseenBy(this);
   }
 
   /// Seen again: the server sends again, the whole screen first.
@@ -813,7 +859,7 @@ class ScreenController extends ChangeNotifier {
     _paused = false;
     _updateKeyGrab();
     _gateInput();
-    if (!_idle) session.resume();
+    if (!_idle) _views.seenBy(this);
     _pending = true;
     _schedule();
   }
@@ -834,10 +880,17 @@ class ScreenController extends ChangeNotifier {
       pointer.release();
       hold.release();
       touch.cancel();
-      if (_paused) session.resume();
+      // (After the keys and buttons held were let go: their release is sent.)
+      _gateInput();
+      // Seen where it is shown now: a server this view had paused sends again.
+      _views.seenBy(_elsewhere);
+      _views.forget(this);
     } else if (_paused) {
-      session.pause();
+      _views.unseenBy(_elsewhere);
     } else {
+      _gateInput();
+      _views.seenBy(this);
+      _views.forget(_elsewhere);
       _pending = true;
       _schedule();
     }
@@ -883,18 +936,22 @@ class ScreenController extends ChangeNotifier {
   /// Whether anything goes from this view to the remote: nothing while it
   /// is only looked at, and nothing while it is not seen (a tab behind
   /// another, a hidden window, a picture covered by recording mode, the
-  /// app locked). A key sent from a panel or a bar that is still on the
-  /// screen while the picture is covered goes nowhere.
+  /// app locked), nor while it is shown in a window of its own ([idle]). A
+  /// key sent from a panel or a bar that is still on the screen while the
+  /// picture is covered goes nowhere.
   void _gateInput() {
-    final sends = !_viewOnly && !_paused;
+    final sends = !_viewOnly && !_paused && !_idle;
     pointer.enabled = sends;
     keyboard.enabled = sends;
     touch.sendInput = sends;
   }
 
   ScreenFit get fit => viewport.fit;
+
+  /// A scaling picked: the zoom goes, also where it is the scaling in use
+  /// (Fit picked on a zoomed picture brings the whole screen back).
   set fit(ScreenFit value) {
-    if (viewport.fit == value) return;
+    if (viewport.fit == value && !viewport.isZoomed) return;
     viewport.fit = value;
     viewport.resetZoom();
     notifyListeners();
@@ -992,6 +1049,16 @@ class ScreenController extends ChangeNotifier {
         viewport.reveal(x + 0.5, y + 0.5);
       }
     }
+    notifyListeners();
+  }
+
+  /// The bottom of the view a sheet covers (a phone's screen options, as it
+  /// slides in and out): a fitted picture moves up out from under it
+  /// ([ScreenViewport.liftedBottom]). Not called during a layout (it repaints).
+  void setLiftedBottom(double value) {
+    final before = viewport.liftedBottom;
+    if (value == before || (value > 0 && (value - before).abs() < 0.25)) return;
+    viewport.liftedBottom = value;
     notifyListeners();
   }
 
@@ -1160,6 +1227,11 @@ class ScreenController extends ChangeNotifier {
     // A view that goes no longer lets the sound play: the last one to go
     // silences it (unless it handed its part to a window of its own).
     if (_soundPlays && !_closed) ScreenSoundGate.of(session).release(this);
+    // No longer among those that see the session. Whether the server stops
+    // is said before a view goes ([pause]), not by its going.
+    _views
+      ..forget(this)
+      ..forget(_elsewhere);
     _disposed = true;
     keyGrab.dispose();
     _resizeTimer?.cancel();

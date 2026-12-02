@@ -14,6 +14,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/command_window/command_window.dart';
 import 'package:zestssh/features/hosts/connect_link.dart' show quickConnectLinkText;
 import 'package:zestssh/features/keys/key_agent.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
@@ -242,6 +243,32 @@ void main() {
       await profiles.switchTo(idOf(manager, 'sam'));
       expect(prefs.getString(key), 'what sam chose');
       await c.read(databaseSessionProvider)!.close();
+    });
+
+    test('what one account sent from the command window is never shown to another, and is not kept in the '
+        'computer\'s own store', () async {
+      final (manager, c, profiles) = await twoOfMine();
+      c.read(commandWindowHistoryProvider.notifier).add('answer typed for sam');
+      expect(c.read(commandWindowHistoryProvider), ['answer typed for sam']);
+      await ProfilePreferences.instance!.settled;
+      expect(world.rawPrefs.getKeys(), isNot(contains(CommandWindowHistoryNotifier.kHistoryKey)),
+          reason: 'the system\'s store is read by every account on this computer');
+
+      await profiles.switchTo(idOf(manager, 'alex'));
+      expect(c.read(commandWindowHistoryProvider), isEmpty, reason: 'the next account read what the last one sent');
+
+      await profiles.switchTo(idOf(manager, 'sam'));
+      expect(c.read(commandWindowHistoryProvider), ['answer typed for sam']);
+      await c.read(databaseSessionProvider)!.close();
+    });
+
+    test('a copy of the command window\'s history that an earlier build left in the computer\'s store goes at the '
+        'start', () async {
+      await world.rawPrefs.setStringList(CommandWindowHistoryNotifier.kHistoryKey, ['left by an earlier build']);
+      await world.rawPrefs.setInt('command_window_line_delay', 100);
+      await ProfilePreferences.dropDeviceCopies(world.rawPrefs);
+      expect(world.rawPrefs.getKeys(), isNot(contains(CommandWindowHistoryNotifier.kHistoryKey)));
+      expect(world.rawPrefs.getInt('command_window_line_delay'), 100);
     });
 
     test('nothing of the old profile stays in a provider, and what survives is named here', () async {
@@ -1426,6 +1453,7 @@ void main() {
       'features/orchards/sessionlogs/team_session_logs.dart logged': 'TeamSessionLogs.reset',
       'features/orchards/sessionlogs/team_session_logs.dart waiting': 'TeamSessionLogs.reset',
       'features/orchards/sessionlogs/team_session_logs.dart _following': 'TeamSessionLogs.reset',
+      'features/orchards/sessionlogs/team_session_logs.dart stoppedLogs': 'TeamSessionLogs.reset',
       'features/orchards/watch/session_watch.dart _watches': 'SessionWatches.reset',
       'features/orchards/watch/session_watch.dart active': 'SessionWatches.reset',
       'features/sharing/session_shares.dart _hosts': 'SessionShares.stopAll',
@@ -1441,6 +1469,7 @@ void main() {
       'providers/purchase_providers.dart _askedAt': 'TeamPremium.forget',
       'providers/purchase_providers.dart _asking': 'TeamPremium.forget',
       'services/account/device_sessions.dart current': 'DeviceSessionHeader.current',
+      'services/auto_backup_service.dart _changeWaiting': 'AutoBackupService.forgetChangeWaiting',
       'services/deep_link_service.dart _early': 'DeepLinkService.forgetEarly',
       'services/deep_link_service.dart _unreadableWaiting': 'DeepLinkService.forgetEarly',
       'services/deep_link_service.dart _initialLink': 'DeepLinkService.forgetEarly',
@@ -1450,7 +1479,18 @@ void main() {
       'services/secret_seal.dart _openTree': 'SecretSeal.openTree',
       'services/secret_seal.dart _opened': 'SecretSeal.dropWaiters',
       'services/session_log_service.dart _logs': 'SessionLogService.endAll',
+      'services/session_log_service.dart _secrets': 'SessionLogService.endAll',
+      'features/triggers/trigger_engine.dart _off': 'TriggerSlowPatterns.forget',
+      'features/triggers/trigger_engine.dart _untold': 'TriggerSlowPatterns.forget',
+      'services/sftp_service.dart _leftStaged': 'SftpService.forgetLeftStaged',
+      'services/ftps/ftps_pane_file_source.dart _leftStaged': 'FtpsPaneFileSource.forgetLeftStaged',
       'services/session_log_service.dart _pathBySession': 'SessionLogService.endAll',
+      'services/session_log_service.dart _dayBySession': 'SessionLogService.endAll',
+      'services/session_log_service.dart _paused': 'SessionLogService.endAll',
+      'services/session_log_service.dart status': 'SessionLogService.endAll',
+      'services/session_log_service.dart _opening': 'SessionLogService.endAll',
+      'services/session_log_service.dart _opens': 'SessionLogService.endAll',
+      'services/session_log_service.dart _closingLogs': 'SessionLogService.endAll',
       'services/session_transcript_service.dart _recorders': 'SessionTranscriptService.forgetAll',
       'services/purchase_service.dart lastDiagnostic': 'PurchaseService.lastDiagnostic',
       'services/shortcut_service.dart pendingConnection': 'ShortcutService.pendingConnection',
@@ -1494,6 +1534,9 @@ void main() {
       // The remote screens shown in windows of their own (4.0): each window shows a session
       // of the profile, so each goes back to its tab before the sessions end.
       'features/screens/window/screen_windows.dart ScreenWindows': 'ScreenWindows.instance.closeAll()',
+      // Terminals in windows of their own: each window shows sessions of the profile and
+      // holds their tabs, so every one closes before the sessions end.
+      'features/terminal_windows/terminal_windows.dart TerminalWindows': 'TerminalWindows.instance.closeAll()',
     };
 
     test('each singleton that holds windows or tabs is forgotten by a call the change makes', () {
@@ -1512,6 +1555,37 @@ void main() {
 /// what a test sets, what is kept per database or client object and goes with it, a cache
 /// of a fixed computation, or a device's own state.
 const _nobodys = <String>{
+  // Open engine textures by id, so a failed surface attach reaches its texture: each leaves as
+  // its screen view is disposed, and every screen ends at a change of profile.
+  'features/screens/view/screen_texture.dart _surfaces',
+  // The save going on for an editor document, kept beside the document (an Expando): it goes
+  // with the document.
+  'ui/screens/editor/text_editor_screen.dart _saveRuns',
+  // The Reload going on for an editor document, kept beside the document (an Expando), as its
+  // save is: it goes with the document.
+  'ui/screens/editor/text_editor_screen.dart _reloadRuns',
+  // A table of letters with the same capital, made once from Unicode's data.
+  'features/triggers/trigger_pattern_check.dart _sameCapital',
+  // Names of staging files a transfer is making right now, let go as each ends;
+  // every transfer has ended at a change of profile.
+  'services/sftp_transfer_safety.dart _stagingInUse',
+  // A remote screen session's views, kept beside the session object it belongs to
+  // (an Expando): it goes with the session, and every session ends at a change of profile.
+  'features/screens/session/screen_session_views.dart _all',
+  // Which terminal on screen holds Android's volume keys, and the one listener of their
+  // channel: a key press and a widget's handle, nothing of a person; the terminals
+  // let them go as they close at a change of profile.
+  'services/volume_keys.dart _holder', 'services/volume_keys.dart _sub',
+  // A counter that orders a shell line's changes (an AI app's command checks
+  // the line did not change while it asked): numbers, nobody's data.
+  'features/broadcast/typed_line.dart _clock',
+  // The in-app AI's tools as a model is told of them (5.0): an unmodifiable list made from the MCP
+  // tools' table, never changed: no person's. Its conversation is in a provider, which a change of
+  // profile ends.
+  'features/ai/ai_tools.dart kAiToolSpecs',
+  // The six colours pinned highlights take (5.0), never changed: no person's. The pins
+  // themselves are in a provider, so a change of profile ends them with the sessions.
+  'features/highlights/pinned_highlights.dart kPinnedHighlightPalette',
   // That the computer's monitors changed (a stream with nothing in it but the event): no person's.
   'features/screens/desktop/screen_span.dart _changed',
   // Which build this is (the release or a community build), and the list of error codes: no person's.
@@ -1529,6 +1603,14 @@ const _nobodys = <String>{
   // front): each removes itself as it goes, and a change of profile ends the sessions and their
   // screens.
   'features/tickets/support_setup.dart kSetupSettings',
+  // The scripting API's calls by name (5.0): the table written in the code, no person's data.
+  'features/scripting/script_api.dart kScriptApiByName',
+  // Whether a debug build's developer script ran (5.0, ZEST_RUN_SCRIPT): once a start, whoever is
+  // signed in; no person's data.
+  'features/scripting/dev_run_script.dart _ran',
+  // How many script sessions are open across every run (5.0, the second review's 14): a count; a
+  // change of profile stops the runs, and each closed session gives its place back.
+  'features/scripting/ssh_script_host.dart _across',
   'ui/screens/terminal/terminals_shown.dart _ids',
   // The remote screen that takes the system keys now (4.1, Windows): one screen's controller, which
   // lets go when its view goes; a change of profile ends the sessions and their views.
@@ -1536,6 +1618,11 @@ const _nobodys = <String>{
   // Whether this engine's runner has the picture's texture at all (4.3): a fact about the build of
   // the app, nothing of a person.
   'features/screens/view/screen_texture.dart _unavailable',
+  // Whether a texture of this run showed nothing, and this device's setting that turns textures
+  // off (read again from the device's settings as each screen's view starts): facts about the
+  // device's graphics, nothing of a person.
+  'features/screens/view/screen_texture.dart _failedHere',
+  'features/screens/view/screen_texture.dart userOff',
   // The conversation with a security key: it holds what one sign-in asks while it runs (a label, the PIN
   // typed for it) and nothing once it ends; a change of profile ends the sessions that could ask.
   'services/fido/fido_signer.dart fidoSigner',
@@ -1557,7 +1644,20 @@ const _nobodys = <String>{
   'features/orchards/setup/setup_command_host.dart startedForACommand',
   // The lock this run of the app holds while it runs: the process's, not a person's.
   'services/app_instance_lock.dart _held',
+  // The databases open on isolates of their own, to close them all as the app quits: each leaves
+  // the set as its isolate ends, which a change of profile's close of the database waits for.
+  'database/background_database.dart _open',
+  // The app's quit: the close of the databases under way, and the listener for the system's ask
+  // to end the app. The run's, not a person's.
+  'services/app_quit.dart _closing',
+  'services/app_quit.dart _listener',
   'features/orchards/sync/crate_server.dart newRecordKindsOn',
+  // The level of the team record's rules the server holds records to, as its last list of teams
+  // said: the server's, the same for every person, read again at each list.
+  'features/orchards/sync/crate_server.dart serverRecordRules',
+  // Which entry of a record replaced a member's keys, worked out once: an Expando keyed by the
+  // record object it was worked out from, which goes with that record.
+  'features/orchards/sync/replaced_keys.dart _replacedCache',
   'features/orchards/sync/crate_sync_engine.dart _writeLostCache',
   'features/orchards/sync/item_store.dart tablesOfKind',
   'features/orchards/sync/item_store.dart writtenOnlyWhenSet',
@@ -1574,7 +1674,6 @@ const _nobodys = <String>{
   'features/shortcuts/shortcut_key.dart _displayOverrides',
   'l10n/l10n_global.dart _current',
   'main.dart _adminArgs',
-  'main.dart _earlyTerminalOutput',
   'main.dart _launchDeepLink',
   'main.dart _popOutLocked',
   'providers/terminal_providers.dart _terminalWordSeparators',
@@ -1648,7 +1747,6 @@ const _nobodys = <String>{
   // Whether the app's root hears the kind of pointer pressed (4.0, the
   // density): off in tests, a switch of the harness's, no person's data.
   'theme/ui_density.dart enabled',
-  'ui/screens/desktop/desktop_shell.dart _padTwins',
   'ui/screens/desktop/widgets/desktop_terminal_area.dart _filesOnlyKeys',
   'ui/screens/desktop/widgets/desktop_terminal_area.dart _sftpDockKeys',
   'ui/screens/desktop/widgets/desktop_terminal_area.dart _sftpDockTerminalKeys',

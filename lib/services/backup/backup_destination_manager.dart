@@ -152,27 +152,33 @@ class BackupDestinationManager {
 
   /// Keeps at each destination of [ids] (those [justCopied] was just copied
   /// to) as many automatic backups of each kind as this device keeps
-  /// ([AutoBackupKind.keep]), the newest by name; the older ones of that kind
-  /// are deleted (3.4.2 sweep, L8: the app deleted none, and with a backup on
-  /// every change each place filled without end). A backup the person made,
-  /// and anything else there, is never touched, nor is [justCopied]. A place
-  /// that cannot be listed or cleared is left as it is; answers with the
-  /// names deleted, by destination.
+  /// ([AutoBackupKind.keep]), the newest by the time in their names; the
+  /// older ones of that kind are deleted (with a backup on every change each
+  /// place filled without end). Only backups of the maker in [justCopied]'s
+  /// name ([AutoBackupKind.makerOf]: this device and profile) are counted
+  /// and deleted: another device or profile that copies its backups to the
+  /// same place keeps its own, and one named with no maker (an older
+  /// version's, or [justCopied] itself) is never deleted, since whose it is
+  /// cannot be told. A backup the person made, and anything else there, is
+  /// never touched, nor is [justCopied]. A place that cannot be listed or
+  /// cleared is left as it is; answers with the names deleted, by
+  /// destination.
   Future<Map<String, List<String>>> pruneAutoBackups(Iterable<String> ids, {required String justCopied}) async {
     final kind = AutoBackupKind.of(justCopied);
+    final maker = AutoBackupKind.makerOf(justCopied);
     final deleted = <String, List<String>>{};
-    if (kind == null) return deleted;
+    if (kind == null || maker == null) return deleted;
     for (final id in ids) {
       final dest = getDestination(id);
       if (dest == null) continue;
       try {
         final names = [
           for (final f in await dest.listBackups())
-            if (AutoBackupKind.of(f.filename) == kind) f.filename,
+            if (AutoBackupKind.of(f.filename) == kind && AutoBackupKind.makerOf(f.filename) == maker) f.filename,
         ];
         // The one just copied is among those kept, whatever the names say.
         if (!names.contains(justCopied)) continue;
-        names.sort((a, b) => b.compareTo(a));
+        names.sort((a, b) => AutoBackupKind.timeOf(b).compareTo(AutoBackupKind.timeOf(a)));
         final kept = {...names.take(kind.keep), justCopied};
         for (final name in names) {
           if (kept.contains(name)) continue;
@@ -206,9 +212,9 @@ class BackupDestinationManager {
           destinationId: dest.id,
           destinationName: dest.displayName,
           isAuthenticated: authed,
-          lastSuccessfulBackup: backups.isNotEmpty
-              ? backups.first.createdAt
-              : null,
+          // The newest dated one: an undated one says nothing of when.
+          lastSuccessfulBackup: backups.map((b) => b.createdAt).nonNulls.fold<DateTime?>(
+              null, (newest, at) => newest == null || at.isAfter(newest) ? at : newest),
           consecutiveFailures: authed ? 0 : 1,
         ));
       } catch (e) {

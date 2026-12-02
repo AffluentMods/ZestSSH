@@ -16,7 +16,7 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Account > Reset cloud sync: For a lost sync password. Takes the cloud copy out of use so that sync can be set up again. Nothing on your devices is deleted.
 - Account > Delete account: Deletes your account and synced data from the server at once. Purchase records are kept for accounting. Cannot be undone.
 - Plan > Your plan: a row of Settings.
-- Plan > Compare plans: What Squeezed, Juiced and the Bundle each include, on zestssh.com.
+- Plan > Compare plans: What Personal Pro - Squeezed, Hosted Sync - Juiced and Personal Complete - Bundle each include, on zestssh.com.
 - Plan > Redeem a code: Apply a license or giveaway code
 - General > Language: Choose the app's language
 - General > Layout on a large screen: A tablet wide enough shows the computer layout: a sidebar, tabs and split panes. Choose Tabs to keep the phone's tabs however the tablet is held.
@@ -38,7 +38,9 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Appearance > Hover edit button: Pencil icon on mouse-over
 - Keyboard and mouse > Right-click paste: a row of Settings.
 - Keyboard and mouse > Middle-click paste: a row of Settings.
+- Keyboard and mouse > Keyboard and mouse: The keys row, a hardware keyboard and a mouse
 - Keyboard and mouse > Option key as Meta: Option with a key sends Esc and that key, for the Alt shortcuts of shells and editors. Off, Option types special characters.
+- Keyboard and mouse > Button bar: Buttons under a session's header on a computer, and on a page of the key row on a phone.
 - Notifications > Also show as system notifications: Connection lost, workflow notices, alerts that play a sound and replies from support also show as this computer's notifications while ZestSSH is in the tray or behind other windows. Do not disturb still applies.
 - Notifications > Monitor alerts: When a monitored host goes critical or over a warning limit, or can no longer be checked
 - Notifications > Connection lost: When a session disconnects unexpectedly
@@ -70,10 +72,12 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Terminal and SSH > Vault on tabs: The team's vault the host is in. Automatic leaves it out for a team where you open only one vault.
 - Terminal and SSH > Group on tabs: The group the host is in, in a team or in Personal.
 - Terminal and SSH > Detect tmux control mode: When tmux -CC starts in a terminal (also on a host reached through it), that tab becomes the native tmux workspace. If you did not type it, ZestSSH asks first.
+- Terminal and SSH > ZMODEM transfers (sz and rz): When a program on the host runs sz or rz, offer to save or send its files. Off, its output shows as text.
 - Terminal and SSH > SSH keepalive interval: Fallback for hosts without their own keepalive. 0 = disabled.
 - Terminal and SSH > Built-in Mosh client: Open Mosh hosts with ZestSSH's own Mosh client, so no mosh program is needed here. Turn it off to use the mosh program installed on this computer.
 - Terminal and SSH > Log every session to a file: Everything a session shows, written to a plain text file as it happens. Not encrypted: anything a session prints, passwords and keys included, ends up in the file.
 - Terminal and SSH > Folder: a row of Settings.
+- Terminal and SSH > Session logs: Share or delete the log files on this device.
 - Terminal and SSH > Timestamp each line: Prefix every line with the local time it arrived.
 - Terminal and SSH > Saved transcripts: Read the recordings of sessions saved on this device
 - Files > Time format: How file times show in SFTP
@@ -84,13 +88,19 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Remote screens > Pointer on phones and tablets: How a finger drives a remote screen when it opens. A host switched from its bar keeps its own choice on this device.
 - Remote screens > In recording mode: A remote screen can show anything. Covered, its picture stays hidden until you show it for that session.
 - Remote screens > Clipboard on your own hosts: Whether a remote screen of your own space shares the clipboard both ways. A host set otherwise in its editor keeps its own; a team's hosts follow their team's rules.
+- Remote screens > Draw remote screens with the graphics card: A remote screen's picture is kept as one image the graphics card updates. Turn this off if a remote screen stays black or flickers: it is then drawn in small pieces, as earlier versions did. Applies to screens opened from now on.
 - Remote screens > Send system keys in full screen: The Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+Space, Alt+F4, Print Screen and the menu key go to the remote while a screen in full screen has the keyboard, as in Windows' own Remote Desktop. Ctrl+Alt+Break leaves full screen; Ctrl+Alt+Del and Windows+L stay this PC's.
 - Remote screens > Remote access to this PC: See whether another device can reach this PC's desktop over Remote Desktop, turn it on, and find the address to add.
+- AI > Provider: Claude by Anthropic, OpenAI, or another service that speaks the OpenAI API (OpenRouter, Ollama, LM Studio, a company gateway).
+- AI > Address: The address of its OpenAI API. Plain http only on this computer or a private network.
+- AI > API key: Kept in this device's keychain only: never synced, never in a backup, never shown again.
+- AI > Model: The model that answers, from the provider's own list. Claude Opus 5.5 unless you pick another.
+- AI > Test: Asks the provider for its model list with your key. Nothing of yours is sent.
+- AI > Hosts the AI may use: None until you choose them, here or with "Let the AI use this host" on a host's menu. Team hosts are never offered.
 - AI apps > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
 - AI apps > Status: a row of Settings.
 - AI apps > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
-- AI apps > Access token: AI apps send it with every request. Keep it like a password: a program on this computer that has it can ask what your AI app asks. A new token stops the old one.
-- AI apps > Set up an AI app: Copy the setup with the token in it and paste it where your AI app takes MCP servers: the command for Claude Code, the JSON for Cursor, VS Code and the others.
+- AI apps > Your AI apps: Each AI app has a token of its own and reaches only the hosts you choose for it. A new one reaches none until you do.
 - AI apps > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
 - Security and privacy > App lock: a row of Settings.
 - Security and privacy > Change PIN: Requires your current PIN
@@ -103,6 +113,7 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Security and privacy > Dangerous command protection: Warn before pasting, running a snippet, or broadcasting destructive commands like rm -rf or shutdown. Commands you type directly aren't checked.
 - Security and privacy > Unknown host keys: a row of Settings.
 - Security and privacy > Trusted host keys: View and manage known hosts
+- Security and privacy > Host certificate authorities: Hosts with a certificate one of them signed connect with no question
 - Security and privacy > Clear all trusted keys: Remove every saved host key fingerprint
 - Security and privacy > Recording mode: Hide host names and addresses for screenshots
 - Security and privacy > Level: Replaces names with unrelated words. Use this for anything public.
@@ -115,8 +126,9 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Backups and data > Delete all local data: Removes every host, key, password and snippet on this device, and signs you out. Your synced data stays where it is. Cannot be undone.
 - Backups and data > Reset all settings: Returns every setting on this screen to its default. Your hosts, keys, snippets and history are not touched.
 - About > Setup details: For support: your device and layout, the settings you changed, and the log since the app opened. Names, addresses and passwords are taken out.
-- About > Check for updates automatically: ZestSSH asks zestssh.com for the newest version at most every six hours and tells you when there is one. Turned off, it never asks by itself; you can still check from this page.
+- About > Check for updates automatically: ZestSSH asks zestssh.com for the newest version at most every six hours, and shows a new one at the top once it is ready for you (where updates download in the background, once it is downloaded). Turned off, it never asks by itself; you can still check from this page.
 - About > Install updates automatically: A new version is installed as ZestSSH starts (it then opens again), and Update available is not shown at the top. The version in the status bar still says when one is out.
+- About > Download updates in the background: A new version is downloaded quietly and installed when you quit ZestSSH, so the next start is the new version. Nothing restarts while you work. Where Windows asks to allow each update (a copy installed for all accounts, or in a folder this account cannot change), it waits for Restart to update instead.
 
 ## Other settings the setup details name
 

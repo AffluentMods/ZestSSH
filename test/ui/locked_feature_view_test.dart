@@ -114,8 +114,8 @@ void main() {
     }
     expect(en.lockedHistorySecrets,
         'Passwords are never recorded, and commands that look like they hold a secret are left out');
-    expect(find.text(en.lockedGetPlanOnce('Squeezed', r'$9.99')), findsOneWidget);
-    expect(en.lockedGetPlanOnce('Squeezed', r'$9.99'), r'Get Squeezed, $9.99 once');
+    expect(find.text(en.lockedGetPlanOnce(en.narrowSidebarTierSqueezed, r'$9.99')), findsOneWidget);
+    expect(en.lockedGetPlanOnce(en.narrowSidebarTierSqueezed, r'$9.99'), r'Get Personal Pro - Squeezed, $9.99 once');
     // The old line and Upgrade are gone.
     expect(find.text('Command history is a Squeezed feature'), findsNothing);
     expect(find.text('Upgrade to Squeezed'), findsNothing);

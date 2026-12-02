@@ -78,6 +78,17 @@ void main() {
       'zest_screen_show',
       'zest_screen_pointer_relative',
       'zest_screen_view_open',
+      // A window's views, closed for it by its number when it went without closing them (5.0).
+      'zest_screen_view_open_owned',
+      'zest_screen_view_close_owned',
+      'zest_screen_views_close',
+      'zest_screen_views_open',
+      // Every session ended for a runner whose engine is gone (5.0).
+      'zest_screen_close_all',
+      // What a texture really gave the engine (5.0).
+      'zest_texture_shown',
+      'zest_texture_waiting',
+      'zest_texture_fault',
       'zest_screen_view_take_frame',
       'zest_screen_view_alive',
       'zest_screen_view_close',
@@ -88,6 +99,14 @@ void main() {
       'zest_screen_close',
       // The remote's sound (4.0; cargo_features: sound).
       'zest_screen_sound',
+      // The picture as one texture updated in place (4.3 on Windows and Linux; 5.0 posted to
+      // Android's surface, written into iOS's and macOS's pixel buffers).
+      'zest_texture_open',
+      'zest_texture_put',
+      'zest_texture_pixel_buffer',
+      'zest_texture_post',
+      'zest_texture_size',
+      'zest_texture_write',
       'zest_ftps_open',
       // The built-in Mosh client (4.0, cargo_features: mosh).
       'zest_mosh_open',

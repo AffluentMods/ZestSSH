@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:path_provider/path_provider.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show KeySecretLeftOut;
 import 'package:zestssh/services/secret_seal.dart' show KeySecretUnread;
 import 'package:zestssh/services/sync/sync_failure.dart';
 import 'package:zestssh/services/sync_data_service.dart';
@@ -42,6 +43,25 @@ class BackupResult {
   /// written.
   final bool cancelled;
 
+  /// The keys (`identities/` and the id) the restore wrote whose saved
+  /// password or private key this device's secure storage did not take
+  /// ([SyncRestoreResult.secretsOwed]). Everything else is restored, and
+  /// kept; [BackupService.restoreMissingSecrets] writes these again.
+  final Set<String> secretsOwed;
+
+  /// What those keys are called (their labels), to say which they are. Never
+  /// a secret.
+  final List<String> secretsMissing;
+
+  /// The backup file is no longer where it was
+  /// ([BackupService.restoreMissingSecrets]): it is picked again.
+  final bool fileGone;
+
+  /// The secrets of keys the backup made left out for being longer than a
+  /// restore takes (SyncDataService.keySecretsLeftOut): the person is told.
+  /// They stay on this device.
+  final List<KeySecretLeftOut> keySecretsLeftOut;
+
   const BackupResult({
     required this.success,
     this.filePath,
@@ -51,7 +71,15 @@ class BackupResult {
     this.detail,
     this.legacyUnencrypted = false,
     this.cancelled = false,
+    this.secretsOwed = const {},
+    this.secretsMissing = const [],
+    this.fileGone = false,
+    this.keySecretsLeftOut = const [],
   });
+
+  /// The records were restored, and some keys are without their saved
+  /// password or private key ([secretsOwed]): not a whole restore.
+  bool get partial => secretsOwed.isNotEmpty;
 }
 
 /// Handles local .zest backup files.
@@ -109,6 +137,10 @@ class BackupService {
   }
 
   /// The details of a file of [size] bytes refused for its size.
+  /// A backup of [bytes] would be more than a restore takes: not written, and said so.
+  static BackupResult _tooLarge(int bytes) =>
+      BackupResult(success: false, error: gl10n.backupSvcTooLargeToRestore((bytes / (1024 * 1024)).ceil()));
+
   static String tooLargeDetail(int size) => 'The file is $size bytes; the most a restore reads is $maxBackupBytes.';
 
   static bool isEncryptedBackup(List<int> bytes) =>
@@ -199,7 +231,14 @@ class BackupService {
       // Gather all data
       // (A backup is no state of the store: it holds no count of it.)
       final data = SyncDataService.withoutStoreCount(await _syncDataService.gatherAll());
+      // The secrets of keys no restore would take, left out of it.
+      final keySecretsLeftOut = _syncDataService.keySecretsLeftOut;
       final recordCount = _countRecords(data);
+      // One a restore could not read is not written (a security review: a backup
+      // carries every script, with no cap on them together, and a restore inflates
+      // [SyncService.maxDecompressedBytes] at most and reads a file of [maxBackupBytes] at most).
+      final unpacked = utf8.encode(jsonEncode(data)).length;
+      if (unpacked > SyncService.maxDecompressedBytes) return _tooLarge(unpacked);
 
       // Resolve the target dir via the single source of truth so auto-backup
       // cleanup scans exactly where we write.
@@ -246,6 +285,8 @@ class BackupService {
         output.add(encrypted);
       }
 
+      if (output.length > maxBackupBytes) return _tooLarge(output.length);
+
       // Written whole beside it first, then given its name (3.4.2 sweep, L7):
       // written in place, a crash or a phone suspended in the middle left a
       // newest backup cut short, which the rotation counted as good.
@@ -269,6 +310,7 @@ class BackupService {
         success: true,
         filePath: file.path,
         recordCount: recordCount,
+        keySecretsLeftOut: keySecretsLeftOut,
       );
     } on KeySecretUnread catch (e) {
       // A key whose saved secret does not open here: no backup is written
@@ -282,6 +324,104 @@ class BackupService {
       // was the whole message, raw).
       return BackupResult(success: false, error: gl10n.backupSvcCouldNotWrite, detail: '$e');
     }
+  }
+
+  /// The backup at [filePath] read and opened with [password]: what it holds,
+  /// and whether it was an unencrypted (v2) one; or why it was not opened, as
+  /// [importBackup] says it. Throws where reading it throws.
+  Future<({Map<String, dynamic>? data, bool legacy, BackupResult? refused})> _open(
+    String filePath,
+    String password, {
+    required bool allowLegacyUnencrypted,
+  }) async {
+    ({Map<String, dynamic>? data, bool legacy, BackupResult? refused}) no(BackupResult why) =>
+        (data: null, legacy: false, refused: why);
+    final file = File(filePath);
+    if (!file.existsSync()) {
+      return no(BackupResult(
+        success: false,
+        error: gl10n.backupSvcFileNotFound,
+      ));
+    }
+
+    // Security: reject oversized files before loading into memory to
+    // prevent OOM from malicious multi-gigabyte .zest files.
+    final fileSize = await file.length();
+    if (fileSize > maxBackupBytes) {
+      return no(BackupResult(
+        success: false,
+        error: gl10n.backupSvcFileTooLarge,
+        detail: tooLargeDetail(fileSize),
+      ));
+    }
+
+    final bytes = await file.readAsBytes();
+
+    // What stops a backup from opening is said as what it is (3.4.2: all
+    // of it was "wrong password or corrupted backup", with nothing to copy),
+    // each with what was found for the details.
+    final kind = BackupService.kindOf(bytes);
+    if (kind != null) return no(BackupResult(success: false, error: kind.said, detail: kind.detail));
+
+    final version = bytes[4];
+    final isLegacyUnencrypted = version == 2;
+
+    Map<String, dynamic> data;
+
+    if (version == 2) {
+      // Legacy unencrypted JSON - unauthenticated. Refuse unless the caller
+      // explicitly opted in after warning the user; a tampered v2 file could
+      // carry a hostile startupCommand or an auto-run snippet.
+      if (!allowLegacyUnencrypted) {
+        return no(BackupResult(
+          success: false,
+          error: gl10n.backupSvcLegacyUnencryptedRefused,
+        ));
+      }
+      AppLogger.warning(
+          'Importing legacy unencrypted backup - re-export immediately '
+          'with a password.');
+      final jsonStr = utf8.decode(bytes.sublist(5));
+      data = jsonDecode(jsonStr) as Map<String, dynamic>;
+    } else if (version == 1) {
+      // Legacy encrypted, NO recorded KDF params. Derive with the CURRENT
+      // default, and on failure retry with the legacy 64 MB params - this is
+      // what recovers backups made before the default was raised to 128 MB
+      // (raising it silently broke every param-less v1 file).
+      if (password.isEmpty) {
+        return no(BackupResult(
+          success: false,
+          error: gl10n.backupSvcPasswordProtected,
+          passwordWrong: true,
+        ));
+      }
+      final encrypted = Uint8List.sublistView(bytes, 5);
+      final opened = await _decryptWithFallback(encrypted, password, [
+        null, // current default
+        SyncService.legacyArgon2Params, // pre-v2 64 MB
+      ], about: 'version 1 (no key derivation settings kept), ${bytes.length} bytes');
+      if (opened.data == null) return no(opened.refused!);
+      data = opened.data!;
+    } else {
+      // Version 3: encrypted WITH embedded KDF params ([kindOf] let no other
+      // through). Derive with the recorded params (clamped defensively
+      // inside deriveKey).
+      if (password.isEmpty) {
+        return no(BackupResult(
+          success: false,
+          error: gl10n.backupSvcPasswordProtected,
+          passwordWrong: true,
+        ));
+      }
+      final headerLen = (bytes[5] << 8) | bytes[6];
+      final params = _header(bytes)!;
+      final encrypted = Uint8List.sublistView(bytes, 7 + headerLen);
+      final opened = await _decryptWithFallback(encrypted, password, [params],
+          about: 'version 3, ${bytes.length} bytes, key derivation ${_paramsText(params)}');
+      if (opened.data == null) return no(opened.refused!);
+      data = opened.data!;
+    }
+    return (data: data, legacy: isLegacyUnencrypted, refused: null);
   }
 
   /// Import data from a .zest backup file.
@@ -308,91 +448,10 @@ class BackupService {
     Future<RestoreChoice?> Function(RestorePreview preview)? confirm,
   }) async {
     try {
-      final file = File(filePath);
-      if (!file.existsSync()) {
-        return BackupResult(
-          success: false,
-          error: gl10n.backupSvcFileNotFound,
-        );
-      }
-
-      // Security: reject oversized files before loading into memory to
-      // prevent OOM from malicious multi-gigabyte .zest files.
-      final fileSize = await file.length();
-      if (fileSize > maxBackupBytes) {
-        return BackupResult(
-          success: false,
-          error: gl10n.backupSvcFileTooLarge,
-          detail: tooLargeDetail(fileSize),
-        );
-      }
-
-      final bytes = await file.readAsBytes();
-
-      // What stops a backup from opening is said as what it is (3.4.2: all
-      // of it was "wrong password or corrupted backup", with nothing to copy),
-      // each with what was found for the details.
-      final kind = BackupService.kindOf(bytes);
-      if (kind != null) return BackupResult(success: false, error: kind.said, detail: kind.detail);
-
-      final version = bytes[4];
-      final isLegacyUnencrypted = version == 2;
-
-      Map<String, dynamic> data;
-
-      if (version == 2) {
-        // Legacy unencrypted JSON - unauthenticated. Refuse unless the caller
-        // explicitly opted in after warning the user; a tampered v2 file could
-        // carry a hostile startupCommand or an auto-run snippet.
-        if (!allowLegacyUnencrypted) {
-          return BackupResult(
-            success: false,
-            error: gl10n.backupSvcLegacyUnencryptedRefused,
-          );
-        }
-        AppLogger.warning(
-            'Importing legacy unencrypted backup - re-export immediately '
-            'with a password.');
-        final jsonStr = utf8.decode(bytes.sublist(5));
-        data = jsonDecode(jsonStr) as Map<String, dynamic>;
-      } else if (version == 1) {
-        // Legacy encrypted, NO recorded KDF params. Derive with the CURRENT
-        // default, and on failure retry with the legacy 64 MB params - this is
-        // what recovers backups made before the default was raised to 128 MB
-        // (raising it silently broke every param-less v1 file).
-        if (password.isEmpty) {
-          return BackupResult(
-            success: false,
-            error: gl10n.backupSvcPasswordProtected,
-            passwordWrong: true,
-          );
-        }
-        final encrypted = Uint8List.sublistView(bytes, 5);
-        final opened = await _decryptWithFallback(encrypted, password, [
-          null, // current default
-          SyncService.legacyArgon2Params, // pre-v2 64 MB
-        ], about: 'version 1 (no key derivation settings kept), ${bytes.length} bytes');
-        if (opened.data == null) return opened.refused!;
-        data = opened.data!;
-      } else {
-        // Version 3: encrypted WITH embedded KDF params ([kindOf] let no other
-        // through). Derive with the recorded params (clamped defensively
-        // inside deriveKey).
-        if (password.isEmpty) {
-          return BackupResult(
-            success: false,
-            error: gl10n.backupSvcPasswordProtected,
-            passwordWrong: true,
-          );
-        }
-        final headerLen = (bytes[5] << 8) | bytes[6];
-        final params = _header(bytes)!;
-        final encrypted = Uint8List.sublistView(bytes, 7 + headerLen);
-        final opened = await _decryptWithFallback(encrypted, password, [params],
-            about: 'version 3, ${bytes.length} bytes, key derivation ${_paramsText(params)}');
-        if (opened.data == null) return opened.refused!;
-        data = opened.data!;
-      }
+      final opened = await _open(filePath, password, allowLegacyUnencrypted: allowLegacyUnencrypted);
+      if (opened.refused != null) return opened.refused!;
+      final data = opened.data!;
+      final isLegacyUnencrypted = opened.legacy;
 
       var take = const <String>{};
       var takeHostKeys = false;
@@ -420,6 +479,24 @@ class BackupService {
       // Restore data: it adds and writes over, and deletes nothing here.
       final result = await _syncDataService.restoreAll(SyncDataService.withoutStoreCount(data), asBackup: true);
 
+      if (result.success && result.secretsOwed.isNotEmpty) {
+        // The records are here and a password or key of some is not: said as
+        // what it is, with which keys, and never as a whole restore. Noted for
+        // sync too, so they are not sent without their secrets.
+        AppLogger.warning(
+          'Backup imported: ${result.recordsRestored} records, '
+          '${result.secretsOwed.length} keys without all their secrets kept here',
+        );
+        await _syncDataService.owedUntilPulled(result.secretsOwed);
+        return BackupResult(
+          success: false,
+          error: gl10n.backupPartialTitle,
+          recordCount: result.recordsRestored,
+          legacyUnencrypted: isLegacyUnencrypted,
+          secretsOwed: result.secretsOwed,
+          secretsMissing: await _syncDataService.labelsOfOwed(result.secretsOwed),
+        );
+      }
       if (result.success) {
         AppLogger.info(
           'Backup imported: ${result.recordsRestored} records',
@@ -442,6 +519,60 @@ class BackupService {
     } catch (e) {
       AppLogger.error('Backup import failed', e);
       return BackupResult(success: false, error: gl10n.backupSvcCouldNotRead, detail: '$e');
+    }
+  }
+
+  /// Writes again, from the backup at [filePath] opened with [password], the
+  /// saved passwords and private keys of the keys in [owed] that a restore of
+  /// it could not keep ([BackupResult.secretsOwed]); nothing else is written.
+  /// A success once all of them are kept here; otherwise those still owed,
+  /// with why. A file no longer there says so ([BackupResult.fileGone]), to be
+  /// picked again; a password that does not open it, as [importBackup] does.
+  Future<BackupResult> restoreMissingSecrets(
+    String filePath,
+    String password,
+    Set<String> owed, {
+    bool allowLegacyUnencrypted = false,
+  }) async {
+    Future<BackupResult> still(
+      Set<String> left, {
+      String? error,
+      String? detail,
+      bool passwordWrong = false,
+      bool fileGone = false,
+    }) async =>
+        BackupResult(
+          success: false,
+          error: error ?? gl10n.backupPartialTitle,
+          detail: detail,
+          passwordWrong: passwordWrong,
+          fileGone: fileGone,
+          secretsOwed: left,
+          secretsMissing: await _syncDataService.labelsOfOwed(left),
+        );
+    try {
+      if (!File(filePath).existsSync()) {
+        return await still(owed, error: gl10n.backupPartialFileGone, fileGone: true);
+      }
+      final opened = await _open(filePath, password, allowLegacyUnencrypted: allowLegacyUnencrypted);
+      final refused = opened.refused;
+      if (refused != null) {
+        // (With details always: what did not get as far as secure storage is
+        // told from secure storage refusing them again by them.)
+        return await still(owed,
+            error: refused.error, detail: refused.detail ?? refused.error, passwordWrong: refused.passwordWrong);
+      }
+      final left = await _syncDataService.writeOwedSecrets(opened.data!, owed);
+      await _syncDataService.secretsKept(owed.difference(left));
+      if (left.isEmpty) {
+        AppLogger.info('Backup: the missing secrets of ${owed.length} keys are kept now');
+        return const BackupResult(success: true);
+      }
+      AppLogger.warning('Backup: ${left.length} keys are still without all their secrets');
+      return await still(left);
+    } catch (e) {
+      AppLogger.error('Backup: the missing secrets were not written', e);
+      return still(owed, error: gl10n.backupSvcCouldNotRead, detail: '$e');
     }
   }
 

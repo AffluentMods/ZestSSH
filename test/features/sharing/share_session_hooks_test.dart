@@ -434,6 +434,34 @@ void main() {
     expect(shared.snapshot().text, contains('two'));
   });
 
+  test('a live view sends the screen as it stood when it started and what came after, '
+      'never what had scrolled away before', () async {
+    final sessions = container.read(activeSessionsProvider.notifier);
+    final sessionId = await teamSession();
+    // Printed and scrolled off the screen before anyone was invited.
+    host.say('DB_PASSWORD=before-sharing\r\n');
+    final rows = terminalOf(sessionId).viewHeight;
+    for (var i = 0; i < rows + 5; i++) {
+      host.say('filler $i\r\n');
+    }
+    host.say('on-screen-at-start\r\n');
+    await until(() => _shown(terminalOf(sessionId)).contains('on-screen-at-start'));
+    final screen = terminalOf(sessionId).buffer;
+    expect(screen.lines[screen.scrollBack].getText(), isNot(contains('before-sharing')), reason: 'scrolled away');
+    expect(_shown(terminalOf(sessionId)), contains('before-sharing'), reason: 'still in the scrollback');
+
+    final shared = sessions.shareTerminalOf(sessionId)!;
+    for (var i = 0; i < rows + 5; i++) {
+      host.say('after $i\r\n');
+    }
+    await until(() => _shown(terminalOf(sessionId)).contains('after ${rows + 4}'));
+    final text = shared.snapshot().text;
+    expect(text, isNot(contains('before-sharing')));
+    expect(text, contains('on-screen-at-start'), reason: 'on the screen when the view started, now in its scrollback');
+    expect(text, contains('after 0'));
+    expect(text, contains('after ${rows + 4}'));
+  });
+
   test('a share that cannot start says why, and leaves nothing behind', () async {
     final sessionId = await teamSession();
     final sharing = container.read(sessionSharingProvider);

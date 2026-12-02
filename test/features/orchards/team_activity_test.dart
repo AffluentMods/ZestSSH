@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/orchards/activity/activity_notes.dart';
 import 'package:zestssh/features/orchards/crypto/orchard_crypto.dart';
+import 'package:zestssh/features/orchards/hostkeys/team_host_keys.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
@@ -14,6 +15,7 @@ import 'package:zestssh/features/orchards/sync/crate_server.dart';
 import 'package:zestssh/features/orchards/sync/crate_sync_engine.dart';
 import 'package:zestssh/features/teams/crypto/account_keys.dart';
 import 'package:zestssh/services/local_state_store.dart';
+import 'package:zestssh/services/ssh_service.dart' show SSHHostKey;
 
 import 'fake_crate_server.dart';
 
@@ -263,5 +265,41 @@ void main() {
     final last = (jsonDecode((await queued(alice, id))!) as List).last as Map;
     expect((last['kind'], last['item'], last['crate']), ('export', 'gone', crate));
   });
-}
 
+  test("a host key pinned for everyone, new or in place of another, is in the team's activity: who, where, the vault",
+      () async {
+    final owner = device(_owner);
+    final alice = device(_alice);
+    final (id, crate) = await team(owner, alice);
+    await owner.service.setTracking(id, const RecordTracking(activity: true));
+    final db = await owner.db(id);
+    SSHHostKey key(int seed) => SSHHostKey(type: 'ssh-ed25519', bytes: Uint8List.fromList(List.filled(32, seed)));
+    Future<List<Object?>> waiting(int count) async {
+      for (var i = 0; i < 100; i++) {
+        final raw = await queued(owner, id);
+        final list = raw == null ? const [] : jsonDecode(raw) as List;
+        if (list.length >= count) return list;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      fail('fewer than $count events were noted');
+    }
+
+    // Without the activity at hand (a check that only reads pins), nothing.
+    await TeamHostKeys(db).pin('192.168.10.7', 22, key(1), crateId: crate);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(await queued(owner, id), isNull);
+
+    final pins = TeamHostKeys(db, activity: owner.service);
+    await pins.pin('192.168.10.7', 22, key(2), crateId: crate);
+    await pins.pin('192.168.10.8', 2222, key(3), viaScope: 'bastion.example.com:22', crateId: crate);
+    final noted = await waiting(2);
+    expect([for (final e in noted) ((e as Map)['kind'], e['item_kind'], e['name'], e['crate'])], [
+      ('pinned', kHostKeyKind, '192.168.10.7:22', crate),
+      ('pinned', kHostKeyKind, 'bastion.example.com:22 → 192.168.10.8:2222', crate),
+    ]);
+    await owner.coordinator.syncAll();
+    final page = await owner.service.teamActivity(id);
+    expect([for (final e in page.entries) (e.event.uid, e.event.kind)],
+        [(_owner, ActivityKind.pinned), (_owner, ActivityKind.pinned)]);
+  });
+}

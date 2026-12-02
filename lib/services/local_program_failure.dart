@@ -111,6 +111,19 @@ Future<LocalHostRun> localHostRunOf(AppDatabase db, Connection connection) async
   );
 }
 
+/// The name a host's proxy command (5.0) is agreed to under in
+/// [LocalProgramTrust], beside the host's own: a proxy command runs on this
+/// device as a local host's program does, and is asked about the same way,
+/// before it first runs here and again after it changes.
+String proxyCommandTrustKey(String hostId) => 'proxy-command:$hostId';
+
+/// The name a proxy command of one of [hostId]'s network rules is agreed to
+/// under: the command's own [fingerprint] beside the host, so that the
+/// host's own command ([proxyCommandTrustKey]) and each rule's are each
+/// agreed to once, and agreeing to one never takes back the other (one name
+/// for all of them asked again each time the device changed networks).
+String ruleProxyCommandTrustKey(String hostId, String fingerprint) => '${proxyCommandTrustKey(hostId)}#$fingerprint';
+
 /// What this device has agreed to run (4.2): for each local host, the
 /// fingerprint of everything it runs here that its person said yes to
 /// ([LocalHostRun.fingerprint]: the program, arguments, folder, variables,
@@ -148,6 +161,9 @@ class LocalProgramTrust {
   /// agreed to on this device.
   bool agreed(String hostId, String fingerprint) => _read()[hostId] == fingerprint;
 
+  /// What was agreed to for [hostId] on this device, or null.
+  String? agreedAs(String hostId) => _read()[hostId];
+
   /// Notes that this device agreed to it.
   Future<void> agree(String hostId, String fingerprint) async {
     final all = _read()..[hostId] = fingerprint;
@@ -158,5 +174,14 @@ class LocalProgramTrust {
   Future<void> forget(String hostId) async {
     final all = _read();
     if (all.remove(hostId) != null) await _prefs.setString(key, jsonEncode(all));
+  }
+
+  /// Forgets every name that starts with [prefix] (a host's network rules'
+  /// proxy commands, [ruleProxyCommandTrustKey]).
+  Future<void> forgetStartingWith(String prefix) async {
+    final all = _read();
+    final before = all.length;
+    all.removeWhere((name, _) => name.startsWith(prefix));
+    if (all.length != before) await _prefs.setString(key, jsonEncode(all));
   }
 }

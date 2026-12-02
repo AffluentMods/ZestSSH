@@ -94,6 +94,52 @@ void main() {
     expect(await answer, isTrue);
   });
 
+  testWidgets('allowing a password to go somewhere while recording: where it goes is shown as it is, never a '
+      'stand-in beside Allow', (tester) async {
+    final c = await app(tester);
+    Redactor.instance.enabled = true;
+    addTearDown(() => Redactor.instance.enabled = false);
+    const item = PasswordRefDescription(title: 'Bank', where: 'Private', username: 'me');
+    final answer = askPasswordManager(
+        c.read, PmApprovalRequest(kind: PasswordManagerKind.onePassword, item: item, destination: 'deploy@evil.example.com:22'),
+        onTimeout: false);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.pmApproveTo('deploy@evil.example.com:22')), findsOneWidget);
+    await tester.tap(find.text(l10n.pmApproveDeny));
+    await tester.pumpAndSettle();
+    expect(await answer, isFalse);
+  });
+
+  testWidgets('the question says why it is asked: a team\'s key others can change, or a key of one\'s own whose item '
+      'was not set on this device', (tester) async {
+    final c = await app(tester);
+    const item = PasswordRefDescription(title: 'Bank', where: 'Private');
+    var answer = askPasswordManager(
+        c.read,
+        PmApprovalRequest(
+            kind: PasswordManagerKind.onePassword, item: item, destination: 'deploy@evil.example.com:22', personal: true),
+        onTimeout: false);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.pmApproveLeadPersonal), findsOneWidget);
+    expect(find.text(l10n.pmApproveWarningPersonal), findsOneWidget);
+    expect(find.text(l10n.pmApproveLead), findsNothing, reason: 'no team can change a key of one\'s own');
+    expect(find.text(l10n.pmApproveTo('deploy@evil.example.com:22')), findsOneWidget);
+    await tester.tap(find.text(l10n.pmApproveDeny));
+    await tester.pumpAndSettle();
+    expect(await answer, isFalse);
+
+    answer = askPasswordManager(
+        c.read, PmApprovalRequest(kind: PasswordManagerKind.onePassword, item: item, destination: 'deploy@web1:22'),
+        onTimeout: false);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.pmApproveLead), findsOneWidget);
+    expect(find.text(l10n.pmApproveWarning), findsOneWidget);
+    expect(find.text(l10n.pmApproveLeadPersonal), findsNothing);
+    await tester.tap(find.text(l10n.pmApproveDeny));
+    await tester.pumpAndSettle();
+    expect(await answer, isFalse);
+  });
+
   testWidgets('typing it once after a failure: why, what the tool said (copied in one tap), and that it is not kept',
       (tester) async {
     final c = await app(tester);

@@ -87,8 +87,8 @@ void main() {
     expect(find.descendant(of: profile, matching: find.text('Alex')), findsOneWidget);
     final chip = find.descendant(of: profile, matching: find.byType(PlanChip));
     expect(chip, findsOneWidget, reason: 'under the name');
-    expect(find.descendant(of: chip, matching: find.text('Juiced')), findsOneWidget);
-    expect(find.bySemanticsLabel(en.planPopoverTitle('Juiced')), findsOneWidget);
+    expect(find.descendant(of: chip, matching: find.text(en.narrowSidebarTierJuiced)), findsOneWidget);
+    expect(find.bySemanticsLabel(en.planPopoverTitle(en.narrowSidebarTierJuiced)), findsOneWidget);
     // Discord: an icon at the foot's end, named in a tooltip and to a screen
     // reader; the row of its own is gone.
     final discord = _key('rail-discord');
@@ -106,7 +106,7 @@ void main() {
     await tester.tap(_key('plan-chip'));
     await tester.pumpAndSettle();
     expect(_key('plan-popover'), findsOneWidget);
-    expect(find.text(en.planPopoverTitle('Juiced')), findsOneWidget);
+    expect(find.text(en.planPopoverTitle(en.narrowSidebarTierJuiced)), findsOneWidget);
     expect(tester.getRect(_key('plan-popover')).left, greaterThanOrEqualTo(tester.getRect(find.byType(NarrowSidebar)).right),
         reason: 'beside the rail, not over it');
   });

@@ -20,6 +20,7 @@ import 'package:zestssh/ui/widgets/zest_page_header.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
+import 'package:zestssh/features/scripting/widgets/scripts_view.dart';
 
 // ══════════════════════════════════════════════════════════════════
 // Automation View - desktop content view.
@@ -30,6 +31,7 @@ import 'package:zestssh/ui/widgets/guide_help_button.dart';
 //   * Schedules - the scheduled tasks as a table, with Run now (they were a
 //                 phone's page of their own, reached from Runs).
 //   * Triggers  - API keys (+ scope) + deep links + a webhooks placeholder.
+//   * Scripts   - the person's scripts and AI apps' drafts (5.0, ScriptsView).
 // ══════════════════════════════════════════════════════════════════
 
 /// Tab indices for the automation sub-navigation, in the order of
@@ -39,7 +41,8 @@ enum _AutoTab {
   workflows('Workflows'),
   runs('Runs'),
   schedules('Schedules'),
-  triggers('Triggers');
+  triggers('Triggers'),
+  scripts('Scripts');
 
   const _AutoTab(this.label);
   final String label;
@@ -98,6 +101,7 @@ class _AutomationViewState extends ConsumerState<AutomationView> {
               RunsTimeline(),
               ScheduledTasksBody(table: true),
               TriggersView(),
+              ScriptsView(),
             ],
           ),
         ),
@@ -305,6 +309,7 @@ class _TabBar extends StatelessWidget {
         _AutoTab.runs => l10n.zestAutoTabRuns,
         _AutoTab.schedules => l10n.zestAutoTabSchedules,
         _AutoTab.triggers => l10n.zestAutoTabTriggers,
+        _AutoTab.scripts => l10n.scriptsTitle,
       };
 
   @override

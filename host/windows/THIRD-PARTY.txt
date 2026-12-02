@@ -1,0 +1,16 @@
+The ZestSSH Host includes TightVNC Server 2.8.85, unchanged, in its TightVNC folder.
+
+TightVNC is Copyright (C) GlavSoft LLC and its authors, and is distributed under the GNU General
+Public License, version 2 (TightVNC\LICENSE.txt). Its source code is available from
+https://www.tightvnc.com/download.php ; on request we will send the source of the exact version we
+ship, for three years from the date of this release.
+
+The ZestSSH Host's own installer and script are the ZestSSH project's (see its LICENSE). The Host
+uses Windows' own OpenSSH Server, installed from Windows.
+
+The Host's own screen server, zestssh-host-rdp.exe (version B), is the ZestSSH project's, built from
+open-source Rust crates under permissive licences: IronRDP's server, PDU and acceptor crates
+(Devolutions, MIT or Apache-2.0; ironrdp-async with a fix backported, see host/rdp/vendor), rustls and
+tokio-rustls, rcgen, ring and aws-lc-rs, tokio, the windows crate (Microsoft, MIT or Apache-2.0) and
+their dependencies, 249 crates in all, each under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or a choice
+of these. Their licence texts are in THIRD-PARTY-zestssh-host-rdp.txt beside this file.

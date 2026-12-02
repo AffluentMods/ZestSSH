@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +16,7 @@ import 'package:zestssh/services/vault_slot_service.dart';
 import 'package:zestssh/ui/screens/security/lock_art.dart';
 import 'package:zestssh/ui/screens/security/lock_curtain.dart';
 import 'package:zestssh/ui/screens/security/security_lock_screen.dart';
+import 'package:zestssh/utils/platform_utils.dart';
 
 /// A lock whose PIN is 1234.
 class _Lock implements SecurityLockService {
@@ -29,6 +32,17 @@ class _Lock implements SecurityLockService {
   Future<bool> verifyPin(String pin) async => pin == '1234';
   @override
   Future<SecurityLockMethod> getLockMethod() async => SecurityLockMethod.pin;
+
+  /// The auto-lock time the return from the background reads; a test may hold
+  /// the read open with [timeoutHeld].
+  int timeout = 5;
+  Completer<void>? timeoutHeld;
+  @override
+  Future<int> getAutoLockTimeout() async {
+    await timeoutHeld?.future;
+    return timeout;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -75,6 +89,7 @@ class _App extends ConsumerWidget {
 /// at once.
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
+  late _Lock lockService;
 
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -95,7 +110,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final container = ProviderContainer(overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
-      securityLockServiceProvider.overrideWithValue(_Lock()),
+      securityLockServiceProvider.overrideWithValue(lockService = _Lock()),
       vaultSlotServiceProvider.overrideWithValue(_Vault()),
       dbReadyProvider.overrideWithValue(true),
       if (open) isAppLockedProvider.overrideWith(_Open.new),
@@ -290,5 +305,88 @@ void main() {
     await tester.pump();
     expect(find.byType(SecurityLockScreen), findsOneWidget);
     await takeDown(tester);
+  });
+
+  group('away from the front', () {
+    final cover = find.byKey(const ValueKey('away-cover'));
+
+    void asA({required bool phone}) {
+      debugTouchLayout = phone;
+      addTearDown(() => debugTouchLayout = null);
+    }
+
+    testWidgets('a phone with the app lock on is covered from the first step away until the check of its return is done',
+        (tester) async {
+      asA(phone: true);
+      final taps = <String>[];
+      final c = await pump(tester, taps, open: true);
+      final notifier = c.read(isAppLockedProvider.notifier);
+      expect(cover, findsNothing);
+
+      // Inactive: the system takes its app switcher's picture about now.
+      notifier.onAppBackgrounded();
+      await tester.pump();
+      expect(cover, findsOneWidget, reason: 'the picture of the app holds the cover, not the app');
+      await tester.tap(find.text('the app'), warnIfMissed: false);
+      expect(taps, isEmpty);
+
+      // Back, with the lock's settings still being read.
+      lockService.timeoutHeld = Completer<void>();
+      notifier.onAppBackgrounded(); // inactive on the way back
+      final back = notifier.onAppResumed();
+      await tester.pump();
+      expect(cover, findsOneWidget, reason: 'covered, and takes no touch, until the check is done');
+      await tester.tap(find.text('the app'), warnIfMissed: false);
+      expect(taps, isEmpty);
+
+      lockService.timeoutHeld!.complete();
+      await back;
+      await tester.pump();
+      expect(c.read(isAppLockedProvider), isFalse, reason: 'five minutes not yet gone');
+      expect(cover, findsNothing);
+      await tester.tap(find.text('the app'));
+      expect(taps, ['app']);
+      await takeDown(tester);
+    });
+
+    testWidgets('Auto-lock Immediately: back from the background the doors are shut, and the app was never shown',
+        (tester) async {
+      asA(phone: true);
+      final taps = <String>[];
+      final c = await pump(tester, taps, open: true);
+      final notifier = c.read(isAppLockedProvider.notifier);
+      lockService.timeout = 0;
+      notifier.onAppBackgrounded();
+      await tester.pump();
+      expect(cover, findsOneWidget);
+      lockService.timeoutHeld = Completer<void>();
+      final back = notifier.onAppResumed();
+      await tester.pump();
+      expect(cover, findsOneWidget);
+      expect(doors, findsNothing);
+      lockService.timeoutHeld!.complete();
+      await back;
+      await tester.pump();
+      expect(c.read(isAppLockedProvider), isTrue);
+      expect(cover, findsNothing);
+      expect(doors, findsNWidgets(2));
+      expect(apart(tester), (0.0, 0.0));
+      expect(find.text('the app'), findsNothing);
+      await takeDown(tester);
+    });
+
+    testWidgets('nothing covers a computer, nor a phone with no app lock', (tester) async {
+      for (final (phone, lockOn) in [(false, true), (true, false)]) {
+        asA(phone: phone);
+        final taps = <String>[];
+        final c = await pump(tester, taps, open: true, lockOn: lockOn);
+        c.read(isAppLockedProvider.notifier).onAppBackgrounded();
+        await tester.pump();
+        expect(cover, findsNothing, reason: phone ? 'no app lock' : 'a computer');
+        await tester.tap(find.text('the app'));
+        expect(taps, ['app']);
+        await takeDown(tester);
+      }
+    });
   });
 }

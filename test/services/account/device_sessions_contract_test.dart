@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:zestssh/services/account/device_sessions.dart';
+import '../../helpers/contract_sign_in.dart';
 
 /// The app's device-session client against the REAL server routes
 /// (ZestSSH Cloud's routes/auth.js, routes/sessions.js, the auth middleware)
@@ -45,9 +46,7 @@ void main() {
 
   /// A desktop signs in the way the website does it for the app.
   Future<String> desktopSignIn(String uid) async {
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'id_token': firebaseToken(uid)}));
+    final r = await contractSignIn(client, base, firebaseToken(uid));
     expect(r.statusCode, 200, reason: r.body);
     return (jsonDecode(r.body) as Map<String, dynamic>)['session_token']
         as String;
@@ -140,9 +139,7 @@ void main() {
     final uid = 'contract-${now()}-b';
 
     // A stale desktop sign-in: auth_time an hour ago.
-    final stale = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'id_token': 'fb:$uid:${now() - 3600}:${now()}'}));
+    final stale = await contractSignIn(client, base, 'fb:$uid:${now() - 3600}:${now()}');
     final staleToken =
         (jsonDecode(stale.body) as Map<String, dynamic>)['session_token']
             as String;

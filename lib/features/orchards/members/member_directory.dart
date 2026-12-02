@@ -106,8 +106,8 @@ class MemberDirectory {
           r.read<String>('uid'),
       };
 
-  /// The signing key trusted for [uid] at [version], or null: an item signed
-  /// with anything else is refused (after a hard stop, the new key too).
+  /// The signing key trusted for [uid] at [version], or null: the pinned keys
+  /// only (after a hard stop, not the new ones). Replaced ones: withEarlierKeys.
   Future<Uint8List?> signingKey(String uid, int version) async {
     final p = await pin(uid);
     return p != null && p.keyVersion == version ? p.signingKey : null;

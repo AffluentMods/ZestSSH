@@ -8,6 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/ai/ai_provider.dart' show AiProviderKind;
+import 'package:zestssh/features/ai/ai_settings.dart' show AiKeyStore, aiSecretName, kAiCompatibleKeyOriginName;
 import 'package:zestssh/features/orchards/devices/device_identity.dart';
 import 'package:zestssh/features/orchards/export/export_settings.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -53,6 +55,64 @@ void main() {
   });
 
   Future<Map<String, String>> kept() => storage.readAll();
+
+  group("the in-app AI's key", () {
+    const aiKey = 'sk-demo-only-0000-5e7a-not-a-real-key';
+
+    test('with the encrypting lock on it is kept sealed, reads only with the database, and is in the sealed list',
+        () async {
+      expect(SecretSeal.sealsSlot(aiSecretName(AiProviderKind.anthropic)), isTrue);
+      expect(SecretSeal.sealsSlot(aiSecretName(AiProviderKind.openai)), isTrue);
+      await SecretSeal.setActive(db, true);
+      await AiKeyStore(storage, tree: () => db).write(AiProviderKind.anthropic, '  $aiKey ');
+      final raw = (await kept())[aiSecretName(AiProviderKind.anthropic)]!;
+      expect(raw, startsWith(SecretSeal.prefix));
+      expect(raw, isNot(contains(aiKey)));
+      expect(await AiKeyStore(storage, tree: () => db).read(AiProviderKind.anthropic), aiKey);
+      expect(await AiKeyStore(storage, tree: () => null).read(AiProviderKind.anthropic), isNull,
+          reason: 'without the database (the app locked) it does not open');
+    });
+
+    // The address a compatible service's key is kept for has a slot under the sealed names, so an
+    // unlock seals it with the rest: the key must still read for that address afterwards. (Read as it
+    // was stored, the sealed address matched no address and the key read as none.)
+    test("a compatible service's key still reads for its address after an unlock sealed what was kept",
+        () async {
+      const address = 'https://llm.example.test/v1';
+      await AiKeyStore(storage, tree: () => db).write(AiProviderKind.compatible, aiKey, baseUrl: address);
+      expect(await sealSecretsAtRest(db, storage), greaterThanOrEqualTo(2), reason: 'the key and its address');
+      expect((await kept())[kAiCompatibleKeyOriginName], startsWith(SecretSeal.prefix));
+      final keys = AiKeyStore(storage, tree: () => db);
+      expect(await keys.read(AiProviderKind.compatible, baseUrl: address), aiKey);
+      expect(await keys.read(AiProviderKind.compatible, baseUrl: 'https://other.example.test/v1'), isNull,
+          reason: 'another address still gets none');
+    });
+
+    // Every ai_key_ slot is a sealed one: the address was written as it was while the key beside it
+    // was sealed, and stayed so until the next unlock sealed it.
+    test("with the encrypting lock on, a compatible service's address is kept sealed as its key is", () async {
+      const address = 'https://llm.example.test/v1';
+      await SecretSeal.setActive(db, true);
+      final keys = AiKeyStore(storage, tree: () => db);
+      await keys.write(AiProviderKind.compatible, aiKey, baseUrl: address);
+      expect((await kept())[kAiCompatibleKeyOriginName], startsWith(SecretSeal.prefix));
+      expect(await keys.read(AiProviderKind.compatible, baseUrl: address), aiKey);
+
+      // Pasted before the address was typed: the address it is first used with, sealed too.
+      await keys.delete(AiProviderKind.compatible);
+      await keys.write(AiProviderKind.compatible, aiKey);
+      await keys.usedWith(AiProviderKind.compatible, address);
+      expect((await kept())[kAiCompatibleKeyOriginName], startsWith(SecretSeal.prefix));
+      expect(await keys.read(AiProviderKind.compatible, baseUrl: address), aiKey);
+      expect(await keys.read(AiProviderKind.compatible, baseUrl: 'https://other.example.test/v1'), isNull);
+    });
+
+    test('with the lock off it is kept as it was, and one kept before is still read', () async {
+      await AiKeyStore(storage, tree: () => db).write(AiProviderKind.openai, aiKey);
+      expect((await kept())[aiSecretName(AiProviderKind.openai)], aiKey);
+      expect(await AiKeyStore(storage, tree: () => null).read(AiProviderKind.openai), aiKey);
+    });
+  });
 
   group("the automatic backups' password", () {
     test('with the encrypting lock on it is kept sealed, and the storage alone does not give it', () async {
@@ -235,6 +295,7 @@ void main() {
       'prometheus_custom_header_val',
       'zestssh_transcript_encryption_key',
       'google_desktop_oauth_v1',
+      'google_desktop_oauth_backups_v1',
       'orchard_device_key_v1.uid',
       'orchard_export_v1.uid.o',
       'lockout_recovery_v1',

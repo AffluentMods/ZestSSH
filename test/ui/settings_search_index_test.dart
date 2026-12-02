@@ -27,6 +27,7 @@ void main() {
     '_buildKeyboard': 'keyboard',
     '_buildSecurity': 'security',
     '_buildScreens': 'screens',
+    '_buildAssistant': 'assistant',
     '_buildMcp': 'ai',
     '_buildAbout': 'about',
   };

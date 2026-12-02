@@ -16,26 +16,26 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/locale_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
-import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import 'package:zestssh/ui/screens/port_forward/port_forward_screen.dart';
 import 'package:zestssh/ui/screens/settings/data_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/settings_screen.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_toolbar.dart';
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../helpers/phone_screen_harness.dart';
 
-/// Four of the six fixes from a check on a small phone (393 by 807):
-/// the terminal's bar names the host as its tabs do, SFTP's
-/// footer keeps above the gesture bar, the Web preset of a port forward has
-/// a browser's window (it had a translate icon), and the Language and Auto
-/// backup sheets mark the one picked with the dot radio a pick-one choice
-/// has (they had a check). (Settings' search and the More tab on a tablet
-/// are in phone_settings_search_test.dart and tablet_page_column_test.dart.)
+/// Three of the six fixes from a check on a small phone (393 by 807):
+/// the terminal's bar names the host as its tabs do, the Web preset of a
+/// port forward has a browser's window (it had a translate icon), and the
+/// Language and Auto backup sheets mark the one picked with the dot radio a
+/// pick-one choice has (they had a check). (Settings' search and the More
+/// tab on a tablet are in phone_settings_search_test.dart and
+/// tablet_page_column_test.dart. The fourth here was the footer of the
+/// phone's own one-pane SFTP browser, which is gone: a phone's files are the
+/// two panes.)
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final en = lookupAppLocalizations(const Locale('en'));
@@ -99,54 +99,6 @@ void main() {
       await pumpBar(tester, label: 'web-01', title: 'deploy@web-01:~');
       expect(find.text('deploy@web-01:~'), findsOneWidget);
     }, touch: false);
-  });
-
-  group("SFTP's footer on a phone", () {
-    late SharedPreferences prefs;
-    setUp(() async {
-      SharedPreferences.setMockInitialValues({});
-      prefs = await SharedPreferences.getInstance();
-    });
-
-    /// The phone's SFTP browser at a Pixel 3a's size, with a navigation bar
-    /// [bottom] high under it (the screen's padding, as Android gives an app
-    /// drawn edge to edge).
-    Future<void> open(WidgetTester tester, {required double bottom}) async {
-      tester.view.physicalSize = pixel;
-      tester.view.devicePixelRatio = 1;
-      tester.view.padding = FakeViewPadding(top: 24, bottom: bottom);
-      tester.view.viewPadding = FakeViewPadding(top: 24, bottom: bottom);
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
-          home: SftpBrowserScreen(sftp: _Sftp(), connectionLabel: 'web-01'),
-        ),
-      ));
-      await tester.pump();
-      await tester.pump();
-    }
-
-    final words = find.text('${en.sftpFolderCount(1)}, ${en.sftpFileCount(1)}');
-
-    drawn('its words above the gesture bar, its colour down to the edge under it', (tester) async {
-      await open(tester, bottom: 48);
-      expect(words, findsOneWidget);
-      expect(tester.getRect(words).bottom, lessThanOrEqualTo(pixel.height - 48),
-          reason: 'the folder and file count sat under the gesture bar');
-      final footer = find.ancestor(of: words, matching: find.byType(Container)).first;
-      expect(tester.getRect(footer).bottom, pixel.height, reason: 'its colour runs under the bar, as the tab bar\'s');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    drawn('with no bar under it, where it was', (tester) async {
-      await open(tester, bottom: 0);
-      expect(tester.getRect(words).bottom, pixel.height - 8);
-      await tester.pumpWidget(const SizedBox());
-    });
   });
 
   group("a port forward's Web preset", () {
@@ -350,21 +302,4 @@ class _NoOrchards implements OrchardDatabaseStorage {
 
   @override
   Future<List<String>> list() async => const [];
-}
-
-/// A home folder with one folder and one file in it (made up).
-class _Sftp implements SftpService {
-  @override
-  Future<String> getHomeDirectory() async => '/home/demo';
-
-  @override
-  Future<List<SftpEntry>> listDirectory(String path) async => path == '/home/demo'
-      ? const [
-          SftpEntry(name: 'logs', path: '/home/demo/logs', isDirectory: true, size: 0),
-          SftpEntry(name: 'notes.txt', path: '/home/demo/notes.txt', isDirectory: false, size: 5),
-        ]
-      : const [];
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('not in this test');
 }

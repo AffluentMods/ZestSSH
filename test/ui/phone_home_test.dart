@@ -28,6 +28,8 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/cloud/cloud_reach.dart';
 import 'package:zestssh/services/wol_service.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/cert_generate_dialog.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
 import 'package:zestssh/ui/screens/home/home_screen.dart';
 import 'package:zestssh/ui/screens/monitoring/server_monitor_screen.dart';
 import 'package:zestssh/ui/screens/snippets/snippets_screen.dart';
@@ -73,6 +75,7 @@ void main() {
       {OrchardSummary? orchard,
       List<Override> extra = const [],
       Map<String, String> wake = const {},
+      int keys = 0,
       Size size = const Size(390, 844)}) async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
@@ -90,6 +93,10 @@ void main() {
               updatedAt: DateTime(2026, 9, 25),
               wolMacAddress: Value(wake['c$i']),
             ));
+      }
+      for (var i = 0; i < keys; i++) {
+        await db.into(db.identities).insert(IdentitiesCompanion.insert(
+            id: 'k$i', label: 'key $i', username: 'deploy', authMethod: 'publicKey', createdAt: DateTime(2026, 9, 25)));
       }
     });
     tester.view.physicalSize = size;
@@ -249,6 +256,38 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+  }
+
+  // The platform parity audit (November 2026): only a computer's Keys page signed a certificate with a CA
+  // key or imported one on its own; a phone could only add one to a key from that key's page.
+  for (final count in [1, 5]) {
+    testWidgets('the Keys page signs a certificate and imports one, with $count key${count == 1 ? '' : 's'} saved',
+        (tester) async {
+      await pumpPhone(tester, keys: count, size: const Size(430, 932));
+      await tester.tap(tab(2));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('phone-keys')), findsOneWidget);
+      final generate = find.byKey(const ValueKey('phone-keys-cert-generate'));
+      final import = find.byKey(const ValueKey('phone-keys-cert-import'));
+      await tester.scrollUntilVisible(import, 200, scrollable: find.byType(Scrollable).last);
+      expect(find.descendant(of: generate, matching: find.text(l10n.zestKeysGenerateCertificate)), findsOneWidget);
+      expect(find.descendant(of: import, matching: find.text(l10n.zestKeysImportCertificate)), findsOneWidget);
+
+      await tester.tap(import);
+      await settle(tester);
+      expect(find.byType(CertImportDialog), findsOneWidget);
+      expect(tester.widget<CertImportDialog>(find.byType(CertImportDialog)).forIdentityId, isNull,
+          reason: 'one on its own, not for a key');
+      Navigator.of(tester.element(find.byType(CertImportDialog))).pop();
+      await settle(tester);
+
+      await tester.tap(generate);
+      await settle(tester);
+      expect(find.byType(CertGenerateDialog), findsOneWidget);
+      Navigator.of(tester.element(find.byType(CertGenerateDialog))).pop();
+      await settle(tester);
+      await finish(tester);
     });
   }
 
@@ -514,6 +553,7 @@ void main() {
       'more-triggers': Routes.triggers,
       'more-history': Routes.commandHistory,
       'more-automation': Routes.automationSettings,
+      'more-scripts': Routes.scripts,
       'more-settings': Routes.settings,
       'more-account': Routes.profile,
       'more-help': Routes.help,

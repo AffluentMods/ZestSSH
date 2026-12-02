@@ -17,6 +17,7 @@ import 'package:zestssh/features/teams/crypto/account_keys.dart';
 import 'package:zestssh/services/account/device_sessions.dart';
 
 import 'fake_stream_server.dart' show eventually;
+import '../../helpers/contract_sign_in.dart';
 
 /// The live line against the REAL server (ZestSSH Cloud's lib/stream.js,
 /// with the auth middleware, routes/orchards.js and routes/sessions.js) on
@@ -210,8 +211,7 @@ void main() {
     final phone = line(uid, heard, session: registered.token);
     await eventually(() => heard.whereType<StreamConnected>().isNotEmpty);
 
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'}, body: jsonEncode({'id_token': token(uid)}));
+    final r = await contractSignIn(client, base, token(uid));
     expect(r.statusCode, 200, reason: r.body);
     final desktopToken = (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
     await DeviceSessionsApi(client: client, baseUrl: base, bearer: () async => desktopToken)

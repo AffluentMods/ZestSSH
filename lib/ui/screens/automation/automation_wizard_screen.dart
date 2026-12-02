@@ -1999,36 +1999,64 @@ class _ResultStep extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
 
-          // ── MacroDroid instructions ──
-          // Static setup steps, no secret, so the content is not redacted; the
-          // copy still hands over the real URL, so it is gated.
-          _ResultCard(
-            title: 'MacroDroid',
-            icon: Icons.android_rounded,
-            content: l10n.autoWizMacroDroidSteps,
-            onCopy: () =>
-                _copy(context, ref, url, l10n.autoWizCopyLabelUrlMacroDroid),
-          ),
-          const SizedBox(height: 14),
+          // Each platform's own ways to use it: MacroDroid, Tasker and ADB are
+          // Android's; an iPhone or iPad has Shortcuts; a computer opens the
+          // URL from a command line (they were Android's three everywhere:
+          // platform parity audit, November 2026).
+          if (defaultTargetPlatform == TargetPlatform.android) ...[
+            // ── MacroDroid instructions ──
+            // Static setup steps, no secret, so the content is not redacted; the
+            // copy still hands over the real URL, so it is gated.
+            _ResultCard(
+              key: const ValueKey('auto-wiz-card-macrodroid'),
+              title: 'MacroDroid',
+              icon: Icons.android_rounded,
+              content: l10n.autoWizMacroDroidSteps,
+              onCopy: () =>
+                  _copy(context, ref, url, l10n.autoWizCopyLabelUrlMacroDroid),
+            ),
+            const SizedBox(height: 14),
 
-          // ── Tasker ──
-          _ResultCard(
-            title: l10n.autoWizTaskerIntent,
-            icon: LucideIcons.settings2,
-            content: shown(taskerIntent),
-            onCopy: () => _copy(
-                context, ref, taskerIntent, l10n.autoWizCopyLabelTaskerIntent),
-          ),
-          const SizedBox(height: 14),
+            // ── Tasker ──
+            _ResultCard(
+              key: const ValueKey('auto-wiz-card-tasker'),
+              title: l10n.autoWizTaskerIntent,
+              icon: LucideIcons.settings2,
+              content: shown(taskerIntent),
+              onCopy: () => _copy(
+                  context, ref, taskerIntent, l10n.autoWizCopyLabelTaskerIntent),
+            ),
+            const SizedBox(height: 14),
 
-          // ── ADB ──
-          _ResultCard(
-            title: l10n.autoWizAdbCommand,
-            icon: Icons.adb_rounded,
-            content: shown(adbCommand),
-            onCopy: () => _copy(
-                context, ref, adbCommand, l10n.autoWizCopyLabelAdbCommand),
-          ),
+            // ── ADB ──
+            _ResultCard(
+              key: const ValueKey('auto-wiz-card-adb'),
+              title: l10n.autoWizAdbCommand,
+              icon: Icons.adb_rounded,
+              content: shown(adbCommand),
+              onCopy: () => _copy(
+                  context, ref, adbCommand, l10n.autoWizCopyLabelAdbCommand),
+            ),
+          ] else if (defaultTargetPlatform == TargetPlatform.iOS)
+            // ── Shortcuts ──
+            // Static steps, as MacroDroid's; the copy hands over the real URL.
+            _ResultCard(
+              key: const ValueKey('auto-wiz-card-shortcuts'),
+              title: l10n.autoWizShortcutsTitle,
+              icon: LucideIcons.zap,
+              content: l10n.autoWizShortcutsSteps,
+              onCopy: () => _copy(context, ref, url, l10n.autoWizCopyLabelUrl),
+            )
+          else
+            // ── A computer's command line ──
+            _ResultCard(
+              key: const ValueKey('auto-wiz-card-command-line'),
+              title: l10n.autoWizCommandLine,
+              icon: LucideIcons.terminal,
+              content: shown(automationOpenCommand(defaultTargetPlatform, url)),
+              onCopy: () => _copy(context, ref, automationOpenCommand(defaultTargetPlatform, url),
+                  l10n.autoWizCommandLine),
+            ),
           const SizedBox(height: 20),
 
           // ── Share button ──
@@ -2059,6 +2087,24 @@ class _ResultStep extends ConsumerWidget {
   }
 }
 
+/// The line that opens [url] from a computer's command line: PowerShell's
+/// Start-Process on Windows, open on a Mac, xdg-open on Linux, the URL in
+/// single quotes, which neither shell reads anything in (a quote in it doubled
+/// for PowerShell, closed and opened again for the others).
+String automationOpenCommand(TargetPlatform platform, String url) {
+  switch (platform) {
+    case TargetPlatform.windows:
+      return "Start-Process '${url.replaceAll("'", "''")}'";
+    case TargetPlatform.macOS:
+    case TargetPlatform.iOS:
+      return "open '${url.replaceAll("'", "'\\''")}'";
+    case TargetPlatform.linux:
+    case TargetPlatform.android:
+    case TargetPlatform.fuchsia:
+      return "xdg-open '${url.replaceAll("'", "'\\''")}'";
+  }
+}
+
 class _ResultCard extends StatelessWidget {
   final String title;
   final IconData icon;
@@ -2066,6 +2112,7 @@ class _ResultCard extends StatelessWidget {
   final VoidCallback onCopy;
 
   const _ResultCard({
+    super.key,
     required this.title,
     required this.icon,
     required this.content,

@@ -31,14 +31,27 @@ import 'package:zestssh/utils/redactor.dart';
 const _bwId = '5f2c0e3a-1b2c-4d3e-8f9a-0b1c2d3e4f5a';
 
 class _Bitwarden implements PmProcessRunner {
+  _Bitwarden({this.keeps});
+
   final calls = <(List<String>, String?)>[];
+
+  /// What the item made then gives back; by default what it was given.
+  final String Function(String given)? keeps;
+  String? _stored;
 
   @override
   Future<PmProcessResult> run(String executable, List<String> args,
       {Map<String, String> environment = const {}, String? stdin, required Duration timeout}) async {
     calls.add((args, stdin));
     if (args.first == 'unlock') return const PmProcessResult(0, 'S', '');
-    if (args.join(' ') == 'create item') return const PmProcessResult(0, '{"id":"$_bwId"}', '');
+    if (args.join(' ') == 'create item') {
+      final given = (jsonDecode(utf8.decode(base64.decode(stdin!))) as Map)['login']['password'] as String;
+      _stored = keeps?.call(given) ?? given;
+      return const PmProcessResult(0, '{"id":"$_bwId"}', '');
+    }
+    if (args.first == 'get' && args.contains('password') && args.last == _bwId && _stored != null) {
+      return PmProcessResult(0, _stored!, '');
+    }
     return const PmProcessResult(1, '', 'no');
   }
 }
@@ -47,7 +60,10 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final l10n = lookupAppLocalizations(const Locale('en'));
 
-  testWidgets("a Tree key's saved password moves into Bitwarden; the key then keeps only the reference", (tester) async {
+  /// The Keys screen with a Tree key whose password is saved, and its move to
+  /// Bitwarden gone through (the master password given): the database, the
+  /// keys' store and the key.
+  Future<(AppDatabase, IdentityCrudNotifier, String)> moveToBitwarden(WidgetTester tester, _Bitwarden runner) async {
     FlutterSecureStorage.setMockInitialValues({});
     late AppDatabase db;
     late IdentityCrudNotifier crud;
@@ -72,7 +88,6 @@ void main() {
       }
     });
     addTearDown(() => tester.runAsync(db.close));
-    final runner = _Bitwarden();
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -117,6 +132,15 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pm-unlock-field')), 'master');
     await tester.tap(find.text(l10n.pmUnlock));
     await settle(tester);
+    return (db, crud, key);
+  }
+
+  testWidgets("a Tree key's saved password moves into Bitwarden, read back first; the key then keeps only the "
+      'reference', (tester) async {
+    final runner = _Bitwarden();
+    final (db, crud, key) = await moveToBitwarden(tester, runner);
+    expect(runner.calls.map((c) => c.$1.join(' ')), contains('get password $_bwId'),
+        reason: 'the new item read back before the copy went');
 
     final stored = await tester.runAsync(() => db.identitiesDao.getById(key));
     expect((stored!.authMethod, PasswordRef.decode(stored.passwordRef)?.target), ('passwordManager', _bwId));
@@ -131,6 +155,21 @@ void main() {
     expect(find.text(_bwId), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     // The "Moved" note times out.
+    await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('a new item that reads back other than the password: nothing changes, ZestSSH keeps its copy, '
+      'and the move says why', (tester) async {
+    // A tool that kept other characters than it was given, and said nothing.
+    final runner = _Bitwarden(keeps: (given) => given.replaceAll('2', '?'));
+    final (db, crud, key) = await moveToBitwarden(tester, runner);
+    final stored = await tester.runAsync(() => db.identitiesDao.getById(key));
+    expect((stored!.authMethod, stored.passwordRef), ('password', null));
+    expect(await tester.runAsync(() => crud.getPassword(key)), 'hunter2-saved', reason: "ZestSSH's copy stays");
+    expect(find.byKey(const ValueKey('pm-move-error')), findsOneWidget);
+    expect(find.text(l10n.pmFailFailed('bw')), findsOneWidget);
+    expect(find.textContaining('did not read back'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 16));
   });
 }

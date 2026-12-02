@@ -1221,18 +1221,18 @@ packages:
     dependency: "direct main"
     description:
       name: purchases_flutter
-      sha256: "88bd00ac44273d4782abc09453dffd8314be39764bc8f67f68a26325ea68b91f"
+      sha256: d71a38cffc692891ae7c7f91ad01b9526cdfb853509a26434b8349665beaf44f
       url: "https://pub.dev"
     source: hosted
-    version: "9.14.0"
+    version: "10.19.2"
   purchases_ui_flutter:
     dependency: "direct main"
     description:
       name: purchases_ui_flutter
-      sha256: edb15ab48fca177af0bd949aa20939aeafcaf90719903d52f3015ed1414a87f7
+      sha256: "4e01d8c30b1a99f3f6cffedf771b037ea4f8f18282c2a9bc5e4f7a244ef96556"
       url: "https://pub.dev"
     source: hosted
-    version: "9.14.0"
+    version: "10.19.2"
   qr:
     dependency: transitive
     description:
@@ -1269,10 +1269,10 @@ packages:
     dependency: transitive
     description:
       name: quick_actions_ios
-      sha256: a2e08ceb01f9d26e1b1826b1c4f5da6b7b6bbf61bcbaacd8e93dfff58b91f996
+      sha256: fe090ae5b9673c7031ca307371f611061a731adda6a5c9574aed9439475218cf
       url: "https://pub.dev"
     source: hosted
-    version: "1.2.3"
+    version: "1.2.5"
   quick_actions_platform_interface:
     dependency: transitive
     description:
@@ -1914,14 +1914,6 @@ packages:
       relative: true
     source: path
     version: "0.4.0"
-  zmodem:
-    dependency: transitive
-    description:
-      name: zmodem
-      sha256: "3b7e5b29f3a7d8aee472029b05165a68438eff2f3f7766edf13daba1e297adbf"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.6"
 sdks:
   dart: ">=3.13.0-0 <4.0.0"
   flutter: ">=3.50.0"

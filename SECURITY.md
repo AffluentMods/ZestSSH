@@ -3,6 +3,9 @@
 This is the disclosure policy published at https://zestssh.com/security-disclosure, in short. Where the two differ,
 the page on the website is the one that applies.
 
+How ZestSSH protects keys, data and sync is described in the security whitepaper,
+https://zestssh.com/whitepaper/whitepaper.pdf, which ties each claim to the code that does it.
+
 ## Reporting a vulnerability
 
 Please do not open a public issue, discussion or pull request for a security problem.

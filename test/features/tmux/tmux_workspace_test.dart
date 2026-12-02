@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
+import 'package:zestssh/features/shortcuts/shortcut_key.dart';
 import 'package:zestssh/features/tmux/tmux_controller.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -296,6 +297,133 @@ void main() {
         kind: PointerDeviceKind.touch);
     await tester.pump(const Duration(milliseconds: 100));
     expect(holds(), ['%1'], reason: 'one hold a pane');
+  });
+
+  // The platform parity audit (November 2026): a tablet's large screen took the rebound keys in its own
+  // terminals and not in tmux's panes. A phone's keep their fixed ones.
+  for (final (size, large) in [(const Size(1280, 800), true), (const Size(400, 800), false)]) {
+    testWidgets("on a touch screen ${large ? 'large enough for the computer\'s shell' : 'of a phone'}, a pane "
+        "${large ? 'takes' : 'does not take'} the Paste key Settings binds", (tester) async {
+      debugTouchLayout = true;
+      addTearDown(() => debugTouchLayout = null);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({
+        'shortcut_overrides': jsonEncode({
+          'paste': ShortcutKey(keyId: LogicalKeyboardKey.insert.keyId, shift: true).toJson(),
+        }),
+      });
+      final rebound = await SharedPreferences.getInstance();
+      final sent2 = <String>[];
+      final c2 = TmuxController(sendBytes: (b) => sent2.add(utf8.decode(b)), expectMarker: false);
+      addTearDown(c2.dispose);
+      c2.onData(utf8.encode(_layout1));
+      String block(int n, List<String> lines) => '%begin 1 $n 1\n${lines.map((l) => '$l\n').join()}%end 1 $n 1\n';
+      c2.onData(utf8.encode(block(1, ['%0 80 24 2 0 0 0 0 0 0 0 23 1 0 0 0 1 0 0 0 0 0 0 1 @1 bash'])));
+      await _yield();
+      c2.onData(utf8.encode(block(2, ['\$ '])));
+      await _yield();
+      final pane0 = c2.windows.single.panes['%0']!;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': 'pasted'};
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.pumpWidget(_app(c2, rebound));
+      await tester.pump();
+      final view = tester.widget<TerminalView>(
+          find.descendant(of: find.byKey(ValueKey('tmux-pane-%0-${pane0.terminal.hashCode}')), matching: find.byType(TerminalView)));
+      view.focusNode!.requestFocus();
+      await tester.pump();
+      final before = sent2.length;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.insert);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      final hex = 'pasted'.codeUnits.map((b) => b.toRadixString(16)).join(' ');
+      final pasted = sent2.sublist(before).any((s) => s.startsWith('send-keys') && s.contains(hex));
+      expect(pasted, large, reason: 'size $size');
+    });
+  }
+
+  // A bug: in tmux's panes a link was underlined and opened neither on
+  // Ctrl+click (Command+click on a Mac) nor on a finger's long press: the
+  // pane's terminal had no handler for links (reported with the links Claude
+  // Code prints, in tmux).
+  group('a link in a pane', () {
+    const link = 'https://example.com/docs/page?a=1';
+
+    /// A live pane of one window showing a line with [link] on it, after
+    /// some characters wider than one cell.
+    Future<TmuxPane> paneWithLink(WidgetTester tester) async {
+      final c2 = TmuxController(sendBytes: (_) {}, expectMarker: false);
+      addTearDown(c2.dispose);
+      c2.onData(utf8.encode(_layout1));
+      String block(int n, List<String> lines) => '%begin 1 $n 1\n${lines.map((l) => '$l\n').join()}%end 1 $n 1\n';
+      c2.onData(utf8.encode(block(1, ['%0 80 24 2 0 0 0 0 0 0 0 23 1 0 0 0 1 0 0 0 0 0 0 1 @1 bash'])));
+      await _yield();
+      c2.onData(utf8.encode(block(2, ['\$ '])));
+      await _yield();
+      final pane0 = c2.windows.single.panes['%0']!;
+      // As Claude Code prints one: a symbol, an emoji, then the link.
+      pane0.terminal.write('\r\n\u{23FA} \u{1F517} See $link for more\r\n');
+      await tester.pumpWidget(_app(c2, prefs));
+      await tester.pump();
+      return pane0;
+    }
+
+    /// The middle of the cell [column] of the row the link is on.
+    Offset linkCell(WidgetTester tester, TmuxPane pane, int column) {
+      final view = tester.state<TerminalViewState>(find.descendant(
+          of: find.byKey(ValueKey('tmux-pane-%0-${pane.terminal.hashCode}')), matching: find.byType(TerminalView)));
+      final render = view.renderTerminal;
+      final row = pane.terminal.buffer.lines.length - pane.terminal.viewHeight + 1;
+      return render.localToGlobal(render.getOffset(CellOffset(column, row)) +
+          Offset(render.cellSize.width / 2, render.cellSize.height / 2));
+    }
+
+    Finder question() => find.textContaining(link);
+
+    for (final key in [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]) {
+      testWidgets('${key.keyLabel}+click opens it, after the question with its address', (tester) async {
+        final pane = await paneWithLink(tester);
+        // "⏺ 🔗 See " is 9 cells (the emoji two): the link's last cell is 41.
+        final last = linkCell(tester, pane, 9 + link.length - 1);
+
+        // A plain click opens nothing.
+        await tester.tapAt(last, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(question(), findsNothing);
+
+        await tester.sendKeyDownEvent(key);
+        await tester.tapAt(last, kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(key);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(question(), findsOneWidget, reason: 'the question names the address before anything opens');
+        Navigator.of(tester.element(question())).pop(false);
+        await tester.pump(const Duration(milliseconds: 300));
+      });
+    }
+
+    testWidgets('a finger held on it on a touch screen opens it, with no menu over the question', (tester) async {
+      debugTouchLayout = true;
+      addTearDown(() => debugTouchLayout = null);
+      final pane = await paneWithLink(tester);
+      final finger = await tester.startGesture(linkCell(tester, pane, 12), kind: PointerDeviceKind.touch);
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(question(), findsOneWidget);
+      expect(find.byKey(const ValueKey('pane-touch-paste')), findsNothing);
+      Navigator.of(tester.element(question())).pop(false);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
   });
 
   testWidgets('right-click on a live pane pastes the clipboard into it',

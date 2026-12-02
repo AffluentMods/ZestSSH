@@ -7,12 +7,16 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/button_bar/zest_action.dart';
+import 'package:zestssh/features/highlights/highlight_style.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/features/triggers/alert_presets.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_runtime.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/trigger_providers.dart';
+import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/triggers_view.dart';
@@ -367,6 +371,61 @@ void main() {
       expect(find.text(l10n.alertsAnyCase), findsOneWidget);
       expect(find.text(l10n.trgCaseSensitive), findsNothing);
     });
+
+    // Triggers that act and richer highlighting (5.0).
+    Future<void> pick(WidgetTester tester, String selectKey, String label) async {
+      await tester.ensureVisible(find.byKey(ValueKey(selectKey)));
+      await tester.tap(find.byKey(ValueKey(selectKey)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapKey(WidgetTester tester, String key) async {
+      await tester.ensureVisible(find.byKey(ValueKey(key)));
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an alert that answers: its reply, its Enter, its wait and its cap are saved with it', (tester) async {
+      final l10n = await pump(tester, const []);
+      expect(find.byKey(const ValueKey('alert-act-text')), findsNothing, reason: 'nothing more, until chosen');
+      await pick(tester, 'alert-act-kind', l10n.trgActKindText);
+      await tester.enterText(find.byKey(const ValueKey('alert-act-text')), ' ');
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'alert-act-enter');
+      await pick(tester, 'alert-act-cooldown', l10n.trgActSeconds('2'));
+      await pick(tester, 'alert-act-cap', l10n.trgActPerMinute(10));
+      expect(find.text(l10n.trgActHelp), findsOneWidget);
+      await tester.tap(find.text(l10n.alertsSaveAlert));
+      await tester.pumpAndSettle();
+      expect(crud.created.single['act'], const TriggerAct(action: ZestAction.text(' ', enter: true), cooldownMs: 2000, perMinute: 10));
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('a reply that looks risky says it is asked about each time', (tester) async {
+      final l10n = await pump(tester, const []);
+      await pick(tester, 'alert-act-kind', l10n.trgActKindText);
+      await tester.enterText(find.byKey(const ValueKey('alert-act-text')), 'rm -rf /');
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.trgActRisky), findsOneWidget);
+    });
+
+    testWidgets("a highlight's text colour, bold, underline, reverse and no background are saved with it",
+        (tester) async {
+      final l10n = await pump(tester, const []);
+      await tapKey(tester, 'alert-highlight');
+      final green = AppColors.labelPalette[3].toARGB32();
+      await tapKey(tester, 'alert-text-colour-${green.toRadixString(16)}');
+      await tapKey(tester, 'alert-style-bold');
+      await tapKey(tester, 'alert-style-reverse');
+      await tapKey(tester, 'alert-style-no-background');
+      await tester.tap(find.text(l10n.alertsSaveAlert));
+      await tester.pumpAndSettle();
+      expect(crud.created.single['highlightStyle'],
+          TriggerHighlightStyle(foreground: green, bold: true, reverse: true, noBackground: true));
+      await tester.pump(const Duration(seconds: 4));
+    });
   });
 }
 
@@ -389,6 +448,8 @@ class _Crud implements TriggerCrud {
     bool playSound = false,
     String? connectionId,
     bool enabled = true,
+    TriggerHighlightStyle highlightStyle = TriggerHighlightStyle.plain,
+    TriggerAct act = TriggerAct.none,
   }) async {
     if (fail) throw StateError('database or disk is full');
     created.add({
@@ -399,6 +460,8 @@ class _Crud implements TriggerCrud {
       'highlight': highlight,
       'playSound': playSound,
       'connectionId': connectionId,
+      'highlightStyle': highlightStyle,
+      'act': act,
     });
     return 'new-${created.length}';
   }
@@ -415,9 +478,19 @@ class _Crud implements TriggerCrud {
     required bool playSound,
     required String? connectionId,
     required bool enabled,
+    TriggerHighlightStyle highlightStyle = TriggerHighlightStyle.plain,
+    TriggerAct act = TriggerAct.none,
   }) async {
     if (fail) throw StateError('database or disk is full');
-    updated.add({'id': id, 'name': name, 'highlightColor': highlightColor, 'playSound': playSound, 'enabled': enabled});
+    updated.add({
+      'id': id,
+      'name': name,
+      'highlightColor': highlightColor,
+      'playSound': playSound,
+      'enabled': enabled,
+      'highlightStyle': highlightStyle,
+      'act': act,
+    });
   }
 
   @override

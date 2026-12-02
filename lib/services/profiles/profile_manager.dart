@@ -1939,6 +1939,18 @@ class ProfileManager {
         ..remove('tombstones');
       final result = await into.restoreAll(payload);
       if (!result.success) throw StateError('It could not be brought back: ${result.error}');
+      // A key whose saved password or private key secure storage did not take
+      // here is not brought back whole: said as not done, and it can be asked
+      // again (what it was brought from stays as it is). The key was written
+      // without it: noted for sync, as every other restore notes one
+      // ([SyncDataService.owedUntilPulled]). Sync resumes at once after this,
+      // and its next push sent the key as one whose secret was taken off,
+      // which every other device then took off too.
+      if (result.secretsOwed.isNotEmpty) {
+        await into.owedUntilPulled(result.secretsOwed);
+        final names = await into.labelsOfOwed(result.secretsOwed);
+        throw StateError('Secure storage did not take the saved passwords or keys of: ${names.join(', ')}');
+      }
     } finally {
       await _closeQuietly(copy);
       await _deleteFolder(dir);

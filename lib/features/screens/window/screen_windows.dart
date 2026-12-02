@@ -4,6 +4,13 @@
 // the window is open (screen_window_protocol.dart), and takes the screen
 // back into its tab when the window says so, closes, or the session ends.
 //
+// While a window shows a session it is one of the session's views
+// (screen_session_views.dart) by its own right: it keeps the server sending
+// and the clipboard shared whatever the main window shows, a section with no
+// session tab at all included, and what its picture does (takes the keyboard,
+// is pasted into, is set to view only) is done for the session here, with no
+// tab's help.
+//
 // One window a session. The window's title names no host.
 import 'dart:async';
 import 'dart:convert';
@@ -11,6 +18,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:zest_native/screen.dart';
+import 'package:zestssh/features/screens/session/screen_session_views.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/ui/screens/editor/editor_windows.dart' show EditorWindowBackend, PluginEditorWindowBackend;
@@ -18,9 +26,13 @@ import 'package:zestssh/ui/windows/secondary_window_app.dart' show windowThemePa
 import 'package:zestssh/utils/logger.dart';
 
 class _Shown {
-  _Shown(this.windowId, this.events);
+  _Shown(this.windowId, this.events, this.session);
   final int windowId;
   final StreamSubscription<ScreenEvent> events;
+  final ScreenSession session;
+
+  /// What the window is among the session's views.
+  final Object view = Object();
 
   // What the window last said of itself; not in front until it says so.
   bool front = false;
@@ -52,37 +64,10 @@ class ScreenWindows {
   final _shown = <String, _Shown>{};
   Timer? _watch;
 
-  // What a session's tab does when its window's picture takes the keyboard.
-  final _onFocus = <String, VoidCallback>{};
-
   /// Whether the window showing [sessionId] is in front, by its own word
   /// ([kScreenWindowFrontMethod]): false for a screen in no window, and for
   /// a window that has not said.
   bool isFront(String sessionId) => _shown[sessionId]?.front ?? false;
-
-  /// What to do when the window showing [sessionId], in front, says its
-  /// picture took the keyboard, or says it has come to the front (the tab
-  /// sends this computer's clipboard to the remote); null takes it away.
-  void onWindowFocus(String sessionId, VoidCallback? then) {
-    if (then == null) {
-      _onFocus.remove(sessionId);
-    } else {
-      _onFocus[sessionId] = then;
-    }
-  }
-
-  /// What to do when the window showing [sessionId], in front, says its
-  /// person pastes into the picture (the tab sends this computer's clipboard
-  /// to the remote, and the window's key waits for that); null takes it away.
-  void onWindowPaste(String sessionId, Future<void> Function()? then) {
-    if (then == null) {
-      _onPaste.remove(sessionId);
-    } else {
-      _onPaste[sessionId] = then;
-    }
-  }
-
-  final _onPaste = <String, Future<void> Function()>{};
 
   /// The sessions shown in a window of their own now, by the tab's session
   /// id: a tab listens and shows "in its own window" in the picture's place.
@@ -132,7 +117,13 @@ class ScreenWindows {
       },
       onDone: () => unawaited(bringBack(sessionId)),
     );
-    _shown[sessionId] = _Shown(id, events);
+    final shown = _shown[sessionId] = _Shown(id, events, session);
+    // The window sees the session from now on and is part of its clipboard
+    // link (taking the remote's text while it says it is in front), also
+    // once the tab's own view has gone.
+    ScreenSessionViews.of(session)
+      ..seenBy(shown.view)
+      ..joinClipboard(shown.view, shown: () => isFront(sessionId));
     _changed();
     AppLogger.info('Opened screen window $id');
     return true;
@@ -144,10 +135,20 @@ class ScreenWindows {
     final s = _shown.remove(sessionId);
     if (s == null) return;
     _changed();
+    // The tab's view has taken over where there is one (it was told just
+    // now); with none, nobody sees the session: it is paused and nothing is
+    // shared until a view opens.
+    ScreenSessionViews.of(s.session)
+      ..leaveClipboard(s.view)
+      ..unseenBy(s.view);
     // Not waited for: nothing more is passed on from here either way, and the
     // window should not stay open for as long as a stream takes to let go.
     unawaited(s.events.cancel());
     await _close(s.windowId);
+    // A window with an engine of its own (macOS, Linux) is shut down without its picture's
+    // view being closed: closed from here, by the window's number, or a session's sixteen
+    // places for views fill up with what closed windows left.
+    s.session.closeViewsOf(s.windowId);
   }
 
   Future<void> _close(int id) async {
@@ -171,13 +172,21 @@ class ScreenWindows {
       final was = shown.front;
       // Only a plain yes counts; anything else is no.
       shown.front = arguments == true;
-      if (shown.front && !was) _onFocus[sessionId]?.call();
+      // Coming to the front is a moment this computer's clipboard goes to
+      // the remote, as when a tab's picture takes the keyboard.
+      if (shown.front && !was) unawaited(ScreenSessionViews.of(shown.session).pictureTookKeyboard());
     } else if (method == kScreenWindowFocusMethod) {
       // The keyboard taken by a window that is not in front moves nothing.
-      if (_shown[sessionId]!.front) _onFocus[sessionId]?.call();
+      final shown = _shown[sessionId]!;
+      if (shown.front) unawaited(ScreenSessionViews.of(shown.session).pictureTookKeyboard());
     } else if (method == kScreenWindowPasteMethod) {
       // As the keyboard taken: a window that is not in front moves nothing.
-      if (_shown[sessionId]!.front) await _onPaste[sessionId]?.call();
+      // The window's key waits for the clipboard to have gone.
+      final shown = _shown[sessionId]!;
+      if (shown.front) await ScreenSessionViews.of(shown.session).pasteIntoPicture();
+    } else if (method == kScreenWindowViewOnlyMethod) {
+      // Only a plain yes or no is taken.
+      if (arguments is bool) ScreenSessionViews.of(_shown[sessionId]!.session).viewOnly.value = arguments;
     }
     return '';
   }

@@ -160,6 +160,239 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 4.2.*
 
+## ZS-1013: The proxy of a host could not be reached
+
+**What it means.** The host is set to connect through an HTTP or a SOCKS5 proxy (Proxy, in the host's Network settings, or in a network rule), and nothing answered at the proxy's address and port, or the connection to it was refused. Nothing was sent to the host.
+
+**What to do.**
+
+1. Check the proxy's address and port in the host's Proxy settings, or in the rule of the network you are on.
+2. Check that this device can reach the proxy (on a company network, ask which proxy to use).
+3. If the host can be reached without a proxy on this network, set Proxy to None in a rule for this network.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1014: The proxy of a host did not answer in time
+
+**What it means.** The proxy took the connection and did not answer the request to open the way to the host within the Connection timeout. Nothing was sent to the host.
+
+**What to do.**
+
+1. Try again: a busy proxy can be slow.
+2. Check the proxy's kind: an HTTP proxy and a SOCKS5 proxy speak differently, and one asked as the other may wait without a word.
+3. Raise the Connection timeout in Settings.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1015: What answered at the proxy's address is not a proxy of that kind
+
+**What it means.** The proxy closed the connection before it answered, or answered with something that is not an HTTP or a SOCKS5 proxy's answer: another service at that port, or a proxy of the other kind. Nothing was sent to the host.
+
+**What to do.**
+
+1. Check the proxy's kind (HTTP or SOCKS5) and its port in the host's Proxy settings.
+2. An SSH server at that address is a jump host, not a proxy: use Connect via for it.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1016: The proxy asks for a sign-in
+
+**What it means.** The proxy will not open the way without a username and password, and none was sent: none is set, or the one set may not go unencrypted. HTTP and SOCKS5 proxies receive a sign-in as plain text, so ZestSSH sends it only where you allowed that. Proxies that ask for NTLM or Kerberos are not supported.
+
+**What to do.**
+
+1. In the host's Proxy settings, choose a saved key under Sign-in: its username and password are sent.
+2. Tick Send the sign-in unencrypted if the network to the proxy is one you trust.
+3. For a proxy that asks for NTLM or Kerberos, run a local proxy that signs in for you and point the host to it.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1017: The proxy did not accept the sign-in
+
+**What it means.** A username and password were sent to the proxy, and it did not accept them. Nothing was sent to the host.
+
+**What to do.**
+
+1. Check the username and password of the key chosen under Sign-in in the host's Proxy settings.
+2. Ask whoever runs the proxy whether the account may use it.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1018: The proxy did not open the way to the host
+
+**What it means.** The proxy answered and would not connect to the host: it is not allowed to (many proxies allow only web ports such as 443), or it could not reach the host. What the proxy answered is in the message.
+
+**What to do.**
+
+1. Check the host's address and port.
+2. Ask whoever runs the proxy to allow connections to the host's SSH port.
+3. Where the host listens on port 443 as well, try that port.
+
+**For whoever is helping.** An HTTP proxy's status (403, 502, 503) or a SOCKS5 reply (1 to 8, RFC 1928) is in the message.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1019: The proxy command of a host did not start or ended at once
+
+**What it means.** The host is set to connect through a program on this computer (a proxy command), and that program was not found, is a batch file, or ended before the connection was made. ZestSSH runs it directly, without a shell, so pipes, variables and ~ in the middle of a line are not read as a shell would.
+
+**What to do.**
+
+1. Check the command in the host's Proxy settings: the program as this computer knows it, or its full path.
+2. Copy details shows the last line the program wrote, if it wrote one.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1020: A proxy command runs on a computer only
+
+**What it means.** The host is set to connect through a program (a proxy command). A phone or a tablet runs no programs, and a team's host never runs one. Nothing was started.
+
+**What to do.**
+
+1. Add a rule for the network this device is on that sets an HTTP or a SOCKS5 proxy, or none, for the host.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1021: A logon action waited, and what it waited for did not come
+
+**What it means.** The host has logon actions (in its settings, Logon actions), and one of them waits for a text or a pattern before the next types anything. The host did not print it within that step's time, so the steps after it did not run and nothing more was typed. The session is open and yours to use.
+
+**What to do.**
+
+1. Look at what the host printed: its prompt may read differently (Username: instead of login:, or another case).
+2. Edit the host and change the step's text, tick Any case, or give it more time.
+3. A pattern is matched against the end of what came, with line ends read as blanks.
+
+**For whoever is helping.** Copy details names the step by its number, what it waited for and its timeout; never what a step types.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1022: A logon action did not type a saved password
+
+**What it means.** One of the host's logon actions types a saved password by its name, and it was not typed: no key of yours by that name has a saved password, more than one has that name, the host is a team's (its logon actions never type a saved password), the session is Telnet and the host does not allow a saved password over it, or ZestSSH was locked or in recording mode. The steps after it did not run.
+
+**What to do.**
+
+1. Check the step's name in the host's Logon actions against the name of the key in Keys, and that the key keeps its password.
+2. Over Telnet, a password crosses the network unencrypted: tick Type saved passwords over Telnet in the host's Logon actions only on a network you trust.
+3. Turn recording mode off, or unlock ZestSSH, then choose Run again in the strip.
+
+**For whoever is helping.** Copy details says which of these it was. The password itself is never in it, nor in the activity log.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1023: A logon action cannot run
+
+**What it means.** One of the host's logon actions waits for a regular expression that ZestSSH does not run, because its shape could hold up the app on a line of output (the same check the alert rules have), or the step is not one this version can read. Nothing was typed.
+
+**What to do.**
+
+1. Edit the host and change that step: a plain text, or a simpler pattern (words, \d+, a .* or two between words).
+
+*Since ZestSSH 5.0.*
+
+## ZS-1024: A ZMODEM transfer ended on the host's side
+
+**What it means.** A program on the host (sz or rz) started a file transfer in the terminal, and it ended before every file had gone: the program was stopped there or failed, stopped waiting before you answered (lrzsz's sz waits about 30 seconds, its rz about 50), stopped answering in the middle, or sent what the ZMODEM protocol does not allow. A file that had not come whole was not kept. The session is open and yours to use.
+
+**What to do.**
+
+1. Run sz or rz on the host again, and answer in the strip over the terminal.
+2. A program that is not lrzsz may speak the protocol in its own way: try lrzsz's sz and rz, or use SFTP.
+
+**For whoever is helping.** Copy details says what the host sent last, in the protocol's terms; never a file's name.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1025: The connection ended during a ZMODEM transfer
+
+**What it means.** The connection to the host ended while files went with sz or rz. The file under way was not kept; files that had come whole before it are where they were saved.
+
+**What to do.**
+
+1. Connect again and run sz or rz once more for the files that did not come.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1026: A ZMODEM transfer could not write or read a file on this device
+
+**What it means.** A file that came with sz could not be written in the folder chosen (it is full, read only, or gone), a file chosen for rz could not be read, or the files passed 8 GiB, the most one transfer brings. The transfer was stopped and the program on the host was told. A file that had not come whole was not kept.
+
+**What to do.**
+
+1. Choose another folder, one with room, and run sz again.
+2. For more than 8 GiB, use SFTP (the files of the session).
+
+*Since ZestSSH 5.0.*
+
+## ZS-1027: A ZMODEM transfer was refused
+
+**What it means.** A program on the host started a file transfer, or asked for something during one, and ZestSSH stopped it: ZestSSH was locked (nobody could answer), the host is a team's and its vault does not allow files, or the host asked this device to run a command (ZCOMMAND), which is never done. Nothing more was written or sent from then on: files that had come whole before it are where they were saved, and a file under way was not kept.
+
+**What to do.**
+
+1. Unlock ZestSSH and run sz or rz on the host again.
+2. For a team's host, ask whoever manages its vault whether files may be moved.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1028: The proxy of a host cannot be read
+
+**What it means.** The host is set to connect through a proxy (Proxy, in the host's Network settings, or in a network rule), and what is kept for it cannot be read on this device: it is damaged, or was set in a newer version of ZestSSH that has a kind of proxy this one does not know. ZestSSH does not connect, so that a host meant to be reached through a proxy is never reached past it. Nothing was sent to the host, and the host's other settings are as they were.
+
+**What to do.**
+
+1. Edit the host, set its Proxy again (or None), and save; for a network rule, set the rule's Proxy again.
+2. Where the proxy was set in a newer version of ZestSSH, update ZestSSH on this device.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1029: Mosh, Eternal Terminal, Telnet or FTPS cannot go through the host's proxy
+
+**What it means.** The host is opened with Mosh, Eternal Terminal, Telnet or FTPS and is set to go through a proxy (one set while it was an SSH host, one that came from another device, or a network rule's). A Mosh session is UDP straight to the host, the Eternal Terminal program makes connections of its own, and a Telnet session and an FTPS connection are each a connection of their own straight to the host: none of them goes through an HTTP or a SOCKS5 proxy or a proxy command. ZestSSH does not open the host, so that a host meant to be reached through a proxy is never reached past it. Nothing was sent to the host.
+
+**What to do.**
+
+1. Open the host with SSH: edit it and choose SSH as its protocol.
+2. Where the host can be reached without the proxy, set its Proxy to None: in its settings (shown with SSH chosen), or in a rule for the network you are on.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1030: Eternal Terminal, Telnet, FTPS, a serial console or the mosh program cannot go through a jump host
+
+**What it means.** The host is opened with Eternal Terminal, Telnet, FTPS, as a serial console, or with Mosh through the mosh program installed on a Mac or Linux, and on the network this device is on it is set to be reached through a jump host: its own Connect via (set while it was an SSH host, or on another device), a rule for this network, or the network's Reach via host. These make a connection of their own straight to the host, and none of them goes through a jump host. ZestSSH does not open the host, so that a host meant to be reached through a jump host is never reached past it. Nothing was sent to the host. A rule's address, port and Skip on this network are followed for these hosts, and so are its user name and key for those that sign in.
+
+**What to do.**
+
+1. Open the host with SSH: edit it and choose SSH as its protocol.
+2. For Mosh on a Mac or Linux, turn on Built-in Mosh client in Settings, Terminal and SSH: its sign-in goes through the jump hosts.
+3. Where the host can be reached directly, take the jump host away: edit the host, choose SSH, set Connect via to Direct or Jump via to (direct) in the rule for the network you are on, then choose its protocol again and save. For a network's Reach via host, add a rule for that network with Jump via set to (direct).
+
+*Since ZestSSH 5.0.*
+
+## ZS-1031: A host's rule for this network could not be read
+
+**What it means.** As a host is connected to, ZestSSH works out which network this device is on and reads the host's rule for it (another address, a jump host, a proxy, Skip on this network) and the network's Reach via host. That did not finish: the device took more than 5 seconds to say which network it is on, or the rules could not be read from this device's database. The host has a rule for a network, or a network names a host to reach others through, so ZestSSH did not connect to it as saved: that could have gone past a jump host or a proxy, or dialled a host set to be skipped here. Nothing was sent to the host. Hosts with no rule for any network, on a device where no network has a Reach via host, connect as saved, and the connection log says so.
+
+**What to do.**
+
+1. Try again: a device that has just changed networks can take a moment to say which one it is on.
+2. If it keeps happening, edit the host, look at its rules under Networks, and save it.
+3. Copy details and send them to support if it still happens: they say which step did not finish.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1032: The account this session was to sign in as is no longer one of the host's
+
+**What it means.** The session was opened to sign in as one of the host's other accounts (Connect as, or a workspace saved with a session signed in that way), and the host no longer has that account: it was taken off the host, here or on another device, or the key or login was deleted. ZestSSH does not sign in with the host's own account in its place, which could be one with more rights. Nothing was sent to the host. The host itself, and its other sessions, open as usual.
+
+**What to do.**
+
+1. Close this session and open the host again: it signs in with the host's own account.
+2. To sign in as that account again, edit the host, add its key with Add another key, then use Connect as.
+
+*Since ZestSSH 5.0.*
+
 ## ZS-1101: ZestSSH Cloud is not responding
 
 **What it means.** The app asked ZestSSH Cloud for something and got no answer, while this device has a network. Nothing on the device is affected: your hosts, saved logins and keys, sessions that are running, and team certificates the device already holds all keep working. What waits until the service answers again is whatever goes through it: sync to ZestSSH Cloud, changes to a team (members, roles, rules, invitations), new team certificates, access requests, live session sharing and support tickets. The app keeps checking by itself and catches up when the service is back.
@@ -357,6 +590,20 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 4.0.*
 
+## ZS-1207: A key's saved secret is too long to sync or back up
+
+**What it means.** One of your SSH keys has a secret saved on this device (its private key, passphrase, password or certificate) that is longer than 64 KB, the most a key's secret may hold. An older version of the app let it be saved, and no device can restore a secret that long. So sync and backups leave that secret out and say which key it belongs to. Nothing was lost: the secret stays on this device, the key itself and everything else still sync and are backed up, and connecting from this device with that key still works.
+
+**What to do.**
+
+1. Open the key the message names and replace its secret with a shorter one: paste the private key again, or save a shorter password or passphrase.
+2. Or make a new key for the hosts that use it, and remove the long one once the new key is on them.
+3. Once the secret is 64 KB or less, it syncs and goes into backups again by itself.
+
+**For whoever is helping.** The bound is kMaxIdentitySecretLength, 65,536 characters, the same where a secret is saved and where a sync or a backup is restored. Before 5.0 a secret past it was sent anyway: a backup's restore left the key owed, and a sync pull dropped the secret with a line in the log. The details name the storage slot and the length, never the secret or the key's name. A pull of a key another device changed never removes such a secret here, since it was never sent.
+
+*Since ZestSSH 5.0.*
+
 ## ZS-1210: The recovery key could not be checked
 
 **What it means.** While restoring with a recovery key, the sync server did not answer the question whether the key is the right one (it was not reached, or it answered with a fault). Nothing was said about the key: it may be perfectly right.
@@ -544,6 +791,19 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 3.3.*
 
+## ZS-1314: Account keys replaced too many times today
+
+**What it means.** Each time an account replaces its keys, or starts over with new ones, an entry goes into the record of every team it is in and into the key history its teammates read. ZestSSH Cloud takes only a few such changes from one account in a day, and this account has reached that. Nothing changed: the keys you have are still the account's, and everything else works as before.
+
+**What to do.**
+
+1. Try again tomorrow.
+2. If this shows though the keys were not replaced today, Copy details and send them to support.
+
+**For whoever is helping.** PUT /v1/keys or POST /v1/keys/reset answered 429 rate-limited (ten replacements a day per account, counted in memory); Retry-After says how long is left.
+
+*Since ZestSSH 5.0.*
+
 ## ZS-1401: A watched Crate, and nobody can be asked to watch
 
 **What it means.** The host is in a team Crate whose sessions are watched: a session starts once someone else who manages the Crate has joined to watch it. Asking someone goes through ZestSSH Cloud, which this device cannot reach right now (ZS-1101 to ZS-1107 say which way), so nobody can be asked. An owner of the team may then connect after giving a reason; everyone else may only where the owners allowed that for this Crate, and here they have not. Nothing is wrong with the host. Hosts in Crates that are not watched connect as ever.
@@ -659,7 +919,7 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 1. Make the change in smaller steps: fewer vaults or people at once, say.
 2. If it cannot be split, contact ZestSSH support, with Copy details where the message has it.
 
-**For whoever is helping.** ZestSSH Cloud's answer is 413 record-entry-too-large: 64 KB for a role or a member, 8 KB for anything else. Nothing the app writes comes near it, so a version that writes more is worth looking into.
+**For whoever is helping.** ZestSSH Cloud's answer is 413 record-entry-too-large: 64 KB for a role, a member, an admin or the team's certificate authority, 8 KB for the team's rules and an unwatched-session report, 128 KB for the team's creation, 2 KB for anything else. Nothing the app writes comes near it, so a version that writes more is worth looking into.
 
 *Since ZestSSH 3.3.*
 
@@ -1268,6 +1528,94 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 4.0.*
 
+## ZS-1829: The ZestSSH Host's screen server is not running on that computer
+
+**What it means.** This screen is the ZestSSH Host's own screen server (Remote Desktop, on Windows). Before every connection ZestSSH reads, through SSH, the file the server writes for it (its port, its certificate and a one-time secret), and on this computer that file is not there: the Host was installed without its own screen server (OWNSCREEN=1), its service is stopped, or nobody is signed in at the computer (the server runs only while someone is). Nothing was sent to the computer.
+
+**What to do.**
+
+1. Ask whoever manages the computer to install the ZestSSH Host with OWNSCREEN=1, or to start the service "ZestSSH Host screen".
+2. Where nobody is signed in at the computer, someone has to be: the server shows the screen of the person at it.
+3. Or open the Host's VNC screen instead: choose "Find its screen (ZestSSH Host)" again on a Host without its own screen server.
+
+**For whoever is helping.** The file is C:\ProgramData\ZestSSH Host\rdp-connect.json, readable by administrators and SYSTEM only. The account ZestSSH signs in as was in the Administrators group (whoami /groups), so the file was not refused: it was not there, or not one. ZestSSHHost.ps1 -Action Status says whether the service runs.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1830: The account ZestSSH signs in as is not an administrator on that computer
+
+**What it means.** The ZestSSH Host's own screen server writes what opens it (its port, its certificate and a one-time secret) in a file only administrators and SYSTEM can read, so that no other account on the computer can use it. ZestSSH signed in to the SSH host with an account that is not in its Administrators group, so it could not read the file, and nothing was sent to the screen server.
+
+**What to do.**
+
+1. Sign in to the SSH host with one of the admin keys the Host was installed with, or a certificate from your team's authority for an administrator's account: set that key on the SSH host in ZestSSH.
+2. Or ask whoever manages the computer to make your account an administrator there.
+
+**For whoever is helping.** ZestSSH ran whoami /groups through SSH after the file was not read; the Administrators group (S-1-5-32-544) was not in what it printed. Windows' OpenSSH gives an administrator's SSH sign-in its full rights, so an administrator is never refused here.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1831: The ZestSSH Host's screen server showed another certificate
+
+**What it means.** The ZestSSH Host's own screen server makes a new certificate every time it starts and writes its fingerprint in the file only administrators read. ZestSSH holds the server to that fingerprint, and the server it reached showed another certificate, so the connection was closed before anything was sent to it, the one-time secret included. Nothing asks whether to trust it: only the file's certificate is taken.
+
+**What to do.**
+
+1. Try again: the server may have started again between the file being read and the connection (a new certificate each start).
+2. If it happens again, something else is listening on the Host's port on that computer (3390 by default). Ask whoever manages the computer to look at what listens there.
+
+**For whoever is helping.** Copy details has the fingerprint the server showed. The file's fingerprint is in C:\ProgramData\ZestSSH Host\rdp-connect.json on the computer.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1832: The ZestSSH Host's screen server refused the one-time secret
+
+**What it means.** The ZestSSH Host's own screen server lets a viewer in with a secret that is good for one sign-in, and writes the next one as each is used. ZestSSH read the secret just before connecting, and the server ended the connection before sending a picture: another viewer used that secret a moment before, or the server started again in between. ZestSSH does not try again by itself.
+
+**What to do.**
+
+1. Try again in a moment: ZestSSH reads the new secret each time.
+2. Where someone else is viewing the screen, the server takes one viewer at a time: wait until they are done.
+
+**For whoever is helping.** Also shown where the server did not say whether it asks the person at the screen first (an older version of the Host), for a refusal that may have been theirs.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1833: The person at the computer did not let the screen be viewed
+
+**What it means.** The ZestSSH Host on that computer is in attended mode: the person at it is asked before anyone sees the screen, and no answer in the time they have counts as No. They said No, or did not answer, and the connection was closed before a picture was sent. After a No the Host asks nothing for half a minute (an hour after three in ten minutes), and a try in that time is refused at once.
+
+**What to do.**
+
+1. Ask the person at the computer, another way, whether you may view their screen, then try again.
+2. Where nobody is at the computer, attended mode cannot let anyone in: ask whoever manages it.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1834: No answer from the ZestSSH Host's screen server
+
+**What it means.** The ZestSSH Host's own screen server, in attended mode, took the sign-in and was to ask the person at the computer, and in the time they have to answer (and a little more) it neither sent the screen nor refused it. ZestSSH stopped waiting and closed the connection.
+
+**What to do.**
+
+1. Try again: the computer may have been busy, or its screen locked while the question was up.
+2. If it happens again, ask whoever manages the computer to restart the service "ZestSSH Host screen".
+
+**For whoever is helping.** Copy details says how many seconds the person had (the file's askSeconds, 5 to 120).
+
+*Since ZestSSH 5.0.*
+
+## ZS-1835: A screen of the ZestSSH Host opens only through its SSH host
+
+**What it means.** This screen is the ZestSSH Host's own screen server, which is reached only through the SSH host it was found on: what opens it is read through SSH before every connection. The screen's settings name no SSH host to reach it through, so nothing was sent.
+
+**What to do.**
+
+1. Choose "Find its screen (ZestSSH Host)" on the SSH host again: it keeps the screen under that host.
+2. Or, in the screen's settings, choose the SSH host under "Reach through".
+
+*Since ZestSSH 5.0.*
+
 ## ZS-1901: The update could not be downloaded
 
 **What it means.** ZestSSH started downloading its new version from zestssh.com and the download did not finish: the network dropped, the site did not answer, or the disk had no room. Nothing was installed and nothing was closed: the app and every session go on as they were.
@@ -1589,3 +1937,109 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 1. Wait a few minutes, then ask again.
 
 *Since ZestSSH 4.0.*
+
+## ZS-1970: The AI service did not accept your key
+
+**What it means.** The AI service you chose in Settings > AI answered that the key is not valid, has been revoked, or may not use this model. Nothing was sent to a host, and your sessions are not affected.
+
+**What to do.**
+
+1. Open Settings > AI, paste the key again (or a new one from the service's console), and press Test.
+2. Check that the key's account may use the model you picked.
+
+**For whoever is helping.** Copy details carries the HTTP status (401 or 403) and the service's error type; never the key.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1971: The AI service does not know that model
+
+**What it means.** The model picked in Settings > AI is not one the AI service offers to this key (it was retired or renamed), or the address of a compatible service is not the address of its API.
+
+**What to do.**
+
+1. Open Settings > AI and pick a model from the list the service gives.
+2. For a compatible service, check its address: the one its documentation gives for the OpenAI API.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1972: The AI service refused the request
+
+**What it means.** The AI service answered that the request was not one it takes: the conversation grew past what the model reads at once, or the model does not take something ZestSSH sends (its tools or its thinking).
+
+**What to do.**
+
+1. Start a new conversation and ask again.
+2. Pick another model in Settings > AI.
+
+**For whoever is helping.** Copy details carries the HTTP status and the service's own error message, with any key masked.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1973: The AI service is busy or limiting requests
+
+**What it means.** The AI service answered that it is overloaded or that this key sent too many requests, and ZestSSH tried twice more, waiting as the service asked. Nothing more was sent.
+
+**What to do.**
+
+1. Wait a minute, then ask again.
+2. Check the usage limits of your key in the service's console.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1974: The AI service failed to answer
+
+**What it means.** The AI service answered with an error of its own (HTTP 500 or above), and ZestSSH tried twice more. Your sessions and hosts are not affected.
+
+**What to do.**
+
+1. Try again in a few minutes.
+2. Check the service's status page.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1975: The AI service could not be reached
+
+**What it means.** ZestSSH could not connect to the AI service, its secure connection failed, or it stopped sending in the middle of an answer, and trying twice more did not help.
+
+**What to do.**
+
+1. Check this device's internet connection, a proxy or a firewall.
+2. For a compatible service, check that it is running and that its address is right.
+
+**For whoever is helping.** Copy details names what failed underneath (a socket, the TLS handshake, a timeout).
+
+*Since ZestSSH 5.0.*
+
+## ZS-1976: The AI service's answer could not be read
+
+**What it means.** The AI service answered with something that is not the format it speaks, or its answer stopped before it was complete. Nothing the answer asked for was run.
+
+**What to do.**
+
+1. Ask again in the AI panel.
+2. For a compatible service, check that it speaks the OpenAI Chat Completions API with streaming.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1977: That address is not one ZestSSH sends to
+
+**What it means.** A compatible AI service is reached over https, or over plain http only on this computer or a private network address, so that your key and what the AI reads never cross the internet unencrypted.
+
+**What to do.**
+
+1. Use the service's https address in Settings > AI.
+
+*Since ZestSSH 5.0.*
+
+## ZS-1978: The ZestSSH Host's folder on that computer is not the Host's own
+
+**What it means.** The ZestSSH Host keeps what ZestSSH reads to open its screen (its settings, the VNC password, the own screen server's connect file) in C:\ProgramData\ZestSSH Host, a folder only administrators and SYSTEM may change. Any account on a Windows computer can make a folder of that name where the Host is not installed, and fill it with files that name a screen server of its own. Before anything in the folder is used, ZestSSH asks the computer, through SSH, who owns the folder and who may change it; here it is not Administrators' and SYSTEM's alone, or the answer could not be read. Nothing in it was used, no screen was kept or opened, and nothing was sent to a screen server.
+
+**What to do.**
+
+1. Ask whoever manages the computer to install the ZestSSH Host there (again): the installer moves a folder of that name that is not its own aside and makes its own.
+2. Then choose "Find its screen (ZestSSH Host)" again, signed in to the SSH host as an administrator.
+
+**For whoever is helping.** The check is (Get-Acl -LiteralPath 'C:\ProgramData\ZestSSH Host').Sddl, run through SSH by powershell.exe: the owner must be BA or SY, and no allowing entry for another SID (CREATOR OWNER aside) may hold a right that writes, deletes or changes rights. The Host's own install applies the same rule (Test-AdminOnlyFolder in ZestSSHHost.ps1).
+
+*Since ZestSSH 5.0.*

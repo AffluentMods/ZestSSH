@@ -418,6 +418,7 @@ def main():
     write(corpus, "mosh_datagram", "shutdown", mstep(2, screen) + mstep(0x0a, b""))
 
     gateway_seeds(corpus)
+    script_seeds(corpus)
 
 
 def gateway_seeds(corpus):
@@ -472,6 +473,56 @@ def gateway_seeds(corpus):
           b"\x01" + offer + challenged + upgraded + tunnel[:tunnel.index(b"\x09\x00\x00\x00")]
           + frame(packet(0x09, le32(0x800759DA) + le16(0) + le16(0))))
     write(corpus, "rdp_gateway", "parsers", b"\x00" + challenged + tunnel)
+
+
+def script_seeds(corpus):
+    """Scripts for script_source (5.0, a security review): the review's three that
+    ended the app or held it (D1 to D3), and some of what the language has."""
+    for name, source in [
+        ("weakmap_symbol", "const m = new WeakMap(); const k = {}; let s = Symbol('a'); m.set(k, s); m.set(s, 1); "
+                           "s = null; globalThis.keep = [m, k]; 1"),
+        ("fan_out", "function f() { Promise.resolve().then(f); Promise.resolve().then(f); } f(); "
+                    "await new Promise(() => {});"),
+        ("fill_typed_proto", "const o = Object.create(new Uint8Array(0)); "
+                             "Object.defineProperty(o, 'length', { value: 2 ** 53 - 1 }); Array.prototype.fill.call(o, 0)"),
+        ("echo", "const v = await zest.echo({ a: [1, 'two', null] }); JSON.stringify(v)"),
+        ("regex", "/^(a+)+$/.test('a'.repeat(30) + 'b')"),
+        ("strings", "'abc'.repeat(1000).split('b').join('-').indexOf('c-a')"),
+        ("classes", "class A { #x = 1; get x() { return this.#x; } } new A().x"),
+        ("generators", "function* g() { yield* [1, 2, 3]; } [...g()].reduce((a, b) => a + b)"),
+        ("bigint", "(2n ** 200n).toString().length"),
+        ("json", "JSON.parse(JSON.stringify({ d: new Date(0), m: [...new Map([[1, 2]])] }))"),
+        ("proxy", "const p = new Proxy({}, { get: (t, k) => k }); p.anything + String(Reflect.ownKeys(p).length)"),
+        ("typed", "const b = new ArrayBuffer(16); new DataView(b).setUint32(0, 42); new Uint8Array(b).join(',')"),
+    ]:
+        write(corpus, "script_source", name, source.encode())
+    typescript_seeds(corpus)
+
+
+def typescript_seeds(corpus):
+    """TypeScript for script_typescript (5.0): each construct whose types are taken out, each one
+    refused, and the places where blanks meet line ends."""
+    for name, source in [
+        ("annotations", "let x: number = 1;\nfunction f(a: number, b?: string): void {}\n"
+                        "const g = (a: number): number => a;\ntry {} catch (e: unknown) {}\nlet y!: string;"),
+        ("declarations", "interface A { x: number }\ntype B = A | null;\ndeclare const c: B;\n"
+                         "declare module 'm' {}\nnamespace T { export type U = 1 }\nlet d = 1"),
+        ("expressions", "const a = (1 as number) satisfies number;\nconst b = [1] as const;\n"
+                        "let e: string | null = 'x';\ne!.length;\nconst g = <number>(1 + 1);"),
+        ("generics", "function id<T>(x: T): T { return x; }\nconst p = <A, B,>(a: A, b: B) => [a, b];\n"
+                     "const m = new Map<string, number>();\nconst i = id<string>;\nconst c = 1 < 2 > false;"),
+        ("classes", "abstract class A<T> implements I {\n  private x = 1;\n  protected readonly y?: number;\n"
+                    "  abstract m(): void;\n  [k: string]: unknown;\n  declare z: number;\n  o?() {}\n}"),
+        ("this_overloads", "function f(this: Window, a: number): void;\nfunction f(this: Window, a: any) {}\n"
+                           "import type { Q } from 'q';\nexport type { Q };"),
+        ("arrow_lines", "const f = (a: number): Array<\n  number\n> => [a];\nf(1)"),
+        ("asi", "let a = 1\ntype T = string\n[1, 2].length\nlet b = a as number\n(2)"),
+        ("refused", "enum E { A }\nnamespace N { const x = 1 }\nclass P { constructor(private x: number) {} }\n"
+                    "import fs = require('fs');\nexport = 1;\n@d class Q {}\nconst el = <div />;"),
+        ("unicode", "const s: 'é' | '中' = 'é';\nlet u: 'a b' = 'x';\r\nlet w = u;"),
+        ("echo", "const v: { a: number[] } = await zest.echo({ a: [1, 2] }) as { a: number[] };\nv.a.length"),
+    ]:
+        write(corpus, "script_typescript", name, source.encode())
 
 
 def u16le(v):

@@ -1,13 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
-import '../../../database/database.dart' show Connection, Snippet;
+import '../../../database/database.dart' show Connection, SavedScript, Snippet;
 import '../../../features/hosts/host_list_layout.dart' show hostsByIdProvider;
+import '../../../features/scripting/script_service.dart' show savedScriptsProvider, scriptMarksProvider;
+import '../../../features/scripting/widgets/script_step_plan.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/redactable.dart';
 import '../../../models/workflow.dart';
+import '../../../providers/purchase_providers.dart';
 import '../../../providers/snippet_providers.dart';
+import '../../../router/routes.dart';
 import '../../../services/workflow_service.dart' show kWorkflowOutputToken;
 import '../../../theme/zest_tokens.dart';
 import '../../../ui/widgets/host_row.dart';
@@ -101,6 +108,7 @@ class StepCard extends ConsumerWidget {
           const SizedBox(width: 8),
           _DisabledTag(label: l10n.zestAutoStepDisable),
         ],
+        if (draft.type == WorkflowStepType.script) _ScriptPlanTag(draft: draft),
       ],
     );
     return MouseRegion(
@@ -216,6 +224,25 @@ class StepCard extends ConsumerWidget {
 
   Widget _expandedBody(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    // A step a newer version made: nothing of it to change here but whether it
+    // is on (its menu), its place and whether it stays.
+    if (draft.type == WorkflowStepType.newer) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Divider(height: 1, color: ZestTokens.border),
+            const SizedBox(height: 12),
+            Text(
+              l10n.wfStepNewerNote,
+              key: ValueKey('step-newer-${draft.id}'),
+              style: TextStyle(fontSize: 12.5, height: 1.45, color: ZestTokens.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
       child: Column(
@@ -257,7 +284,14 @@ class StepCard extends ConsumerWidget {
             label: stepTypeLabel(l10n, type),
             icon: stepTypeIcon(type),
             active: draft.type == type,
-            onTap: () => controller.setStepType(draft, type),
+            onTap: () {
+              // Scripts are Squeezed's: the upgrade page, as everywhere.
+              if (type == WorkflowStepType.script && draft.type != type && !ProviderScope.containerOf(context, listen: false).read(isProProvider)) {
+                unawaited(GoRouter.of(context).push<void>(Routes.upgrade));
+                return;
+              }
+              controller.setStepType(draft, type);
+            },
           ),
       ],
     );
@@ -317,6 +351,10 @@ class StepCard extends ConsumerWidget {
             alignTop: true,
           ),
         ];
+      case WorkflowStepType.script:
+        return [_ScriptField(draft: draft, controller: controller)];
+      case WorkflowStepType.newer:
+        return const [];
     }
   }
 
@@ -933,6 +971,140 @@ class _SnippetField extends ConsumerWidget {
             ),
         ],
       ],
+    );
+  }
+}
+
+/// A Script step's script (5.0): picked from the person's kept scripts, each pick shown as its
+/// plan first (Approve takes it, Cancel leaves the step as it was), and where the script changed
+/// since its plan was approved, that said, with Look at the plan. Where flagged commands were let
+/// run when nobody is there (5.0, step 5), that said too, with Look at the plan to take it back.
+class _ScriptField extends ConsumerWidget {
+  const _ScriptField({required this.draft, required this.controller});
+
+  final StepDraft draft;
+  final WorkflowEditController controller;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final kept = ref.watch(savedScriptsProvider);
+    final scripts = kept.valueOrNull ?? const <SavedScript>[];
+    final current = scripts.where((s) => s.id == draft.scriptId).firstOrNull;
+    final mark = ref.watch(scriptMarksProvider)[draft.scriptId];
+
+    Future<void> look(SavedScript script) async {
+      final approval = await lookAtScriptStepPlan(context, script);
+      if (approval == null) return;
+      controller.setStepScript(draft, scriptId: script.id, name: script.name, approval: approval);
+    }
+
+    Future<void> pick() async {
+      if (!ref.read(isProProvider)) {
+        unawaited(GoRouter.of(context).push<void>(Routes.upgrade));
+        return;
+      }
+      final picked = await showZestSearchPicker(
+        context,
+        title: l10n.wfScriptChoose,
+        items: [for (final s in scripts) ZestPickerItem(id: s.id, title: s.name, subtitle: s.description)],
+        selectedId: draft.scriptId,
+      );
+      if (picked == null || !context.mounted) return;
+      final chosen = scripts.where((s) => s.id == picked).firstOrNull;
+      if (chosen != null) await look(chosen);
+    }
+
+    final note = TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textSecondary);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _leftLabel(
+          l10n.wfStepTypeScript,
+          _PickerButton(
+            key: ValueKey('step-script-${draft.id}'),
+            label: current?.name ?? draft.scriptName ?? l10n.wfScriptChoose,
+            muted: draft.scriptId == null,
+            icon: LucideIcons.fileCode,
+            onTap: pick,
+          ),
+        ),
+        if (kept.hasValue && scripts.isEmpty && draft.scriptId == null) ...[
+          const SizedBox(height: 8),
+          Text(l10n.wfScriptNoneYet, style: note),
+        ] else if (kept.hasValue && draft.scriptId != null && current == null) ...[
+          const SizedBox(height: 8),
+          Text(l10n.wfScriptMissing(draft.scriptName ?? ''), key: const ValueKey('step-script-gone'), style: note),
+        ] else if (current != null && mark != null && draft.scriptApproval?.source != mark) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(LucideIcons.alertTriangle, size: 14, color: ZestTokens.statusWarning),
+              const SizedBox(width: 6),
+              Expanded(child: Text(l10n.wfScriptPlanChanged, key: const ValueKey('step-script-changed'), style: note)),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const ValueKey('step-script-look'),
+                onPressed: () => look(current),
+                child: Text(l10n.wfScriptLookAtPlan),
+              ),
+            ],
+          ),
+        ] else if (current != null) ...[
+          // Looked at again whenever: its hosts may have changed (a host joined a group it reads),
+          // or the tick be taken back.
+          const SizedBox(height: 8),
+          if (draft.scriptApproval?.varies == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [
+                Icon(LucideIcons.alertTriangle, size: 14, color: ZestTokens.statusWarning),
+                const SizedBox(width: 6),
+                Expanded(child: Text(l10n.wfScriptVariesNote, key: const ValueKey('step-script-varies'), style: note)),
+              ]),
+            ),
+          Row(
+            children: [
+              if (draft.scriptApproval?.flaggedAllowed == true) ...[
+                Icon(LucideIcons.alertTriangle, size: 14, color: ZestTokens.statusWarning),
+                const SizedBox(width: 6),
+                Expanded(
+                    child:
+                        Text(l10n.wfScriptFlaggedAllowedNote, key: const ValueKey('step-script-flagged-allowed'), style: note)),
+                const SizedBox(width: 8),
+              ] else
+                const Spacer(),
+              TextButton(
+                key: const ValueKey('step-script-look-again'),
+                onPressed: () => look(current),
+                child: Text(l10n.wfScriptLookAtPlan),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// On a Script step's row: that its script changed since its plan was approved (it does not run
+/// with nobody there until its person looks at the new plan).
+class _ScriptPlanTag extends ConsumerWidget {
+  const _ScriptPlanTag({required this.draft});
+
+  final StepDraft draft;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mark = ref.watch(scriptMarksProvider)[draft.scriptId];
+    if (mark == null || mark == draft.scriptApproval?.source) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Tooltip(
+        message: l10n.wfScriptPlanChanged,
+        child: Icon(LucideIcons.alertTriangle, key: ValueKey('step-plan-tag-${draft.id}'), size: 13, color: ZestTokens.statusWarning),
+      ),
     );
   }
 }

@@ -351,8 +351,3 @@ final Map<String, SftpIconStyle> _extensions = {
   'gpg': const SftpIconStyle(LucideIcons.lock, _key),
   'asc': const SftpIconStyle(LucideIcons.lock, _key),
 };
-
-/// Backwards-compatible shim - older call sites use the old API that
-/// returns just an [IconData]. New code should call [resolveSftpFileIcon]
-/// directly so it gets the matching tint.
-IconData sftpFileIcon(String fileName) => resolveSftpFileIcon(fileName).icon;

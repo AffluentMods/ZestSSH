@@ -242,7 +242,7 @@ impl ZlibRawDecoder {
             self.decompressor.take().ok_or(VncError::InvalidImageData)?,
             &compressed,
         );
-        std::io::Read::read_exact(&mut reader, &mut pixels)?;
+        reader.read_exact(&mut pixels)?;
         self.decompressor = Some(reader.into_inner()?);
         output_func(VncEvent::RawImage(*rect, pixels)).await
     }

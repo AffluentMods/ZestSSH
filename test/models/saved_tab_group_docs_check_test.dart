@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/screens/session/screen_target.dart' show XProgramTarget;
 import 'package:zestssh/features/sftp/sftp_pane_paths.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
@@ -114,6 +115,34 @@ void main() {
       expect(shape(out[0].paneTreeOfConnIds), 'V0.40(H0.30(a,b),H0.70(c,e))');
       expect(shape(out[1].paneTreeOfConnIds), 'd');
       expect(out[0].panePaths['e']?.remotePath, '/srv/www', reason: 'the folders follow the pane');
+    });
+  });
+
+  group('how each pane\'s sessions were opened', () {
+    test('kept through saving, reading back and the editor\'s Save; a workspace saved before opens as ever', () {
+      final tab = TabSnapshot(
+        paneTreeOfConnIds: PaneSplit(axis: Axis.horizontal, first: leaf('a', 'h-a'), second: leaf('b', 'h-b')),
+        launches: {
+          'a': const [SessionLaunch(host: 'h-a', account: 'i-deploy')],
+          'b': [SessionLaunch(host: 'h-b', xProgram: XProgramTarget('xclock', 800, 600))],
+        },
+      );
+      final read = TabSnapshot.fromJson(jsonDecode(jsonEncode(tab.toJson())) as Map<String, dynamic>)!;
+      expect(read.launches['a']!.single.account, 'i-deploy');
+      expect(read.launches['b']!.single.xProgram?.program, 'xclock');
+      final group = SavedTabGroup(name: 'Ops', tabs: [read]);
+      final rebuilt = rebuildWorkspaceTabs(original: group, orderedLeaves: flattenWorkspaceLeaves(group).reversed.toList());
+      expect(rebuilt.single.launches.keys, unorderedEquals(['a', 'b']), reason: 'each follows its pane');
+
+      final before = TabSnapshot.fromJson({'paneTree': leaf('a', 'h-a').toJson()})!;
+      expect(before.launches, isEmpty);
+    });
+
+    test('a kind this version cannot read is kept as not openable, never as the default', () {
+      final read = SessionLaunch.fromJson({'host': 'h-a', 'serial': '/dev/ttyUSB0'})!;
+      expect((read.unreadable, read.isDefault), (true, false));
+      expect(SessionLaunch.fromJson({'host': 'h-a', 'x': {'program': '', 'width': 0}})!.unreadable, isTrue);
+      expect(SessionLaunch.fromJson({'account': 'i-deploy'}), isNull, reason: 'no host, nothing to open');
     });
   });
 

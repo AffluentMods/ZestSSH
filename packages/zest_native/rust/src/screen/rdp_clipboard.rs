@@ -278,9 +278,16 @@ impl Clipboard {
     /// A message of the server's on this channel was too long to take and went by unheld
     /// (rdp_channels.rs): if the server's text was asked for, that was its answer, and no other
     /// will come. The text is asked for again when the server's clipboard next changes.
-    pub fn lost(&mut self) {
+    ///
+    /// True when that answer was one the app waits for (asked for, and still wanted): the one
+    /// case worth telling the person, and at most [MAX_FETCHES_A_SECOND] times a second, since
+    /// each needs a request of ours first. A server's long messages nobody asked for are let
+    /// go by without a word, however many it sends.
+    pub fn lost(&mut self) -> bool {
+        let wanted = self.asked && !self.stale;
         self.asked = false;
         self.stale = false;
+        wanted
     }
 
     /// Once a second: the count for [MAX_FETCHES_A_SECOND] starts again, and a request that
@@ -634,11 +641,40 @@ mod tests {
         let request = (FORMAT_DATA_REQUEST, 0, UNICODE_TEXT.to_le_bytes().to_vec());
         assert!(sent(&clip.process(&list(&[UNICODE_TEXT], true)).unwrap()).contains(&request));
         // The answer went by unheld: the channel is told, and does not wait for it for ever.
-        clip.lost();
+        assert!(clip.lost(), "the answer the app waited for: worth telling");
         assert_eq!(clip.take(), None);
         assert!(sent(&clip.process(&list(&[UNICODE_TEXT], true)).unwrap()).contains(&request));
         clip.process(&from_server(FORMAT_DATA_RESPONSE, RESPONSE_OK, &utf16("short this time"))).unwrap();
         assert_eq!(clip.take().as_deref(), Some("short this time"));
+    }
+
+    #[test]
+    fn long_messages_nobody_asked_for_are_not_told_and_a_long_answer_is_told_as_often_as_it_is_asked_for() {
+        let mut clip = Clipboard::new(true);
+        ready(&mut clip, true);
+        // Nothing was asked of the server: its long messages go by, none of them told (a
+        // first piece that says 4 GiB is 23 bytes, and each was a notice in the app).
+        for _ in 0..10_000 {
+            assert!(!clip.lost());
+        }
+        // The text asked for, and the answer too long: told, once.
+        let request = (FORMAT_DATA_REQUEST, 0, UNICODE_TEXT.to_le_bytes().to_vec());
+        assert!(sent(&clip.process(&list(&[UNICODE_TEXT], true)).unwrap()).contains(&request));
+        assert!(clip.lost());
+        assert!(!clip.lost());
+        // A server that says new text and answers too long, again and again: told as often as
+        // it was asked, which is [MAX_FETCHES_A_SECOND] times until the second's tick.
+        let mut told = 1;
+        for _ in 0..1_000 {
+            clip.process(&list(&[UNICODE_TEXT], true)).unwrap();
+            told += u32::from(clip.lost());
+        }
+        assert_eq!(told, MAX_FETCHES_A_SECOND);
+        // An answer no longer wanted (sharing stopped after it was asked for) is not told.
+        // (The request that waited for the second's tick goes with it.)
+        assert!(sent(&clip.tick()).contains(&request));
+        clip.share(false);
+        assert!(!clip.lost());
     }
 
     #[test]

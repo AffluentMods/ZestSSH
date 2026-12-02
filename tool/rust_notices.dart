@@ -120,7 +120,8 @@ Future<List<(String, String)>> shippedCrates([List<String>? features]) async {
 /// Where the licence files of a crate published without them are kept, by the crate's name
 /// (suppaftp: its repository's LICENSE-MIT and LICENSE-APACHE, which its package leaves out; for
 /// RDP, ironrdp-bulk and ironrdp-rdpei: IronRDP's two, as its other crates publish them, and
-/// winscard: sspi-rs's two, as sspi publishes them; each crate's manifest says MIT or Apache-2.0).
+/// winscard: sspi-rs's two, as sspi publishes them; each crate's manifest says MIT or Apache-2.0;
+/// for scripts' TypeScript, the oxc crates: the oxc repository's LICENSE, as their manifests say MIT).
 const keptLicences = '$crateDir/licences';
 
 List<String> _textsIn(Directory dir) {

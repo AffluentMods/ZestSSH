@@ -145,7 +145,10 @@ class _DesktopUpgradeViewState extends ConsumerState<DesktopUpgradeView>
       title = l10n.deskUpgAddJuiced;
       subtitle = l10n.deskUpgPayOncePeriod;
       content = _AddOnView(
-        offerName: 'Juiced',
+        offerName: l10n.narrowSidebarTierJuiced,
+        ownedName: l10n.narrowSidebarTierSqueezed,
+        offerBrand: 'Juiced',
+        ownedBrand: 'Squeezed',
         offerTagline: l10n.deskUpgJuicedOfferTagline,
         // Its own price: one at a time, each half costs its own; only the
         // Bundle, bought at once, costs less (the page said $20.00, a
@@ -163,7 +166,10 @@ class _DesktopUpgradeViewState extends ConsumerState<DesktopUpgradeView>
       title = l10n.deskUpgAddSqueezed;
       subtitle = l10n.deskUpgPayOncePeriod;
       content = _AddOnView(
-        offerName: 'Squeezed',
+        offerName: l10n.narrowSidebarTierSqueezed,
+        ownedName: l10n.narrowSidebarTierJuiced,
+        offerBrand: 'Squeezed',
+        ownedBrand: 'Juiced',
         offerTagline: l10n.deskUpgSqueezedOfferTagline,
         price: '\$9.99',
         features: _squeezedFeatures(l10n),
@@ -481,7 +487,7 @@ class _FreeView extends StatelessWidget {
             children: [
               Expanded(
                 child: _SelectCard(
-                  name: 'Squeezed',
+                  name: l10n.narrowSidebarTierSqueezed,
                   tagline: l10n.deskUpgSqueezedTagline,
                   price: '\$9.99',
                   selected: pickPro,
@@ -493,7 +499,7 @@ class _FreeView extends StatelessWidget {
               const SizedBox(width: 16),
               Expanded(
                 child: _SelectCard(
-                  name: 'Juiced',
+                  name: l10n.narrowSidebarTierJuiced,
                   tagline: l10n.deskUpgJuicedTagline,
                   price: '\$24.99',
                   selected: pickSync,
@@ -539,10 +545,10 @@ class _FreeView extends StatelessWidget {
       );
     } else {
       if (pickPro) {
-        lines.add(const _SumLine(label: 'Squeezed', value: '\$9.99'));
+        lines.add(_SumLine(label: l10n.narrowSidebarTierSqueezed, value: '\$9.99'));
       }
       if (pickSync) {
-        lines.add(const _SumLine(label: 'Juiced', value: '\$24.99'));
+        lines.add(_SumLine(label: l10n.narrowSidebarTierJuiced, value: '\$24.99'));
       }
       if (both) {
         lines.add(_SumLine(
@@ -720,6 +726,9 @@ class _SelectCardState extends State<_SelectCard> {
 class _AddOnView extends StatelessWidget {
   const _AddOnView({
     required this.offerName,
+    required this.ownedName,
+    required this.offerBrand,
+    required this.ownedBrand,
     required this.offerTagline,
     required this.price,
     required this.features,
@@ -730,7 +739,15 @@ class _AddOnView extends StatelessWidget {
     required this.footbarTrailing,
   });
 
+  /// The plan on offer and the one owned, by their full names (the owned
+  /// strip, the card, the summary and the callout's title).
   final String offerName;
+  final String ownedName;
+
+  /// The same two by their short brands, for the callout's body, which
+  /// names all three plans in full first.
+  final String offerBrand;
+  final String ownedBrand;
   final String offerTagline;
   final String price;
   final List<String> features;
@@ -743,9 +760,6 @@ class _AddOnView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    // The owned product is stated exactly once, as a single line.
-    final ownedName = offerName == 'Juiced' ? 'Squeezed' : 'Juiced';
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -770,7 +784,7 @@ class _AddOnView extends StatelessWidget {
         const SizedBox(height: 14),
         _Callout(
           title: l10n.deskUpgAddonAllYouNeed(offerName),
-          body: l10n.deskUpgAddonNotTheBundle(ownedName, offerName),
+          body: l10n.deskUpgAddonNotTheBundle(ownedBrand, offerBrand),
         ),
         const SizedBox(height: 18),
         _Footbar(
@@ -801,21 +815,24 @@ class _OwnedStrip extends StatelessWidget {
         children: [
           const _Checkbox(on: false, owned: true),
           const SizedBox(width: 11),
-          Text.rich(
-            TextSpan(
-              style: const TextStyle(
-                fontFamily: 'GeistSans',
-                fontSize: 12.5,
-                color: _t1,
-              ),
-              children: [
-                TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$1),
-                TextSpan(
-                  text: productName,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+          // Wraps rather than overflowing when the plan's full name is long.
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: const TextStyle(
+                  fontFamily: 'GeistSans',
+                  fontSize: 12.5,
+                  color: _t1,
                 ),
-                TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$2),
-              ],
+                children: [
+                  TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$1),
+                  TextSpan(
+                    text: productName,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$2),
+                ],
+              ),
             ),
           ),
         ],
@@ -869,7 +886,12 @@ class _OfferCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    // A Wrap: the plan's full name and the badge go on two
+                    // lines where one is too narrow for both.
+                    Wrap(
+                      spacing: 9,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           name,
@@ -881,7 +903,6 @@ class _OfferCard extends StatelessWidget {
                             letterSpacing: -0.1,
                           ),
                         ),
-                        const SizedBox(width: 9),
                         _AccentBadge(label: l10n.deskUpgCompletesTheBundle),
                       ],
                     ),
@@ -1765,10 +1786,9 @@ class _NeutralBadge extends StatelessWidget {
 
 /// Bordered panel with an uppercase header and stacked rows (Screen C).
 class _Panel extends StatelessWidget {
-  const _Panel({required this.title, required this.children, this.trailing});
+  const _Panel({required this.title, required this.children});
   final String title;
   final List<Widget> children;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1807,8 +1827,6 @@ class _Panel extends StatelessWidget {
                     color: _t3,
                   ),
                 ),
-                const Spacer(),
-                if (trailing != null) trailing!,
               ],
             ),
           ),

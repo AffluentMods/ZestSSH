@@ -40,6 +40,10 @@ enum ShortcutAction {
       'Next tab', 'Cycle to the next tab', ShortcutCategory.tabs),
   previousTab(
       'Previous tab', 'Cycle to the previous tab', ShortcutCategory.tabs),
+  // Another window with tabs of its own (a computer's): its sessions are
+  // still the main window's.
+  newWindow('New window', 'Open another window, with tabs of its own',
+      ShortcutCategory.tabs),
 
   // ── Layout / panes ───────────────────────────────────────────
   toggleSidebar('Toggle sidebar', 'Show / hide the left-rail sidebar',
@@ -75,10 +79,18 @@ enum ShortcutAction {
   dictate('Speech to text',
       'Type what you say into the terminal; nothing runs until you press Enter',
       ShortcutCategory.terminal),
+  // The command window under the terminals (5.0): a box to write a command
+  // in, or several lines, and send them to one session or many.
+  commandWindow('Command window',
+      'Write a command or several lines under the terminal, then send them',
+      ShortcutCategory.terminal),
 
   // ── Misc / SFTP ──────────────────────────────────────────────
   toggleSftpPanel('Toggle SFTP panel',
       'Slide the SFTP file browser in / out', ShortcutCategory.misc),
+  // The in-app AI's panel beside the terminal (5.0).
+  toggleAiPanel('Toggle ZestSSH AI panel',
+      'Slide the ZestSSH AI panel in and out beside the terminal', ShortcutCategory.misc),
   toggleSessionInfo('Toggle session info',
       'Slide the session diagnostics panel in / out', ShortcutCategory.misc),
   toggleBroadcast('Toggle broadcast mode',

@@ -197,6 +197,24 @@ void main() {
       expect(fs.renamed, isEmpty);
     });
 
+    testWidgets('a rename onto a name that is taken says so in its dialog, which stays open', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('notes.txt'), _file('todo.txt')]
+        ..renameErrors['/srv/demo/notes.txt'] = const SftpNameTakenException('/srv/demo/todo.txt', 'todo.txt');
+      await open(tester, fs);
+      await tester.tap(find.text('notes.txt'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'todo.txt');
+      await tester.tap(find.text('Rename').last);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('"todo.txt" already exists'), findsOneWidget);
+      expect(find.byType(TextField), findsWidgets);
+      expect(fs.renamed, isEmpty);
+    });
+
     /// Drags the row [from] onto the folder row [onto], as a person does.
     Future<void> drag(WidgetTester tester, String from, String onto) async {
       final start = tester.getCenter(find.text(from));
@@ -222,6 +240,20 @@ void main() {
       final notice = container.read(notificationCenterProvider).history.first;
       expect(notice.title, "Permission denied: your account can't rename \"notes.txt\" on the server.");
       expect(notice.details, contains('Details:\n  $error'));
+      await tester.pump(const Duration(seconds: 12));
+    });
+
+    testWidgets('a move into a folder that holds one of that name says so, and moves nothing', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('notes.txt'), _folder('archive')]
+        ..renameErrors['/srv/demo/notes.txt'] =
+            const SftpNameTakenException('/srv/demo/archive/notes.txt', 'notes.txt');
+      final container = await open(tester, fs);
+      await drag(tester, 'notes.txt', 'archive');
+      final notice = container.read(notificationCenterProvider).history.first;
+      expect(notice.title, '"notes.txt" already exists');
+      expect(notice.actionLabel, isNull, reason: 'nothing moved, so nothing to undo');
+      expect(fs.renamed, isEmpty);
       await tester.pump(const Duration(seconds: 12));
     });
 

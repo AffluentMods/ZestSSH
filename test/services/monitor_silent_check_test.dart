@@ -72,15 +72,23 @@ void main() {
     expect(await silent('h-web'), isTrue, reason: "the network's key can sign in by itself");
     expect(await silent('h-db'), isFalse, reason: "the network's key would ask for a password");
   });
+
+  test('a host set to skip on this network is passed on to the poll, which says so and dials nothing', () async {
+    network.skipped.add('h-web');
+    expect(await silent('h-web'), isTrue,
+        reason: 'not "needs credentials" because its own password is not saved: it is not checked here at all');
+  });
 }
 
 /// Each host as it is saved (the resolver cannot tell), but those given
 /// here, which the Office network gives another key.
 class _OnNetwork implements ConnectionResolver {
   final keys = <String, String>{};
+  final skipped = <String>{};
 
   @override
   Future<ResolvedConnection> resolve(String hostId) async {
+    if (skipped.contains(hostId)) throw HostUnreachableException(hostId, 'Office');
     final key = keys[hostId];
     if (key == null) throw StateError('no network for $hostId');
     return ResolvedConnection(

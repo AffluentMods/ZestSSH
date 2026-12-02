@@ -1,6 +1,7 @@
 //! The extended clipboard: one ServerCutText with a negative length whose body is the input
 //! (flags, then sizes or zlib data), after a handshake; the client has text of its own to offer
-//! when the first byte says so. Whatever follows the body is read as more messages.
+//! when the first byte says so, and stops sharing it when the byte says that too. Whatever
+//! follows the body is read as more messages.
 #![no_main]
 #[path = "../harness/mod.rs"]
 mod harness;
@@ -19,5 +20,5 @@ fuzz_target!(|data: &[u8]| {
     server.extend_from_slice(rest);
     let draw = harness::CheckedDraw::new(64);
     let options = harness::options(0, &draw);
-    harness::run_vnc(server, options, &draw, harness::inputs(*flags & 4));
+    harness::run_vnc(server, options, &draw, harness::inputs(*flags & (4 | 64)));
 });

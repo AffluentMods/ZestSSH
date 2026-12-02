@@ -191,6 +191,76 @@ void main() {
     expect(server.appends.length, sent);
   });
 
+  group("the level of the record's rules", () {
+    tearDown(() => serverRecordRules.value = 0);
+
+    test('named only up to what the server holds records to; an owner device raises an existing team once', () async {
+      final owner = device(_owner);
+      final alice = device(_alice);
+      // A server from before levels: none is named, in a new team or in rules.
+      final o = await orchardWithAlice(owner, alice);
+      await owner.service.refresh();
+      await owner.service.setRules(o.id, strict);
+      expect(server.recordOf(o.id).recordRules, 0);
+      expect(jsonDecode(server.entriesOf(o.id).first.bodyJson), isNot(contains('record_rules')));
+
+      // A server that holds records to level 1. A member who is no owner
+      // raises nothing.
+      server.recordRules = 1;
+      final sent = server.appends.length;
+      await alice.service.refresh();
+      expect(server.appends.length, sent);
+      expect(server.recordOf(o.id).recordRules, 0);
+      // An owner's device does, once, with the rules as they stand.
+      await owner.service.refresh();
+      expect(server.appends.length, sent + 1);
+      expect(server.appends.last, [RecordTypes.rulesSet]);
+      expect(server.recordOf(o.id).recordRules, 1);
+      expect(server.recordOf(o.id).rules.toBody(), strict.toBody());
+      await owner.service.refresh();
+      expect(server.appends.length, sent + 1);
+      // Every device holds the record to it.
+      await alice.service.refresh();
+      expect((await latestRecordIn(await alice.databases.open(o.id)))!.recordRules, 1);
+
+      // A new team names it from its create entry.
+      final id = await owner.service.createOrchard('Beta', firstCrateName: 'Staging', memberRoleName: 'Member');
+      expect(server.recordOf(id).recordRules, 1);
+      expect(jsonDecode(server.entriesOf(id).first.bodyJson)['record_rules'], 1);
+    });
+
+    test('an end date now or within minutes is refused before sending from someone who may not remove', () async {
+      final owner = device(_owner);
+      final alice = device(_alice);
+      final o = await orchardWithAlice(owner, alice);
+      final member = server.recordOf(o.id).roles.keys.single;
+      // Alice's role may change roles, and may not remove.
+      await owner.service.saveRole(o.id,
+          id: member, name: 'Member', can: {RoleCan.changeRoles}, crates: {o.production: levelSwitches(CrateLevel.connect)});
+      final guest = await owner.service.saveRole(o.id, name: 'Guest', can: {}, crates: {o.production: levelSwitches(CrateLevel.connect)});
+      final bob = await AccountKeys.generate();
+      await server.publish('bob', bob, email: 'bob@example.com');
+      await owner.service.invite(o.id, email: 'bob@example.com', role: guest);
+      server.acceptAs(o.id, (await owner.service.invites(o.id)).single.id, 'bob');
+      await owner.service.confirmInvite(o.id, (await owner.service.invites(o.id)).single);
+      await alice.service.refresh();
+
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final sent = server.appends.length;
+      for (final end in [now - 3600, now, now + 5 * 60]) {
+        await expectLater(alice.service.setMemberEndsAt(o.id, 'bob', end),
+            throwsA(isA<OrchardRecordRefused>().having((e) => e.reason, 'reason', 'ending access now needs remove')));
+      }
+      expect(server.appends.length, sent);
+      // One still ahead is hers to set, as before.
+      await alice.service.setMemberEndsAt(o.id, 'bob', now + 86400);
+      expect(server.recordOf(o.id).members['bob']!.endsAt, now + 86400);
+      // An owner, who may remove, may end it now.
+      await owner.service.setMemberEndsAt(o.id, 'bob', now - 60);
+      expect(server.recordOf(o.id).members['bob']!.endsAt, now - 60);
+    });
+  });
+
   test("a Crate's own offline limit goes into the record and reaches every device; only owners set it", () async {
     final owner = device(_owner);
     final alice = device(_alice);

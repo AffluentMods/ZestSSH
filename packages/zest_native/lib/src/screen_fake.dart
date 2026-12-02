@@ -44,6 +44,9 @@ class FakeScreenSession {
   /// The views open, by number: the rectangle and the divisor each was opened with.
   final views = <int, ({int x, int y, int width, int height, int divide})>{};
 
+  /// Who opened each view that has an owner ([ScreenNative.viewOpen]'s `owner`), by the view's number.
+  final viewOwners = <int, int>{};
+
   /// What a view gives next ([ScreenNative.viewTakeFrame]), by its number.
   final viewFrames = <int, List<ScreenFrame>>{};
   int _nextView = 1;
@@ -174,14 +177,33 @@ class FakeScreenNative implements ScreenNative {
   /// As the engine: 0 for a session that is gone, an empty rectangle, a divisor that is not
   /// 1 to 16, or a seventeenth view.
   @override
-  int viewOpen(int handle, int x, int y, int width, int height, int divide) {
+  int viewOpen(int handle, int x, int y, int width, int height, int divide, {int owner = 0}) {
     final s = byHandle(handle);
     if (s == null || s.closed || s.closedSent) return 0;
     if (width <= 0 || height <= 0 || divide < 1 || divide > 16 || s.views.length >= 16) return 0;
     final view = s._nextView++;
     s.views[view] = (x: x, y: y, width: width, height: height, divide: divide);
+    if (owner != 0) s.viewOwners[view] = owner;
     return view;
   }
+
+  @override
+  int viewsClose(int handle, int owner) {
+    final s = byHandle(handle);
+    if (s == null || owner == 0) return 0;
+    final theirs = [
+      for (final e in s.viewOwners.entries)
+        if (e.value == owner) e.key,
+    ];
+    for (final view in theirs) {
+      s.views.remove(view);
+      s.viewOwners.remove(view);
+    }
+    return theirs.length;
+  }
+
+  @override
+  int viewsOpen(int handle) => byHandle(handle)?.views.length ?? 0;
 
   @override
   ScreenFrame? viewTakeFrame(int handle, int view) {
@@ -198,7 +220,12 @@ class FakeScreenNative implements ScreenNative {
   }
 
   @override
-  void viewClose(int handle, int view) => byHandle(handle)?.views.remove(view);
+  void viewClose(int handle, int view, {int owner = 0}) {
+    final s = byHandle(handle);
+    if (s == null || (owner != 0 && s.viewOwners[view] != owner)) return;
+    s.views.remove(view);
+    s.viewOwners.remove(view);
+  }
 
   @override
   void fullRefresh(int handle) => _s(handle).fullRefreshes++;

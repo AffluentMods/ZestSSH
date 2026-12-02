@@ -143,6 +143,32 @@ void main() {
     expect(_row(r, _prod).picks.singleWhere((x) => x.pick == VaultPick.fromRole).open, isTrue);
   });
 
+  // A suspended member: from level 1 of the record's rules the record judges
+  // a change to them as if they were active, so a pick that gives more than
+  // the manager has is refused when sent. It showed as allowed (a suspended
+  // member holds nothing, so nothing seemed handed out).
+  test("a suspended member: what is greyed follows the record's rules level", () {
+    for (final level in [0, 1]) {
+      final r = _team(leadProd: {CrateSwitches.connect, CrateSwitches.manage, CrateSwitches.sftp, CrateSwitches.forward})
+        ..recordRules = level;
+      r.members[_riley]!.status = MemberStatus.suspended;
+      final row = _row(r, _prod, me: _lead);
+      bool open(VaultPick p) => row.picks.singleWhere((x) => x.pick == p).open;
+      expect(open(VaultPick.edit), level == 0, reason: 'level $level: Edit gives Reveal, which the lead lacks');
+      expect(open(VaultPick.manage), level == 0, reason: 'level $level');
+      expect(open(VaultPick.connect), isTrue, reason: 'level $level: less is never greyed');
+      // What is offered is what the record takes.
+      for (final p in row.picks) {
+        if (p.pick == VaultPick.custom || p.pick == row.current) continue;
+        final after = vaultRecordAfter(r, _riley, {_prod: p.pick});
+        final gained = level >= 1
+            ? after.switchesForChange(_riley, _prod).difference(r.switchesForChange(_riley, _prod))
+            : after.switchesOf(_riley, _prod).difference(r.switchesOf(_riley, _prod));
+        expect(p.open, r.switchesOf(_lead, _prod).containsAll(gained), reason: 'level $level, ${p.pick}');
+      }
+    }
+  });
+
   test('nothing to pick where this account does not manage the vault, or does not rank above', () {
     final r = _team();
     // The lead uses Staging, without managing it.

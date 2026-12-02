@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:zest_ssh_core/dartssh2.dart' show SSHHostKey;
 import 'package:zest_ssh_core/src/message/msg_userauth.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/host_tester.dart';

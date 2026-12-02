@@ -1,0 +1,253 @@
+{
+  "note": "Written from lib/features/scripting/script_api.dart by test/features/mcp/mcp_bridge_tools_test.dart: do not edit by hand.",
+  "serverName": "ZestSSH",
+  "instructions": "ZestSSH is the SSH client of the person you work for. These tools reach the hosts in their own (Personal) host list and the terminal sessions open in ZestSSH on this computer. Start with list_hosts or list_sessions. open_session opens a host in ZestSSH, where the person can see it, once they allow opening that host. read_output needs the person to allow reading each session once; run_command types one command into a session and needs the person to allow that command, every time, in ZestSSH's window, so say what you are about to run and why. list_scripts and run_script run one of the person's own scripts: they see its plan and start it, then allow each host and command. read_script gives a script's whole text, once the person allows it for that text (anything written in it, a password too: nothing is masked); propose_script leaves a script you wrote as a draft, which never runs until the person saves it. Scripts are JavaScript or TypeScript (types only, taken out before a run). The person chooses which of their hosts each AI app may use: a host outside that is never listed and is refused (out_of_scope). Saved passwords and keys are never given out. Team hosts are not offered.",
+  "tools": [
+    {
+      "name": "list_hosts",
+      "title": "List hosts",
+      "description": "Lists the SSH hosts in the person's own ZestSSH host list: id, name, address, port, user, protocol, group, tags, and whether a session is open. Optionally filtered by text in the name, address, group or tags. Never returns passwords or keys.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Only hosts whose name, address, group or tags contain this text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List hosts",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_sessions",
+      "title": "List open sessions",
+      "description": "Lists the terminal sessions open in ZestSSH on the person's own hosts: session id, host id, host name, status (connecting, connected, disconnected, error) and when it started.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List open sessions",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "open_session",
+      "title": "Open a session",
+      "description": "Opens a terminal session to a host (by its id from list_hosts) in ZestSSH, where the person can see it, or returns the session already open to it. The person allows opening each host once for this AI app, until ZestSSH locks, AI apps are turned off or the person removes this app (no answer in 2 minutes is no). Waits up to 30 seconds for it to connect; ZestSSH may ask the person something first (a host key, a password).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "description": "The host's id, from list_hosts."
+          }
+        },
+        "required": [
+          "host_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Open a session",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "read_output",
+      "title": "Read a session's output",
+      "description": "Returns the last lines a session's terminal shows, scrollback included. The person is asked once per session to allow it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The session's id, from list_sessions or open_session."
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000,
+            "description": "How many lines (default 100)."
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Read a session's output",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "run_command",
+      "title": "Run a command",
+      "description": "Types one command line into a session's terminal and returns what it printed. The person must allow this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes means nothing was typed. Waits for the output to settle, up to wait_seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The session's id."
+          },
+          "command": {
+            "type": "string",
+            "description": "One command line, no line breaks."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120,
+            "description": "How long to wait for output (default 10)."
+          }
+        },
+        "required": [
+          "session_id",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Run a command",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "list_scripts",
+      "title": "List scripts",
+      "description": "Lists the scripts the person keeps in ZestSSH: id, name, description, its language (javascript or typescript), the hosts or group each says it is for, and how its last run on this computer ended. Never returns a script's text. Optionally filtered by text in the name or description.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Only scripts whose name or description contain this text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "List scripts",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "run_script",
+      "title": "Run a script",
+      "description": "Runs one of the person's scripts (by its id from list_scripts) on their own hosts and returns what it printed and how it ended (never the value its last line gave). ZestSSH first shows the person its plan (the hosts it opens and what it types, from a dry run that sends nothing), and only their Run starts it: nothing you send can approve it. While it runs, the person is asked before the first session on each host and before every command; a No, or no answer in 2 minutes, refuses that one. The run ends after 5 minutes at most. Needs ZestSSH Squeezed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "The script's id, from list_scripts."
+          }
+        },
+        "required": [
+          "script_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Run a script",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "read_script",
+      "title": "Read a script",
+      "description": "Returns the whole text of one of the person's scripts (by its id from list_scripts), as it is, and its language (javascript or typescript): nothing in it is masked. The person is asked to allow it once per script, and again after it is edited.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "The script's id, from list_scripts."
+          }
+        },
+        "required": [
+          "script_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Read a script",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "propose_script",
+      "title": "Propose a script",
+      "description": "Leaves a script you wrote in the person's ZestSSH as a draft, marked as yours. A draft never runs: the person looks at it and saves it in Scripts, or deletes it, and only a saved script can be run (run_script, its plan shown to them first). The script is JavaScript, or TypeScript (language: typescript): types only, taken out before it runs, nothing compiled, so no enum, no namespace with code, no parameter properties, no import = require or export =, no decorators and no JSX; the API's types are zest.d.ts in the scripting reference. It has the global zest (the scripting reference in ZestSSH's documentation). Write no password in it: zest.secret('name') types one the person saved in ZestSSH, in a run the person starts (a run you start with run_script types none).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "What the script is called."
+          },
+          "source": {
+            "type": "string",
+            "description": "The script, in its language."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "javascript",
+              "typescript"
+            ],
+            "description": "javascript (the default) or typescript. A TypeScript script carries the line \"// zest-language: typescript\" near its top, which ZestSSH adds where it is not there."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "What it does, in a sentence or two."
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Propose a script",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

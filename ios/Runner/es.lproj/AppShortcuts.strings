@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "Conectar al servidor con ${applicationName}";
 "SSH connect with ${applicationName}" = "Conectar por SSH con ${applicationName}";
 "Open SSH connection with ${applicationName}" = "Abrir conexión SSH con ${applicationName}";
+"Run workflow with ${applicationName}" = "Ejecutar flujo de trabajo con ${applicationName}";
+"Run a saved workflow with ${applicationName}" = "Ejecutar un flujo de trabajo guardado con ${applicationName}";
+"Run command on several servers with ${applicationName}" = "Ejecutar comando en varios servidores con ${applicationName}";
+"Run batch command with ${applicationName}" = "Ejecutar comando por lotes con ${applicationName}";

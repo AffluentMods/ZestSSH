@@ -10,6 +10,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
+import 'package:zestssh/services/app_quit.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 
@@ -112,14 +113,17 @@ Future<int> runAdminHosted(
 }) async {
   final usage = adminUsageResult(args, words(), program: program);
   if (usage != null) {
-    usage.lines.forEach(out);
+    usage.lines.map(adminLineShown).forEach(out);
     return usage.code;
   }
   final command = parseAdminCommand(args).command!;
   final said = <String>[];
+  // No line carries a control character to the terminal or into the file
+  // ([adminLineShown]): what failed may say anything.
   void say(String line) {
-    said.add(line);
-    out(line);
+    final shown = adminLineShown(line);
+    said.add(shown);
+    out(shown);
   }
 
   var code = AdminExit.failed;
@@ -199,7 +203,7 @@ Future<void> startAdminCommandLine(List<String> args) async {
     startedForACommand = true;
     return;
   }
-  usage.lines.forEach(_print);
+  usage.lines.map(adminLineShown).forEach(_print);
   await _endWith(usage.code);
 }
 
@@ -251,6 +255,8 @@ Future<void> runAdminFromCommandLine(ProviderContainer container, List<String> a
     out: _print,
     program: adminProgramName(),
   );
+  // The databases close before the process ends, as at any quit (AppQuit).
+  await AppQuit.closeDatabases();
   await _endWith(code);
 }
 

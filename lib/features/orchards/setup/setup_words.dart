@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:intl/intl.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/setup/setup_apply.dart';
@@ -11,22 +13,49 @@ import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/utils/hidden_characters.dart';
 
 // A setup file's plan in words (3.0): each step, what stands in
 // its way, what it leaves alone, what is wrong with a file and what an
 // exported one leaves out. One place for the Team page and the command
 // line, so both say the same.
 
-/// How the names in a plan are shown: as they are (in a terminal, in what
-/// is saved), or as a screen shows names, which masks them while the screen
-/// is recorded.
+/// [name] as a setup file writes a name: within double quotes, with a
+/// quote, a backslash and every control character in it written as JSON
+/// writes them, and what JSON leaves as it is but does not show as itself
+/// (DEL, the C1 controls, the marks that turn text around or hide in it,
+/// the line and paragraph separators: [visibleCharacter]) by its number.
+/// For a terminal: a name a member chose cannot act on the terminal it is
+/// printed to, end the line it is on, or pass for the words beside it.
+String setupQuotedName(String name) {
+  final out = StringBuffer();
+  for (final rune in jsonEncode(name).runes) {
+    out.write(rune == 0x7f ? r'\u007f' : visibleCharacter(rune));
+  }
+  return out.toString();
+}
+
+/// How the names in a plan are shown: as they are (in what is compared and
+/// copied), as a terminal is told them (quoted, [setupQuotedName]), or as a
+/// screen shows names, which masks them while the screen is recorded.
 class SetupShow {
   const SetupShow.asIs()
       : _screen = false,
-        _localTime = false;
+        _localTime = false,
+        _quoted = false;
   const SetupShow.onScreen()
       : _screen = true,
-        _localTime = true;
+        _localTime = true,
+        _quoted = false;
+
+  /// For a terminal, and the file that keeps what a terminal was told
+  /// (`zestssh admin`): every name as a setup file writes one
+  /// ([setupQuotedName]). A team's names are its members' to choose, and a
+  /// terminal acts on what it is sent.
+  const SetupShow.inTerminal()
+      : _screen = false,
+        _localTime = false,
+        _quoted = true;
 
   /// What is copied from a screen (Copy details): names as the screen shows
   /// them, masked while it is recorded, and every time as a setup file writes
@@ -34,12 +63,15 @@ class SetupShow {
   /// person's language and on their clock cannot be read back or compared.
   const SetupShow.copied()
       : _screen = true,
-        _localTime = false;
+        _localTime = false,
+        _quoted = false;
 
   final bool _screen;
   final bool _localTime;
+  final bool _quoted;
 
-  String _of(String v, Redactable Function(String) kind) => _screen ? kind(v).display : v;
+  String _of(String v, Redactable Function(String) kind) =>
+      _quoted ? setupQuotedName(v) : (_screen ? kind(v).display : v);
 
   String orchard(String v) => _of(v, Redactable.account);
   String crate(String v) => _of(v, Redactable.account);
@@ -51,6 +83,10 @@ class SetupShow {
 
   /// Text that may hold any of those: a place in a file, a list of names.
   String any(String v) => _of(v, Redactable.freeText);
+
+  /// A role's own name, a tag, a word of a file: shown as it is on a screen
+  /// (which masks none of them), quoted for a terminal.
+  String word(String v) => _quoted ? setupQuotedName(v) : v;
 
   /// A moment ([seconds] since the epoch): on a screen in the person's
   /// language and on this device's clock, with the year (an access may end
@@ -87,6 +123,10 @@ String _list(Iterable<String> things, AppLocalizations l10n) => things.join(l10n
 
 String _sorted(Set<String> things, AppLocalizations l10n) => _list(things.toList()..sort(), l10n);
 
+/// A host's tags, in order (sorted as they are, then shown).
+String _tags(Set<String> tags, AppLocalizations l10n, SetupShow show) =>
+    _list([for (final t in tags.toList()..sort()) show.word(t)], l10n);
+
 /// A host's other accounts, by their keys' names, in their order (masked
 /// while recording, as a key's name is).
 String _accounts(List<String> names, AppLocalizations l10n, SetupShow show) =>
@@ -114,10 +154,11 @@ String setupLevelWords(Set<String> switches, AppLocalizations l10n) {
 
 /// 'owner' and 'admin' as the app calls them; a role the owners made by
 /// its own name.
-String setupRoleWords(String role, AppLocalizations l10n) => switch (role) {
+String setupRoleWords(String role, AppLocalizations l10n, {SetupShow show = const SetupShow.asIs()}) =>
+    switch (role) {
       FixedRoles.owner => l10n.orchardRoleOwner,
       FixedRoles.admin => l10n.orchardRoleAdmin,
-      _ => role,
+      _ => show.word(role),
     };
 
 List<String> _allowWords(Set<String> allow, AppLocalizations l10n) => [
@@ -180,14 +221,15 @@ SetupStepWords setupStepWords(SetupStep step, AppLocalizations l10n, {SetupShow 
       ]);
     case AddRole():
       return SetupStepWords(
-          l10n.setupStepAddRole(step.name), [..._canWords(step.can, l10n), ..._givesWords(step.crates, l10n, show)]);
+          l10n.setupStepAddRole(show.word(step.name)),
+          [..._canWords(step.can, l10n), ..._givesWords(step.crates, l10n, show)]);
     case ChangeRole():
-      return SetupStepWords(l10n.setupStepRole(step.name), [
+      return SetupStepWords(l10n.setupStepRole(show.word(step.name)), [
         if (step.can != null) ..._canWords(step.can!, l10n),
         if (step.crates != null) ..._givesWords(step.crates!, l10n, show),
       ]);
     case OrderRoles():
-      return SetupStepWords(l10n.setupStepOrderRoles, [_list(step.order, l10n)]);
+      return SetupStepWords(l10n.setupStepOrderRoles, [_list([for (final r in step.order) show.word(r)], l10n)]);
     case SetRules():
       final parts = step.parts;
       final domains = parts.emailDomains;
@@ -229,7 +271,7 @@ SetupStepWords setupStepWords(SetupStep step, AppLocalizations l10n, {SetupShow 
     case ChangeMember():
       final until = step.until;
       return SetupStepWords(l10n.setupStepMember(show.person(step.email)), [
-        if (step.role != null) l10n.setupDetailRole(setupRoleWords(step.role!, l10n)),
+        if (step.role != null) l10n.setupDetailRole(setupRoleWords(step.role!, l10n, show: show)),
         if (step.crates != null) ..._extraWords(step.crates!, l10n, show),
         if (until != null) until.value == null ? l10n.setupDetailNoEnd : l10n.setupDetailUntil(show.time(until.value!, l10n)),
         if (step.dropsExtraCrates) l10n.setupDetailDropsExtra,
@@ -246,7 +288,7 @@ SetupStepWords setupStepWords(SetupStep step, AppLocalizations l10n, {SetupShow 
               ? l10n.setupStepLimitNone(crate, email)
               : l10n.setupStepLimit(email, crate, setupLevelWords(switches, l10n)));
     case Invite():
-      final role = setupRoleWords(step.role, l10n);
+      final role = setupRoleWords(step.role, l10n, show: show);
       final email = show.person(step.email);
       return SetupStepWords(
         step.again ? l10n.setupStepInviteAgain(email, role) : l10n.setupStepInvite(email, role),
@@ -263,7 +305,7 @@ SetupStepWords setupStepWords(SetupStep step, AppLocalizations l10n, {SetupShow 
         if (step.key != null) l10n.setupDetailKey(show.key(step.key!)),
         if (step.accounts.isNotEmpty) l10n.setupDetailAccounts(_accounts(step.accounts, l10n, show)),
         if (step.group != null) l10n.setupDetailGroup(show.group(step.group!)),
-        if (step.tags.isNotEmpty) l10n.setupDetailTags(_sorted(step.tags, l10n)),
+        if (step.tags.isNotEmpty) l10n.setupDetailTags(_tags(step.tags, l10n, show)),
       ]);
     case ChangeHost():
       final key = step.key, accounts = step.accounts, group = step.group, tags = step.tags;
@@ -276,7 +318,7 @@ SetupStepWords setupStepWords(SetupStep step, AppLocalizations l10n, {SetupShow 
           accounts.isEmpty ? l10n.setupDetailNoAccounts : l10n.setupDetailAccounts(_accounts(accounts, l10n, show)),
         if (group != null)
           group.value == null ? l10n.setupDetailNoGroup : l10n.setupDetailGroup(show.group(group.value!)),
-        if (tags != null) tags.isEmpty ? l10n.setupDetailNoTags : l10n.setupDetailTags(_sorted(tags, l10n)),
+        if (tags != null) tags.isEmpty ? l10n.setupDetailNoTags : l10n.setupDetailTags(_tags(tags, l10n, show)),
       ]);
   }
 }
@@ -331,11 +373,11 @@ String setupProblemWords(SetupProblem p, AppLocalizations l10n, {SetupShow show 
     SetupProblemKind.tooManyCrates => l10n.setupProblemTooManyCrates(show.crate(subject), count),
     SetupProblemKind.noSuchCrate => l10n.setupProblemNoSuchCrate(show.crate(subject), show.any(other)),
     SetupProblemKind.ambiguousRole => p.other == null
-        ? l10n.setupProblemAmbiguousRole(subject)
-        : l10n.setupProblemAmbiguousRoleBy(subject, show.person(other)),
-    SetupProblemKind.roleMayExist => l10n.setupProblemRoleMayExist(subject, count),
-    SetupProblemKind.tooManyRoles => l10n.setupProblemTooManyRoles(subject, count),
-    SetupProblemKind.noSuchRole => l10n.setupProblemNoSuchRole(subject, show.person(other)),
+        ? l10n.setupProblemAmbiguousRole(show.word(subject))
+        : l10n.setupProblemAmbiguousRoleBy(show.word(subject), show.person(other)),
+    SetupProblemKind.roleMayExist => l10n.setupProblemRoleMayExist(show.word(subject), count),
+    SetupProblemKind.tooManyRoles => l10n.setupProblemTooManyRoles(show.word(subject), count),
+    SetupProblemKind.noSuchRole => l10n.setupProblemNoSuchRole(show.word(subject), show.person(other)),
     SetupProblemKind.ambiguousHost => l10n.setupProblemAmbiguousHost(show.host(subject), show.crate(other)),
     SetupProblemKind.hostNeedsAddress => l10n.setupProblemHostNeedsAddress(show.host(subject), show.crate(other)),
     SetupProblemKind.ftpsHost => l10n.setupProblemFtpsHost(show.host(subject), show.crate(other)),
@@ -373,7 +415,7 @@ String setupNoteWords(SetupNote n, AppLocalizations l10n, {SetupShow show = cons
   final subject = n.subject ?? '';
   return switch (n.kind) {
     SetupNoteKind.crateNotInFile => l10n.setupNoteCrate(show.crate(subject)),
-    SetupNoteKind.roleNotInFile => l10n.setupNoteRole(subject),
+    SetupNoteKind.roleNotInFile => l10n.setupNoteRole(show.word(subject)),
     SetupNoteKind.memberNotInFile => l10n.setupNoteMember(show.person(subject)),
     SetupNoteKind.invitationNotInFile => l10n.setupNoteInvitation(show.person(subject)),
     SetupNoteKind.hostsNotInFile =>
@@ -400,7 +442,7 @@ String setupFileProblemWords(SetupFileProblem p, AppLocalizations l10n,
         ? l10n.setupFileNotJson
         : l10n.setupFileNotJsonAt(p.line!, p.column!),
     SetupFileFault.notSetupFile => l10n.setupFileNotSetup,
-    SetupFileFault.newerVersion => l10n.setupFileNewer(p.value ?? ''),
+    SetupFileFault.newerVersion => l10n.setupFileNewer(show.word(p.value ?? '')),
     SetupFileFault.unknownField => l10n.setupFileUnknownField(place),
     SetupFileFault.secretField => l10n.setupFileSecretField(place),
     SetupFileFault.duplicateField => l10n.setupFileDuplicateField(place),
@@ -448,8 +490,9 @@ String setupLeftOutWords(SetupLeftOut x, AppLocalizations l10n, {SetupShow show 
 }
 
 /// Why reading the Orchard or applying a step failed, in words.
-String setupErrorWords(Object error, AppLocalizations l10n) => switch (error) {
-      SetupNameGone() => l10n.setupNameGone(error.name),
+String setupErrorWords(Object error, AppLocalizations l10n, {SetupShow show = const SetupShow.asIs()}) =>
+    switch (error) {
+      SetupNameGone() => l10n.setupNameGone(show.word(error.name)),
       SetupNotOpen() => l10n.setupNotOpen,
       // (Where someone backed out of signing in again, or cannot be asked
       // to: a terminal.)

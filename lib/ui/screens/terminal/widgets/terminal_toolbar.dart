@@ -28,6 +28,28 @@ class TerminalToolbar extends StatefulWidget {
   final VoidCallback? onReconnect;
   final VoidCallback? onBroadcastConfig;
 
+  /// Opens the command window (5.0): a sheet to write a command, or several
+  /// lines, in and send them. In the menu where it is given.
+  final VoidCallback? onCommandWindow;
+
+  /// Opens the editor of the session's button bar (5.0). In the menu where
+  /// it is given.
+  final VoidCallback? onButtonBar;
+
+  /// Types a password saved in Keys into the session (5.0, "Type a saved
+  /// password"). In the menu where it is given.
+  final VoidCallback? onTypePassword;
+
+  /// Starts recording what is typed in the session as a draft script (5.0),
+  /// or stops it where [recordingScript]. In the menu where it is given.
+  final VoidCallback? onRecordScript;
+
+  /// The session is being recorded as a script: the menu says Stop recording.
+  final bool recordingScript;
+  /// Opens the session's pinned highlights (5.0): what is marked live in
+  /// its output, to add and remove. In the menu where it is given.
+  final VoidCallback? onHighlights;
+
   /// Optional split-view button widget (shown on desktop/tablets).
   final Widget? splitButton;
 
@@ -98,6 +120,12 @@ class TerminalToolbar extends StatefulWidget {
     this.onSearch,
     this.onReconnect,
     this.onBroadcastConfig,
+    this.onCommandWindow,
+    this.onButtonBar,
+    this.onTypePassword,
+    this.onRecordScript,
+    this.recordingScript = false,
+    this.onHighlights,
     this.splitButton,
     this.onSplit,
     this.paneControls,
@@ -527,6 +555,85 @@ class _TerminalToolbarState extends State<TerminalToolbar>
       ));
     }
 
+    // Pinned highlights (5.0)
+    if (widget.onHighlights != null) {
+      items.add(PopupMenuItem<String>(
+        key: const ValueKey('toolbar-highlights'),
+        value: 'highlights',
+        child: Row(
+          children: [
+            const Icon(LucideIcons.highlighter, size: 20),
+            const SizedBox(width: 12),
+            Text(l10n.pinnedHighlightsTitle),
+          ],
+        ),
+      ));
+    }
+
+    // The command window (5.0)
+    if (widget.onCommandWindow != null) {
+      items.add(PopupMenuItem<String>(
+        key: const ValueKey('toolbar-command-window'),
+        value: 'commandWindow',
+        child: Row(
+          children: [
+            const Icon(LucideIcons.textCursorInput, size: 20),
+            const SizedBox(width: 12),
+            Text(l10n.commandWindowTitle),
+          ],
+        ),
+      ));
+    }
+
+    // The button bar's editor (5.0)
+    if (widget.onButtonBar != null) {
+      items.add(PopupMenuItem<String>(
+        key: const ValueKey('toolbar-button-bar'),
+        value: 'buttonBar',
+        child: Row(
+          children: [
+            const Icon(LucideIcons.layoutGrid, size: 20),
+            const SizedBox(width: 12),
+            Text(l10n.buttonBarEditBar),
+          ],
+        ),
+      ));
+    }
+
+    // Type a saved password (5.0)
+    if (widget.onTypePassword != null) {
+      items.add(PopupMenuItem<String>(
+        key: const ValueKey('toolbar-type-password'),
+        value: 'typePassword',
+        child: Row(
+          children: [
+            const Icon(LucideIcons.keyRound, size: 20),
+            const SizedBox(width: 12),
+            // (Longer than the menu's other items in some languages.)
+            Flexible(child: Text(l10n.typePasswordTitle, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
+      ));
+    }
+
+    // Record as script (5.0)
+    if (widget.onRecordScript != null) {
+      items.add(PopupMenuItem<String>(
+        key: const ValueKey('toolbar-record-script'),
+        value: 'recordScript',
+        child: Row(
+          children: [
+            const Icon(LucideIcons.circleDot, size: 20),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(widget.recordingScript ? l10n.recordStopMenu : l10n.recordStart,
+                  overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
+      ));
+    }
+
     // SFTP
     if (widget.onSftp != null) {
       items.add(PopupMenuItem<String>(
@@ -630,6 +737,16 @@ class _TerminalToolbarState extends State<TerminalToolbar>
             widget.onBroadcastConfig?.call();
           case 'search':
             widget.onSearch?.call();
+          case 'commandWindow':
+            widget.onCommandWindow?.call();
+          case 'buttonBar':
+            widget.onButtonBar?.call();
+          case 'typePassword':
+            widget.onTypePassword?.call();
+          case 'recordScript':
+            widget.onRecordScript?.call();
+          case 'highlights':
+            widget.onHighlights?.call();
           case 'sftp':
             widget.onSftp?.call();
           case 'portForward':

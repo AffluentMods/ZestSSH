@@ -99,9 +99,12 @@ Future<SshImportOutcome> importSshEntries(
         );
       }
 
-      final note = entry.identityFile != null && (pem == null || identityId == null)
-          ? 'IdentityFile: ${entry.identityFile}'
-          : null;
+      final noteLines = [
+        if (entry.identityFile != null && (pem == null || identityId == null)) 'IdentityFile: ${entry.identityFile}',
+        // A ProxyCommand that needs a shell (5.0): as written.
+        if (entry.proxyNote != null) entry.proxyNote!,
+      ];
+      final note = noteLines.isEmpty ? null : noteLines.join('\n');
 
       final id = await connectionCrud.create(
         label: safeLabel,
@@ -110,6 +113,8 @@ Future<SshImportOutcome> importSshEntries(
         identityId: identityId,
         note: note,
         compatibilityMode: compatibilityMode,
+        // Its ProxyCommand as a proxy (5.0).
+        proxy: entry.proxy?.encode(),
       );
       aliasToId[entry.alias] = id;
       notes[entry.alias] = note;

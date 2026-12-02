@@ -20,6 +20,56 @@ enum IdentitySecret {
   final String column;
 }
 
+/// The most characters one secret of a key may hold: a password, a
+/// passphrase, a private key (PEM) or a certificate (base64). The same bound
+/// where a secret is typed or saved ([checkIdentitySecretLength]) and where
+/// a backup or a sync is restored, so that every secret kept here comes back
+/// from an export of it. Generous: long passphrases and pasted PEM-like
+/// values are a few KB.
+const kMaxIdentitySecretLength = 64 * 1024;
+
+/// Throws an [ArgumentError] where [value] is longer than
+/// [kMaxIdentitySecretLength]: a secret saved past it could not be restored
+/// from a backup.
+void checkIdentitySecretLength(IdentitySecret secret, String? value) {
+  if (value != null && value.length > kMaxIdentitySecretLength) {
+    throw ArgumentError('The ${secret.column.replaceAll('_', ' ')} is longer than '
+        '$kMaxIdentitySecretLength characters (${value.length})');
+  }
+}
+
+/// A secret of a key kept on this device that is longer than
+/// [kMaxIdentitySecretLength] (saved by a version before the bound): a sync
+/// or a backup leaves it out, since no restore would take it, and says so.
+/// It stays where it is on this device.
+class KeySecretLeftOut {
+  const KeySecretLeftOut({required this.label, required this.identityId, required this.secret, required this.length});
+
+  /// The key's name, as the person knows it.
+  final String label;
+  final String identityId;
+  final IdentitySecret secret;
+
+  /// How many characters the secret holds.
+  final int length;
+
+  /// What a report may hold of it: the storage slot and the length, never
+  /// the secret or the key's name.
+  String get detail => '${SecureStorageIdentitySecrets.keyFor(secret, identityId)}: ${secret.column.replaceAll('_', ' ')}, '
+      '$length characters (at most $kMaxIdentitySecretLength)';
+
+  @override
+  bool operator ==(Object other) =>
+      other is KeySecretLeftOut &&
+      other.label == label &&
+      other.identityId == identityId &&
+      other.secret == secret &&
+      other.length == length;
+
+  @override
+  int get hashCode => Object.hash(label, identityId, secret, length);
+}
+
 /// Where an identity's secrets live (3.0).
 ///
 /// Your Tree's identities keep them in the OS secure storage, as always. An
@@ -34,7 +84,9 @@ abstract class IdentitySecretStore {
 
   Future<String?> read(String identityId, IdentitySecret secret);
 
-  /// Stores [value]; null removes it.
+  /// Stores [value]; null removes it. A value longer than
+  /// [kMaxIdentitySecretLength] is refused with an [ArgumentError] and
+  /// nothing is written: a backup or a sync would not restore it.
   Future<void> write(String identityId, IdentitySecret secret, String? value);
 
   /// Removes every secret of the identity.
@@ -79,6 +131,7 @@ class SecureStorageIdentitySecrets implements IdentitySecretStore {
 
   @override
   Future<void> write(String identityId, IdentitySecret secret, String? value) async {
+    checkIdentitySecretLength(secret, value);
     final slot = keyFor(secret, identityId);
     if (value == null) return _storage.delete(key: slot);
     await _storage.write(key: slot, value: await keepSealed(sealedBy, slot, value));
@@ -119,13 +172,15 @@ class OrchardIdentitySecrets implements IdentitySecretStore {
   }
 
   @override
-  Future<void> write(String identityId, IdentitySecret secret, String? value) =>
-      _db.customInsert(
+  Future<void> write(String identityId, IdentitySecret secret, String? value) async {
+    checkIdentitySecretLength(secret, value);
+    await _db.customInsert(
         'INSERT INTO orchard_secrets (identity_id, "${secret.column}") VALUES (?, ?) '
         'ON CONFLICT(identity_id) DO UPDATE SET "${secret.column}" = excluded."${secret.column}"',
         variables: [Variable(identityId), Variable(value)],
         updates: {_db.orchardSecrets},
       );
+  }
 
   @override
   Future<void> deleteAll(String identityId) => _db.customUpdate(

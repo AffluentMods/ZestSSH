@@ -15,10 +15,12 @@ import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart' show kScreenMouseBarKey;
 import 'package:zestssh/features/screens/desktop/screen_pane.dart';
+import 'package:zestssh/features/screens/host/zest_host_waiting.dart';
 import 'package:zestssh/features/screens/hints/screen_held_line.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/model/screen_view_size.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
+import 'package:zestssh/features/screens/session/screen_session_views.dart';
 import 'package:zestssh/features/screens/session/screen_shell_service.dart';
 import 'package:zestssh/features/screens/session/screen_target.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
@@ -487,6 +489,50 @@ void main() {
     await finish(tester);
   });
 
+  // Joining a tab with another (as splitting one, or parting them again) makes the screen's pane anew
+  // within one frame: the new pane is there before the old one goes. The old pane's going paused the
+  // session and turned the clipboard off in the engine under the new pane, which believed neither: no
+  // picture came, keys still went to the remote unseen, and the clipboard's switch showed on.
+  testWidgets('its tab joined with another and parted again: the session is never paused, the clipboard stays '
+      'shared, and each new pane asks for the whole picture', (tester) async {
+    final (shell, engine) = await connectScreen(tester);
+    final c = await pumpArea(tester, {
+      's1': _state('s1', 'design-mac', shell),
+      's2': _state('s2', 'web-01', _Terminal()),
+    });
+    await settle(tester);
+    expect((engine.pauses, engine.clipboardShares.last), (0, true));
+    final tabs = c.read(workTabsProvider.notifier);
+    final before = tester.state(find.byType(ScreenPane));
+    final undo = tabs.mergeTabs(tabs.tabContaining('s2')!.id, tabs.tabContaining('s1')!.id)!;
+    await tester.pump();
+    await tester.pump();
+    await settle(tester);
+    final joined = tester.state(find.byType(ScreenPane));
+    expect(joined, isNot(same(before)), reason: 'the join makes the pane anew');
+    expect(shell.session!.isPaused, isFalse, reason: 'the new pane shows it');
+    expect(engine.pauses, 0);
+    expect(engine.clipboardShares.last, isTrue, reason: 'the clipboard is still shared in the engine');
+    expect(engine.fullRefreshes, 1, reason: 'the new pane holds no picture: the whole of it is asked for');
+    final views = ScreenSessionViews.of(shell.session!);
+    expect(views.viewCounts, (seeing: 1, clipboard: 1), reason: 'the old pane, gone, is neither seeing nor with the clipboard');
+    // The new pane takes the frames.
+    frame(engine, const Color(0xFF2E7D32));
+    await settle(tester);
+    expect(engine.frames, isEmpty, reason: 'taken by the pane that is there now');
+
+    // Parted again: the same.
+    expect(tabs.undoMerge(undo), isTrue);
+    await tester.pump();
+    await tester.pump();
+    await settle(tester);
+    expect(tester.state(find.byType(ScreenPane)), isNot(same(joined)));
+    expect((shell.session!.isPaused, engine.pauses, engine.clipboardShares.last, engine.fullRefreshes),
+        (false, 0, true, 2));
+    expect(views.viewCounts, (seeing: 1, clipboard: 1));
+    await finish(tester);
+  });
+
   testWidgets('paused while its tab is behind another, or the window hidden; the whole picture when back',
       (tester) async {
     final (shell, engine) = await connectScreen(tester);
@@ -757,6 +803,24 @@ void main() {
     final handle = tester.ensureSemantics();
     expect(tester.getSemantics(find.text(en.connectionLostTitle)), matchesSemantics(isHeader: true, label: en.connectionLostTitle));
     handle.dispose();
+    await finish(tester);
+  });
+
+  testWidgets("the ZestSSH Host's own screen in attended mode: while it waits for the person at the screen, its "
+      'connecting view says so and how long they have; then it says no more', (tester) async {
+    const connecting = SessionState(status: SessionStatus.connecting, connectionId: 'c-s1', connectionLabel: 'design-mac');
+    final c = await pumpArea(tester, {'s1': connecting});
+    expect(find.text(en.zestHostWaiting), findsNothing, reason: 'nobody is being asked yet');
+    c.read(zestHostWaitingProvider.notifier).waiting('c-s1', 45);
+    await tester.pump();
+    expect(find.text(en.zestHostWaiting), findsOneWidget);
+    expect(find.text(en.zestHostWaitingHint(45)), findsOneWidget);
+    expect(find.text(en.desktopConnectingTo('design-mac')), findsOneWidget, reason: 'still the connecting view');
+    // Another host's wait is not this one's.
+    c.read(zestHostWaitingProvider.notifier).done('c-s1');
+    c.read(zestHostWaitingProvider.notifier).waiting('c-other', 30);
+    await tester.pump();
+    expect(find.text(en.zestHostWaiting), findsNothing);
     await finish(tester);
   });
 

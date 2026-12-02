@@ -190,6 +190,13 @@ void main() {
     return (id, crate);
   }
 
+  /// Why [writer], refused as it started, stopped: it is handed back
+  /// stopped and keeps nothing.
+  TeamLogStopReason? refusedForRoom(TeamSessionLogWriter? writer) {
+    expect((writer?.stopped, writer?.waiting), (true, 0));
+    return writer?.endedEarly.value?.reason;
+  }
+
   Future<TeamSessionLogWriter?> start(_Device d, String id, String crate) => d.service.startTeamSessionLog(id, crate,
       label: 'Web 1', host: 'web1.example.com', port: 22, user: 'deploy', connectionId: 'web1',
       flushEvery: const Duration(hours: 1), flushAtBytes: 1 << 20);
@@ -540,11 +547,12 @@ void main() {
     await told(alice);
     expect(await told(owner), isEmpty);
 
-    // Asking to start one: the session is simply not logged, and goes on.
+    // Asking to start one: the session is not logged, and goes on; the
+    // writer comes back stopped, with why, for the session to say so.
     server.sessionLogStartFault = const OrchardServerException(413, 'session-logs-team-full');
-    expect(await start(alice, id, crate), isNull);
+    expect(refusedForRoom(await start(alice, id, crate)), TeamLogStopReason.teamFull);
     expect(await told(alice), isEmpty, reason: 'a member has nothing to do about it');
-    expect(await start(owner, id, crate), isNull);
+    expect(refusedForRoom(await start(owner, id, crate)), TeamLogStopReason.teamFull);
     expect(await told(owner), [title]);
     expect(await told(owner), isEmpty, reason: 'once');
 
@@ -562,7 +570,7 @@ void main() {
     final store = LocalStateStore(await owner.db(id));
     await store.write('orchards.session_logs_full_told', '${DateTime.now().subtract(const Duration(days: 31)).millisecondsSinceEpoch ~/ 1000}');
     server.sessionLogStartFault = const OrchardServerException(413, 'session-logs-team-full');
-    expect(await start(owner, id, crate), isNull);
+    expect(refusedForRoom(await start(owner, id, crate)), TeamLogStopReason.teamFull);
     expect(await told(owner), [title]);
     server.sessionLogStartFault = null;
   });
@@ -591,6 +599,95 @@ void main() {
     expect((text.text, text.complete), ('$first\n$kSessionLogFull\n', true));
     final stored = server.sessionLogRows[crate]!.single.chunks.fold<int>(0, (n, c) => n + c.sealed.length);
     expect(stored, lessThanOrEqualTo(8 * 1024));
+  });
+
+  test('a log that stops while its session goes on: the session is no longer called logged, it says when and why, '
+      "and the team's activity names who went on unlogged", () async {
+    TeamSessionLogs.reset();
+    addTearDown(TeamSessionLogs.reset);
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final owner = device(_owner);
+    final alice = device(_alice);
+    final (id, crate) = await team(owner, alice);
+    await owner.service.setCrateSessionLogs(id, crate, true);
+    await owner.service.setTracking(id, const RecordTracking(activity: true));
+    await sync(alice, id);
+    final before = DateTime.now();
+
+    // Full (a member prints more than a log holds first): what follows is
+    // not in it, and the session says so at once.
+    final full = (await alice.service.startTeamSessionLog(id, crate,
+        label: 'Web 1', host: 'web1.example.com', port: 22, connectionId: 'web1',
+        flushEvery: const Duration(hours: 1), flushAtBytes: 1 << 20, maxBytes: 8 * 1024))!;
+    TeamSessionLogs.expect('s1');
+    TeamSessionLogs.started('s1', full);
+    TeamSessionLogs.append('s1', '${'a' * 2999}\n');
+    await full.flush();
+    expect((TeamSessionLogs.isLogged('s1'), TeamSessionLogs.stoppedLogs.value['s1']), (true, null));
+    TeamSessionLogs.append('s1', '${'b' * 6000}\n');
+    await full.flush();
+    expect(full.endedEarly.value?.reason, TeamLogStopReason.full);
+    expect(TeamSessionLogs.isLogged('s1'), isFalse, reason: 'the chip no longer says logged');
+    final stop = TeamSessionLogs.stoppedLogs.value['s1']!;
+    expect((stop.reason, stop.at.isBefore(before)), (TeamLogStopReason.full, false));
+    TeamSessionLogs.append('s1', 'what they came for\n');
+    // The log is still closed properly when the session ends, and the stop
+    // is forgotten with the session.
+    await TeamSessionLogs.end('s1');
+    expect(TeamSessionLogs.stoppedLogs.value, isEmpty);
+    final entry = (await owner.service.teamSessionLogs(id, crate)).entries.single;
+    final text = await owner.service.teamSessionLogText(id, crate, entry);
+    expect((text.text.endsWith('$kSessionLogFull\n'), text.text.contains('what they came for'), text.complete),
+        (true, false, true));
+
+    // The member's logs are full for the day: ZestSSH Cloud stops taking
+    // this one, and the session says so without waiting for more output.
+    final day = (await start(alice, id, crate))!;
+    TeamSessionLogs.expect('s2');
+    TeamSessionLogs.started('s2', day);
+    server.sessionLogChunkFault = (_) => const OrchardServerException(413, 'session-logs-full-today');
+    TeamSessionLogs.append('s2', 'one\n');
+    await day.flush();
+    server.sessionLogChunkFault = null;
+    expect(day.stopped, isTrue);
+    expect((TeamSessionLogs.isLogged('s2'), TeamSessionLogs.stoppedLogs.value['s2']?.reason),
+        (false, TeamLogStopReason.memberDay));
+
+    // The team's logs are full as a session starts: not logged, and said.
+    server.sessionLogStartFault = const OrchardServerException(413, 'session-logs-team-full');
+    TeamSessionLogs.expect('s3');
+    expect(TeamSessionLogs.isLogged('s3'), isTrue, reason: 'while it starts');
+    TeamSessionLogs.started('s3', await start(alice, id, crate));
+    server.sessionLogStartFault = null;
+    expect((TeamSessionLogs.isLogged('s3'), TeamSessionLogs.stoppedLogs.value['s3']?.reason),
+        (false, TeamLogStopReason.teamFull));
+    // Connecting again starts afresh.
+    TeamSessionLogs.expect('s3');
+    expect((TeamSessionLogs.isLogged('s3'), TeamSessionLogs.stoppedLogs.value['s3']), (true, null));
+    await TeamSessionLogs.end('s3');
+    await TeamSessionLogs.end('s2');
+    expect(TeamSessionLogs.stoppedLogs.value, isEmpty);
+
+    // The team's activity has each, naming the member, the host and why.
+    for (var i = 0; i < 100; i++) {
+      final queued = await LocalStateStore(await alice.db(id)).read('activity.queue');
+      if (queued != null && (jsonDecode(queued) as List).length >= 3) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await alice.coordinator.syncAll();
+    final page = await owner.service.teamActivity(id);
+    expect([for (final e in page.entries) (e.event.uid, e.event.kind, e.event.itemKey, e.event.name, e.event.why)], [
+      (_alice, ActivityKind.logStopped, 'web1', 'Web 1', 'team-full'),
+      (_alice, ActivityKind.logStopped, 'web1', 'Web 1', 'day-full'),
+      (_alice, ActivityKind.logStopped, 'web1', 'Web 1', 'log-full'),
+    ]);
+    expect(page.entries.every((e) => e.event.crateId == crate), isTrue);
+    final first = page.entries.first.event;
+    expect(teamActivityText(first.kind, l10n, who: 'alice@example.com', item: 'Web 1', why: first.why),
+        "alice@example.com's session to Web 1 went on without its team log: "
+        "the team's session logs hold all that its seats keep");
+    expect(teamActivityText(ActivityKind.logStopped, l10n, who: 'a', item: 'b', why: 'from-a-later-version'),
+        'a\'s session to b went on without its team log: ZestSSH Cloud stopped taking the log');
   });
 
   test('the registry: output waits until the log starts, the chip follows it, secrets are kept only while a log is open', () async {

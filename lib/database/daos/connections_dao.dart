@@ -113,6 +113,11 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
     return (delete(connections)..where((t) => t.id.equals(id))).go();
   }
 
+  // Every write below of a column that syncs stamps `updatedAt` (no trigger
+  // does it for hosts): a change left with the old time counted as older
+  // than any edit of the host on another device, lost the whole row to it,
+  // and was rolled back by a store that went back. When the host was last
+  // connected and the last folder it was in are not such changes.
   Future<void> touchLastConnected(String id) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
       ConnectionsCompanion(lastConnected: Value(DateTime.now())),
@@ -121,7 +126,7 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> updateSortOrder(String id, int newOrder) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(sortOrder: Value(newOrder)),
+      ConnectionsCompanion(sortOrder: Value(newOrder), updatedAt: Value(DateTime.now())),
     );
   }
 
@@ -132,31 +137,30 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
   /// sets it; the code is kept (and synced) for apps from before 3.0.
   Future<void> updateSizeTier(String id, int tier) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(sizeTier: Value(tier)),
+      ConnectionsCompanion(sizeTier: Value(tier), updatedAt: Value(DateTime.now())),
     );
   }
 
   /// Pin / unpin a host (sorts it to the front of its section).
   Future<void> setPinned(String id, bool pinned) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(pinned: Value(pinned)),
+      ConnectionsCompanion(pinned: Value(pinned), updatedAt: Value(DateTime.now())),
     );
   }
 
   /// Set (or clear, with null) a host's free-text note.
   Future<void> updateNote(String id, String? note) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(note: Value(note)),
+      ConnectionsCompanion(note: Value(note), updatedAt: Value(DateTime.now())),
     );
   }
 
   /// Set (or clear, with null) a host's SFTP directory pins - a JSON array of
   /// {label,path} (schema v30). A synced column, mirroring
-  /// [setPinned] / [updateNote]: fingerprint-based sync carries the change, so
-  /// no updatedAt bump (a minor pin edit shouldn't resurrect a deleted host).
+  /// [setPinned] / [updateNote].
   Future<void> setPins(String id, String? pins) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(pins: Value(pins)),
+      ConnectionsCompanion(pins: Value(pins), updatedAt: Value(DateTime.now())),
     );
   }
 
@@ -219,7 +223,7 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
   /// propagates to the user's other devices like [setPinned].
   Future<void> setMonitored(String id, bool monitored) {
     return (update(connections)..where((t) => t.id.equals(id))).write(
-      ConnectionsCompanion(monitored: Value(monitored)),
+      ConnectionsCompanion(monitored: Value(monitored), updatedAt: Value(DateTime.now())),
     );
   }
 
@@ -268,6 +272,7 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
     // A single Drift batch is already atomic and emits one table-update
     // event, so the auto-sync debouncer collapses a whole arrange session
     // into one push.
+    final now = DateTime.now();
     return batch((b) {
       for (final r in rows) {
         b.update(
@@ -276,6 +281,7 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
             sortOrder: Value(r.sortOrder),
             pinned: Value(r.pinned),
             sizeTier: Value(r.sizeTier),
+            updatedAt: Value(now),
           ),
           where: (t) => t.id.equals(r.id),
         );
@@ -286,7 +292,7 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
   /// Clear group references from all connections that use the given group.
   Future<void> clearGroupReferences(String groupId) {
     return (update(connections)..where((t) => t.groupId.equals(groupId)))
-        .write(const ConnectionsCompanion(groupId: Value(null)));
+        .write(ConnectionsCompanion(groupId: const Value(null), updatedAt: Value(DateTime.now())));
   }
 
   /// Clear connectVia references from all connections that use the given connection as a jump host.
@@ -304,13 +310,13 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
     ];
     return (update(connections)
           ..where((t) => t.connectViaId.equals(connectionId) & (t.protocol.isNull() | t.protocol.isNotIn(screens))))
-        .write(const ConnectionsCompanion(connectViaId: Value(null)));
+        .write(ConnectionsCompanion(connectViaId: const Value(null), updatedAt: Value(DateTime.now())));
   }
 
   /// Clear snippet references from all connections that use the given snippet.
   Future<void> clearSnippetReferences(String snippetId) {
     return (update(connections)..where((t) => t.snippetId.equals(snippetId)))
-        .write(const ConnectionsCompanion(snippetId: Value(null)));
+        .write(ConnectionsCompanion(snippetId: const Value(null), updatedAt: Value(DateTime.now())));
   }
 
   /// Count how many connections reference a specific identity.

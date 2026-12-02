@@ -11,9 +11,29 @@ import 'package:xterm/xterm.dart';
 /// At most this many lines of scrollback go before the screen.
 const kSnapshotScrollback = 500;
 
+/// The row at the top of [terminal]'s main screen now: given to
+/// [terminalSnapshot] as `since`, nothing printed above it (before now) is
+/// sent, only the screen as it stands and what comes after.
+BufferLine snapshotStartOf(Terminal terminal) {
+  final main = terminal.mainBuffer;
+  return main.lines[main.scrollBack.clamp(0, main.height - 1)];
+}
+
 /// [terminal]'s screen (and up to [scrollback] lines above it on the main
 /// screen) as escape sequences for an empty terminal of the same size.
-String terminalSnapshot(Terminal terminal, {int scrollback = kSnapshotScrollback}) {
+///
+/// With [since] (a row of the main screen, [snapshotStartOf]), no line above
+/// that row is written: a live view sends what was on the screen when it
+/// started and what came after, never what had scrolled away before. Where
+/// that row is gone (dropped off the top of a full scrollback, or the
+/// scrollback cleared), only the screen is written.
+///
+/// With [mainUnderAlt], a full-screen program's screen (the alternate one)
+/// is written over the main screen as it stands under it, with its
+/// scrollback: what the main screen shows again when the program ends (a
+/// terminal shown in a window of its own keeps its history that way).
+String terminalSnapshot(Terminal terminal,
+    {int scrollback = kSnapshotScrollback, BufferLine? since, bool mainUnderAlt = false}) {
   final out = StringBuffer();
   // A clean slate: reset attributes, origin mode off, main screen, the
   // whole of it scrolling, home, clear.
@@ -23,22 +43,42 @@ String terminalSnapshot(Terminal terminal, {int scrollback = kSnapshotScrollback
   final alt = terminal.isUsingAltBuffer;
   final pen = _Pen();
 
-  if (alt) {
-    out.write('\x1b[?1049h\x1b[r\x1b[H\x1b[2J');
-    for (var y = 0; y < rows; y++) {
-      out.write('\x1b[${y + 1};1H');
-      _line(out, buffer.lines[buffer.scrollBack + y], pen, terminal.viewWidth);
+  void mainLines(Buffer main) {
+    final last = main.height - 1;
+    var first = (main.scrollBack - scrollback).clamp(0, main.height);
+    if (since != null) {
+      // Never above it, and never below the screen's own first row.
+      final at = since.attached ? since.index.clamp(0, main.scrollBack) : main.scrollBack;
+      if (at > first) first = at;
     }
-  } else {
-    final last = buffer.height - 1;
-    final first = (buffer.scrollBack - scrollback).clamp(0, buffer.height);
     for (var i = first; i <= last; i++) {
       // A row that wraps onto the next is written in full, so the next
       // carries on from its first column by itself.
-      final wraps = i < last && buffer.lines[i + 1].isWrapped;
-      _line(out, buffer.lines[i], pen, terminal.viewWidth, full: wraps);
+      final wraps = i < last && main.lines[i + 1].isWrapped;
+      _line(out, main.lines[i], pen, terminal.viewWidth, terminal.links, full: wraps);
       if (i < last && !wraps) out.write('\r\n');
     }
+  }
+
+  if (alt) {
+    if (mainUnderAlt) {
+      final main = terminal.mainBuffer;
+      mainLines(main);
+      // Where the main screen's cursor is, kept by the switch below and
+      // taken back when the program ends.
+      out.write('\x1b[0m\x1b[${main.cursorY + 1};${main.cursorX + 1}H');
+      pen
+        ..fg = 0
+        ..bg = 0
+        ..attrs = 0;
+    }
+    out.write('\x1b[?1049h\x1b[r\x1b[H\x1b[2J');
+    for (var y = 0; y < rows; y++) {
+      out.write('\x1b[${y + 1};1H');
+      _line(out, buffer.lines[buffer.scrollBack + y], pen, terminal.viewWidth, terminal.links);
+    }
+  } else {
+    mainLines(buffer);
   }
   out.write('\x1b[0m');
   // The scroll region a program set (apt keeps its progress bar on the last
@@ -69,7 +109,12 @@ class _Pen {
   int attrs = 0;
 }
 
-void _line(StringBuffer out, BufferLine line, _Pen pen, int width, {bool full = false}) {
+void _line(StringBuffer out, BufferLine line, _Pen pen, int width, TerminalLinks links, {bool full = false}) {
+  // The link the cells written now are part of (a link a program named, OSC
+  // 8): opened before its first cell and ended after its last, or at the
+  // row's end (a link that runs on opens again on the next row, to the same
+  // address).
+  String? link;
   // Up to the last cell that shows anything: text, or a background colour.
   var end = line.length < width ? line.length : width;
   while (!full && end > 0 && line.getCodePoint(end - 1) == 0 && line.getBackground(end - 1) == 0 && line.getAttributes(end - 1) & CellAttr.inverse == 0) {
@@ -93,7 +138,13 @@ void _line(StringBuffer out, BufferLine line, _Pen pen, int width, {bool full = 
     }
     final fg = line.getForeground(x);
     final bg = line.getBackground(x);
-    final attrs = line.getAttributes(x);
+    final all = line.getAttributes(x);
+    final address = links.addressOf(CellLink.idOf(all));
+    if (address != link) {
+      out.write('\x1b]8;;${address ?? ''}\x1b\\');
+      link = address;
+    }
+    final attrs = all & ~CellLink.mask;
     if (fg != pen.fg || bg != pen.bg || attrs != pen.attrs) {
       out.write(_sgr(fg, bg, attrs));
       pen
@@ -103,7 +154,15 @@ void _line(StringBuffer out, BufferLine line, _Pen pen, int width, {bool full = 
     }
     final cp = line.getCodePoint(x);
     out.writeCharCode(cp == 0 ? 0x20 : cp);
+    // What is drawn with it and takes no cell of its own: an accent, the
+    // rest of a joined emoji, the selector that makes a character two cells
+    // wide. Without them the letter lost its accent, a family was its first
+    // person, and a character made wide was written narrow, so the rest of
+    // its row stood one column left of where the session has it.
+    final marks = line.getMarks(x);
+    if (marks != null) out.write(marks);
   }
+  if (link != null) out.write('\x1b]8;;\x1b\\');
 }
 
 String _sgr(int fg, int bg, int attrs) {

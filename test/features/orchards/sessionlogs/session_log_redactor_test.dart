@@ -124,4 +124,62 @@ void main() {
       expect(r.redact(line), line, reason: line);
     }
   });
+
+  test('a value that comes in pieces is left out whole: the end of a piece that may start one waits for the next',
+      () {
+    const value = 'hunter2-Xq9';
+    const secrets = [value, 'hunt'];
+    final f = SecretStreamFilter();
+    // Cut anywhere, the value never reaches what is written.
+    for (var cut = 1; cut < value.length; cut++) {
+      final first = f.feed('at ${value.substring(0, cut)}', secrets);
+      final second = f.feed('${value.substring(cut)}\n', secrets);
+      expect('$first$second', 'at [redacted]\n', reason: 'cut at $cut');
+      expect(f.holds, isFalse);
+    }
+    // What only looked like the start of one is written with what follows.
+    expect(f.feed('go hun', secrets), 'go ');
+    expect(f.holds, isTrue);
+    expect(f.feed('gry\n', secrets), 'hungry\n');
+    // Of two that start at one place, the longer; several in one piece.
+    expect(f.feed('$value hunt $value!', secrets), '[redacted] [redacted] [redacted]!');
+    // Nothing follows: what was held is given up, with a value whole in it
+    // left out (it was held as the start of the longer one).
+    expect(f.feed('ends with hunter2', secrets), 'ends with ');
+    expect(f.finish(secrets), '[redacted]er2');
+    expect(f.finish(secrets), '');
+    // With nothing to look for, text passes as it came, after what was held.
+    expect(f.feed('tail hun', secrets), 'tail ');
+    expect(f.feed('t\n', const []), 'hunt\n');
+    expect(f.feed('plain', const []), 'plain');
+  });
+
+  test('a value that is the start of a longer one is never written, at the end either', () {
+    const secrets = ['pass-word-long', 'pass-word'];
+    final f = SecretStreamFilter();
+    expect(f.feed('typed pass-word', secrets), 'typed ');
+    expect(f.finish(secrets), '[redacted]');
+    // The longer one comes whole: left out whole.
+    expect(f.feed('typed pass-word', secrets), 'typed ');
+    expect(f.feed('-long\n', secrets), '[redacted]\n');
+    // Something else follows: the shorter one is left out.
+    expect(f.feed('typed pass-word', secrets), 'typed ');
+    expect(f.feed(' ok\n', secrets), '[redacted] ok\n');
+    // A longer value started before a shorter whole one: held from its start.
+    const overlapping = ['abcdef-123', 'cdef'];
+    expect(f.feed('x abcdef-1', overlapping), 'x ');
+    expect(f.feed('23\n', overlapping), '[redacted]\n');
+    expect(f.feed('x abcdef-1', overlapping), 'x ');
+    expect(f.finish(overlapping), 'ab[redacted]-1');
+  });
+
+  test('how much of the end of a text may be the start of a value', () {
+    expect(secretStartedAtEnd('abc hunter', ['hunter2-Xq9']), 6);
+    expect(secretStartedAtEnd('abc hunter2-Xq9', ['hunter2-Xq9']), 0, reason: 'all of it is no start');
+    expect(secretStartedAtEnd('abc', ['hunter2-Xq9']), 0);
+    expect(secretStartedAtEnd('xx aa', ['aab', 'aXYZ']), 2, reason: 'the longest start of any');
+    expect(secretStartedAtEnd('h', ['hunter2-Xq9']), 1);
+    final r = SessionLogRedactor()..addSecret('hunter2-Xq9');
+    expect(r.startedAtEnd('progress 99% hunter2'), 7);
+  });
 }

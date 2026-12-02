@@ -5,9 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/daos/terminal_triggers_dao.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/highlights/highlight_style.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
+import 'package:zestssh/features/triggers/trigger_act_target.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
+import 'package:zestssh/features/triggers/trigger_actor.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/utils/hidden_characters.dart' show visibleCommand;
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/services/notification_service.dart';
@@ -29,6 +34,7 @@ List<CompiledTrigger> compileTriggerRules(Iterable<TerminalTrigger> rows) {
       past++;
       continue;
     }
+    final style = TriggerHighlightStyle.decode(r.highlightStyle);
     final c = CompiledTrigger.tryCompile(
       id: r.id,
       name: r.name,
@@ -39,6 +45,8 @@ List<CompiledTrigger> compileTriggerRules(Iterable<TerminalTrigger> rows) {
       highlightColor: r.highlightColor,
       playSound: r.playSound,
       connectionId: r.connectionId,
+      look: style == null || style.isPlain ? null : style.lookWith(r.highlightColor ?? kTriggerDefaultHighlightArgb),
+      act: TriggerAct.decode(r.triggerAction),
     );
     if (c != null) compiled.add(c);
   }
@@ -67,6 +75,23 @@ class TriggerRuntime {
       },
       fireImmediately: true,
     );
+    TriggerSlowPatterns.onSwitchedOff = _saySwitchedOff;
+  }
+
+  /// Tells the person, once, that [rule]'s pattern is no longer matched
+  /// because matching it took too long ([TriggerSlowPatterns]): by the rule's
+  /// name where it has one, with the pattern, every character shown.
+  void _saySwitchedOff(CompiledTrigger rule) {
+    AppLogger.warning('A pattern took too long on a line of output and is switched off until it changes or the app starts again');
+    final pattern = rule.regex.pattern;
+    try {
+      _ref.read(notificationCenterProvider.notifier).warning(
+            rule.name.trim().isEmpty ? gl10n.trgSlowOffTitle : rule.name,
+            body: gl10n.trgSlowOffBody(visibleCommand(pattern.length > 120 ? '${pattern.substring(0, 120)}…' : pattern)),
+          );
+    } catch (_) {
+      // No notification center to say it in (the app is closing): the log has it.
+    }
   }
 
   void _watch(TerminalTriggersDao dao) {
@@ -80,7 +105,23 @@ class TriggerRuntime {
   /// stats surface ([statsFor] / [statsRevision]) without a live database - a
   /// real DAO stream never settles under `pumpAndSettle`.
   @visibleForTesting
-  TriggerRuntime.forTesting(this._ref);
+  TriggerRuntime.forTesting(this._ref) {
+    TriggerSlowPatterns.onSwitchedOff = _saySwitchedOff;
+  }
+
+  /// Sets the rules as [rows] would ([compileTriggerRules]), for tests.
+  @visibleForTesting
+  void debugSetRules(List<TerminalTrigger> rows) => _recompile(rows);
+
+  /// What runs the actions of the rules that act (5.0), made as the first
+  /// one matches.
+  TriggerActor get actor => _actor ??= TriggerActor(_ref.read(triggerActTargetProvider));
+  TriggerActor? _actor;
+
+  /// The rules that acted on the line output is on now, its end not come yet
+  /// (a prompt that waits), per session: when that line ends they do not act
+  /// on it again.
+  final Map<String, Set<String>> _tailActed = {};
 
   final Ref _ref;
   ProviderSubscription<TerminalTriggersDao>? _daoSub;
@@ -124,13 +165,17 @@ class TriggerRuntime {
     if (_all.isEmpty) return;
     final scanner = _scanners.putIfAbsent(sessionId, TriggerLineScanner.new);
     final lines = scanner.addChunk(rawChunk);
-    if (lines.isEmpty) return;
+    final acting = _all.any((t) => t.acts);
+    if (lines.isEmpty && !acting) return;
     final now = DateTime.now();
     var statsChanged = false;
     // Each rule a share of time for this burst (TriggerWorkBudget): a pattern
     // that takes too long on these lines sits out the rest of them.
     final budget = TriggerWorkBudget();
-    for (final line in lines) {
+    for (final (i, line) in lines.indexed) {
+      // The first line ended is the one output was on: the rules that acted
+      // on it as it waited do not act on it again now that it ended.
+      final actedAlready = i == 0 ? _tailActed.remove(sessionId) : null;
       for (final hit in matchLine(line, _all, connectionId, budget: budget)) {
         // Telemetry counts one match per matched LINE as it streams. This is
         // the per-event path; the highlight view re-runs its pass per render,
@@ -138,11 +183,18 @@ class TriggerRuntime {
         final prev = _stats[hit.trigger.id];
         _stats[hit.trigger.id] = (count: (prev?.count ?? 0) + 1, last: now);
         statsChanged = true;
+        if (hit.trigger.acts && !(actedAlready?.contains(hit.trigger.id) ?? false)) {
+          actor.matched(hit.trigger, sessionId: sessionId, connectionId: connectionId);
+        }
         if (!hit.trigger.notify) continue; // highlight-only: counted, not fired
         if (!_coalescer.shouldNotify(hit.trigger.id, hit.line, now)) continue;
         _fire(hit);
       }
     }
+    // A prompt that waits for an answer ("--More--", "Press any key") has no
+    // line end yet: the rules that act are matched on it too, once each
+    // until the line ends.
+    if (acting) _actOnPending(sessionId, connectionId, scanner, budget);
     if (statsChanged) statsRevision.value++;
     if ((budget.overBudget.isNotEmpty || budget.spent) && _slowSaid.add(sessionId)) {
       AppLogger.warning(budget.spent
@@ -153,6 +205,36 @@ class TriggerRuntime {
 
   /// Sessions whose log already says a rule sat out (once each).
   final Set<String> _slowSaid = {};
+
+  /// Matches the rules that act on the line output is on in the session
+  /// [sessionId], its end not come yet ([TriggerLineScanner.pending]); each
+  /// acts on it once.
+  void _actOnPending(String sessionId, String? connectionId, TriggerLineScanner scanner, TriggerWorkBudget budget) {
+    final pending = scanner.pending;
+    if (pending.isEmpty) return;
+    final acted = _tailActed[sessionId] ?? const <String>{};
+    for (final t in _all) {
+      if (!t.acts || !t.appliesTo(connectionId) || acted.contains(t.id) || !budget.allows(t)) continue;
+      final text = t.triggerLine(pending);
+      if (budget.run(t, () => t.regex.hasMatch(text))) {
+        (_tailActed[sessionId] ??= {}).add(t.id);
+        actor.matched(
+          t,
+          sessionId: sessionId,
+          connectionId: connectionId,
+          // Answered only while the prompt is still the line output is on
+          // (measured like every match: a pattern switched off matches
+          // nothing).
+          stillThere: () {
+            final now = _scanners[sessionId]?.pending ?? '';
+            if (now.isEmpty) return false;
+            final again = TriggerWorkBudget();
+            return again.allows(t) && again.run(t, () => t.regex.hasMatch(t.triggerLine(now)));
+          },
+        );
+      }
+    }
+  }
 
   void _fire(TriggerHit hit) {
     final match = hit.match.length > 120
@@ -183,12 +265,19 @@ class TriggerRuntime {
     AppLogger.info('Trigger "${hit.trigger.name}" fired');
   }
 
-  /// Drop a closed session's partial-line buffer.
-  void endSession(String sessionId) => _scanners.remove(sessionId);
+  /// Drop a closed session's partial-line buffer, and what its rules that
+  /// act kept of it.
+  void endSession(String sessionId) {
+    _scanners.remove(sessionId);
+    _tailActed.remove(sessionId);
+    _actor?.endSession(sessionId);
+  }
 
   void dispose() {
+    if (TriggerSlowPatterns.onSwitchedOff == _saySwitchedOff) TriggerSlowPatterns.onSwitchedOff = null;
     _daoSub?.close();
     _sub?.cancel();
+    _actor?.dispose();
     revision.dispose();
     statsRevision.dispose();
   }

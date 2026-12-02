@@ -252,6 +252,12 @@ class _SecuritySettingsScreenState
                 trailing: const Icon(LucideIcons.chevronRight),
                 onTap: () => context.push(Routes.knownHosts),
               ),
+              ListTile(
+                title: FoldedHelpTitle(setting: l10n.hostCasTitle, help: l10n.hostCasSettingSubtitle),
+                leading: const PhoneIconTile(LucideIcons.badgeCheck),
+                trailing: const Icon(LucideIcons.chevronRight),
+                onTap: () => context.push(Routes.hostCas),
+              ),
               SwitchListTile(
                 title: FoldedHelpTitle(setting: l10n.secSetAskBeforeTrusting, help: l10n.secSetAskBeforeTrustingSubtitle),
                 secondary: const PhoneIconTile(LucideIcons.shield),

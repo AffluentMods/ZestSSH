@@ -30,6 +30,14 @@ class TombstonesDao extends DatabaseAccessor<AppDatabase>
   /// and consulted by [SyncDataService.restoreAll].
   Future<List<Tombstone>> getAll() => select(tombstones).get();
 
+  /// When (entityType, entityId) was deleted, or null when it was not.
+  Future<DateTime?> deletedAt(String entityType, String entityId) async {
+    final row = await (select(tombstones)
+          ..where((t) => t.entityType.equals(entityType) & t.entityId.equals(entityId)))
+        .getSingleOrNull();
+    return row?.deletedAt;
+  }
+
   /// Drop the tombstone for (entityType, entityId), if any. Called when a
   /// record with that id is legitimately (re)created so it is no longer
   /// suppressed as deleted.

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../../database/daos/networks_dao.dart';
 import '../../../database/database.dart';
 import '../models/host_network_override.dart';
+import '../proxy_setting.dart';
 
 /// Repository for [HostNetworkOverride] rows, scoped per-host. Wraps
 /// [NetworksDao]'s host_network_overrides table operations and translates
@@ -16,8 +17,14 @@ class HostNetworkOverridesRepository {
   static const _uuid = Uuid();
 
   /// Fetch all overrides for a single host. Empty list when the host has
-  /// no overrides at all (the common "default behavior" case).
-  Future<List<HostNetworkOverride>> listForHost(String hostId) async {
+  /// no overrides at all (the common "default behavior" case). A row that
+  /// sets nothing (a network put back on the host's own settings:
+  /// [replaceForHost]) is no override, and is left out.
+  Future<List<HostNetworkOverride>> listForHost(String hostId) async =>
+      (await _rowsForHost(hostId)).where((o) => !o.isEmpty).toList();
+
+  /// Every row of a host, those that set nothing too.
+  Future<List<HostNetworkOverride>> _rowsForHost(String hostId) async {
     final rows = await _dao.getOverridesForHost(hostId);
     return rows.map(_rowToModel).toList();
   }
@@ -82,7 +89,17 @@ class HostNetworkOverridesRepository {
   /// we apply it as a single upsert/delete sweep.
   ///
   /// Any existing override whose `(hostId, networkId)` pair is not present
-  /// in [desired] is deleted; everything in [desired] is upserted by id.
+  /// in [desired] is put back on the host's own settings; everything in
+  /// [desired] is upserted by id.
+  ///
+  /// Put back, such a row is kept and written as one that sets nothing
+  /// ([HostNetworkOverride.isEmpty], which behaves as no row at all), not
+  /// deleted: a change of the row travels to the person's other devices,
+  /// whatever their version, where a row that is simply gone here says
+  /// nothing to them. (It was deleted: the other devices kept theirs and
+  /// sent it back at the next sync, and the host went to the address, jump
+  /// host or proxy that had been taken off it for that network again.) A
+  /// proxy it had travels as "the host's own", as a proxy taken away does.
   ///
   /// Defense-in-depth: drafts whose `hostId` doesn't match the [hostId]
   /// argument are coerced to the correct host before persisting. This
@@ -92,12 +109,29 @@ class HostNetworkOverridesRepository {
     String hostId,
     List<HostNetworkOverride> desired,
   ) async {
-    final existing = await listForHost(hostId);
+    // Where two rows exist for one network (the pair has no unique index),
+    // the one a connection reads is kept, which is the first listed, and
+    // the others go with this save: the form showed and saved one of them.
+    final all = await _rowsForHost(hostId);
+    final seen = <String>{};
+    final existing = <HostNetworkOverride>[];
+    for (final row in all) {
+      if (seen.add(row.networkId)) {
+        existing.add(row);
+      } else {
+        await delete(row.id);
+      }
+    }
     final existingIds = existing.map((e) => e.id).toSet();
     final desiredKeys = desired.map((d) => d.networkId).toSet();
     for (final old in existing) {
-      if (!desiredKeys.contains(old.networkId)) {
-        await delete(old.id);
+      if (!desiredKeys.contains(old.networkId) && !old.isEmpty) {
+        await upsert(HostNetworkOverride(
+          id: old.id,
+          hostId: old.hostId,
+          networkId: old.networkId,
+          proxy: old.proxy == null ? null : ProxySetting.inherit.encode(),
+        ));
       }
     }
     for (final raw in desired) {
@@ -147,6 +181,7 @@ class HostNetworkOverridesRepository {
       jumpHostChain:
           HostNetworkOverride.parseJumpHostChainJson(row.jumpChainJson),
       skipHost: row.skipHost,
+      proxy: row.proxy,
     );
   }
 
@@ -165,6 +200,7 @@ class HostNetworkOverridesRepository {
       jumpHostId: Value(model.jumpHostId),
       jumpChainJson: Value(model.jumpHostChainJson()),
       skipHost: Value(model.skipHost),
+      proxy: Value(model.proxy),
       createdAt: forInsert
           ? Value(DateTime.now())
           : const Value.absent(),

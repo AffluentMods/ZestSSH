@@ -38,8 +38,6 @@ bool isPermissionDenied(Object error) => switch (error) {
 /// with Retry with sudo beside it where [sudo] is there and every path may
 /// stand in a command line. [details] is what was thrown, for Copy details.
 /// [onDone] runs once something was done as root (to list the folder again).
-/// [partly]: what was asked was done in part, and [said] says how much (in
-/// place of "Not allowed"), as a warning.
 void offerSudoRetry(
   BuildContext context, {
   required SudoFileOps? sudo,
@@ -48,19 +46,16 @@ void offerSudoRetry(
   required String shownPath,
   String? details,
   VoidCallback? onDone,
-  String? said,
-  bool partly = false,
 }) {
   if (ops.isEmpty) return;
   final l10n = AppLocalizations.of(context)!;
-  final message = said ??
-      (ops.length == 1 ? l10n.sftpSudoDenied(shownPath) : l10n.sftpSudoDeniedMany(l10n.sftpItemCount(ops.length)));
+  final message =
+      ops.length == 1 ? l10n.sftpSudoDenied(shownPath) : l10n.sftpSudoDeniedMany(l10n.sftpItemCount(ops.length));
   final canRetry = sudo != null && ops.every((o) => o.runnable);
   showTopSnackBar(
     context,
     message,
-    isError: !partly,
-    isWarning: partly,
+    isError: true,
     details: details,
     duration: canRetry ? const Duration(seconds: 12) : null,
     actionLabel: canRetry ? l10n.sftpSudoRetry : null,

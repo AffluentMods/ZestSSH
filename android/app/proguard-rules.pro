@@ -62,3 +62,7 @@
 -keepattributes Signature
 -keepattributes InnerClasses
 -keepattributes EnclosingMethod
+
+# A remote screen's texture (5.0): the Rust library's JNI function is found by this class's name
+# and its method's (packages/zest_native/rust/src/screen/texture_android.rs).
+-keep class com.affluentlabs.zestssh.screens.ScreenTextureNative { native <methods>; }

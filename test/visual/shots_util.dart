@@ -33,7 +33,14 @@ Future<void> loadShotFonts() async {
   ]);
   await family('JetBrainsMono', ['assets/fonts/JetBrainsMono-Regular.ttf', 'assets/fonts/JetBrainsMono-Bold.ttf']);
   await family('packages/lucide_icons/Lucide', ['packages/lucide_icons/assets/lucide.ttf']);
-  await family('MaterialIcons', ['$sdk/bin/cache/artifacts/material_fonts/materialicons-regular.otf']);
+  // Its name is MaterialIcons-Regular.otf in the SDK's download, and lower case in some installs: a
+  // Linux or macOS file system tells the two apart, Windows does not.
+  final fonts = Directory('$sdk/bin/cache/artifacts/material_fonts');
+  final icons = fonts.listSync().whereType<File>().firstWhere(
+    (f) => f.uri.pathSegments.last.toLowerCase() == 'materialicons-regular.otf',
+    orElse: () => File('${fonts.path}/MaterialIcons-Regular.otf'),
+  );
+  await family('MaterialIcons', [icons.path]);
 }
 
 /// The picture under the [RepaintBoundary] keyed [key], as build/shots/[name].png,

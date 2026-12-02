@@ -170,6 +170,11 @@ class KeyPassphraseService {
     }
     final nextGiven = next != null && next.isNotEmpty ? next : null;
     final written = await resealPrivateKey(pem, current: opener, next: nextGiven);
+    // Both held to the bound a restore takes before either is written: a key
+    // resealed past it, with its new passphrase already kept, opened with
+    // neither.
+    checkIdentitySecretLength(IdentitySecret.passphrase, nextGiven);
+    checkIdentitySecretLength(IdentitySecret.privateKey, written);
     // The passphrase kept with the key first: the new one where it is to be
     // kept, else none (an open key with a passphrase kept beside it does not
     // open). Then the key, as the editor saves one, so the change is synced

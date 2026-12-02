@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/services/account_secrets.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show kMaxIdentitySecretLength;
 import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/services/profiles/active_profile.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
@@ -560,6 +562,112 @@ void main() {
       await open.close();
     });
 
+    // A key whose secret secure storage did not take was
+    // brought in without it, and what it came from, the only copy of the
+    // secret, was deleted all the same.
+    test('a key whose secret secure storage does not take here: not brought in whole, and what is there stays',
+        () async {
+      await oldDeviceLockOff();
+      final (_, db) = await launchAndOpen();
+      await db.close();
+      Profiles.debugReset();
+
+      final older = await openPlayed(world.base, 'bb00');
+      await older.into(older.identities).insert(IdentitiesCompanion.insert(
+            id: 'older-key',
+            label: 'a key',
+            username: 'demo',
+            authMethod: 'publicKey',
+            createdAt: DateTime.utc(2026, 10, 30),
+          ));
+      await older.close();
+      world.device.kept[KeychainNames.databaseKey] = 'bb00';
+      world.device.kept['identity_key_older-key'] = 'PRIVATE KEY OF THE OLDER VERSION';
+
+      final again = world.launch();
+      await again.start();
+      final open = await again.openCurrent();
+      SecretSeal.openTree = open;
+      final storage = _RefusesOne(world.keychainOf(Profiles.current!, open), 'identity_key_older-key');
+      final data = OlderVersionData(base: world.base, device: world.device, rawPrefs: world.rawPrefs, openDatabase: openPlayed);
+      final settings = SettingsService(again.prefs);
+      await settings.setSyncServerVersion(7);
+      final into = SyncDataService(
+        database: open,
+        connectionsDao: open.connectionsDao,
+        identitiesDao: open.identitiesDao,
+        groupsDao: open.connectionGroupsDao,
+        knownHostsDao: open.knownHostsDao,
+        snippetsDao: open.snippetsDao,
+        snippetCategoriesDao: open.snippetCategoriesDao,
+        portForwardRulesDao: open.portForwardRulesDao,
+        networksDao: open.networksDao,
+        connectionTagsDao: open.connectionTagsDao,
+        secureStorage: storage,
+        settingsService: settings,
+      );
+      await expectLater(
+        data.bringInto(into),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', contains('a key'))),
+      );
+      expect(File(p.join(world.base.path, 'zestssh.db')).existsSync(), isTrue, reason: 'what it came from stays');
+      // The key written without its secret is noted for sync, as every restore notes one: the next
+      // sync takes it again from the store before it sends anything, so it is never sent without it.
+      expect(await into.loadSecretsOwed(), isNotEmpty, reason: 'not noted as owed: the next sync would send it bare');
+      expect(settings.syncServerVersion, 0, reason: "this device's place in the store is forgotten");
+      expect(world.device.kept['identity_key_older-key'], 'PRIVATE KEY OF THE OLDER VERSION');
+      await open.close();
+    });
+
+    // A secret longer than a restore takes is left out of what is gathered;
+    // brought in without it, what it came from (the only copy) would be deleted.
+    test('a key whose secret is longer than a restore takes: not brought in whole, and what is there stays', () async {
+      await oldDeviceLockOff();
+      final (_, db) = await launchAndOpen();
+      await db.close();
+      Profiles.debugReset();
+
+      final older = await openPlayed(world.base, 'bb00');
+      await older.into(older.identities).insert(IdentitiesCompanion.insert(
+            id: 'older-key',
+            label: 'a long key',
+            username: 'demo',
+            authMethod: 'publicKey',
+            createdAt: DateTime.utc(2026, 10, 30),
+          ));
+      await older.close();
+      final tooLong = 'K' * (kMaxIdentitySecretLength + 1);
+      world.device.kept[KeychainNames.databaseKey] = 'bb00';
+      world.device.kept['identity_key_older-key'] = tooLong;
+
+      final again = world.launch();
+      await again.start();
+      final open = await again.openCurrent();
+      SecretSeal.openTree = open;
+      final data = OlderVersionData(base: world.base, device: world.device, rawPrefs: world.rawPrefs, openDatabase: openPlayed);
+      final into = SyncDataService(
+        database: open,
+        connectionsDao: open.connectionsDao,
+        identitiesDao: open.identitiesDao,
+        groupsDao: open.connectionGroupsDao,
+        knownHostsDao: open.knownHostsDao,
+        snippetsDao: open.snippetsDao,
+        snippetCategoriesDao: open.snippetCategoriesDao,
+        portForwardRulesDao: open.portForwardRulesDao,
+        networksDao: open.networksDao,
+        connectionTagsDao: open.connectionTagsDao,
+        secureStorage: world.keychainOf(Profiles.current!, open),
+        settingsService: SettingsService(again.prefs),
+      );
+      await expectLater(
+        data.bringInto(into),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', allOf(contains('a long key'), contains('ZS-1207')))),
+      );
+      expect(File(p.join(world.base.path, 'zestssh.db')).existsSync(), isTrue, reason: 'what it came from stays');
+      expect(world.device.kept['identity_key_older-key'], tooLong, reason: 'the only copy of the secret');
+      await open.close();
+    });
+
     test('and one run in the middle of a move: what it made stays, and the set comes from the copy', () async {
       await oldDeviceLockOff();
       world.stop = (at) {
@@ -665,4 +773,31 @@ void main() {
     final list = await ProfileList.read(world.device);
     expect(list!.byId(marker.profile)!.uid, uid);
   });
+}
+
+/// [inner], refusing to keep [name] (a keychain that says no).
+class _RefusesOne implements FlutterSecureStorage {
+  _RefusesOne(this.inner, this.name);
+
+  final FlutterSecureStorage inner;
+  final String name;
+
+  @override
+  dynamic noSuchMethod(Invocation i) {
+    final key = i.namedArguments[#key] as String?;
+    switch (i.memberName) {
+      case #write:
+        if (key == name) return Future<void>.error(StateError('the keychain did not take it'));
+        return inner.write(key: key!, value: i.namedArguments[#value] as String?);
+      case #read:
+        return inner.read(key: key!);
+      case #delete:
+        return inner.delete(key: key!);
+      case #readAll:
+        return inner.readAll();
+      case #containsKey:
+        return inner.containsKey(key: key!);
+    }
+    return super.noSuchMethod(i);
+  }
 }

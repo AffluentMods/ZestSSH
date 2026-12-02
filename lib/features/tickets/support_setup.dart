@@ -301,6 +301,7 @@ final List<SetupSetting> kSetupSettings = [
   SetupSetting.toggle('osc52_clipboard', _terminal, (l) => l.settingsOsc52Clipboard, byDefault: false),
   SetupSetting.toggle('auto_reconnect', _terminal, (l) => l.settingsInlineAutoReconnect),
   SetupSetting.toggle('tmux_auto_detect', _terminal, (l) => l.settingsTmuxAutoDetect),
+  SetupSetting.toggle('zmodem_detect', _terminal, (l) => l.settingsZmodem),
   SetupSetting.number('keepalive_interval', _terminal, (l) => l.settingsInlineSshKeepaliveInterval,
       phoneName: (l) => l.settingsKeepaliveInterval, byDefault: 30, unit: ' s', named: {0: 'off'}),
   SetupSetting.number('connection_timeout', _terminal, (l) => l.settingsInlineConnectionTimeout, byDefault: 15, unit: ' s'),
@@ -375,6 +376,7 @@ final List<SetupSetting> kSetupSettings = [
       said: {for (final b in ScreenRecordingBehaviour.values) b.name: (l) => b.nameIn(l)}),
   SetupSetting.custom(['screen_default_clipboard'], _screens, (l) => l.settingsScreenClipboardDefault,
       (prefs, device) => prefs.get('screen_default_clipboard') == 'off' ? 'Off' : null),
+  SetupSetting.toggle('screen_engine_texture', _screens, (l) => l.settingsScreenGpuDrawing),
 
   // AI apps, automation, updates.
   SetupSetting.toggle('mcp_enabled', (l) => l.settingsPageMcp, (l) => l.mcpSwitch, byDefault: false),
@@ -382,6 +384,7 @@ final List<SetupSetting> kSetupSettings = [
       byDefault: false),
   SetupSetting.toggle('update_check_enabled', _about, (l) => l.updateCheckAutomatic),
   SetupSetting.toggle('update_auto_install', _about, (l) => l.updateAutoInstall, byDefault: false),
+  SetupSetting.toggle('update_background_download', _about, (l) => l.updateBackgroundDownload),
 ];
 
 /// How many entries a JSON object kept as text has (0 where it is none).
@@ -401,6 +404,10 @@ const Set<String> kSetupNeverKeys = {
   // Names, addresses, ports, ids and text the person typed or chose by name.
   'default_username', 'default_port', 'default_identity_id', 'default_snippet_category', 'mcp_port',
   'manual_network_override_id', 'session_log_dir', 'desktop_host_panel_collapsed_groups', 'hosts_folded_sections',
+  // Folders of hosts' and groups' own session logs (5.0): paths, and by host.
+  'session_log_folders',
+  // Which hosts and groups each AI app may reach: ids, kept by the app's token.
+  'mcp_host_scopes',
   'tree_display_name_override', 'profile_custom_avatar_path', 'app_theme_id', 'terminal_theme',
   'custom_accent_color', 'default_auth_method',
   // Secrets and the sign-in of other services.
@@ -417,21 +424,30 @@ const Set<String> kSetupNeverKeys = {
   'desktop_pane_layout', 'desktop_pane_layout_preset', 'desktop_work_tabs', 'lastOpenSessions', 'last_workspace_id',
   'persisted_active_tab_index', 'persisted_sessions', 'persisted_tab_snapshots_v1', 'settings_last_section',
   'soft_keyboard_row1_order', 'soft_keyboard_row2_order',
+  // What was sent from the command window: typed text, which can hold a secret.
+  'command_window_history',
+  // The keys that send (5.0): a text they type can hold a secret. And whether a computer shows the
+  // button bar, which is how a window is laid out.
+  'key_mappings', 'button_bar_shown',
+  // The in-app AI's provider and a compatible service's address (a company gateway's).
+  'ai_provider', 'ai_base_url',
   // How panels and lists are laid out: sizes, columns, what is folded or collapsed.
   'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_sidebar_collapsed', 'desktop_sidebar_width',
   'sftp_dock_follow_terminal', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width',
+  'terminal_window_frames',
   // Which local programs this device agreed to run (4.2): host ids and fingerprints.
   'local_program_agreed',
   'sftp_rail_split', 'workflow_run_panel_fraction', 'host_card_settings', 'hosts_list_columns', 'hosts_view_list',
   'hosts_view_mode', 'monitor_chart_series_v1', 'monitor_column_widths_v1', 'monitor_columns_v1', 'monitor_sort_mode',
   'monitor_threshold_config_v1', 'screen_display_strip', 'screen_panel_folded', 'screen_bar_kept', 'screen_mouse_bar',
-  'screen_mouse_bar_at', 'screen_scroll_strip_at',
+  'screen_mouse_bar_at', 'screen_scroll_strip_at', 'screen_bar_button_at',
   // Chosen elsewhere than Settings (an editor's menu, a screen's menu, a dialog), or a row Settings no longer has.
   'editor_minimap', 'editor_nano_keys', 'editor_terminal_look', 'editor_text_size', 'screen_cmd_as_ctrl',
   'screen_smooth_scaling', 'copy_screen_lines', 'terminal_read_aloud', 'command_history_enabled',
   'command_history_include_sensitive', 'command_history_suggestions', 'close_confirmation',
   'snippet_destructive_confirm', 'agentless_monitor_enabled', 'auto_restore_workspace', 'monitor_data_source',
   'sync_off_notice_hidden', 'auto_backup_interval', 'sync_interval_minutes',
+  'command_window_line_delay', 'type_password_press_enter',
   // The file browser's look: not needed for support.
   'sftp_delete_hold_seconds', 'sftp_hidden_level', 'sftp_time_format',
   // What sync knows of the state it last shared.
@@ -456,6 +472,8 @@ const Set<String> kSetupNeverKeys = {
 const List<String> kSetupNeverPrefixes = [
   'zest_split_', 'active_first_', 'screen_touch.', 'screen_clipboard.', 'os_kind_', 'terminal_theme_', 'sftp_sync_',
   'zest_network_mode_', 'sftp_folder_visits:', 'sftp_pin_declined:', 'jump_gate_notice_shown:', 'team_sync_offer_told_',
+  // The in-app AI's model, one key per provider.
+  'ai_model_',
 ];
 
 /// The lines of the settings in [prefs] that differ from their defaults on

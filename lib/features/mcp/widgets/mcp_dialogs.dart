@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show McpCaller;
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/scripting/widgets/script_dialogs.dart' show showScriptCommandQuestion, showScriptPlan;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/error_kind.dart';
@@ -16,10 +18,19 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 /// gives (the app's navigator), bringing the window forward first: the
 /// person is likely in their AI app's window when it asks. Call it from a
 /// build: the app's root does.
+///
+/// The in-app AI's questions of one Allow or Deny are answered on its tool cards while its panel is
+/// on screen ([inAppQuestionsShownProvider]); one still open when the last panel goes is put here.
 void answerMcpRequests(WidgetRef ref, BuildContext? Function() navigator) {
   ref.listen<McpRequest?>(mcpRequestProvider, (_, request) {
     if (request == null || !request.isOpen) return;
+    if (inlineQuestion(request) && ref.read(inAppQuestionsShownProvider) > 0) return;
     unawaited(_answer(navigator(), request));
+  });
+  ref.listen<int>(inAppQuestionsShownProvider, (before, now) {
+    if (now > 0 || (before ?? 0) == 0) return;
+    final request = ref.read(mcpRequestProvider);
+    if (request != null && request.isOpen && inlineQuestion(request)) unawaited(_answer(navigator(), request));
   });
 }
 
@@ -46,6 +57,17 @@ Future<void> _answer(BuildContext? context, McpRequest request) async {
   }
 }
 
+/// Who asks, as a question names them: the person's own name for the app (its token's label), with
+/// what the app says it is after it, in words that say whose word that is ("Claude Desktop on this PC
+/// (says it is Claude Code)"); the in-app AI under its own name; an app with neither a label nor a
+/// name as an AI app.
+String mcpAppShown(AppLocalizations l10n, McpCaller caller) {
+  final label = caller.label?.trim();
+  final given = caller.givenName;
+  if (!caller.inApp && label != null && label.isNotEmpty && given != null) return l10n.mcpAppSaysItIs(label, given);
+  return caller.shownName ?? l10n.mcpUnknownApp;
+}
+
 /// The question [request] asks, as a dialog: true when allowed. Enter does
 /// not allow it (the confirm button is not focused): an AI app's command is
 /// allowed by a click or a deliberate Tab. The dialog closes by itself (null)
@@ -54,7 +76,7 @@ Future<void> _answer(BuildContext? context, McpRequest request) async {
 /// for any more.
 Future<bool?> showMcpRequest(BuildContext context, McpRequest request) {
   final l10n = AppLocalizations.of(context)!;
-  final app = request.caller.shownName ?? l10n.mcpUnknownApp;
+  final app = mcpAppShown(l10n, request.caller);
   return switch (request) {
     McpOpenRequest r => ZestConfirmDialog.show(
         context,
@@ -89,6 +111,22 @@ Future<bool?> showMcpRequest(BuildContext context, McpRequest request) {
         warningFirst: true,
         detail: McpCommandBox(r.command),
         confirmLabel: l10n.mcpRunAllow,
+        cancelLabel: l10n.mcpDeny,
+        autofocusConfirm: false,
+        closeWhen: request.answer,
+      ),
+    // A script an AI app chose (5.0, step 5): its plan as any run shows it, under who asks and
+    // which script; then each of its questions as any run asks it.
+    McpScriptPlanRequest r =>
+      showScriptPlan(context, r.plan, closeWhen: request.answer, meantFor: r.meantFor, askedBy: app, scriptName: r.scriptName),
+    McpScriptQuestionRequest r => showScriptCommandQuestion(context, r.question, askedBy: app),
+    McpReadScriptRequest r => ZestConfirmDialog.show(
+        context,
+        tone: ZestDialogTone.neutral,
+        icon: LucideIcons.bot,
+        title: l10n.mcpReadScriptTitle(app, r.scriptName),
+        body: l10n.mcpReadScriptWhole(app),
+        confirmLabel: l10n.mcpReadAllow,
         cancelLabel: l10n.mcpDeny,
         autofocusConfirm: false,
         closeWhen: request.answer,

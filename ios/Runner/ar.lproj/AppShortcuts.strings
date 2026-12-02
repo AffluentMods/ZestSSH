@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "الاتصال بالخادم باستخدام ${applicationName}";
 "SSH connect with ${applicationName}" = "اتصال SSH باستخدام ${applicationName}";
 "Open SSH connection with ${applicationName}" = "فتح اتصال SSH باستخدام ${applicationName}";
+"Run workflow with ${applicationName}" = "تشغيل سير عمل باستخدام ${applicationName}";
+"Run a saved workflow with ${applicationName}" = "تشغيل سير عمل محفوظ باستخدام ${applicationName}";
+"Run command on several servers with ${applicationName}" = "تشغيل أمر على عدة خوادم باستخدام ${applicationName}";
+"Run batch command with ${applicationName}" = "تشغيل أمر جماعي باستخدام ${applicationName}";

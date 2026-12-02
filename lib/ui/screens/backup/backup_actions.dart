@@ -5,7 +5,13 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/features/cloud_import/import_detect.dart';
+import 'package:zestssh/features/keys/key_secrets_left_out.dart';
+import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show KeySecretLeftOut;
+import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/features/cloud_import/ui/import_file.dart';
 import 'package:zestssh/features/hosts/host_share_file.dart';
 import 'package:zestssh/features/screens/model/rdp_offered.dart';
@@ -437,6 +443,28 @@ class _ExportBackupDialogState extends State<_ExportBackupDialog> {
         _understood = false;
       });
 
+  /// The secrets of keys the backup left out for being longer than a restore
+  /// takes: which keys, that they stay here, what to do, and Copy details.
+  Widget _secretsLeftOut(AppLocalizations l10n, List<KeySecretLeftOut> leftOut) {
+    final text = keySecretsNotBackedUpText(l10n, Redactable.keyName(keySecretsLeftOutNames(leftOut)).display);
+    return Column(
+      key: const ValueKey('backup-secrets-left-out'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ZestCallout(text),
+        // (The keys' names are on the screen, not in the report.)
+        CopyDetailsButton(
+          detail: ErrorReport.build(
+            what: ErrorCodes.withCode(l10n.keySecretTooLongBackupTitle, ErrorCodes.syncKeySecretTooLong),
+            where: 'Exporting a backup',
+            details: keySecretsLeftOutDetail(leftOut),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -450,6 +478,7 @@ class _ExportBackupDialogState extends State<_ExportBackupDialog> {
             : l10n.backupExportedNotEncrypted(saved.recordCount),
         path: saved.filePath ?? '',
         onDone: _close,
+        note: saved.keySecretsLeftOut.isEmpty ? null : _secretsLeftOut(l10n, saved.keySecretsLeftOut),
       );
     }
     final plain = _step == _ExportStep.noPassword;
@@ -676,6 +705,15 @@ Future<void> restoreBackupFile(BuildContext context, String filePath) async {
         confirm: (preview) async => context.mounted ? showRestorePreview(context, preview) : null);
     if (!context.mounted || result.cancelled) return;
 
+    if (result.partial) {
+      // The records are back, and some keys are without their saved password
+      // or private key: said as that, with which keys, and a way to write
+      // them once secure storage takes them (found in a review: it said
+      // "Backup restored").
+      await _offerMissingSecrets(context, service, result,
+          filePath: filePath, password: password, allowLegacyUnencrypted: isUnencrypted);
+      return;
+    }
     if (result.success) {
       showTopSnackBar(
         context,
@@ -692,5 +730,218 @@ Future<void> restoreBackupFile(BuildContext context, String filePath) async {
     }
     showTopSnackBar(context, l10n.settingsImportFailed(err), isError: true, details: result.detail);
     return;
+  }
+}
+
+/// A restore that brought the records back and left some keys without their
+/// saved password or private key ([BackupResult.partial]): which keys, what to
+/// keep and what to do, and a Retry that writes them from the backup once
+/// secure storage takes them. Said once it is closed: filled in, or still
+/// missing and what to do later.
+Future<void> _offerMissingSecrets(
+  BuildContext context,
+  BackupService service,
+  BackupResult result, {
+  required String filePath,
+  required String password,
+  required bool allowLegacyUnencrypted,
+}) async {
+  final l10n = AppLocalizations.of(context)!;
+  final dialog = GlobalKey<_MissingSecretsDialogState>();
+  final filled = await showZestModal<bool>(
+    context: context,
+    size: ZestModalSize.compact,
+    // Not closed while the backup is opened again.
+    onDismissAttempt: () async => !(dialog.currentState?.busy ?? false),
+    child: _MissingSecretsDialog(
+      key: dialog,
+      first: result,
+      filePath: filePath,
+      password: password,
+      retry: (path, password, owed) =>
+          service.restoreMissingSecrets(path, password, owed, allowLegacyUnencrypted: allowLegacyUnencrypted),
+    ),
+  );
+  if (!context.mounted) return;
+  if (filled == true) {
+    showTopSnackBar(context, l10n.backupPartialFilled, isSuccess: true);
+  } else {
+    showTopSnackBar(context, l10n.backupPartialLater, isWarning: true, duration: const Duration(seconds: 10));
+  }
+}
+
+class _MissingSecretsDialog extends StatefulWidget {
+  const _MissingSecretsDialog({
+    super.key,
+    required this.first,
+    required this.filePath,
+    required this.password,
+    required this.retry,
+  });
+
+  /// The restore that left them.
+  final BackupResult first;
+  final String filePath;
+  final String password;
+
+  /// Writes the secrets of the keys owed from the backup at the path, opened
+  /// with the password ([BackupService.restoreMissingSecrets]).
+  final Future<BackupResult> Function(String path, String password, Set<String> owed) retry;
+
+  @override
+  State<_MissingSecretsDialog> createState() => _MissingSecretsDialogState();
+}
+
+class _MissingSecretsDialogState extends State<_MissingSecretsDialog> {
+  late BackupResult _owed = widget.first;
+  late String _path = widget.filePath;
+  late String _password = widget.password;
+
+  /// Retry was chosen, and secure storage still did not take them.
+  var _still = false;
+
+  /// Why the last Retry did not get as far as secure storage, with what to copy.
+  String? _error;
+  String? _detail;
+  var _closing = false;
+
+  /// The backup is being opened again: nothing closes the dialog meanwhile.
+  bool busy = false;
+
+  void _close(bool filled) {
+    if (_closing || !mounted) return;
+    _closing = true;
+    Navigator.of(context).pop(filled);
+  }
+
+  Future<void> _retry() async {
+    if (busy || _closing) return;
+    final l10n = AppLocalizations.of(context)!;
+    setState(() {
+      busy = true;
+      _error = null;
+      _detail = null;
+    });
+    var next = await widget.retry(_path, _password, _owed.secretsOwed);
+    if (!mounted) return;
+    if (next.fileGone) {
+      // Not where it was (a removable drive, a copy the system cleared):
+      // said, and picked again.
+      setState(() => _error = next.error);
+      final pick = await FilePicker.platform.pickFiles(type: FileType.any, dialogTitle: l10n.settingsSelectZestFile);
+      final picked = pick == null || pick.files.isEmpty ? null : pick.files.single.path;
+      if (!mounted) return;
+      if (picked == null) {
+        setState(() => busy = false);
+        return;
+      }
+      _path = picked;
+      next = await widget.retry(_path, _password, _owed.secretsOwed);
+      if (!mounted) return;
+    }
+    if (next.passwordWrong) {
+      // Another file, under another password.
+      final typed = await showZestInputDialog(
+        context: context,
+        title: l10n.accountImport,
+        icon: LucideIcons.upload,
+        fieldLabel: l10n.accountBackupPassword,
+        hintText: l10n.accountBackupPassword,
+        obscureText: true,
+        confirmLabel: l10n.retry,
+      );
+      if (!mounted) return;
+      if (typed == null) {
+        setState(() {
+          busy = false;
+          _error = next.error;
+        });
+        return;
+      }
+      _password = typed;
+      next = await widget.retry(_path, _password, _owed.secretsOwed);
+      if (!mounted) return;
+    }
+    if (next.success) {
+      _close(true);
+      return;
+    }
+    setState(() {
+      busy = false;
+      if (next.partial) _owed = next;
+      // What did not reach secure storage says why (it has details to copy);
+      // otherwise secure storage refused them again.
+      if (next.fileGone || next.passwordWrong || next.detail != null) {
+        _error = next.error;
+        _detail = next.detail;
+      } else {
+        _still = true;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final dot = TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextTertiary);
+    final text = TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextPrimary);
+    return ZestDialogShell(
+      size: ZestModalSize.compact,
+      tone: ZestDialogTone.warning,
+      icon: LucideIcons.keyRound,
+      title: l10n.backupPartialTitle,
+      onClose: busy ? () {} : () => _close(false),
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(_still ? l10n.backupPartialStillBody : l10n.backupPartialBody,
+              key: const ValueKey('backup-partial-body'), style: text),
+          const SizedBox(height: 8),
+          for (final label in _owed.secretsMissing)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('•', style: dot),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(label,
+                        key: ValueKey('backup-partial-key-$label'), style: text.copyWith(fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          ZestCallout(l10n.backupPartialWarning),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!,
+                key: const ValueKey('backup-partial-error'),
+                style: TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.v3Error)),
+            if (_detail != null)
+              SelectableText(_detail!, style: TextStyle(fontSize: 11.5, height: 1.4, color: AppColors.v3TextTertiary)),
+          ],
+          if (busy) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.v3AccentPrimary),
+                ),
+                const SizedBox(width: 8),
+                Text(l10n.zestDialogWorking, style: TextStyle(fontSize: 12.5, color: AppColors.v3TextSecondary)),
+              ],
+            ),
+          ],
+        ],
+      ),
+      secondaryKey: const ValueKey('backup-partial-later'),
+      secondaryAction: (label: l10n.notNow, onPressed: busy ? null : () => _close(false)),
+      primaryKey: const ValueKey('backup-partial-retry'),
+      primaryAction: (label: l10n.retry, icon: null, onPressed: busy ? null : _retry),
+    );
   }
 }

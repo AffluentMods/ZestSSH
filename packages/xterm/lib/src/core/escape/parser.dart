@@ -37,6 +37,7 @@ class EscapeParser {
     String chunk, {
     void Function(Object error, StackTrace stack)? onError,
   }) {
+    _onError = onError;
     _queue.unrefConsumedBlocks();
     _queue.add(chunk);
     var failures = 0;
@@ -149,6 +150,14 @@ class EscapeParser {
 
   void _processChar(int char) {
     if (char > _sbcHandlers.maxIndex) {
+      // A control character with no meaning here (0x10 to 0x1F, DEL, and
+      // the C1 range 0x80 to 0x9F) is not text: it is dropped, as in xterm
+      // and VTE. Written as a character it took a cell that drew as nothing
+      // or as a box, so the text after it stood one column right of where
+      // the program counted it, and text copied from the screen carried the
+      // raw control character (Ctrl+U, Ctrl+W, DEL) to wherever it was
+      // pasted.
+      if (char < 0x20 || (char >= 0x7f && char <= 0x9f)) return;
       handler.writeChar(char);
       return;
     }
@@ -168,6 +177,14 @@ class EscapeParser {
     if (_queue.isEmpty) return false;
 
     final escapeChar = _queue.consume();
+    // ESC after ESC: the second begins the code, as in xterm and VTE. Taken
+    // for a code of its own, the pair was dropped and what followed was
+    // shown as text: a copy wrapped for tmux (`ESC P tmux; ESC ESC ] 52 ...`)
+    // showed its `]52;c;` and base64 on the screen.
+    if (escapeChar == Ascii.ESC) {
+      _queue.rollback();
+      return true;
+    }
     _introducer = escapeChar;
     final escapeHandler = _escHandlers[escapeChar];
 
@@ -246,6 +263,73 @@ class EscapeParser {
   /// `ESC P 1000 p`. It begins a string that lasts as long as tmux runs.
   static const _tmuxControlMarker = [0x31, 0x30, 0x30, 0x30, 0x70];
 
+  /// How a program in tmux begins a code meant for the terminal tmux runs
+  /// in: `ESC P tmux;`, then the code with each of its ESCs doubled, then
+  /// `ESC \`.
+  static const _tmuxPassthroughMarker = [0x74, 0x6d, 0x75, 0x78, 0x3b];
+
+  /// Whether a code a program wrapped for tmux's passthrough is carried out
+  /// as the program meant it (see [Terminal.unwrapTmuxPassthrough]). Off, the
+  /// string is dropped as any other.
+  bool unwrapTmuxPassthrough = false;
+
+  /// The codes unwrapped from tmux's passthrough are carried out here, with
+  /// the same handler: a code whose end the wrapper did not hold waits in it
+  /// for the next one.
+  EscapeParser? _unwrapped;
+
+  /// Whether what comes next is [marker]: true (and it is consumed), false
+  /// (and nothing is), or null when the input ends before that is known.
+  bool? _consumeMarker(List<int> marker) {
+    for (var i = 0; i < marker.length; i++) {
+      if (_queue.isEmpty) return null;
+      if (_queue.consume() != marker[i]) {
+        _queue.rollback(i + 1);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// The rest of `ESC P tmux;`, up to its end (`ESC \`; a doubled ESC is
+  /// one ESC of the code inside), carried out as the code it wraps. A program
+  /// in a pane of tmux's control mode is told it runs in tmux and wraps what
+  /// it means for the terminal tmux runs in (a copy to the clipboard, OSC 52,
+  /// among them), and in control mode tmux hands the pane's output on as it
+  /// is, wrapper and all. Dropped at the first ESC that was not doubled and
+  /// was not the end, the wrapped code showed as text: `]52;c;aGVsbG8=` on
+  /// the screen, and nothing copied.
+  bool _tmuxPassthrough() {
+    final inner = StringBuffer();
+    while (true) {
+      if (_queue.isEmpty) return false;
+      final char = _queue.consume();
+      if (char == Ascii.CAN || char == Ascii.SUB) return true;
+      if (char != Ascii.ESC) {
+        inner.writeCharCode(char);
+        continue;
+      }
+      if (_queue.isEmpty) return false;
+      final next = _queue.consume();
+      if (next == Ascii.ESC) {
+        inner.writeCharCode(Ascii.ESC);
+        continue;
+      }
+      if (next == Ascii.backslash) break;
+      // Another code begins: the string lost its end. It is given up, and
+      // that code is carried out.
+      _queue.rollback(2);
+      return true;
+    }
+    final parser = _unwrapped ??= EscapeParser(handler);
+    parser.write(inner.toString(), onError: _onError);
+    return true;
+  }
+
+  /// What [write] was given to report a code that threw, for the codes
+  /// unwrapped from tmux's passthrough.
+  void Function(Object error, StackTrace stack)? _onError;
+
   /// `ESC P` Device Control String (DCS): a string as in [_escHandleString],
   /// with one exception. After tmux's marker for its control mode the lines
   /// that follow are shown: the app itself takes that mode over before the
@@ -253,6 +337,11 @@ class EscapeParser {
   /// not to (a session someone watches), and the person should see what the
   /// host says rather than a screen that looks frozen until tmux ends.
   bool _escHandleDeviceString() {
+    if (unwrapTmuxPassthrough) {
+      final wrapped = _consumeMarker(_tmuxPassthroughMarker);
+      if (wrapped == null) return false;
+      if (wrapped) return _tmuxPassthrough();
+    }
     for (var i = 0; i < _tmuxControlMarker.length; i++) {
       if (_queue.isEmpty) return false;
       if (_queue.consume() != _tmuxControlMarker[i]) {
@@ -1491,6 +1580,18 @@ class EscapeParser {
           handler.setTitle(pt);
           return true;
       }
+    }
+
+    // OSC 8 ; params ; URI: a link opens (an empty URI ends it). The address
+    // is everything after the second semicolon, with any of its own.
+    if (_osc[0] == '8' && _osc.length >= 2) {
+      final uri = _osc.length < 3 ? '' : (_osc.length == 3 ? _osc[2] : _osc.sublist(2).join(';'));
+      String? id;
+      for (final param in _osc[1].split(':')) {
+        if (param.startsWith('id=')) id = param.substring(3);
+      }
+      handler.setHyperlink(uri.isEmpty ? null : uri, id: id);
+      return true;
     }
 
     // Private extensions

@@ -101,6 +101,7 @@ void main() {
   Future<(bool, List<HostKeyVerification>)> verify(String connectionId, String host, SSHHostKey k,
       {bool Function(HostKeyVerification v)? answer,
       bool unattended = false,
+      String? viaScope,
       ({String id, String host})? through}) async {
     final prompts = <HostKeyVerification>[];
     final queue = container.read(hostKeyVerificationQueueProvider.notifier);
@@ -113,7 +114,7 @@ void main() {
     });
     try {
       final verifier = sessions.debugHostKeyVerifier(
-          connectionId: connectionId, dialedHost: host, dialedPort: 22, unattended: unattended);
+          connectionId: connectionId, dialedHost: host, dialedPort: 22, viaScope: viaScope, unattended: unattended);
       // A key that is not accepted is not answered with a no: the check fails, saying why.
       refused = null;
       try {
@@ -162,6 +163,47 @@ void main() {
     expect(prompt.teamPin!.crateName, 'View');
     expect(prompt.expectedFingerprint, isNotNull, reason: 'the pinned key is shown beside the one presented');
     expect((await pinOf('h-view.example.com', _viewCrate))!.matches(key(1)), isTrue, reason: 'the pin is unchanged');
+  });
+
+  // The route a host is reached by is the address of its jump host, a field
+  // of another item someone else may change: a host the team pinned is held
+  // to its key whichever way it is reached, never met as a new host there.
+  test('a pinned host reached through another route: its key is trusted, another key is a changed one', () async {
+    await pinnedElsewhere('h-view.example.com', key(1), _viewCrate);
+    var (ok, prompts) = await verify('h-view', 'h-view.example.com', key(1), viaScope: 'bastion.example.com:22');
+    expect(ok, isTrue);
+    expect(prompts, isEmpty);
+    (ok, prompts) =
+        await verify('h-view', 'h-view.example.com', key(2), viaScope: 'bastion.example.com:22', answer: (_) => true);
+    expect(ok, isFalse);
+    expect((refused!.why, refused!.crate), (HostKeyRefusal.pinnedOther, 'View'));
+    expect(prompts.single.isChanged, isTrue, reason: 'not a first-use question');
+
+    // Someone who may edit the pin's Crate replaces the pin they were shown
+    // (Replace the team's key): the host keeps one pin, with the new key, and
+    // every route is held to it. (A second pin was added for that route, and
+    // the old key stayed pinned for every other route.)
+    await pinnedElsewhere('h-edit.example.com', key(1), _editCrate);
+    (ok, _) = await verify('h-edit', 'h-edit.example.com', key(3), viaScope: 'bastion.example.com:22', answer: (_) => true);
+    expect(ok, isTrue);
+    final pins = await TeamHostKeys(db).pinsOf('h-edit.example.com', 22, crateId: _editCrate);
+    expect(pins, hasLength(1), reason: 'the old pin is replaced, not kept beside a new one');
+    expect(pins.single.matches(key(3)), isTrue);
+    expect(pins.single.matches(key(1)), isFalse);
+    // Reached directly again, or through another jump host: the new key, no question.
+    for (final via in [null, 'gate.example.com:22']) {
+      final (again, asked) = await verify('h-edit', 'h-edit.example.com', key(3), viaScope: via);
+      expect(again, isTrue, reason: 'through ${via ?? 'no jump host'}');
+      expect(asked, isEmpty);
+    }
+  });
+
+  test('a pin of an address of the computer itself counts for its own route only: localhost differs by jump host',
+      () async {
+    await pinnedElsewhere('localhost', key(1), _viewCrate);
+    expect(await TeamHostKeys(db).pinForAnyRoute('localhost', 22, viaScope: 'bastion.example.com:22', crateId: _viewCrate),
+        isNull);
+    expect(await TeamHostKeys(db).pinForAnyRoute('localhost', 22, crateId: _viewCrate), isNotNull);
   });
 
   test("another key: someone who may edit the pin's Crate replaces it for everyone, or not", () async {

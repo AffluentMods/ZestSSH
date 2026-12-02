@@ -58,6 +58,9 @@ rm -f "$ROOT/opt/zestssh/install-desktop-entry.sh"   # the package adds the entr
 [ -x "$ROOT/opt/zestssh/zestssh" ] || { say "FAILED: no zestssh in the tarball"; exit 1; }
 ln -s /opt/zestssh/zestssh "$ROOT/usr/bin/zestssh"
 cp "$ROOT/opt/zestssh/data/flutter_assets/assets/ZestSSH.png" "$ROOT/usr/share/pixmaps/zestssh.png"
+# MimeType: zestssh:// links, and ssh:// ones (5.0, a host typed into Quick
+# connect) as an app that can open them. The package sets no default: an app
+# the person chose for ssh:// keeps it.
 cat > "$ROOT/usr/share/applications/com.affluentlabs.zestssh.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -67,7 +70,7 @@ Exec=/opt/zestssh/zestssh %u
 Icon=zestssh
 Terminal=false
 Categories=Network;RemoteAccess;
-MimeType=x-scheme-handler/zestssh;
+MimeType=x-scheme-handler/zestssh;x-scheme-handler/ssh;
 StartupWMClass=com.affluentlabs.zestssh
 EOF
 SIZE_KB=$(du -sk "$ROOT/opt" | cut -f1)

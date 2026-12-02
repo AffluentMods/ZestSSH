@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:zestssh/models/workflow.dart' show WorkflowEvent;
+import 'package:zestssh/models/workflow_event.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/database.dart';
@@ -175,6 +177,8 @@ class MonitorAlertEngine extends StateNotifier<void> {
   }
 
   void _tell(Connection c, MonitorHostView view, HostTrouble trouble) {
+    // An alert is an event (5.0, step 5.5), of its host.
+    WorkflowEvents.fire(WorkflowEventData(WorkflowEvent.monitorAlert, hostId: c.id));
     final l10n = gl10n;
     final name = (c.label.isNotEmpty ? Redactable.host(c.label) : Redactable.address(c.host)).display;
     final notices = _ref.read(notificationCenterProvider.notifier);

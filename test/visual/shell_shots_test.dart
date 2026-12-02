@@ -45,6 +45,7 @@ import 'package:zestssh/features/hosts/widgets/host_card.dart';
 import 'package:zestssh/features/hosts/state/host_multi_select.dart';
 import 'package:zestssh/providers/monitoring_providers.dart' show serverStatsProvider;
 import 'package:zestssh/services/server_stats_service.dart';
+import 'package:zestssh/services/app_quit.dart';
 import 'package:zestssh/services/security_lock_service.dart';
 import 'package:zestssh/models/enums.dart' show SecurityLockMethod;
 import 'package:zestssh/features/tmux/tmux_session_counts.dart';
@@ -5105,7 +5106,9 @@ void main() {
           find.descendant(of: find.byType(ZestConfirmDialog), matching: find.text(l10n.settingsInlineReset)));
       await settle(tester);
       expect(find.byType(ZestConfirmDialog), findsNothing);
-      expect(prefs.getInt('default_port'), isNull);
+      // A synced setting that had a value is written at its default, not removed, so that the
+      // next pull does not bring another device's value back.
+      expect(prefs.getInt('default_port'), 22);
       expect(prefs.getBool('sync_dirty'), isTrue, reason: 'no setting: left as it was');
       expect(find.text(l10n.settingsInlineSettingsResetRestart), findsWidgets, reason: 'said in a notice');
       await tester.tap(find.byKey(close));
@@ -5371,10 +5374,18 @@ void main() {
         }
         return null;
       });
+      // The databases' close as the app quits, said in the window's list, so
+      // that its order with the window's end is seen.
+      AppQuit.resetForTesting();
+      AppQuit.closeAllDatabases = (limit) async {
+        window.add('close databases');
+        return true;
+      };
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.menu, null);
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         _stubPlugins();
+        AppQuit.resetForTesting();
       });
       return pumpShell(tester, 'default_dark', picture: false);
     }
@@ -5453,11 +5464,14 @@ void main() {
       await tester.tap(inQuestion(l10n.close));
       await settle(tester);
       expect(window.where((m) => m == 'destroy'), hasLength(1));
+      expect(window.where((m) => m == 'destroy' || m == 'close databases'), ['close databases', 'destroy'],
+          reason: 'every database is closed before the window goes');
       // The window gone, the system asks the app to end, while its sessions are still ending.
       final asked = tester.binding.handleRequestAppExit();
       await settle(tester);
       expect(find.byType(ZestConfirmDialog), findsNothing, reason: 'not asked again');
       expect(await asked, AppExitResponse.exit);
+      expect(window.where((m) => m == 'close databases'), hasLength(1), reason: 'closed once');
       live.holdEnding!.complete();
       await settle(tester);
       expect({for (final x in c.read(activeSessionsProvider).values) x.status}, {SessionStatus.disconnected},
@@ -5490,6 +5504,7 @@ void main() {
       expect(await first, AppExitResponse.cancel);
       expect(await second, AppExitResponse.cancel);
       expect(c.read(activeSessionsProvider), hasLength(4));
+      expect(window, isNot(contains('close databases')), reason: 'the app stays, its databases open');
 
       final third = tester.binding.handleRequestAppExit();
       await settle(tester);
@@ -5498,6 +5513,8 @@ void main() {
       expect(await third, AppExitResponse.exit);
       expect({for (final x in c.read(activeSessionsProvider).values) x.status}, {SessionStatus.disconnected});
       expect(window, isNot(contains('destroy')), reason: 'the system ends the app itself');
+      expect(window.where((m) => m == 'close databases'), hasLength(1),
+          reason: 'its databases closed before the system is told it may end the app');
       await tearDownShell(tester, s);
     }, variant: mac);
 

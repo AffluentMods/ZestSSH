@@ -77,7 +77,8 @@ Future<void> _answer(BuildContext? context, PasswordManagerRequest<Object?> requ
       case PmUnlockRequest r:
         r.reply(await showPasswordManagerUnlock(context, r.kind, again: r.again));
       case PmApprovalRequest r:
-        r.reply(await showPasswordManagerApproval(context, r.kind, r.item, r.destination) ?? false);
+        r.reply(await showPasswordManagerApproval(context, r.kind, r.item, r.destination, personal: r.personal) ??
+            false);
       case PmTypeOnceRequest r:
         r.reply(await showPasswordManagerTypeOnce(context, r.kind, r.destination,
             failure: r.failure, details: r.details));
@@ -177,7 +178,8 @@ Future<String?> showPasswordManagerUnlock(BuildContext context, PasswordManagerK
 /// Whether the password of [item] may go to [destination]; null or false
 /// when not.
 Future<bool?> showPasswordManagerApproval(
-    BuildContext context, PasswordManagerKind kind, PasswordRefDescription item, String destination) {
+    BuildContext context, PasswordManagerKind kind, PasswordRefDescription item, String destination,
+    {bool personal = false}) {
   final l10n = AppLocalizations.of(context)!;
   final name = passwordManagerName(kind);
   Widget line(IconData icon, String text, {bool strong = false, Key? key}) => Padding(
@@ -205,19 +207,20 @@ Future<bool?> showPasswordManagerApproval(
     tone: ZestDialogTone.warning,
     icon: LucideIcons.keyRound,
     title: l10n.pmApproveTitle(name),
-    subtitle: l10n.pmApproveLead,
+    subtitle: personal ? l10n.pmApproveLeadPersonal : l10n.pmApproveLead,
     body: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         // Allow it only for what is expected: the sentences that warn.
-        ZestCallout(l10n.pmApproveWarning),
+        ZestCallout(personal ? l10n.pmApproveWarningPersonal : l10n.pmApproveWarning),
         const SizedBox(height: 10),
         line(LucideIcons.fileKey, item.title, strong: true, key: const ValueKey('pm-approve-item')),
         if (item.where case final where?) line(LucideIcons.folder, where),
         if (item.username case final user?) line(LucideIcons.user, user),
-        line(LucideIcons.arrowRight, l10n.pmApproveTo(Redactable.host(destination).display),
-            key: const ValueKey('pm-approve-destination')),
+        // Where the password would go, as it is, recording mode or not: it is what is being allowed, and
+        // a masked one beside Allow would be agreed to unseen.
+        line(LucideIcons.arrowRight, l10n.pmApproveTo(destination), key: const ValueKey('pm-approve-destination')),
       ],
     ),
     primaryAction: (

@@ -649,6 +649,9 @@ class TmuxController extends ChangeNotifier {
   Future<TmuxReply> run(String command,
       {void Function(TmuxReply reply)? onReply}) {
     final p = _Pending(command, onReply);
+    if (!_exited && !_disposed && _pending.length >= maxPendingCommands) {
+      _endUnanswered();
+    }
     if (_exited || _disposed) {
       p.completer.complete(
           TmuxReply(-1, true, const ['tmux control mode has ended']));
@@ -665,6 +668,36 @@ class TmuxController extends ChangeNotifier {
 
   void _write(String command) {
     sendBytes(utf8.encode('$command\n'));
+  }
+
+  /// The most commands that wait for tmux's answer at once. tmux answers
+  /// each in turn, so the queue is short unless what answers is no tmux, or
+  /// one that has stopped: several of a host's lines (a pane paused, a
+  /// session renamed, the sessions changed) each make a command, and with no
+  /// answers and no bound every such line was an entry kept for good and a
+  /// command written back. The largest queue of the app's own is a paste,
+  /// 512 bytes a command: this is 32 MiB of one.
+  static const int maxPendingCommands = 65536;
+
+  /// What [exitReason] says when control mode was ended for that.
+  static const String unansweredReason =
+      'tmux stopped answering: too many commands are waiting for an answer';
+
+  /// tmux is not answering and the queue is full: control mode ends here
+  /// (as when tmux says `%exit`), and tmux is told to let this client go.
+  void _endUnanswered() {
+    log?.call('tmux: $maxPendingCommands commands unanswered, control mode ended');
+    // An empty line detaches a control client whatever it is doing.
+    sendBytes(const [0x0a]);
+    _exited = true;
+    _phase = TmuxPhase.exited;
+    _exitReason = unansweredReason;
+    _startupFallback?.cancel();
+    _failAllPending('tmux control mode has ended');
+    _dirty = true;
+    // (Reached from a host's line or from something the person did: those
+    // who listen are told after this turn, never in the middle of a build.)
+    scheduleMicrotask(_flushNotify);
   }
 
   void _failAllPending(String reason) {
@@ -954,6 +987,12 @@ class TmuxController extends ChangeNotifier {
     // tmux answers the pane's own queries (device attributes, cursor
     // position); a second answer from us would reach the program as input.
     t.respondToQueries = false;
+    // A program in the pane is told it runs in tmux and wraps what it means
+    // for tmux's terminal (a copy to the clipboard, OSC 52, among them) in
+    // tmux's passthrough; in control mode tmux hands it on as it is, and this
+    // is that terminal. Dropped, the wrapped code showed on the screen as
+    // text and nothing was copied.
+    t.unwrapTmuxPassthrough = true;
     // Keys for a pane go to THAT pane. Resize is driven by the whole client
     // (setClientSize) and the layout tmux reports, so no onResize wiring.
     t.onOutput = (data) {
@@ -1097,14 +1136,36 @@ class TmuxController extends ChangeNotifier {
 
   // ── Sync ──
 
+  /// Whether a list of sessions is being asked for, and whether it was
+  /// asked for again meanwhile.
+  bool _refreshingSessions = false;
+  bool _refreshSessionsAgain = false;
+
+  /// Asks tmux for its sessions. One question is out at a time: asked for
+  /// again before the answer, it is asked once more after it, however many
+  /// times that was (each line of a host saying its sessions changed made a
+  /// question of its own, kept until answered).
   Future<void> _refreshSessions() async {
-    final r = await run('list-sessions -F "$sessionFormat"');
-    if (r.error || _disposed) return;
-    _sessions
-      ..clear()
-      ..addAll(r.lines.map(_parseSession).whereType<TmuxSessionInfo>());
-    _dirty = true;
-    _flushNotify();
+    if (_refreshingSessions) {
+      _refreshSessionsAgain = true;
+      return;
+    }
+    _refreshingSessions = true;
+    try {
+      do {
+        _refreshSessionsAgain = false;
+        final r = await run('list-sessions -F "$sessionFormat"');
+        if (_disposed || _exited) return;
+        if (r.error) continue;
+        _sessions
+          ..clear()
+          ..addAll(r.lines.map(_parseSession).whereType<TmuxSessionInfo>());
+        _dirty = true;
+        _flushNotify();
+      } while (_refreshSessionsAgain);
+    } finally {
+      _refreshingSessions = false;
+    }
   }
 
   static TmuxSessionInfo? _parseSession(String line) {

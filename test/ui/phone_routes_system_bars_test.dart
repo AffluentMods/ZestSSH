@@ -7,7 +7,9 @@ import 'package:zestssh/features/networks/pages/networks_mobile_page.dart';
 import 'package:zestssh/features/onboarding/lan_scan_screen.dart';
 import 'package:zestssh/features/onboarding/onboarding_screen.dart';
 import 'package:zestssh/features/orchards/team/team_phone.dart';
+import 'package:zestssh/features/scripting/widgets/scripts_view.dart';
 import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart' show AiSettingsScreen;
 import 'package:zestssh/ui/screens/automation/automation_guide_screen.dart';
 import 'package:zestssh/ui/screens/automation/automation_history_screen.dart';
 import 'package:zestssh/ui/screens/automation/automation_wizard_screen.dart';
@@ -36,6 +38,7 @@ import 'package:zestssh/ui/screens/settings/help_support_screen.dart';
 import 'package:zestssh/ui/screens/help/support_hub_screen.dart';
 import 'package:zestssh/ui/screens/settings/keyboard_row_screen.dart';
 import 'package:zestssh/ui/screens/settings/known_hosts_screen.dart';
+import 'package:zestssh/ui/screens/settings/host_cas_screen.dart';
 import 'package:zestssh/ui/screens/settings/notification_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/remote_screens_settings.dart';
 import 'package:zestssh/ui/screens/settings/session_logs_screen.dart';
@@ -92,10 +95,12 @@ void main() {
     'sessionLogs': () => const SessionLogsScreen(),
     'sftpSettings': () => const SftpSettingsScreen(),
     'automationSettings': () => const AutomationSettingsScreen(),
+    'aiSettings': () => const AiSettingsScreen(),
     'dataSettings': () => const DataSettingsScreen(),
     'appearance': () => const AppearanceScreen(),
     'about': () => const AboutScreen(),
     'knownHosts': () => const KnownHostsScreen(),
+    'hostCas': () => const HostCasScreen(),
     'triggers': () => const TriggersScreen(),
     'commandHistory': () => const CommandHistoryScreen(),
     'help': () => const HelpSupportScreen(),
@@ -119,6 +124,8 @@ void main() {
     'automationWizard': () => const AutomationWizardScreen(),
     'workflowList': () => const WorkflowListScreen(),
     'scheduledTasks': () => const ScheduledTasksScreen(),
+    // As the router opens it on a phone (router.dart): an AppBar over the list.
+    'scripts': () => Scaffold(appBar: AppBar(title: const Text('Scripts')), body: const ScriptsView()),
     'iosBackgrounding': () => const IosBackgroundingHelpScreen(),
   };
 
@@ -151,7 +158,7 @@ void main() {
     'guide': 'an AppBar on a phone; its picture viewer in a SafeArea',
     'shareView': 'its own SafeArea (share_view_screen.dart)',
     'transcriptView': 'an AppBar on a phone',
-    'sftpRemote': 'an AppBar on a phone',
+    'sftpRemote': 'an AppBar on a phone, its body in a SafeArea at the bottom (sftp/phone_files_system_bars_test.dart)',
     'workflowEditor': 'an AppBar on a phone',
   };
 

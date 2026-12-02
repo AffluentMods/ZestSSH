@@ -53,12 +53,25 @@ void main() {
       for (final m in RegExp(r'^([\w-]+) = \{ path = "vendor/([\w-]+)" \}', multiLine: true).allMatches(manifest))
         m.group(1)!,
     ];
-    expect(patched, containsAll(<String>['ironrdp-graphics', 'ironrdp-session']));
+    expect(patched, containsAll(<String>['ironrdp-graphics', 'ironrdp-session', 'rquickjs-sys', 'oxc_parser']));
     for (final name in patched) {
       final version = RegExp('name = "$name"\\r?\\nversion = "([^"]+)"').firstMatch(lock)!.group(1)!;
       final texts = licenceTexts(name, version);
-      expect(texts.length, 3, reason: '$name: MIT, Apache-2.0, and what was changed');
-      expect(texts.any((t) => t.contains('Apache License') && t.contains('Version 2.0')), isTrue, reason: name);
+      if (name == 'oxc_parser') {
+        // oxc_parser (5.0, TypeScript in scripts): MIT, the oxc repository's, and what was changed.
+        expect(texts.length, 2, reason: '$name: its licence text, and what was changed');
+        expect(texts.first, contains('VoidZero Inc.'), reason: name);
+      } else {
+        expect(texts.length, 3, reason: '$name: its two licence texts, and what was changed');
+      }
+      if (name.startsWith('ironrdp-')) {
+        // IronRDP: MIT or Apache-2.0.
+        expect(texts.any((t) => t.contains('Apache License') && t.contains('Version 2.0')), isTrue, reason: name);
+      } else if (name == 'rquickjs-sys') {
+        // rquickjs-sys (5.0, scripting): MIT, the rquickjs project's and QuickJS-ng's own.
+        expect(texts.where((t) => t.contains('Permission is hereby granted, free of charge')).length, 2, reason: name);
+        expect(texts.any((t) => t.contains('Fabrice Bellard')), isTrue, reason: name);
+      }
       expect(texts.any((t) => t.contains('Permission is hereby granted, free of charge')), isTrue, reason: name);
       expect(texts.last, startsWith("ZestSSH's copy of $name (this folder) is a fork"), reason: name);
       expect(texts.last, contains('What changed against $version'), reason: name);

@@ -71,9 +71,14 @@ enum GoogleAuthProblem {
 }
 
 class GoogleAuthException implements Exception, HasTypeName {
-  const GoogleAuthException(this.problem, {this.detail});
+  const GoogleAuthException(this.problem, {this.detail, this.forBackups = false});
 
   final GoogleAuthProblem problem;
+
+  /// Whether the sign-in was for Drive backups (the files the app makes,
+  /// [GoogleDesktopOAuth.driveFileScope]) rather than for Drive sync: the
+  /// wording names what the permission was for.
+  final bool forBackups;
 
   /// Technical text for Copy details. Never a token or a code.
   final String? detail;
@@ -84,8 +89,9 @@ class GoogleAuthException implements Exception, HasTypeName {
         GoogleAuthProblem.notConnected => gl10n.googleDriveNotConnected,
         GoogleAuthProblem.cancelled => gl10n.googleDriveSignInCancelled,
         GoogleAuthProblem.timedOut => gl10n.googleDriveSignInTimedOut,
-        GoogleAuthProblem.permissionNotGranted =>
-          gl10n.googleDrivePermissionNotGranted,
+        GoogleAuthProblem.permissionNotGranted => forBackups
+            ? gl10n.googleDriveBackupPermissionNotGranted
+            : gl10n.googleDrivePermissionNotGranted,
         GoogleAuthProblem.accessEnded => gl10n.googleDriveAccessEnded,
         GoogleAuthProblem.browser => gl10n.googleDriveBrowserNotOpened,
         GoogleAuthProblem.failed => gl10n.googleDriveSignInFailed,
@@ -107,10 +113,17 @@ abstract class GoogleTokenStore {
   Future<void> delete();
 }
 
+/// Each use of Google Drive on a computer keeps its own sign-in: Drive sync
+/// ([syncKey], the app's hidden folder) and Drive backups ([backupsKey], the
+/// files the app makes). One slot for both meant a second account signed in
+/// for one replaced the other's.
 class KeychainGoogleTokenStore implements GoogleTokenStore {
-  const KeychainGoogleTokenStore();
+  const KeychainGoogleTokenStore([this.key = syncKey]);
 
-  static const key = 'google_desktop_oauth_v1';
+  static const syncKey = 'google_desktop_oauth_v1';
+  static const backupsKey = 'google_desktop_oauth_backups_v1';
+
+  final String key;
 
   static FlutterSecureStorage get _storage => appKeychain;
 
@@ -126,6 +139,42 @@ class KeychainGoogleTokenStore implements GoogleTokenStore {
 
   @override
   Future<void> delete() => _storage.delete(key: key);
+}
+
+/// Drive backups' own sign-in. Backups used to keep theirs in Drive sync's
+/// slot; one found there that carries backups' permission is copied to this
+/// slot the first time it is read, so a computer signed in before keeps
+/// working. Once this slot was written it is the only one read: a backups
+/// sign-in that ended is kept as ended, not taken again from sync's slot.
+class KeychainGoogleBackupTokenStore implements GoogleTokenStore {
+  const KeychainGoogleBackupTokenStore({
+    this.own = const KeychainGoogleTokenStore(KeychainGoogleTokenStore.backupsKey),
+    this.shared = const KeychainGoogleTokenStore(),
+  });
+
+  final GoogleTokenStore own;
+  final GoogleTokenStore shared;
+
+  /// What the slot holds once a backups sign-in ended: no refresh token, so
+  /// it reads as not connected.
+  static const ended = '{"v":1,"ended":true}';
+
+  @override
+  Future<String?> read() async {
+    final kept = await own.read();
+    if (kept != null) return kept;
+    final before = await shared.read();
+    final grant = _Kept.decode(before);
+    if (grant == null || !grant.scopes.contains(GoogleDesktopOAuth.driveFileScope)) return null;
+    await own.write(before!);
+    return before;
+  }
+
+  @override
+  Future<void> write(String value) => own.write(value);
+
+  @override
+  Future<void> delete() => own.write(ended);
 }
 
 /// A PKCE verifier and its challenge (RFC 7636, S256).
@@ -206,7 +255,9 @@ class GoogleDesktopOAuth {
     Uri? tokenEndpoint,
     Uri? revocationEndpoint,
     this.signInTimeout = const Duration(minutes: 5),
-  })  : clientId = clientId ?? _envClientId,
+    List<GoogleTokenStore> otherUses = const [],
+  })  : _otherUses = otherUses,
+        clientId = clientId ?? _envClientId,
         clientSecret = clientSecret ?? _envClientSecret,
         _http = httpClient ?? http.Client(),
         _store = store ?? const KeychainGoogleTokenStore(),
@@ -224,8 +275,18 @@ class GoogleDesktopOAuth {
   static const _envClientSecret =
       String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_SECRET');
 
-  /// The one the app uses.
-  static final GoogleDesktopOAuth instance = GoogleDesktopOAuth();
+  /// Drive backups' permission: the files the app makes.
+  static const driveFileScope = 'https://www.googleapis.com/auth/drive.file';
+
+  /// The one Drive sync uses.
+  static final GoogleDesktopOAuth instance =
+      GoogleDesktopOAuth(otherUses: const [KeychainGoogleBackupTokenStore()]);
+
+  /// The one Drive backups use, with a sign-in of its own (a second account
+  /// for backups leaves sync's alone).
+  static final GoogleDesktopOAuth backups = GoogleDesktopOAuth(
+      store: const KeychainGoogleBackupTokenStore(),
+      otherUses: const [KeychainGoogleTokenStore()]);
 
   /// Whether this is a platform where the Google plugin cannot be used and
   /// this flow stands in for it.
@@ -244,6 +305,9 @@ class GoogleDesktopOAuth {
   final Uri _authorizationEndpoint;
   final Uri _tokenEndpoint;
   final Uri _revocationEndpoint;
+
+  /// The sign-ins the other uses of Drive on this computer keep.
+  final List<GoogleTokenStore> _otherUses;
 
   /// Whether this build was given a desktop OAuth client.
   bool get isConfigured => clientId.isNotEmpty;
@@ -547,16 +611,21 @@ class GoogleDesktopOAuth {
         .split(' ')
         .where((s) => s.isNotEmpty)
         .toSet();
-    // Google lets the person untick a permission on its page.
+    final email = _emailOf(body['id_token']);
+    // Google lets the person untick a permission on its page. What it gave is
+    // handed back, unless another use holds a sign-in of the same account:
+    // revoking ends that one too.
     if (!granted.containsAll(scopes)) {
-      await _revoke(refresh is String && refresh.isNotEmpty ? refresh : access);
-      throw const GoogleAuthException(GoogleAuthProblem.permissionNotGranted);
+      if (!await _otherUseHolds(email)) {
+        await _revoke(refresh is String && refresh.isNotEmpty ? refresh : access);
+      }
+      throw GoogleAuthException(GoogleAuthProblem.permissionNotGranted,
+          forBackups: scopes.contains(driveFileScope));
     }
     if (refresh is! String || refresh.isEmpty) {
       throw const GoogleAuthException(GoogleAuthProblem.failed,
           detail: 'token exchange: no refresh token');
     }
-    final email = _emailOf(body['id_token']);
     await _store.write(
         _Kept(refreshToken: refresh, scopes: granted, email: email).encode());
     _remember(access, body['expires_in'], granted);
@@ -590,12 +659,35 @@ class GoogleDesktopOAuth {
 
   /// Disconnects Google Drive on this computer: the access is revoked at
   /// Google (best effort: offline is not a reason to stay connected) and
-  /// what was kept here is deleted.
+  /// what was kept here is deleted. Not revoked while another use holds a
+  /// sign-in of the same account, which revoking would end too.
   Future<void> signOut() async {
     await _closeListener();
     final kept = _Kept.decode(await _store.read());
+    // Asked before this one is forgotten: the other use's slot may still be
+    // copied from this one's.
+    final keepGrant = kept != null && await _otherUseHolds(kept.email);
     await _forget();
-    if (kept != null) await _revoke(kept.refreshToken);
+    if (kept != null && !keepGrant) await _revoke(kept.refreshToken);
+  }
+
+  /// Whether another use of Drive on this computer holds a sign-in of the
+  /// account [email]. Google revokes the whole of an account's grant to the
+  /// app, every permission and every token, so revoking one use's token ends
+  /// the other's. An account that is not known counts as the same one, and so
+  /// does a slot that cannot be read.
+  Future<bool> _otherUseHolds(String? email) async {
+    for (final store in _otherUses) {
+      final _Kept? kept;
+      try {
+        kept = _Kept.decode(await store.read());
+      } catch (_) {
+        return true;
+      }
+      if (kept == null) continue;
+      if (email == null || kept.email == null || kept.email!.toLowerCase() == email.toLowerCase()) return true;
+    }
+    return false;
   }
 
   Future<void> _forget() async {

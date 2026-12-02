@@ -60,6 +60,8 @@ class TerminalView extends StatefulWidget {
     this.showScrollToBottomButton = true,
     this.enableUrlDetection = false,
     this.onUrlTap,
+    this.linkTooltip,
+    this.acceptsLink,
     this.urlColor = const Color(0xFF5599DD),
     this.altIsMeta,
     this.keyboardOnTap = true,
@@ -204,6 +206,17 @@ class TerminalView extends StatefulWidget {
   /// can open it.
   final void Function(String url)? onUrlTap;
 
+  /// What is shown beside the pointer while it rests on a link whose address
+  /// is not its text (a link a program named, OSC 8): the words for
+  /// [address], which the app gives so that it reads as its question before
+  /// opening does (hidden characters shown). Null: nothing is shown.
+  final String Function(String address)? linkTooltip;
+
+  /// Which addresses of links a program named (OSC 8) are links here: the
+  /// ones the app opens. One it refuses stays plain text (not underlined,
+  /// never handed to [onUrlTap]). Null: every address.
+  final bool Function(String address)? acceptsLink;
+
   /// The color used for URL underlines. Defaults to a muted blue.
   final Color urlColor;
 
@@ -273,6 +286,15 @@ class TerminalViewState extends State<TerminalView> {
         .clamp(pos.minScrollExtent, pos.maxScrollExtent);
     if ((target - pos.pixels).abs() >= 0.5) _scrollController.jumpTo(target);
     return true;
+  }
+
+  /// The first and last buffer lines on screen now, or null before the view
+  /// is laid out. (ZestSSH: the pinned highlights match these lines only.)
+  ({int first, int last})? get visibleLineRange {
+    final context = _viewportKey.currentContext;
+    if (context == null) return null;
+    final render = context.findRenderObject();
+    return render is RenderTerminal ? render.visibleLineRange : null;
   }
 
   /// Scroll the viewport by [delta] pixels, clamped to the scroll bounds.
@@ -366,6 +388,7 @@ class TerminalViewState extends State<TerminalView> {
           onEditableRect: _onEditableRect,
           composingText: _composingText,
           enableUrlDetection: widget.enableUrlDetection,
+          acceptsLink: widget.acceptsLink,
           urlColor: widget.urlColor,
           onScrollStateChanged: _onRenderScrollStateChanged,
         );
@@ -453,7 +476,23 @@ class TerminalViewState extends State<TerminalView> {
 
     child = MouseRegion(
       cursor: widget.mouseCursor,
-      child: child,
+      onHover: widget.linkTooltip != null && widget.enableUrlDetection ? _onHover : null,
+      onExit: (_) => _showLinkAddress(null, Offset.zero),
+      child: _linkAddress == null
+          ? child
+          : Stack(
+              children: [
+                child,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomSingleChildLayout(
+                      delegate: _LinkTipLayout(_linkAt),
+                      child: _LinkTip(widget.linkTooltip?.call(_linkAddress!) ?? _linkAddress!),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
 
     child = Container(
@@ -527,6 +566,27 @@ class TerminalViewState extends State<TerminalView> {
   void _onTapUp(TapUpDetails details) {
     final offset = renderTerminal.getCellOffset(details.localPosition);
     widget.onTapUp?.call(details, offset);
+  }
+
+  /// The address shown beside the pointer ([TerminalView.linkTooltip]), and
+  /// where the pointer is; null while it rests on no link a program named.
+  String? _linkAddress;
+  Offset _linkAt = Offset.zero;
+
+  void _showLinkAddress(String? address, Offset at) {
+    if (address == _linkAddress && (address == null || at == _linkAt)) return;
+    if (!mounted) return;
+    setState(() {
+      _linkAddress = address;
+      _linkAt = at;
+    });
+  }
+
+  /// The pointer moved: over a link whose address is not its text, that
+  /// address is shown beside it.
+  void _onHover(PointerHoverEvent event) {
+    final url = renderTerminal.getUrlAt(renderTerminal.globalToLocal(event.position));
+    _showLinkAddress(url != null && url.explicit ? url.url : null, event.localPosition);
   }
 
   /// Ctrl+click (Command+click on a Mac) on a link opens it. This was written
@@ -828,7 +888,10 @@ class _TerminalView extends LeafRenderObjectWidget {
     this.enableUrlDetection = false,
     this.urlColor = const Color(0xFF5599DD),
     this.onScrollStateChanged,
+    this.acceptsLink,
   });
+
+  final bool Function(String address)? acceptsLink;
 
   final Terminal terminal;
 
@@ -889,7 +952,9 @@ class _TerminalView extends LeafRenderObjectWidget {
       composingText: composingText,
       enableUrlDetection: enableUrlDetection,
       urlColor: urlColor,
-    )..onScrollStateChanged = onScrollStateChanged;
+    )
+      ..onScrollStateChanged = onScrollStateChanged
+      ..acceptsLink = acceptsLink;
   }
 
   @override
@@ -915,4 +980,56 @@ class _TerminalView extends LeafRenderObjectWidget {
       ..urlColor = urlColor
       ..onScrollStateChanged = onScrollStateChanged;
   }
+}
+
+/// A link's address beside the pointer ([TerminalView.linkTooltip]).
+class _LinkTip extends StatelessWidget {
+  const _LinkTip(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xF21E1F22),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: const Color(0x33FFFFFF)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Text(
+          text,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, height: 1.3, color: Color(0xFFE8E8E8), decoration: TextDecoration.none),
+        ),
+      ),
+    );
+  }
+}
+
+/// Puts the tip under the pointer at [at], kept inside the terminal: left
+/// of the pointer where it would run past the right edge, above it where it
+/// would run past the bottom.
+class _LinkTipLayout extends SingleChildLayoutDelegate {
+  _LinkTipLayout(this.at);
+
+  final Offset at;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth.clamp(0, 520), maxHeight: constraints.maxHeight);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    var x = at.dx + 12;
+    var y = at.dy + 18;
+    if (x + childSize.width > size.width) x = size.width - childSize.width;
+    if (y + childSize.height > size.height) y = at.dy - childSize.height - 6;
+    return Offset(x < 0 ? 0 : x, y < 0 ? 0 : y);
+  }
+
+  @override
+  bool shouldRelayout(covariant _LinkTipLayout old) => old.at != at;
 }

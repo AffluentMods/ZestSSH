@@ -475,6 +475,75 @@ void main() {
     expect(TeamSessionLogs.waiting.value, isEmpty);
   });
 
+  testWidgets('a session whose team log stopped while it went on says the log stopped, when and why, and is not '
+      'called logged', (tester) async {
+    TeamSessionLogs.reset();
+    addTearDown(TeamSessionLogs.reset);
+    await tester.pumpWidget(const MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: Locale('en'),
+      home: Scaffold(
+          body: Column(children: [
+        TeamLoggedChip(sessionId: 's1'),
+        TeamLoggedStrip(sessionId: 's1'),
+        TeamLoggedChip(sessionId: 's1', screen: LoggedScreen.rdp, overPicture: true),
+      ])),
+    ));
+    final at = DateTime(2026, 11, 26, 14, 32);
+    final said = l10n.sessionLogStoppedTooltip(DateFormat.jm('en').formatPlain(at), l10n.teamLogStopMemberDay);
+    expect(said, contains('2:32'));
+
+    TeamSessionLogs.expect('s1');
+    await tester.pump();
+    expect(find.text(l10n.sessionLoggedChip), findsNWidgets(2));
+
+    // The log stopped (the member's logs are full for the day): the chip
+    // and the strip say so, with when and why, and nothing says logged.
+    TeamSessionLogs.logged.value = const {};
+    TeamSessionLogs.stoppedLogs.value = {'s1': TeamLogStop(TeamLogStopReason.memberDay, at)};
+    await tester.pump();
+    expect(find.text(l10n.sessionLoggedChip), findsNothing);
+    expect(find.byKey(const ValueKey('team-logged-s1')), findsNothing);
+    expect(find.text(l10n.sessionLogStoppedChip), findsNWidgets(2));
+    final tips = tester
+        .widgetList<Tooltip>(
+            find.ancestor(of: find.byKey(const ValueKey('team-log-stopped-s1')), matching: find.byType(Tooltip)))
+        .map((t) => t.message)
+        .toSet();
+    expect(tips, {said});
+    expect(find.text(said), findsOneWidget, reason: 'the phone strip');
+    expect(find.byKey(const ValueKey('team-log-stopped-strip-s1')), findsOneWidget);
+
+    // Another session's stop says nothing of this one; the session ending
+    // forgets it.
+    await tester.runAsync(() => TeamSessionLogs.end('s1'));
+    TeamSessionLogs.stoppedLogs.value = {'s2': TeamLogStop(TeamLogStopReason.full, at)};
+    await tester.pump();
+    expect(find.text(l10n.sessionLogStoppedChip), findsNothing);
+    expect(find.byKey(const ValueKey('team-log-stopped-strip-s1')), findsNothing);
+  });
+
+  test('the words for a team log that stopped, in every language: each reason its own', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final words = lookupAppLocalizations(locale);
+      final reasons = {
+        words.teamLogStopFull,
+        words.teamLogStopMemberDay,
+        words.teamLogStopTeamFull,
+        words.teamLogStopOff,
+        words.teamLogStopRefused,
+      };
+      expect(reasons, hasLength(5), reason: '$locale');
+      expect(words.sessionLogStoppedChip, isNot(words.sessionLoggedChip), reason: '$locale');
+      final tip = words.sessionLogStoppedTooltip('10:05', words.teamLogStopFull);
+      expect((tip.contains('10:05'), tip.contains(words.teamLogStopFull)), (true, true), reason: '$locale');
+      final note = words.activityLogStopped('alex', 'web-1', words.teamLogStopOff);
+      expect((note.contains('alex'), note.contains('web-1'), note.contains(words.teamLogStopOff)), (true, true, true),
+          reason: '$locale');
+    }
+  });
+
   test('the words for a log that waits on the device, in every language', () {
     final seen = <String>{};
     for (final locale in AppLocalizations.supportedLocales) {

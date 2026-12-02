@@ -18,6 +18,9 @@ void main() {
       // The shell services write to their own shells, and the session layer
       // is where the door is.
       if (path.startsWith('lib/services/') || path == 'lib/providers/terminal_providers.dart') continue;
+      // A script's headless shells (5.0, step 1: SshScriptHost) are its own, opened by the script
+      // and never a session on screen; a script that drives a session on screen goes through the door.
+      if (path == 'lib/features/scripting/ssh_script_host.dart') continue;
       final lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         if (writes.hasMatch(lines[i])) found.add('$path:${i + 1}');

@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/update_providers.dart';
+import 'package:zestssh/services/background_update.dart';
 import 'package:zestssh/services/update_check_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/update_dialog.dart';
@@ -18,7 +19,9 @@ import 'package:zestssh/ui/widgets/update_dialog.dart';
 /// the release's first number is higher than this copy's. It stays hidden
 /// where the release is installed by itself at the next start, or the person
 /// chose "Ignore update" ([updateNoticeHiddenProvider]); the status bar's
-/// version still offers the update.
+/// version still offers the update. A release that comes in the background
+/// shows nothing while it downloads, then "Update ready", quietly: a dot and
+/// the words on the title bar's own surface.
 class UpdateAvailablePill extends ConsumerStatefulWidget {
   const UpdateAvailablePill({super.key});
 
@@ -35,6 +38,12 @@ class _UpdateAvailablePillState extends ConsumerState<UpdateAvailablePill> {
     final update = ref.watch(availableUpdateProvider);
     if (update == null || ref.watch(updateNoticeHiddenProvider)) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context)!;
+    final background = ref.watch(backgroundUpdateProvider);
+    // Downloaded in the background: said quietly, a dot and "Update ready"
+    // on the bar's own surface, not the orange pill.
+    if (background is BackgroundReady && sameRelease(background.info, update)) {
+      return _ready(l10n, background);
+    }
     final current = ref.watch(appVersionProvider).valueOrNull;
     final label = current != null && isMajorUpdate(current, update.version) ? l10n.appUpdatePillMajor : l10n.appUpdatePill;
     final fill = AppColors.v3AccentPrimary;
@@ -78,6 +87,62 @@ class _UpdateAvailablePillState extends ConsumerState<UpdateAvailablePill> {
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ready(AppLocalizations l10n, BackgroundReady ready) {
+    final label = l10n.appUpdatePillReady;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Tooltip(
+        message: ready.atQuit
+            ? l10n.appUpdateReadyTooltip(ready.info.version)
+            : l10n.appUpdateReadyAdminTooltip(ready.info.version),
+        child: Semantics(
+          button: true,
+          label: label,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: GestureDetector(
+              key: const ValueKey('update-pill-ready'),
+              onTap: () => showUpdateDialog(context, ready.info),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: _hover ? AppColors.v3Hover : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.v3BorderSubtle),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      key: const ValueKey('update-ready-dot'),
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(color: AppColors.v3AccentPrimary, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: 'GeistSans',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.v3TextSecondary,
                       ),
                     ),
                   ],

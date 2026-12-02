@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "zestssh": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/index.js"],
+      "env": {
+        "ZESTSSH_TOKEN": "${user_config.token}",
+        "ZESTSSH_PORT": "${user_config.port}"
+      }
+    }
+  }
+}

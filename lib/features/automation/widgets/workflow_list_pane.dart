@@ -4,12 +4,15 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/workflow.dart';
+import '../../../providers/core_providers.dart' show activeSpaceProvider;
 import '../../../providers/workflow_provider.dart';
+import '../../orchards/spaces.dart' show OrchardSpace;
 import '../../../theme/zest_tokens.dart';
 import '../../../ui/widgets/zest_status.dart';
 import '../state/workflow_run_status.dart';
 import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import '../workflow_templates.dart';
+import 'workflow_events_section.dart' show confirmTurnOffWorkflowEvents;
 import 'workflow_start_page.dart';
 
 /// The left-hand workflow list of the 1.7 Automation master/detail. Each row
@@ -53,9 +56,17 @@ class WorkflowListPane extends ConsumerStatefulWidget {
 class _WorkflowListPaneState extends ConsumerState<WorkflowListPane> {
   String _query = '';
 
+  /// The list's mark on a workflow that starts on events: asks, then turns its events off.
+  Future<void> _turnOffEvents(Workflow wf) async {
+    if (!await confirmTurnOffWorkflowEvents(context, wf.name) || !mounted) return;
+    await ref.read(workflowsProvider.notifier).turnOffEvents(wf.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final workflows = ref.watch(workflowsProvider);
+    // Events start the person's own workflows: a team's space shows no mark.
+    final personal = ref.watch(activeSpaceProvider) is! OrchardSpace;
     final lastRuns = ref.watch(workflowLastRunProvider);
 
     final q = _query.trim().toLowerCase();
@@ -92,6 +103,8 @@ class _WorkflowListPaneState extends ConsumerState<WorkflowListPane> {
                         summary: lastRuns[wf.id],
                         selected: widget.selectedId == wf.id,
                         onTap: () => widget.onSelect(wf.id),
+                        onTurnOffEvents:
+                            personal && wf.onEvents.any((t) => t.enabled) ? () => _turnOffEvents(wf) : null,
                       );
                     },
                   ),
@@ -226,12 +239,16 @@ class _WorkflowRow extends StatefulWidget {
     required this.summary,
     required this.selected,
     required this.onTap,
+    this.onTurnOffEvents,
   });
 
   final Workflow workflow;
   final WorkflowRunSummary? summary;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Not null where the workflow starts by itself on events: what its mark does when pressed.
+  final VoidCallback? onTurnOffEvents;
 
   @override
   State<_WorkflowRow> createState() => _WorkflowRowState();
@@ -320,6 +337,18 @@ class _WorkflowRowState extends State<_WorkflowRow> {
                                   color: ZestTokens.textTertiary,
                                 ),
                               ],
+                              if (widget.onTurnOffEvents != null) ...[
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  key: ValueKey('workflow-events-off-${wf.id}'),
+                                  tooltip: l10n.wfEventsListTooltip,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints.tightFor(width: 22, height: 22),
+                                  iconSize: 13,
+                                  icon: Icon(LucideIcons.zap, color: ZestTokens.brandInk),
+                                  onPressed: widget.onTurnOffEvents,
+                                ),
+                              ],
                               if (outcome.label.isNotEmpty) ...[
                                 const SizedBox(width: 8),
                                 Text(
@@ -342,7 +371,9 @@ class _WorkflowRowState extends State<_WorkflowRow> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  _metaLine(l10n, wf),
+                                  widget.onTurnOffEvents == null
+                                      ? _metaLine(l10n, wf)
+                                      : '${_metaLine(l10n, wf)} · ${l10n.wfEventsListBadge}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(

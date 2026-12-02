@@ -269,23 +269,55 @@ class UpdateCheckService {
 /// Returns a negative number if [a] < [b], zero if equal, positive if
 /// [a] > [b]. A `+build` suffix is ignored, missing trailing components are
 /// treated as 0 (`"1.5" == "1.5.0"`), and any non-numeric component is 0 so
-/// a malformed manifest can never claim to be "newer".
+/// a malformed manifest can never claim to be "newer". A pre-release
+/// (`"5.0.0-rc1"`, after the first `-`) is lower than its release and
+/// ordered as semantic versioning orders them (`"rc.2" < "rc.10"`,
+/// `"beta" < "rc1"`).
 int compareVersions(String a, String b) {
-  List<int> parts(String v) => v
-      .split('+')
-      .first
-      .split('.')
-      .map((p) => int.tryParse(p.trim()) ?? 0)
-      .toList();
-  final pa = parts(a);
-  final pb = parts(b);
+  (List<int>, String?) parts(String v) {
+    final plain = v.split('+').first;
+    final dash = plain.indexOf('-');
+    final core = dash < 0 ? plain : plain.substring(0, dash);
+    final pre = dash < 0 ? null : plain.substring(dash + 1).trim();
+    return (core.split('.').map((p) => int.tryParse(p.trim()) ?? 0).toList(), pre);
+  }
+
+  final (pa, preA) = parts(a);
+  final (pb, preB) = parts(b);
   final n = pa.length > pb.length ? pa.length : pb.length;
   for (var i = 0; i < n; i++) {
     final x = i < pa.length ? pa[i] : 0;
     final y = i < pb.length ? pb[i] : 0;
     if (x != y) return x - y;
   }
-  return 0;
+  if (preA == preB) return 0;
+  if (preA == null) return 1;
+  if (preB == null) return -1;
+  return _comparePreRelease(preA, preB);
+}
+
+/// Two pre-release tags as semantic versioning orders them: dot by dot,
+/// numbers by value and below words, words by their characters, and a tag
+/// that is the start of the other lower.
+int _comparePreRelease(String a, String b) {
+  final ia = a.split('.');
+  final ib = b.split('.');
+  for (var i = 0; i < ia.length && i < ib.length; i++) {
+    final na = int.tryParse(ia[i]);
+    final nb = int.tryParse(ib[i]);
+    final int c;
+    if (na != null && nb != null) {
+      c = na.compareTo(nb);
+    } else if (na != null) {
+      c = -1;
+    } else if (nb != null) {
+      c = 1;
+    } else {
+      c = ia[i].compareTo(ib[i]);
+    }
+    if (c != 0) return c;
+  }
+  return ia.length.compareTo(ib.length);
 }
 
 /// Whether [latest] is a major update for a copy that runs [current]: its

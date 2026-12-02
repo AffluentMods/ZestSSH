@@ -7,6 +7,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/screens/purchase/plan_popover.dart' show planWordsFit;
 import 'package:zestssh/ui/screens/purchase/upgrade_screen.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/ui/widgets/button_box.dart';
@@ -246,8 +247,10 @@ class PricingModal extends ConsumerWidget {
         border: Border.all(color: AppColors.v3BorderSubtle),
         color: AppColors.v3Surface,
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      // A Wrap: on a phone the two parts go on two lines (a Row ran over).
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             l10n.pricingTeamsPrice,
@@ -388,13 +391,24 @@ class _TierCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
             child: Column(
               children: [
-                // Tier name
-                Text(
-                  tierName,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.v3TextPrimary,
+                // Tier name (a plan's full name: centred on two lines
+                // where the card is narrow, and on a phone, where the three
+                // cards are narrower than a long word, drawn smaller rather
+                // than broken in two)
+                LayoutBuilder(
+                  builder: (context, box) => Text(
+                    tierName,
+                    textAlign: TextAlign.center,
+                    style: planWordsFit(
+                      context,
+                      tierName,
+                      TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.v3TextPrimary,
+                      ),
+                      box.maxWidth,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),

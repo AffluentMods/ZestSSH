@@ -48,9 +48,13 @@ void main() {
 
   for (final MapEntry(key: language, value: strings) in languages.entries) {
     test('$language: what is sold is not sync', () {
+      // Juiced's full name (Hosted Sync - Juiced) is a plan's name, not a
+      // line selling sync: the words around it are what is looked at.
+      final juicedName = strings['narrowSidebarTierJuiced'] as String;
+      expect(juicedName, endsWith(' - Juiced'));
       final selling = {
         for (final key in sellingLines)
-          if (sync.hasMatch('${strings[key]}')) key: strings[key],
+          if (sync.hasMatch('${strings[key]}'.replaceAll(juicedName, ''))) key: strings[key],
       };
       expect(selling, isEmpty);
     });

@@ -50,6 +50,25 @@ class ProfilePreferences implements SharedPreferences {
   /// is open.
   static const layered = {'app_locale', 'app_theme_id', 'custom_accent_color', 'follow_system_theme'};
 
+  /// Keys that were the computer's in an earlier build and are a person's now. What the computer's
+  /// store still holds under one was written by whichever profile was open then, and nothing says
+  /// which: it is no profile's, so it is never read into one, and goes when a profile opens. (The
+  /// hosts chosen for AI apps: each person chooses theirs again.)
+  static const onceOfTheDevice = {'mcp_host_scopes'};
+
+  /// Keys that were the device's in a build before they became a person's, and
+  /// can hold what a person typed: the copy left in the system's store is read
+  /// by nothing any more, and goes at the start ([dropDeviceCopies]). It is
+  /// never moved into a profile: whose it was is not known.
+  static const onceDevice = {'command_window_history'};
+
+  /// Removes from the system's store [device] what [onceDevice] names.
+  static Future<void> dropDeviceCopies(SharedPreferences device) async {
+    for (final key in onceDevice) {
+      if (device.containsKey(key)) await device.remove(key);
+    }
+  }
+
   Map<String, Object>? _person;
   AppDatabase? _db;
   final _waiting = <String, Object?>{};
@@ -65,6 +84,9 @@ class ProfilePreferences implements SharedPreferences {
     _db = db;
     _person = await readStored(db);
     _waiting.clear();
+    for (final key in onceOfTheDevice) {
+      if (_device.containsKey(key)) await _device.remove(key);
+    }
   }
 
   /// The same database opened again after the lock: what was written while it

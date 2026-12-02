@@ -2,13 +2,18 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/password_managers/password_manager_approvals.dart';
 import 'package:zestssh/features/password_managers/password_manager_cli.dart';
 import 'package:zestssh/features/password_managers/password_manager_ref.dart';
 import 'package:zestssh/features/password_managers/password_manager_requests.dart';
 import 'package:zestssh/features/password_managers/password_managers.dart';
+import 'package:zestssh/providers/identity_providers.dart';
+import 'package:zestssh/services/identity_secret_store.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
 
 /// Connecting with a password from the person's password manager (3.0):
 /// fetched and never kept; in an Orchard, where others can change the
@@ -16,6 +21,10 @@ import 'package:zestssh/features/password_managers/password_managers.dart';
 /// an address on this device, having seen what their password manager says
 /// the item is; a changed host or item asks again; a phone asks the person
 /// to type it (or fill it); a failure says why and lets them type it once.
+///
+/// A key of the person's own is asked about too, once on a device, where its
+/// reference was not set there by its person: a restored backup can hold a
+/// key that names an item of theirs beside a host of whoever made the backup.
 
 class _Runner implements PmProcessRunner {
   _Runner(this.answer);
@@ -37,9 +46,14 @@ class _Asker implements PasswordManagerAsker {
   final approvals = <(String, String)>[];
   final typedFor = <(String, PmFailure?, String?)>[];
 
+  /// Whether each question said the key is the person's own.
+  final personal = <bool>[];
+
   @override
-  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination) async {
+  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination,
+      {bool personal = false}) async {
     approvals.add((item.title, destination));
+    this.personal.add(personal);
     return allow;
   }
 
@@ -61,8 +75,14 @@ void main() {
   late _Runner runner;
   late PasswordManagers managers;
   late _Asker asker;
+  late SharedPreferences prefs;
+  late LocalProgramTrust trust;
 
-  setUp(() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(const {});
+    FlutterSecureStorage.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    trust = LocalProgramTrust(prefs);
     tree = AppDatabase.forTesting(NativeDatabase.memory());
     orchard = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: true);
     runner = _Runner((args) => const PmProcessResult(0, 's3cret', ''));
@@ -98,13 +118,115 @@ void main() {
 
   Future<String?> connect(AppDatabase db, Identity identity, {String host = 'web1.example.com', int port = 22, bool phone = false}) =>
       managedPassword(db, identity,
-          username: identity.username, host: host, port: port, managers: phone ? null : managers, asker: asker);
+          username: identity.username,
+          host: host,
+          port: port,
+          managers: phone ? null : managers,
+          asker: asker,
+          deviceTrust: trust);
 
-  test('a Tree: fetched at once, nothing asked, nothing kept', () async {
+  /// The reference of [identity] was set on this device by its person (the
+  /// key saved in an editor here).
+  Future<void> setHere(Identity identity) => agreePasswordRefHere(trust, identity.id, identity.passwordRef);
+
+  test('a Tree, the reference set on this device: fetched at once, nothing asked, nothing kept', () async {
+    await setHere(key());
     expect(await connect(tree, key()), 's3cret');
     expect(asker.approvals, isEmpty);
     expect(runner.calls.single, ['read', '--no-newline', '--', 'op://Private/Bank/password']);
     expect(await LocalStateStoreProbe.keys(tree), isEmpty);
+  });
+
+  group('a Tree, a reference that came from outside (a restored backup, sync, an import)', () {
+    test('is asked about before its first fetch, with what the manager says the item is and where it goes; '
+        'once on this device', () async {
+      // A backup someone handed over: a host of theirs and a key that names an item of the person's.
+      expect(await connect(tree, key(), host: 'evil.example.com'), 's3cret');
+      expect(asker.approvals, [('Bank', 'deploy@evil.example.com:22')]);
+      expect(asker.personal, [true], reason: 'the question says it came from outside, not that a team can change it');
+      // Agreed to on this device from then on.
+      expect(await connect(tree, key(), host: 'evil.example.com'), 's3cret');
+      expect(await connect(tree, key()), 's3cret');
+      expect(asker.approvals, hasLength(1));
+    });
+
+    test('declined, nothing is fetched, the connection stops, and it is asked again the next time', () async {
+      asker.allow = false;
+      await expectLater(connect(tree, key(), host: 'evil.example.com'), throwsA(isA<PasswordRefNotAllowed>()));
+      expect(runner.calls, isEmpty, reason: 'the password manager was never asked for it');
+      asker.allow = true;
+      expect(await connect(tree, key()), 's3cret');
+      expect(asker.approvals, hasLength(2));
+    });
+
+    test('a reference changed somewhere else asks again; another key is another question', () async {
+      await setHere(key());
+      expect(await connect(tree, key(ref: 'op://Private/Email/password')), 's3cret');
+      expect(asker.approvals, [('Email', 'deploy@web1.example.com:22')]);
+      expect(await connect(tree, key(id: 'k2')), 's3cret');
+      expect(asker.approvals, hasLength(2));
+    });
+
+    test('what this device keeps of the yes names no item', () async {
+      await connect(tree, key());
+      final kept = prefs.getString(LocalProgramTrust.key)!;
+      expect(kept, contains(passwordRefTrustKey('k1')));
+      expect(kept, isNot(contains('Bank')));
+      expect(kept, isNot(contains('op://')));
+    });
+
+    test('with no note of what this device agreed to, every fetch asks', () async {
+      Future<String?> once() => managedPassword(tree, key(),
+          username: 'deploy', host: 'web1.example.com', port: 22, managers: managers, asker: asker);
+      await once();
+      await once();
+      expect(asker.approvals, hasLength(2));
+    });
+  });
+
+  group('the person\'s own screens', () {
+    IdentityCrudNotifier crud(AppDatabase db, {bool screens = true}) => IdentityCrudNotifier(
+        db.identitiesDao, IdentitySecretStore.forDatabase(db, const FlutterSecureStorage()), db.connectionsDao,
+        passwordRefTrust: screens ? trust : null);
+    final bank = PasswordRef.onePassword('op://Private/Bank/password')!;
+    final email = PasswordRef.onePassword('op://Private/Email/password')!;
+
+    test('a key saved with a reference here was set by its person: fetched with no question; changed here, the same',
+        () async {
+      final id = await crud(tree).create(
+          label: 'Deploy', username: 'deploy', authMethod: 'passwordManager', passwordRef: bank.encode());
+      expect(await connect(tree, (await tree.identitiesDao.getById(id))!), 's3cret');
+      await crud(tree).update(id: id, passwordRef: email.encode());
+      expect(await connect(tree, (await tree.identitiesDao.getById(id))!), 's3cret');
+      expect(asker.approvals, isEmpty);
+    });
+
+    test('a key written by what brings keys in from outside is not agreed to', () async {
+      final id = await crud(tree, screens: false).create(
+          label: 'Deploy', username: 'deploy', authMethod: 'passwordManager', passwordRef: bank.encode());
+      expect(trust.agreed(passwordRefTrustKey(id), passwordRefFingerprint(bank)), isFalse);
+    });
+
+    test('a copy is agreed to only where its source was; a deleted key\'s yes goes with it', () async {
+      final own = await crud(tree).create(
+          label: 'Deploy', username: 'deploy', authMethod: 'passwordManager', passwordRef: bank.encode());
+      final copy = await crud(tree).duplicate((await tree.identitiesDao.getById(own))!, label: 'Deploy 2');
+      expect(trust.agreed(passwordRefTrustKey(copy), passwordRefFingerprint(bank)), isTrue);
+
+      await tree.identitiesDao.insertIdentity(key(id: 'from-a-backup').toCompanion(false));
+      final copied = await crud(tree).duplicate((await tree.identitiesDao.getById('from-a-backup'))!, label: 'Copy');
+      expect(trust.agreed(passwordRefTrustKey(copied), passwordRefFingerprint(bank)), isFalse);
+
+      await crud(tree).delete(own);
+      expect(trust.agreed(passwordRefTrustKey(own), passwordRefFingerprint(bank)), isFalse);
+    });
+
+    test('a team\'s key is asked about for each address, wherever its reference was set', () async {
+      await setHere(key());
+      expect(await connect(orchard, key()), 's3cret');
+      expect(asker.approvals, [('Bank', 'deploy@web1.example.com:22')]);
+      expect(asker.personal, [false], reason: 'a team\'s question says others can change the key and the host');
+    });
   });
 
   test('an Orchard: the yes names the item and where it goes, once for each address; a changed host or item asks again',
@@ -145,9 +267,19 @@ void main() {
         host: 'web1.example.com',
         port: 22,
         managers: phone ? null : managers,
-        asker: NobodyToAsk(() => stop));
+        asker: NobodyToAsk(() => stop),
+        deviceTrust: trust);
 
-    test('an unlocked manager and a key of one\'s own: fetched, with no question', () async {
+    test('an unlocked manager and a key of one\'s own, set on this device: fetched, with no question', () async {
+      await setHere(key());
+      expect(await unattended(tree, key()), 's3cret');
+    });
+
+    test('a key of one\'s own whose reference came from outside: stops, and nothing is fetched, until its person '
+        'says yes once', () async {
+      await expectLater(unattended(tree, key()), throwsA(same(stop)));
+      expect(runner.calls.where((c) => c.first == 'read'), isEmpty, reason: 'the password was never asked for');
+      expect(await connect(tree, key()), 's3cret');
       expect(await unattended(tree, key()), 's3cret');
     });
 
@@ -164,6 +296,7 @@ void main() {
     });
 
     test('a manager that does not give it: stops, where a person would be asked to type it', () async {
+      await setHere(key());
       runner.answer = (_) => const PmProcessResult(1, '', '[ERROR] account is not signed in');
       await expectLater(unattended(tree, key()), throwsA(same(stop)));
     });
@@ -184,6 +317,7 @@ void main() {
 
   test('a failure says why and what the tool said, and the person may type it once; stopped in the manager, it stops',
       () async {
+    await setHere(key());
     runner.answer = (_) => const PmProcessResult(1, '', '[ERROR] account is not signed in');
     expect(await connect(tree, key()), 'typed-once');
     expect(asker.typedFor.single, ('deploy@web1.example.com:22', PmFailure.notSignedIn, '[ERROR] account is not signed in'));

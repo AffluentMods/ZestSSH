@@ -4,6 +4,18 @@ import 'package:xterm/src/core/mouse/button.dart';
 import 'package:xterm/src/core/mouse/button_state.dart';
 
 abstract class MouseReporter {
+  /// The last column and row the normal encoding reports (1-based). A
+  /// position is one character, 32 and its number, and a program that asked
+  /// for this encoding reads it as one byte. What is reported here goes out
+  /// as UTF-8 text, where a character above 127 is two bytes: past 95 the
+  /// program read a wrong position and took the byte left over as a key
+  /// typed into it. There nothing is reported, as with a terminal that
+  /// cannot say the position (a program that wants more columns asks for
+  /// the SGR encoding, mode 1006).
+  static const normalLimit = 95;
+
+  /// The report of [button] in [state] at [position], or an empty string
+  /// where [reportMode] cannot say the position (see [normalLimit]).
   static String report(
     TerminalMouseButton button,
     TerminalMouseButtonState state,
@@ -17,6 +29,9 @@ abstract class MouseReporter {
     switch (reportMode) {
       case MouseReportMode.normal:
       case MouseReportMode.utf:
+        if (reportMode == MouseReportMode.normal && (x > normalLimit || y > normalLimit)) {
+          return '';
+        }
         // Button ID 3 is used to signal a button release.
         final buttonID = state == TerminalMouseButtonState.up ? 3 : button.id;
         // The button ID is reported as shifted by 32 to produce a printable
@@ -52,7 +67,8 @@ abstract class MouseReporter {
   /// none ([button] null: a move, for a program that asked for every one,
   /// mode 1003). As xterm reports it: the button's code with 32 added for a
   /// move, 3 for no button, in the program's encoding; a move is always a
-  /// press-like report (`M`), never a release.
+  /// press-like report (`M`), never a release. An empty string where
+  /// [reportMode] cannot say the position (see [normalLimit]).
   static String reportMotion(
     TerminalMouseButton? button,
     CellOffset position,
@@ -64,6 +80,9 @@ abstract class MouseReporter {
     switch (reportMode) {
       case MouseReportMode.normal:
       case MouseReportMode.utf:
+        if (reportMode == MouseReportMode.normal && (x > normalLimit || y > normalLimit)) {
+          return '';
+        }
         String coord(int v) => (reportMode == MouseReportMode.normal && v > 223) ||
                 (reportMode == MouseReportMode.utf && v > 2015)
             ? '\x00'

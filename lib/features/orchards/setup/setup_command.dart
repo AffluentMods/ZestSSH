@@ -7,6 +7,7 @@ import 'package:zestssh/features/orchards/setup/setup_snapshot.dart';
 import 'package:zestssh/features/orchards/setup/setup_words.dart';
 import 'package:zestssh/features/orchards/sync/crate_server.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/utils/hidden_characters.dart';
 
 // The setup file from a terminal (3.0): what follows "admin" on
 // the app's own command line, and what running it does and says. It does
@@ -141,6 +142,23 @@ class AdminResult {
   String get text => lines.join('\n');
 }
 
+/// [line] as it is sent to a terminal and kept in the file --out names:
+/// whatever it holds, a control character (C0, DEL, C1) or a line or
+/// paragraph separator in it is shown as what it is ([visibleCharacter])
+/// and never sent, so nothing a line carries acts on the terminal or ends
+/// the line. The names in a line are quoted before they come here
+/// ([SetupShow.inTerminal]); this is for the rest: what a server said, an
+/// error's own words, a file's path.
+String adminLineShown(String line) {
+  bool acts(int c) => c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029;
+  if (!line.runes.any(acts)) return line;
+  final out = StringBuffer();
+  for (final rune in line.runes) {
+    acts(rune) ? out.write(visibleCharacter(rune)) : out.writeCharCode(rune);
+  }
+  return out.toString();
+}
+
 /// An Orchard this device holds that this account can use.
 typedef AdminOrchard = ({String id, String name});
 
@@ -160,9 +178,15 @@ Future<AdminResult> runAdminCommand(
   void Function(String line)? progress,
 }) async {
   final lines = <String>[];
+  // What is said goes to a terminal, and into a file a person or a script
+  // reads line by line. The team's names in it are its members' to choose,
+  // so each is quoted ([show]), and no line carries a control character
+  // ([adminLineShown]).
+  const show = SetupShow.inTerminal();
   void say(String line) {
-    lines.add(line);
-    progress?.call(line);
+    final shown = adminLineShown(line);
+    lines.add(shown);
+    progress?.call(shown);
   }
 
   AdminResult end(int code) => AdminResult(code, lines);
@@ -183,7 +207,7 @@ Future<AdminResult> runAdminCommand(
       say(l10n.setupFileChosen(command.file));
       say(l10n.setupFileProblemsTitle);
       for (final p in read.problems) {
-        say('  ! ${setupFileProblemWords(p, l10n)}');
+        say('  ! ${setupFileProblemWords(p, l10n, show: show)}');
       }
       return end(AdminExit.failed);
     }
@@ -196,7 +220,7 @@ Future<AdminResult> runAdminCommand(
   try {
     all = await orchards();
   } catch (e) {
-    say(setupErrorWords(e, l10n));
+    say(setupErrorWords(e, l10n, show: show));
     return end(AdminExit.failed);
   }
   final wanted = command.orchard ?? file?.orchard;
@@ -207,7 +231,9 @@ Future<AdminResult> runAdminCommand(
         if (setupNameKey(o.name) == setupNameKey(wanted)) o,
     ];
     if (called.length != 1) {
-      say(called.isEmpty ? l10n.setupCliNoOrchard(wanted) : l10n.setupCliManyOrchards(wanted));
+      say(called.isEmpty
+          ? l10n.setupCliNoOrchard(show.orchard(wanted))
+          : l10n.setupCliManyOrchards(show.orchard(wanted)));
       return end(AdminExit.failed);
     }
     orchard = called.single;
@@ -216,16 +242,16 @@ Future<AdminResult> runAdminCommand(
   } else {
     say(all.isEmpty
         ? l10n.setupCliNoOrchards
-        : l10n.setupCliWhichOrchard([for (final o in all) o.name].join(l10n.listSeparator)));
+        : l10n.setupCliWhichOrchard([for (final o in all) show.orchard(o.name)].join(l10n.listSeparator)));
     return end(AdminExit.failed);
   }
-  say(l10n.setupCliOrchard(orchard.name));
+  say(l10n.setupCliOrchard(show.orchard(orchard.name)));
 
   final OrchardSnapshot now;
   try {
     now = await runner.snapshot(orchard.id);
   } catch (e) {
-    say(setupErrorWords(e, l10n));
+    say(setupErrorWords(e, l10n, show: show));
     return end(AdminExit.failed);
   }
 
@@ -241,7 +267,7 @@ Future<AdminResult> runAdminCommand(
     if (export.leftOut.isNotEmpty) {
       say(l10n.setupLeftOutTitle);
       for (final x in export.leftOut) {
-        say('  - ${setupLeftOutWords(x, l10n)}');
+        say('  - ${setupLeftOutWords(x, l10n, show: show)}');
       }
     }
     return end(AdminExit.ok);
@@ -249,7 +275,7 @@ Future<AdminResult> runAdminCommand(
 
   say(l10n.setupFileChosen(command.file));
   final plan = await planSetup(file!, now);
-  for (final line in setupPlanText(plan, l10n).split('\n')) {
+  for (final line in setupPlanText(plan, l10n, show: show).split('\n')) {
     say(line);
   }
   if (!plan.canApply) return end(AdminExit.inTheWay);
@@ -272,7 +298,8 @@ Future<AdminResult> runAdminCommand(
     now,
     runner.actions(orchard.id),
     onStep: (step, i) =>
-        say(l10n.setupPair(l10n.setupApplying(i + 1, plan.steps.length), setupStepWords(step, l10n).title)),
+        say(l10n.setupPair(
+            l10n.setupApplying(i + 1, plan.steps.length), setupStepWords(step, l10n, show: show).title)),
   );
   final failed = outcome.failed;
   if (failed == null) {
@@ -281,8 +308,8 @@ Future<AdminResult> runAdminCommand(
     return end(AdminExit.ok);
   }
   final error = outcome.error ?? '';
-  say(l10n.setupStoppedAt(setupStepWords(failed, l10n).title));
-  say('  ! ${setupErrorWords(error, l10n)}');
+  say(l10n.setupStoppedAt(setupStepWords(failed, l10n, show: show).title));
+  say('  ! ${setupErrorWords(error, l10n, show: show)}');
   if (error is OrchardServerException && error.recentSignInRequired) say('  ${l10n.setupCliSignInFirst}');
   say(l10n.setupStopped(outcome.done.length, outcome.left.length));
   return end(AdminExit.stopped);

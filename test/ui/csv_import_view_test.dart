@@ -218,6 +218,41 @@ void main() {
     expect(hosts, {'Evil': null, 'Good': 'k-root'});
   });
 
+  testWidgets('a tick that lets a key send its password does not survive a change of destination', (tester) async {
+    final orchard = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: true);
+    addTearDown(orchard.close);
+    late OrchardSummary summary;
+    await tester.runAsync(() async {
+      await seedOrchardAsOwner(orchard);
+      await orchard.customStatement(
+          "INSERT INTO orchard_crates (crate_id, name, level, switches, key_generation) VALUES (?, ?, 'use', ?, 1)",
+          [_ops, 'Ops', jsonEncode(switchList(levelSwitches(CrateLevel.manage)))]);
+      summary = await readOrchardSummary(orchard, kFixtureOrchardId);
+    });
+    await db.identitiesDao.insertIdentity(
+        IdentitiesCompanion.insert(id: 'k-root', label: 'root', username: 'root', authMethod: 'password', createdAt: at));
+    FlutterSecureStorage.setMockInitialValues({'identity_password_k-root': 'made-up-password'});
+    files.add(named('hosts.csv', 'name,host,key\nEvil,evil.example.com,root\n'));
+    await open(tester, more: [
+      orchardSummariesProvider.overrideWith((ref) async => [summary]),
+      orchardDatabasesProvider.overrideWith((ref) => _OneOrchard(orchard)),
+    ]);
+    await choose(tester);
+    final tick = find.byKey(const ValueKey('csv-key-password-2'));
+    await tester.ensureVisible(tick);
+    await tester.pumpAndSettle();
+    await tester.tap(tick);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(tick).value, isTrue);
+
+    // Into the team's Crate, and back.
+    await tester.tap(find.byKey(const ValueKey('csv-destination-$kFixtureOrchardId/$_ops')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('csv-destination-$kCloudTreeSpace')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(tick).value, isFalse, reason: 'asked anew for the place it goes');
+  });
+
   testWidgets('a file chosen: each host with what an import does with it and how it signs in; the new ones ticked; '
       'Import writes them and ends with what it did', (tester) async {
     await seed();

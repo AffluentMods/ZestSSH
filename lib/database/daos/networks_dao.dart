@@ -59,9 +59,12 @@ class NetworksDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> deleteNetwork(String id) => transaction(() async {
         // Delete-propagation tombstone so the network is removed on other
-        // devices; the merge cascades its host/port-forward overrides on the
-        // other side. In the delete's transaction, so a delete a team vault
-        // refuses leaves none.
+        // devices. What hosts and forwards had set for it is deleted by the
+        // caller, each row with a mark of its own (NetworkRepository.delete);
+        // a device whose rows carry no such mark sweeps them once the
+        // network is gone (SyncDataService, after applying deletions). In
+        // the delete's transaction, so a delete a team vault refuses leaves
+        // none.
         await attachedDatabase.tombstonesDao.mark('networks', id);
         await (delete(networks)..where((t) => t.id.equals(id))).go();
       });
@@ -75,11 +78,24 @@ class NetworksDao extends DatabaseAccessor<AppDatabase>
 
   // ── HostNetworkOverrides ─────────────────────────────────────────
 
+  /// The rules of [hostId], the one written last first ([_newestFirst]):
+  /// where two rows exist for one network, the first of them is the one a
+  /// connection reads ([getOverride]).
   Future<List<HostNetworkOverrideRow>> getOverridesForHost(String hostId) {
     return (select(hostNetworkOverrides)
-          ..where((t) => t.connectionId.equals(hostId)))
+          ..where((t) => t.connectionId.equals(hostId))
+          ..orderBy(_newestFirst))
         .get();
   }
+
+  /// The order that decides between two rows for one host and network: the
+  /// one written last, then the one made last, then by id, so that the same
+  /// row is the one read on every call.
+  static List<OrderClauseGenerator<$HostNetworkOverridesTable>> get _newestFirst => [
+    (t) => OrderingTerm(expression: t.updatedAt, mode: OrderingMode.desc),
+    (t) => OrderingTerm(expression: t.createdAt, mode: OrderingMode.desc),
+    (t) => OrderingTerm(expression: t.id),
+  ];
 
   /// All override rows across every host - used by the backup/sync dump
   /// (`SyncDataService.gatherAll`). Mirrors [getAll] for the parent table.
@@ -105,13 +121,21 @@ class NetworksDao extends DatabaseAccessor<AppDatabase>
         .getSingleOrNull();
   }
 
+  /// The rule of [hostId] on [networkId] that a connection reads. The pair
+  /// has no unique index, and two rows for one pair have existed (two
+  /// devices that each made one): the row written last is the rule
+  /// ([_newestFirst]), the same one on every call. (It asked for a single
+  /// row and threw on two, and a connection then went on with the host as
+  /// saved, its rule unread.)
   Future<HostNetworkOverrideRow?> getOverride({
     required String hostId,
     required String networkId,
   }) {
     return (select(hostNetworkOverrides)
           ..where((t) =>
-              t.connectionId.equals(hostId) & t.networkId.equals(networkId)))
+              t.connectionId.equals(hostId) & t.networkId.equals(networkId))
+          ..orderBy(_newestFirst)
+          ..limit(1))
         .getSingleOrNull();
   }
 
@@ -138,24 +162,36 @@ class NetworksDao extends DatabaseAccessor<AppDatabase>
     return into(hostNetworkOverrides).insertOnConflictUpdate(entry);
   }
 
-  Future<void> deleteOverride(String id) {
-    return (delete(hostNetworkOverrides)..where((t) => t.id.equals(id)))
-        .go();
-  }
+  /// Removes a host's setting for a network (the network is back on the
+  /// host's own settings there).
+  Future<void> deleteOverride(String id) =>
+      _deleteOverridesWhere((t) => t.id.equals(id));
 
   /// Used when a host is deleted - wipes all overrides referencing it.
-  Future<void> deleteOverridesForHost(String hostId) {
-    return (delete(hostNetworkOverrides)
-          ..where((t) => t.connectionId.equals(hostId)))
-        .go();
-  }
+  Future<void> deleteOverridesForHost(String hostId) =>
+      _deleteOverridesWhere((t) => t.connectionId.equals(hostId));
 
   /// Used when a network is deleted - wipes all overrides referencing it
   /// across every host. Hosts with overrides for a deleted network simply
   /// fall back to their base config.
-  Future<void> deleteOverridesForNetwork(String networkId) {
-    return (delete(hostNetworkOverrides)
-          ..where((t) => t.networkId.equals(networkId)))
-        .go();
-  }
+  Future<void> deleteOverridesForNetwork(String networkId) =>
+      _deleteOverridesWhere((t) => t.networkId.equals(networkId));
+
+  /// Deletes the overrides [filter] picks, each with the mark that removes
+  /// it on the person's other devices too. A row deleted with no mark stayed
+  /// on those devices and came back from their next push: the host went to
+  /// the address, jump host or proxy that had been taken off it for that
+  /// network. In one transaction, so a delete a team vault refuses leaves no
+  /// mark. A setting made again for the same host and network is a new row
+  /// with an id of its own, which the old mark does not hold back.
+  Future<void> _deleteOverridesWhere(
+    Expression<bool> Function($HostNetworkOverridesTable t) filter,
+  ) =>
+      transaction(() async {
+        final rows = await (select(hostNetworkOverrides)..where(filter)).get();
+        for (final row in rows) {
+          await attachedDatabase.tombstonesDao.mark('host_network_overrides', row.id);
+        }
+        await (delete(hostNetworkOverrides)..where(filter)).go();
+      });
 }

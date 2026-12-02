@@ -22,6 +22,7 @@ import 'package:zestssh/features/screens/phone/phone_screen_view.dart';
 import 'package:zestssh/features/screens/session/screen_clipboard.dart';
 import 'package:zestssh/features/screens/session/screen_shell_service.dart';
 import 'package:zestssh/features/screens/session/screen_target.dart';
+import 'package:zestssh/features/screens/view/screen_controller.dart';
 import 'package:zestssh/features/screens/view/screen_privacy_cover.dart';
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
@@ -30,6 +31,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
+import 'package:zestssh/ui/screens/editor/editor_workspace.dart';
 
 import '../features/screens/screen_clipboard_test.dart' show FakeClipboardIo;
 import '../features/screens/view/screen_view_fixture.dart';
@@ -42,6 +44,23 @@ class _Trust implements ScreenTrust {
   Future<bool> ask(ScreenCertificate presented, {String? previous}) async => true;
   @override
   Future<void> remember(ScreenCertificate cert) async {}
+}
+
+/// The editor's tabs as the desktop shell hosts them, put in front or behind by the test.
+class _Editor extends EditorWorkspace {
+  _Editor() {
+    hostedInShell = true;
+  }
+
+  bool _shown = false;
+
+  @override
+  bool get front => _shown;
+
+  void show(bool on) {
+    _shown = on;
+    notifyListeners();
+  }
 }
 
 void main() {
@@ -92,7 +111,10 @@ void main() {
     return (shell, engine);
   }
 
-  Future<void> pumpPane(WidgetTester tester, ScreenShellService shell, {bool recording = false, bool visible = true}) async {
+  /// [paneShown] false: the main window shows a section with no session tab (Hosts, Settings), so
+  /// the screen's pane is not in the tree. [editor]: the in-app editor's tabs.
+  Future<void> pumpPane(WidgetTester tester, ScreenShellService shell,
+      {bool recording = false, bool visible = true, bool paneShown = true, EditorWorkspace? editor}) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -112,12 +134,17 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         recordingModeProvider.overrideWith((ref) => recording),
+        if (editor != null) editorWorkspaceProvider.overrideWith((ref) => editor),
       ],
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         locale: const Locale('en'),
-        home: Scaffold(body: ScreenPane(sessionId: 's1', sessionState: state, front: visible, visible: visible)),
+        home: Scaffold(
+          body: paneShown
+              ? ScreenPane(sessionId: 's1', sessionState: state, front: visible, visible: visible)
+              : const Center(child: Text('Hosts')),
+        ),
       ),
     ));
     await tester.pump();
@@ -200,6 +227,171 @@ void main() {
       await ScreenWindows.instance.handle(kScreenWindowFocusMethod, null, window);
       await tester.pump();
       expect(tester.takeException(), isNull);
+      await finish(tester);
+    });
+
+    // The clipboard is the session's, not its tab's: the main window shows Hosts, Keys or Settings
+    // (no session tab at all) while the screen is in a window of its own. (The tab's pane kept the
+    // link, so leaving the terminals turned the clipboard off in the engine, nothing the remote
+    // copied came here, and the window's paste was answered by a pane that was gone.)
+    testWidgets('a screen in a window of its own while the main window shows no session tab: the clipboard stays '
+        'shared, the remote\'s text comes here, this computer\'s goes as the window\'s picture takes the keyboard, '
+        'and the server goes on sending', (tester) async {
+      final backend = FakeWindowBackend();
+      final before = ScreenWindows.instance.backend;
+      ScreenWindows.instance.backend = backend;
+      addTearDown(() async {
+        await ScreenWindows.instance.closeAll();
+        ScreenWindows.instance.backend = before;
+      });
+      io.text = 'copied here';
+      final (shell, engine) = await connectScreen(tester);
+      await pumpPane(tester, shell);
+      final session = shell.session!;
+      expect(
+          await ScreenWindows.instance.open(
+              session, ScreenWindowPayload(sessionId: 's1', handle: session.handle, protocol: ScreenProtocol.vnc)),
+          isTrue);
+      await tester.pump();
+      final window = backend.payloads.keys.single;
+      await ScreenWindows.instance.handle(kScreenWindowFrontMethod, true, window);
+      await tester.pump();
+
+      // Hosts is shown in the main window: the tab's pane is gone.
+      await pumpPane(tester, shell, paneShown: false);
+      expect(find.byType(ScreenPane), findsNothing);
+      expect(engine.clipboardShares, [true], reason: 'still shared in the engine');
+      expect((session.isPaused, engine.pauses), (false, 0), reason: 'the window shows the picture');
+      await remoteCopies(tester, engine, 'copied there');
+      expect(io.written, ['copied there']);
+      io.text = 'copied here later';
+      await ScreenWindows.instance.handle(kScreenWindowFocusMethod, null, window);
+      await tester.pump();
+      expect(engine.clipboard.last, 'copied here later');
+      // Behind another program: the remote can put nothing here.
+      await ScreenWindows.instance.handle(kScreenWindowFrontMethod, false, window);
+      await remoteCopies(tester, engine, 'copied while away');
+      expect(io.written, ['copied there']);
+      await ScreenWindows.instance.handle(kScreenWindowFrontMethod, true, window);
+
+      // A session tab is shown again: the pane is one more view of the same link.
+      await pumpPane(tester, shell);
+      expect(find.byKey(const ValueKey('screen-in-own-window')), findsOneWidget);
+      expect(engine.clipboardShares, [true]);
+      await remoteCopies(tester, engine, 'copied there again');
+      expect(io.written, ['copied there', 'copied there again']);
+      await ScreenWindows.instance.bringBack('s1');
+      await tester.pump();
+      await tester.pump();
+      expect((session.isPaused, engine.pauses), (false, 0), reason: 'the tab shows it now');
+      expect(find.byTooltip(en.screenClipboardTurnOff), findsOneWidget);
+      await finish(tester);
+      expect(engine.clipboardShares.last, isFalse, reason: 'no view of the screen is left: nothing is shared');
+    });
+
+    testWidgets('a host whose clipboard goes on a paste, in a window of its own while the main window shows no '
+        'session tab: the window\'s paste still sends this computer\'s clipboard first', (tester) async {
+      final backend = FakeWindowBackend();
+      final before = ScreenWindows.instance.backend;
+      ScreenWindows.instance.backend = backend;
+      addTearDown(() async {
+        await ScreenWindows.instance.closeAll();
+        ScreenWindows.instance.backend = before;
+      });
+      io.text = 'a password copied elsewhere';
+      final (shell, engine) = await connectScreen(tester, options: ScreenOptions.forNewHost);
+      await pumpPane(tester, shell);
+      final session = shell.session!;
+      await ScreenWindows.instance.open(
+          session,
+          ScreenWindowPayload(
+              sessionId: 's1', handle: session.handle, protocol: ScreenProtocol.vnc, clipboardOnPaste: true));
+      await tester.pump();
+      final window = backend.payloads.keys.single;
+      await ScreenWindows.instance.handle(kScreenWindowFrontMethod, true, window);
+      await pumpPane(tester, shell, paneShown: false);
+      await ScreenWindows.instance.handle(kScreenWindowFocusMethod, null, window);
+      await tester.pump();
+      expect(engine.clipboard, isEmpty, reason: 'nothing as the picture takes the keyboard');
+      await ScreenWindows.instance.handle(kScreenWindowPasteMethod, null, window);
+      expect(engine.clipboard, ['a password copied elsewhere'], reason: 'gone before the window is answered');
+      await finish(tester);
+    });
+
+    // View only is the session's too. (Turned on inside the window, the tab did not know: each time
+    // the window came to the front the clipboard went to a screen that was only to be looked at, and
+    // back in its tab the screen took keys and clicks again.)
+    testWidgets('view only turned on in the screen\'s own window: nothing of the clipboard goes while it is, and '
+        'back in its tab, and after the terminals were left and come back to, the screen is still view only',
+        (tester) async {
+      final backend = FakeWindowBackend();
+      final before = ScreenWindows.instance.backend;
+      ScreenWindows.instance.backend = backend;
+      addTearDown(() async {
+        await ScreenWindows.instance.closeAll();
+        ScreenWindows.instance.backend = before;
+      });
+      io.text = 'copied here';
+      final (shell, engine) = await connectScreen(tester);
+      await pumpPane(tester, shell);
+      expect(engine.clipboard, ['copied here']);
+      final session = shell.session!;
+      await ScreenWindows.instance.open(
+          session, ScreenWindowPayload(sessionId: 's1', handle: session.handle, protocol: ScreenProtocol.vnc));
+      await tester.pump();
+      final window = backend.payloads.keys.single;
+
+      await ScreenWindows.instance.handle(kScreenWindowViewOnlyMethod, true, window);
+      await tester.pump();
+      io.text = 'copied here later';
+      await ScreenWindows.instance.handle(kScreenWindowFrontMethod, true, window);
+      await ScreenWindows.instance.handle(kScreenWindowFocusMethod, null, window);
+      await tester.pump();
+      expect(engine.clipboard, ['copied here'], reason: 'view only sends nothing');
+
+      await ScreenWindows.instance.bringBack('s1');
+      await tester.pump();
+      await tester.pump();
+      ScreenController controller() => tester.widget<ScreenView>(find.byType(ScreenView)).controller;
+      expect(controller().viewOnly, isTrue, reason: 'as it was set in the window');
+      engine.keys.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      expect(engine.keys, isEmpty);
+      expect(engine.clipboard, ['copied here']);
+
+      // Hosts and back: a new pane of the same session.
+      await pumpPane(tester, shell, paneShown: false);
+      await pumpPane(tester, shell);
+      expect(controller().viewOnly, isTrue);
+      await finish(tester);
+    });
+
+    // The terminals' area stays in the tree behind the in-app editor (off stage). A screen there is
+    // not seen: as a tab behind another. (It was neither paused nor kept from writing the remote's
+    // clipboard here while its person copied and pasted in the editor.)
+    testWidgets('behind the in-app editor: paused, and the remote can put nothing on this computer\'s clipboard; '
+        'in front again, the server sends and the clipboard is taken', (tester) async {
+      final editor = _Editor();
+      final (shell, engine) = await connectScreen(tester);
+      await pumpPane(tester, shell, editor: editor);
+      await remoteCopies(tester, engine, 'copied there');
+      expect(io.written, ['copied there']);
+      expect(engine.pauses, 0);
+
+      editor.show(true);
+      await tester.pump();
+      await tester.pump();
+      expect((shell.session!.isPaused, engine.pauses), (true, 1));
+      await remoteCopies(tester, engine, 'copied behind the editor');
+      expect(io.written, ['copied there'], reason: 'what comes while the picture is not seen is dropped');
+
+      editor.show(false);
+      await tester.pump();
+      await tester.pump();
+      expect((shell.session!.isPaused, engine.resumes), (false, 1));
+      await remoteCopies(tester, engine, 'copied after');
+      expect(io.written, ['copied there', 'copied after']);
       await finish(tester);
     });
 

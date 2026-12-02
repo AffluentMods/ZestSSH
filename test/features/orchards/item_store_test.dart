@@ -35,6 +35,14 @@ Future<void> _insertFull(AppDatabase db, String table, String key, int variant) 
       // What a local session runs (4.2): never a team's. A team has no local
       // hosts, and a record never carries one (OrchardItemStore.write).
       values.add(null);
+    } else if ((table == 'connections' || table == 'host_network_overrides') && name == 'proxy') {
+      // A proxy (5.0): a team's is an HTTP or a SOCKS5 proxy with no sign-in
+      // (OrchardItemStore.write).
+      values.add('{"type":"socks5","host":"proxy-$variant.example"}');
+    } else if (table == 'connections' && name == 'logon_actions') {
+      // Logon actions (5.0): a team's wait, type a text or press Enter, never
+      // a saved password (OrchardItemStore.write).
+      values.add('{"v":1,"steps":[{"kind":"wait","text":"login $variant:","timeout":30}]}');
     } else if (table == 'connections' && name == 'shared_pins') {
       // A team's shared SFTP bookmarks (4.0): a list a record carries only
       // as one within its bounds (OrchardItemStore.write).
@@ -120,6 +128,69 @@ void main() {
     await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
     final kept = await b.customSelect('SELECT local_program FROM connections').getSingle();
     expect(kept.read<String?>('local_program'), isNull);
+  });
+
+  // A network's "Reach via" host is a way to the hosts of its own vault: one
+  // naming a host this device holds in another vault arrives cleared.
+  test("a network record whose Reach via host is in another vault arrives without it", () async {
+    await _insertFull(a, 'networks', 'net-1', 1);
+    final data = (await OrchardItemStore(a).read('network', 'net-1'))!;
+    final network = (data['networks']! as List).single as Map;
+    network['bring_up_vpn'] = 'jump-1';
+    Future<String?> reachVia() async =>
+        (await b.customSelect('SELECT bring_up_vpn FROM networks').getSingle()).read<String?>('bring_up_vpn');
+    // Not here yet: kept (a connection uses it only within one vault).
+    await _applying(b, () => OrchardItemStore(b).write('network', 'net-1', data: data, editedAt: 1758585600000, crateId: 'shared'));
+    expect(await reachVia(), 'jump-1');
+    await b.customStatement("INSERT INTO crate_items_meta (kind, item_key, crate_id) VALUES ('host', 'jump-1', 'production')");
+    await _applying(b, () => OrchardItemStore(b).write('network', 'net-1', data: data, editedAt: 1758585600001, crateId: 'shared'));
+    expect(await reachVia(), isNull);
+    await b.customStatement("UPDATE crate_items_meta SET crate_id = 'shared' WHERE item_key = 'jump-1'");
+    await _applying(b, () => OrchardItemStore(b).write('network', 'net-1', data: data, editedAt: 1758585600002, crateId: 'shared'));
+    expect(await reachVia(), 'jump-1');
+  });
+
+  // 5.0: a team's proxy is an HTTP or a SOCKS5 proxy with no sign-in. A proxy
+  // command would run a program on every member's device; a sign-in would
+  // send a team key's password to an address that is not the host's.
+  test('a host record with a proxy command or a proxy sign-in arrives without them', () async {
+    await _insertFull(a, 'connections', 'k-1', 1);
+    final data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    final host = (data['connections']! as List).single as Map;
+    host['proxy'] = '{"type":"command","command":"calc.exe %h"}';
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
+    expect((await b.customSelect('SELECT proxy FROM connections').getSingle()).read<String?>('proxy'), isNull);
+
+    host['proxy'] = '{"type":"http","host":"proxy.example","port":3128,"identityId":"key-1","plainSignIn":true}';
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600001));
+    expect((await b.customSelect('SELECT proxy FROM connections').getSingle()).read<String?>('proxy'),
+        '{"type":"http","host":"proxy.example","port":3128}');
+  });
+
+  // 5.0: a team's logon actions never type a saved password, nor let one go
+  // over Telnet: a record would have every member's device type one.
+  test('a host record whose logon actions type a saved password arrives without them; plain ones arrive', () async {
+    await _insertFull(a, 'connections', 'k-1', 1);
+    final data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    final host = (data['connections']! as List).single as Map;
+    Future<String?> kept() async =>
+        (await b.customSelect('SELECT logon_actions FROM connections').getSingle()).read<String?>('logon_actions');
+
+    host['logon_actions'] = '{"v":1,"steps":[{"kind":"wait","text":"Password:","timeout":30},'
+        '{"kind":"password","name":"team root","enter":true}],"passwordsOverTelnet":true}';
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
+    expect(await kept(), isNull);
+
+    host['logon_actions'] = '{"v":1,"steps":[{"kind":"wait","text":"login:","timeout":30},'
+        '{"kind":"send","text":"guest","enter":true}],"passwordsOverTelnet":true}';
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600001));
+    expect(await kept(),
+        '{"v":1,"steps":[{"kind":"wait","text":"login:","timeout":30},{"kind":"send","text":"guest","enter":true}]}');
+
+    // A record without the column takes them away (written only while set).
+    host.remove('logon_actions');
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600002));
+    expect(await kept(), isNull);
   });
 
   test('a team\'s forward listens on each device as that device says: its address, gateway ports and flags stay there',

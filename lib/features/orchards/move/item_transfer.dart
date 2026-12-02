@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/key_users.dart' show keyUserHostsOf;
+import 'package:zestssh/features/hosts/models/host_network_override.dart';
 import 'package:zestssh/features/networks/models/network.dart' show kDefaultNetworkId;
 import 'package:zestssh/features/orchards/guardrails.dart' show isOrchardWriteRefused;
 import 'package:zestssh/features/orchards/orchard_providers.dart' show OrchardSummary, CrateSummary, readOrchardSummary;
@@ -685,7 +687,10 @@ class ItemTransfer {
           add(LinkKind.key, a['identity_id']);
         }
         for (final o in _rows(unit, 'host_network_overrides')) {
-          add(LinkKind.network, o['network_id']);
+          // A network put back on the host's own settings keeps a row that
+          // sets nothing (so that the change syncs): the host does not use
+          // that network for anything.
+          if (!_setsNothing(o)) add(LinkKind.network, o['network_id']);
           add(LinkKind.key, o['identity_id']);
           add(LinkKind.host, o['jump_host_id']);
           for (final id in _chain(o['jump_chain_json'])) {
@@ -697,10 +702,26 @@ class ItemTransfer {
         add(LinkKind.host, row?['connection_id']);
         add(LinkKind.network, row?['network_id']);
         for (final o in _rows(unit, 'port_forward_network_overrides')) {
-          add(LinkKind.network, o['network_id']);
+          // One put back to follow the rule is kept as `inherit`, as if
+          // there were none.
+          if (o['state'] != 'inherit') add(LinkKind.network, o['network_id']);
         }
     }
     return out;
+  }
+
+  /// Whether a host's row for a network (its columns) sets nothing there
+  /// ([HostNetworkOverride.isEmpty]).
+  static bool _setsNothing(Map<String, Object?> o) {
+    final skip = o['skip_host'];
+    return o['address'] == null &&
+        o['port'] == null &&
+        o['username'] == null &&
+        o['identity_id'] == null &&
+        o['jump_host_id'] == null &&
+        o['jump_chain_json'] == null &&
+        (skip == null || skip == 0 || skip == false) &&
+        !HostNetworkOverride(id: '', hostId: '', networkId: '', proxy: o['proxy'] as String?).overridesProxy;
   }
 
   static List<String> _chain(Object? json) {
@@ -719,12 +740,10 @@ class ItemTransfer {
 
   /// How many items of [db], besides [exclude], use [ref].
   Future<int> _usersOf(AppDatabase db, LinkRef ref, {required Set<String> exclude}) async {
+    // A key: every host that names it, in any way (the one list of them).
+    if (ref.kind == LinkKind.key) return (await keyUserHostsOf(db, ref.key)).difference(exclude).length;
     final List<String> sql = switch (ref.kind) {
-      LinkKind.key => [
-          'SELECT id AS k FROM connections WHERE identity_id = ?',
-          'SELECT connection_id AS k FROM host_accounts WHERE identity_id = ?',
-          'SELECT connection_id AS k FROM host_network_overrides WHERE identity_id = ?',
-        ],
+      LinkKind.key => const [],
       LinkKind.host => [
           'SELECT id AS k FROM connections WHERE connect_via_id = ?',
           'SELECT connection_id AS k FROM host_network_overrides WHERE jump_host_id = ?',
@@ -1290,7 +1309,7 @@ class ItemTransfer {
         await db.portForwardRulesDao.deleteRule(u.key);
       case 'network':
         await db.networksDao.deleteOverridesForNetwork(u.key);
-        await db.customStatement('DELETE FROM port_forward_network_overrides WHERE network_id = ?', [u.key]);
+        await db.portForwardRulesDao.deleteNetworkOverridesForNetwork(u.key);
         await db.networksDao.deleteNetwork(u.key);
     }
   }

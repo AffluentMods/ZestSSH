@@ -344,6 +344,7 @@ void main() {
         'lib/services/connection_health_service.dart': 'the checks, behind the setting',
         'lib/services/hardware_token/os_ssh_agent.dart': 'the SSH agent of this device',
         'lib/services/port_forward_service.dart': 'a forward\'s target on this device',
+        'lib/services/proxy_dialer.dart': 'a host\'s proxy, on the way to a session that signs in',
         'lib/services/serial_service.dart': 'a console server: it signs in',
         'lib/services/ssh_service.dart': 'a session: it signs in',
         'lib/services/telnet_service.dart': 'a telnet session',

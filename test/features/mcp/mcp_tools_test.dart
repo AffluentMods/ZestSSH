@@ -1,4 +1,5 @@
 // ignore_for_file: invalid_use_of_protected_member
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,13 +13,29 @@ import 'package:xterm/xterm.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/mcp/mcp_scopes.dart';
 import 'package:zestssh/features/mcp/mcp_server.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
+import 'package:zestssh/features/scripting/host_scope.dart';
+import 'package:zestssh/features/scripting/script_api.dart';
+import 'package:zestssh/features/scripting/script_runs.dart' show scriptConnectorProvider;
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/ssh_service.dart';
+
+import '../scripting/script_test_support.dart' show TestConnector;
+import 'mcp_test_support.dart';
+
+/// One kept script, for read_script.
+Future<void> keepScript(AppDatabase tree) {
+  final at = DateTime(2026, 11, 20);
+  return tree.scriptsDao
+      .insertScript(ScriptsCompanion.insert(id: 'sc1', name: 'Disk', source: "zest.log('x');", createdAt: at, updatedAt: at));
+}
 
 /// What an AI app can do through ZestSSH's MCP tools (4.1), and what the
 /// person decides: hosts of their own list without a secret, sessions on
@@ -63,7 +80,14 @@ class _Shell extends ShellService {
 
 final _toolsProvider = Provider<McpTools>(McpTools.new);
 
-/// A provider's Ref, for a second set of tools (what a new token makes).
+class _Pro extends StateNotifier<bool> implements ProStatusNotifier {
+  _Pro(super.state);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A provider's Ref, for a second set of tools (what turning AI apps on again makes).
 final _refProvider = Provider<Ref>((ref) => ref);
 
 void main() {
@@ -73,13 +97,17 @@ void main() {
   late McpTools tools;
   late Terminal terminal;
   late _Shell shell;
+  late _Pro pro;
   final asked = <McpRequest>[];
   var answer = true;
   // Questions are left open (as the person would, away from the screen).
   var hold = false;
   // What happens as a question comes up, in place of an answer.
   void Function(McpRequest request)? onAsk;
-  const caller = McpCaller(name: 'Claude Code');
+  // Two AI apps, each its token (5.0, a token per app): what each may reach and was allowed goes by
+  // the token's id.
+  const caller = McpCaller(label: 'Claude Code', tokenId: kTokenA);
+  const cursor = McpCaller(label: 'Cursor', tokenId: kTokenB);
 
   setUp(() async {
     asked.clear();
@@ -87,12 +115,20 @@ void main() {
     hold = false;
     onAsk = null;
     FlutterSecureStorage.setMockInitialValues({});
-    SharedPreferences.setMockInitialValues(const {});
+    // (Apps the person let reach all their hosts: scopes, 5.0 step 5.4, are mcp_scopes_test.dart's.)
+    SharedPreferences.setMockInitialValues(const {
+      'mcp_host_scopes': '{"token:$kTokenA":{"kind":"all"},"token:$kTokenB":{"kind":"all"}}',
+    });
     final prefs = await SharedPreferences.getInstance();
     tree = AppDatabase.forTesting(NativeDatabase.memory());
     container = ProviderContainer(overrides: [
       currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
       sharedPreferencesProvider.overrideWithValue(prefs),
+      // The free plan, whose session limit some tests stop at; a script's run signing in to nothing
+      // and showing no panel (run_script's own tests: mcp_run_script_test.dart).
+      isProProvider.overrideWith((ref) => pro = _Pro(false)),
+      scriptConnectorProvider.overrideWithValue(TestConnector((_) => throw StateError('nothing is opened here'))),
+      mcpNavigatorProvider.overrideWithValue(() => null),
     ]);
     container.read(databaseSessionProvider.notifier).seed(tree);
     final at = DateTime(2026, 11, 1);
@@ -155,12 +191,40 @@ void main() {
     return [for (final e in await tree.automationHistoryDao.getAll()) if (e.action.startsWith('mcp_')) e];
   }
 
+  // A host taken out of the app's scope while the person was asked was refused with out_of_scope and
+  // left nothing in the activity log, though every other refusal of these tools is kept there.
+  for (final (name, action, args) in const [
+    ('open_session', 'mcp_open_session', {'host_id': 'h2'}),
+    ('read_output', 'mcp_read_output', {'session_id': 's1'}),
+    ('run_command', 'mcp_run_command', {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}),
+  ]) {
+    test('$name: a host taken out of scope while the person was asked is refused, and the refusal is in the log',
+        () async {
+      onAsk = (request) {
+        unawaited(container
+            .read(mcpScopesProvider.notifier)
+            .set(mcpTokenScopeKey(kTokenA), const HostScope.none())
+            .then((_) => request.reply(true)));
+      };
+      final r = await tool(name).run(args, caller);
+      expect(r.text, startsWith('out_of_scope'));
+      expect(asked, hasLength(1));
+      final kept = await activity();
+      expect([for (final e in kept) (e.action, e.success)], [(action, false)], reason: name);
+    });
+  }
+
   test('the tools and their hints: reading ones read only, run_command destructive', () {
     final names = [for (final t in tools.all()) t.name];
-    expect(names, ['list_hosts', 'list_sessions', 'open_session', 'read_output', 'run_command']);
+    expect(names, [
+      'list_hosts', 'list_sessions', 'open_session', 'read_output', 'run_command', //
+      'list_scripts', 'run_script', 'read_script', 'propose_script',
+    ]);
     expect(tool('list_hosts').readOnly, isTrue);
     expect(tool('read_output').readOnly, isTrue);
     expect(tool('run_command').destructive, isTrue);
+    expect(tool('list_scripts').readOnly, isTrue);
+    expect((tool('run_script').readOnly, tool('run_script').destructive), (false, true));
   });
 
   test('list_hosts: the person\'s hosts with group and tags, never a note or a start-up command', () async {
@@ -232,6 +296,13 @@ void main() {
     expect(runs.first.command, 'ls -la');
     expect(runs.first.snippetName, 'Claude Code');
     expect(runs.first.stdout, isEmpty, reason: 'what the host printed is not kept');
+    // The one activity log (5.0, step 5.7): the app, the host by its name, the command as written, the
+    // question it ran under; nothing the host printed.
+    final one = [for (final e in await tree.activityLogDao.getAll()) if (e.action == 'run_command') e];
+    expect({for (final e in one) (e.actor, e.actorName, e.hostId, e.hostName, e.detail, e.approval, e.outcome)}, {
+      ('ai_app', 'Claude Code', 'h1', 'web-01', 'ls -la', 'asked', 'ok'),
+      ('ai_app', 'Claude Code', 'h1', 'web-01', 'ls -la', 'none', 'refused'),
+    });
   });
 
   test('run_command: a dangerous command says so; a line break or another control character is refused unasked', () async {
@@ -257,6 +328,7 @@ void main() {
           {'mcp-session-id': session, 'mcp-protocol-version': '2025-11-25'},
           jsonEncode({'jsonrpc': '2.0', ...message}),
           newSessionId: () => 'unused',
+          tokenId: kTokenA,
         );
     final call = post({
       'id': 7,
@@ -304,11 +376,11 @@ void main() {
     expect(read.text, isNot(contains('opensesame')));
   });
 
-  test('AI apps turned off (the server stopped: the switch, a new token, the plan) take back a question still on '
+  test('AI apps turned off (the server stopped: the switch, the plan) take back a question still on '
       'screen: nothing is typed', () async {
     hold = true;
     final protocol = McpProtocol(serverName: 'ZestSSH', serverVersion: '4.1.0', instructions: '', tools: tools.all);
-    final server = McpServer(protocol: protocol, token: 'zmcp_t', port: 0);
+    final server = McpServer(protocol: protocol, tokens: () => const [], port: 0);
     await server.start();
     final call = protocol.handle(
       'POST',
@@ -323,6 +395,7 @@ void main() {
         },
       }),
       newSessionId: () => 'unused',
+      tokenId: kTokenA,
     );
     await pumpEventQueue();
     final question = asked.single;
@@ -333,6 +406,76 @@ void main() {
     question.reply(true);
     await pumpEventQueue();
     expect(shell.typed, isEmpty);
+  });
+
+  test('read_output and run_command hold to the protocols open_session does: a telnet session open in ZestSSH is '
+      'not listed, read or typed into, with nothing asked, and the answer says why', () async {
+    final switchTerminal = Terminal()..write('switch> ');
+    final switchShell = _Shell(switchTerminal);
+    final at = DateTime(2026, 11, 1);
+    container.read(activeSessionsProvider.notifier).state = {
+      ...container.read(activeSessionsProvider),
+      's3': SessionState(
+        status: SessionStatus.connected,
+        connectionId: 'h3',
+        connectionLabel: 'old-switch',
+        host: '10.50.0.99',
+        port: 23,
+        session: TerminalSession(id: 's3', connectionId: 'h3', terminal: switchTerminal, shell: switchShell, startedAt: at),
+      ),
+    };
+    final listed = await tool('list_sessions').run(const {}, caller);
+    expect(listed.text, isNot(contains('s3')));
+    expect(listed.text, contains('s1'));
+    for (final (name, args) in [
+      ('read_output', const <String, Object?>{'session_id': 's3'}),
+      ('run_command', const <String, Object?>{'session_id': 's3', 'command': 'show running-config', 'wait_seconds': 0}),
+    ]) {
+      final r = await tool(name).run(args, caller);
+      expect(r.isError, isTrue, reason: name);
+      expect(r.text, allOf(contains('telnet'), contains('SSH, Mosh and Eternal Terminal')), reason: name);
+    }
+    expect(asked, isEmpty, reason: 'refused before anything is asked');
+    expect(switchShell.typed, isEmpty);
+    // An app that may not use the host learns nothing of the session, not even its protocol.
+    await container.read(mcpScopesProvider.notifier).set(mcpTokenScopeKey(kTokenB), HostScope.hosts(['h1']));
+    final outside = await tool('read_output').run(const {'session_id': 's3'}, cursor);
+    expect(outside.text, isNot(contains('telnet')));
+    expect(outside.text, startsWith('No terminal session s3'));
+  });
+
+  test('a call that asked leaves nothing behind once it is over; one still asking is ended by a lock', () async {
+    expect(tools.callsUnderWay, 0);
+    // Allowed, denied, refused before its question, and one whose command ran.
+    await tool('read_output').run(const {'session_id': 's1'}, caller);
+    answer = false;
+    await tool('run_command').run(const {'session_id': 's1', 'command': 'ls', 'wait_seconds': 0}, caller);
+    await tool('run_command').run(const {'session_id': 'nope', 'command': 'ls'}, caller);
+    answer = true;
+    await tool('run_command').run(const {'session_id': 's1', 'command': 'ls', 'wait_seconds': 0}, caller);
+    expect(asked, hasLength(3));
+    expect(tools.callsUnderWay, 0, reason: 'nothing of a finished call is kept until the next lock');
+    // One whose question is up is held, and a lock still takes its question back.
+    hold = true;
+    final waiting = tool('run_command').run(const {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}, caller);
+    await pumpEventQueue();
+    expect(tools.callsUnderWay, greaterThan(0), reason: 'the call and its question');
+    container.read(isAppLockedProvider.notifier).state = true;
+    final r = await waiting.timeout(const Duration(seconds: 5));
+    expect(r.isError, isTrue);
+    expect(asked.last.isOpen, isFalse);
+    expect(tools.callsUnderWay, 0);
+    container.read(isAppLockedProvider.notifier).state = false;
+  });
+
+  test('what AI apps did keeps a command as the activity log does: not one that looks like it carries a secret',
+      () async {
+    await tool('run_command').run(const {'session_id': 's1', 'command': 'mysql -u root -pmade-up-password', 'wait_seconds': 0}, caller);
+    await tool('run_command').run(const {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}, caller);
+    expect(shell.typed, ['mysql -u root -pmade-up-password\r', 'uptime\r'], reason: 'both ran: the person allowed them');
+    final kept = [for (final e in await activity()) if (e.action == 'mcp_run_command') e.command];
+    expect(kept, unorderedEquals(['', 'uptime']));
+    expect(kept.join(), isNot(contains('made-up-password')));
   });
 
   test('open_session: a telnet host is not opened; an unknown host says so', () async {
@@ -373,6 +516,7 @@ void main() {
             },
           }),
           newSessionId: () => 'unused',
+          tokenId: kTokenA,
         );
     final first = call('uptime');
     await pumpEventQueue();
@@ -402,7 +546,7 @@ void main() {
 
     container.read(isAppLockedProvider.notifier).state = false;
     onAsk = (request) {
-      tools.close(); // the server stopped: a new token, AI apps turned off, the plan ended
+      tools.close(); // the server stopped: AI apps turned off, the plan ended
       request.reply(true);
     };
     final stopped = await tool('run_command').run(const {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}, caller);
@@ -441,7 +585,7 @@ void main() {
     await read(caller);
     await read(caller);
     expect(asked, hasLength(1));
-    await read(const McpCaller(name: 'Cursor'));
+    await read(cursor);
     expect(asked, hasLength(2), reason: 'allowed for Claude Code, not for every app');
 
     container.read(isAppLockedProvider.notifier).state = true;
@@ -494,7 +638,7 @@ void main() {
     expect(container.read(activeSessionsProvider).keys.toSet(), before, reason: 'nothing was opened');
   });
 
-  test('opening a host is allowed once, until ZestSSH locks or the tools are put away (a new token, AI apps off)',
+  test('opening a host is allowed once, until ZestSSH locks or the tools are put away (AI apps off)',
       () async {
     // Every free slot taken, so an allowed open stops at the plan's limit
     // instead of connecting anywhere.
@@ -519,7 +663,7 @@ void main() {
     tools.close();
     final fresh = McpTools(container.read(_refProvider));
     await fresh.all().singleWhere((t) => t.name == 'open_session').run(const {'host_id': 'h2'}, caller);
-    expect(asked, hasLength(3), reason: 'new tools (a new token) ask again');
+    expect(asked, hasLength(3), reason: 'new tools (AI apps turned on again) ask again');
     await activity();
   });
 
@@ -544,5 +688,226 @@ void main() {
     await expectLater(tool('read_output').run(const {}, caller), throwsA(isA<McpArgumentError>()));
     await expectLater(
         tool('read_output').run(const {'session_id': 's1', 'lines': 99999}, caller), throwsA(isA<McpArgumentError>()));
+  });
+
+  test("the tools are the API table's (kMcpTools, 5.0): names, titles, descriptions, arguments, hints", () {
+    expect([for (final t in tools.all()) t.toJson()], [
+      for (final t in kMcpTools)
+        McpTool(
+          name: t.name,
+          title: t.title,
+          description: t.about,
+          inputSchema: t.inputSchema,
+          readOnly: t.readsOnly,
+          destructive: t.destructive,
+          idempotent: t.idempotent,
+          openWorld: t.reachesHosts,
+          run: (_, _) async => const McpToolResult.error('-'),
+        ).toJson(),
+    ]);
+  });
+
+  test('every tool the table says asks the person asks, and a no does nothing; the others ask nothing', () async {
+    answer = false;
+    final args = <String, Map<String, Object?>>{
+      'list_hosts': const {},
+      'list_sessions': const {},
+      'open_session': const {'host_id': 'h2'},
+      'read_output': const {'session_id': 's1'},
+      'run_command': const {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0},
+      'list_scripts': const {},
+      'run_script': const {'script_id': 'sc1'},
+      'read_script': const {'script_id': 'sc1'},
+      'propose_script': const {'name': 'Uptime', 'source': "zest.log('up')"},
+    };
+    final at = DateTime(2026, 11, 23);
+    await tree.scriptsDao.insertScript(ScriptsCompanion.insert(
+        id: 'sc1', name: 'Uptime', source: "const s = await zest.session.open('h1');\nawait s.run('uptime');",
+        createdAt: at, updatedAt: at));
+    expect(args.keys.toSet(), {for (final t in kMcpTools) t.name});
+    container.read(isProProvider);
+    pro.state = true; // (scripts are Squeezed's)
+    for (final t in kMcpTools) {
+      final before = asked.length;
+      final r = await tool(t.name).run(args[t.name]!, caller);
+      final asks = t.asks != ScriptMcpAsks.never;
+      expect(asked.length - before, asks ? 1 : 0, reason: t.name);
+      if (asks) expect(r.isError, isTrue, reason: '${t.name}: a no does nothing');
+    }
+    expect(shell.typed, isEmpty);
+    expect(container.read(activeSessionsProvider).keys.toSet(), {'s1', 's9'}, reason: 'nothing opened');
+  });
+
+  // The security pass's S7: what the person allowed an app went by the name the app gave, which
+  // another app can give too.
+  test('what was allowed is the token\'s: another app that gives the same name is asked; the same app under '
+      'another name is not', () async {
+    final sessions = container.read(activeSessionsProvider.notifier);
+    sessions.state = {
+      ...sessions.state,
+      for (var i = 0; i < 10; i++)
+        'filler$i': const SessionState(status: SessionStatus.connected, connectionId: 'filler', connectionLabel: 'x'),
+    };
+    const sameName = McpCaller(name: 'Claude Code', label: 'Cursor', tokenId: kTokenB);
+    const renamed = McpCaller(name: 'Something else', label: 'Claude Code', tokenId: kTokenA);
+    await tool('read_output').run(const {'session_id': 's1'}, caller);
+    await tool('open_session').run(const {'host_id': 'h2'}, caller);
+    expect(asked, hasLength(2));
+    await tool('read_output').run(const {'session_id': 's1'}, renamed);
+    await tool('open_session').run(const {'host_id': 'h2'}, renamed);
+    expect(asked, hasLength(2), reason: 'the same token: the same app, whatever it calls itself');
+    await tool('read_output').run(const {'session_id': 's1'}, sameName);
+    await tool('open_session').run(const {'host_id': 'h2'}, sameName);
+    expect(asked, hasLength(4), reason: 'another token is another app, under any name');
+    expect([asked[2].caller.tokenId, asked[3].caller.tokenId], [kTokenB, kTokenB]);
+    await activity();
+  });
+
+  test('an app that calls itself what the in-app AI is called does not have what the in-app AI was allowed',
+      () async {
+    await container.read(mcpScopesProvider.notifier).set(kInAppAiName, const HostScope.all());
+    await tool('read_output').run(const {'session_id': 's1'}, const McpCaller.inApp());
+    expect(asked, hasLength(1));
+    await tool('read_output').run(const {'session_id': 's1'}, const McpCaller.inApp());
+    expect(asked, hasLength(1));
+    await tool('read_output')
+        .run(const {'session_id': 's1'}, const McpCaller(name: kInAppAiName, label: kInAppAiName, tokenId: kTokenA));
+    expect(asked, hasLength(2));
+    expect(asked.last.caller.shownName, isNot(kInAppAiName));
+    await activity();
+  });
+
+  test('a caller with no token keeps nothing it was allowed: it is asked every time', () async {
+    // (None comes through the server; it reaches no host either: the in-app AI's key lets this one in.)
+    const nobody = McpCaller(name: 'Claude Code');
+    await keepScript(tree);
+    final read = tools.all().singleWhere((t) => t.name == 'read_script');
+    container.read(isProProvider);
+    pro.state = true; // (scripts are Squeezed's)
+    await read.run(const {'script_id': 'sc1'}, nobody);
+    await read.run(const {'script_id': 'sc1'}, nobody);
+    expect(asked.whereType<McpReadScriptRequest>(), hasLength(2));
+    await read.run(const {'script_id': 'sc1'}, caller);
+    await read.run(const {'script_id': 'sc1'}, caller);
+    expect(asked.whereType<McpReadScriptRequest>(), hasLength(3), reason: 'an app with a token is asked once');
+    await activity();
+  });
+
+  test('an app the person removed: what it was allowed is forgotten, and a yes that lands as it is removed does '
+      'nothing', () async {
+    FlutterSecureStorage.setMockInitialValues(
+        {kMcpTokensKey: keptTokens([appToken(kTokenA, 'zmcp_a'), appToken(kTokenB, 'zmcp_b', label: 'Cursor')])});
+    await container.read(mcpTokensProvider.future);
+    await keepScript(tree);
+    container.read(isProProvider);
+    final sessions = container.read(activeSessionsProvider.notifier);
+    sessions.state = {
+      ...sessions.state,
+      for (var i = 0; i < 10; i++)
+        'filler$i': const SessionState(status: SessionStatus.connected, connectionId: 'filler', connectionLabel: 'x'),
+    };
+    // Reading a session, opening a host and reading a script.
+    Future<void> each(McpCaller who) async {
+      await tool('read_output').run(const {'session_id': 's1'}, who);
+      pro.state = false; // (the free plan's session limit stops an allowed open before it connects)
+      await tool('open_session').run(const {'host_id': 'h2'}, who);
+      pro.state = true; // (scripts are Squeezed's)
+      await tool('read_script').run(const {'script_id': 'sc1'}, who);
+    }
+
+    await each(caller);
+    await each(cursor);
+    final once = asked.length;
+    expect([for (final r in asked) r.runtimeType],
+        [McpReadRequest, McpOpenRequest, McpReadScriptRequest, McpReadRequest, McpOpenRequest, McpReadScriptRequest]);
+    await each(caller);
+    await each(cursor);
+    expect(asked, hasLength(once), reason: 'each allowed once for each app');
+    // Forgotten for that token alone (as the server does when the person removes the app).
+    tools.forget(kTokenA);
+    await each(cursor);
+    expect(asked, hasLength(once), reason: 'the other app keeps what it was allowed');
+    await each(caller);
+    expect([for (final r in asked.skip(once)) r.runtimeType], [for (final r in asked.take(once ~/ 2)) r.runtimeType],
+        reason: 'every one of them asked again');
+
+    // Removed while its question is up, and the person clicks Run in the same moment.
+    hold = true;
+    final waiting = tool('run_command').run(const {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}, caller);
+    await pumpEventQueue();
+    await container.read(mcpTokensProvider.notifier).remove(kTokenA);
+    asked.last.reply(true);
+    final r = await waiting;
+    expect(r.isError, isTrue);
+    expect(r.text, contains('removed'));
+    expect(shell.typed, isEmpty);
+    // The other app's command is typed as before.
+    hold = false;
+    await tool('run_command').run(const {'session_id': 's1', 'command': 'whoami', 'wait_seconds': 0}, cursor);
+    expect(shell.typed.single, contains('whoami'));
+    await activity();
+  });
+
+  // An allowed command is typed, then its output is waited for: access that ends meanwhile ends the
+  // wait, and what the command printed is not given.
+  group('access that ends while a command\'s output is waited for withholds it', () {
+    /// Runs `ls` (allowed) with a long wait, does [end] once it is typed, and gives the answer.
+    Future<McpToolResult> endedWhileWaiting(void Function() end, {McpCaller who = caller}) async {
+      final running = tool('run_command').run(const {'session_id': 's1', 'command': 'ls', 'wait_seconds': 30}, who);
+      for (var i = 0; i < 2000 && shell.typed.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      expect(shell.typed.single, 'ls\r', reason: 'allowed, so typed');
+      end();
+      final r = await running.timeout(const Duration(seconds: 5));
+      expect(r.isError, isTrue, reason: r.text);
+      expect(r.text, isNot(contains('nginx.conf')), reason: 'what it printed is not given');
+      await activity();
+      return r;
+    }
+
+    test('ZestSSH locks', () async {
+      final r = await endedWhileWaiting(() => container.read(isAppLockedProvider.notifier).state = true);
+      expect(r.text, contains('locked'));
+    });
+
+    test('locked and unlocked again before the wait ends', () async {
+      final r = await endedWhileWaiting(() {
+        container.read(isAppLockedProvider.notifier).state = true;
+        container.read(isAppLockedProvider.notifier).state = false;
+      });
+      expect(r.text, contains('locked'));
+    });
+
+    test('AI apps turned off (the server stops)', () async {
+      final r = await endedWhileWaiting(tools.close);
+      expect(r.text, contains('turned off'));
+    });
+
+    test("the app's token removed", () async {
+      FlutterSecureStorage.setMockInitialValues({kMcpTokensKey: keptTokens([appToken(kTokenA, 'zmcp_a')])});
+      await container.read(mcpTokensProvider.future);
+      final r = await endedWhileWaiting(() => unawaited(container.read(mcpTokensProvider.notifier).remove(kTokenA)));
+      expect(r.text, contains('removed'));
+    });
+
+    test('the host taken out of the app\'s scope', () async {
+      final r = await endedWhileWaiting(
+          () => unawaited(container.read(mcpScopesProvider.notifier).set(mcpTokenScopeKey(kTokenA), const HostScope.none())));
+      expect(r.text, startsWith('out_of_scope'));
+    });
+
+    test('the app gives up on its call', () async {
+      final cancelled = Completer<void>();
+      final r = await endedWhileWaiting(cancelled.complete, who: caller.during(cancelled.future));
+      expect(r.text, contains('cancelled'));
+    });
+
+    test('nothing ending: the output is given', () async {
+      final r = await tool('run_command').run(const {'session_id': 's1', 'command': 'ls', 'wait_seconds': 3}, caller);
+      expect(r.isError, isFalse);
+      expect(r.text, contains('nginx.conf'));
+      await activity();
+    });
   });
 }

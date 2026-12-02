@@ -142,7 +142,9 @@ void main() {
       expect(await db.portForwardRulesDao.getByConnection('web-staging'), isEmpty);
       expect(await forwardOverrides(), isEmpty);
       expect((await hostRow('app-legacy'))!.connectViaId, isNull);
-      expect((await tombstones())..sort(), ['f-web', 'web-staging']);
+      // The forward's setting for a network goes with a tombstone of its own, so that the
+      // person's other devices drop that row too and do not send it back.
+      expect((await tombstones())..sort(), ['f-web', 'o-f-web', 'web-staging']);
     });
   });
 

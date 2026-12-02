@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'package:zestssh/features/run/install_key.dart';
 
 // Taking a key off a host (3.0, Replace on all hosts):
@@ -19,7 +21,10 @@ import 'package:zestssh/features/run/install_key.dart';
 //   line that cannot be read but holds the old key's text;
 // * the file is read with its checksum (POSIX cksum) and written only where
 //   it is still the file that was read, through a file of its own beside it
-//   that has the file's permissions (cp -p), moved over it in one step;
+//   that has the file's permissions (cp -p), moved over it in one step, and
+//   only once the host has checked that what arrived in it is what was sent,
+//   whole (its size, its checksum, and its SHA-256 where the host has a
+//   program for one);
 // * nothing is written where the new key is not in what would be left.
 
 /// Where the authorized keys of the account a host is signed in to as are,
@@ -37,6 +42,7 @@ const kAkSum = 'ZESTSSH_AK_SUM';
 const kAkBegin = 'ZESTSSH_AK_BEGIN';
 const kAkChanged = 'ZESTSSH_AK_CHANGED';
 const kAkWritten = 'ZESTSSH_AK_WRITTEN';
+const kAkCut = 'ZESTSSH_AK_CUT';
 
 /// The command that prints the account's authorized keys file [path]: that
 /// there is none ([kAkNone]), that it is a link ([kAkLink], never written
@@ -51,22 +57,42 @@ String readAuthorizedKeysCommand([String path = kAuthorizedKeysFile]) {
       "'";
 }
 
-/// The command that writes what it reads (its standard input) over the
-/// authorized keys file [path], where that is still the file whose `cksum`
-/// was [expectedSum] (else it says [kAkChanged] and writes nothing): into a
-/// file of its own beside it that is a copy of it, its permissions too
-/// (`cp -p`), then moved over it. It says [kAkWritten] and the checksum of
-/// what is there now.
-String writeAuthorizedKeysCommand(String expectedSum, [String path = kAuthorizedKeysFile]) {
+/// The command that writes [content], which it reads (its standard input),
+/// over the authorized keys file [path], where that is still the file whose
+/// `cksum` was [expectedSum] (else it says [kAkChanged] and writes nothing):
+/// into a file of its own beside it that is a copy of it, its permissions
+/// too (`cp -p`), then moved over it. It says [kAkWritten] and the checksum
+/// of what is there now.
+///
+/// The file of its own takes the file's place only where it holds [content]
+/// whole: its size in bytes, its `cksum`, and its SHA-256 where the host has
+/// sha256sum or shasum, each compared on the host with what was sent. Else
+/// it is removed, [kAkCut] is said, and the file stays as it was. (`cat`
+/// ends well when its input ends, and that is what a connection lost while
+/// the file was on its way looks like to it: a file cut short, or an empty
+/// one, was moved into place, the new key's line, which is the last, gone
+/// with what did not arrive.) An empty [content] is never written.
+String writeAuthorizedKeysCommand(String expectedSum, List<int> content, [String path = kAuthorizedKeysFile]) {
   assert(isPlainPath(path));
   if (!RegExp(r'^[0-9]+ [0-9]+$').hasMatch(expectedSum)) {
     throw ArgumentError.value(expectedSum, 'expectedSum', 'not a checksum');
   }
+  if (content.isEmpty) throw ArgumentError.value(content, 'content', 'an empty authorized_keys is never written');
+  final sent = posixCksum(content);
+  final sha = sha256.convert(content).toString();
   return "exec sh -c 'umask 077; cd || exit 5; f=$path; "
       r'if [ -L "$f" ] || [ ! -f "$f" ]; then exit 8; fi; '
       'if [ "\$(cksum < "\$f")" != "$expectedSum" ]; then echo ZESTSSH_AK_CHANGED; exit 0; fi; '
       r't="$f.zestssh-$$"; rm -f "$t"; cp -p "$f" "$t" || exit 9; '
       r'if ! cat > "$t"; then rm -f "$t"; exit 9; fi; '
+      // What arrived, against what was sent (wc pads its number on some
+      // systems: the echo takes the blanks off).
+      r'n=$(wc -c < "$t"); n=$(echo $n); '
+      'if [ ! -s "\$t" ] || [ "\$n" != "${content.length}" ] || [ "\$(cksum < "\$t")" != "$sent" ]; '
+      r'then rm -f "$t"; echo ZESTSSH_AK_CUT; exit 0; fi; '
+      r'h=; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$t"); '
+      r'elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$t"); fi; h=${h%% *}; '
+      'if [ -n "\$h" ] && [ "\$h" != "$sha" ]; then rm -f "\$t"; echo ZESTSSH_AK_CUT; exit 0; fi; '
       r'if ! mv -f "$t" "$f"; then rm -f "$t"; exit 9; fi; '
       r'if command -v restorecon >/dev/null 2>&1; then restorecon -F "$f" >/dev/null 2>&1; fi; '
       r'printf "ZESTSSH_AK_WRITTEN %s\n" "$(cksum < "$f")"'

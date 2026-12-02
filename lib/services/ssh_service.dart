@@ -7,6 +7,7 @@ import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/fido/fido_signer.dart';
 import 'package:zestssh/services/jump_host_failure.dart';
+import 'package:zestssh/services/proxy_dialer.dart';
 import 'package:zestssh/services/ssh_auth_prompts.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/error_translator.dart' show withAlgorithmsOffered;
@@ -273,10 +274,13 @@ List<String> compatibilityModeAdds(SSHHandshakeError e) {
 /// Whether [error], the end of a connection made without Compatibility mode,
 /// is a host refusing it for an old key exchange that the mode would have
 /// taken: nothing of one kind in common that the mode has, or a group the
-/// mode takes. (A jump host's failure is the jump host's, not the host's.)
+/// mode takes. A session's connect ends with the sign-in that the key
+/// exchange cut off, which carries it as its reason. (A jump host's failure
+/// is the jump host's, not the host's.)
 bool refusedForOldKeyExchange(Object error) => switch (error) {
       SSHKexGroupError(tooShort: true) => compatibilityModeTakesGroup(error),
       SSHHandshakeError(nothingInCommon: true) => compatibilityModeAdds(error).isNotEmpty,
+      SSHAuthAbortError(:final reason?) => refusedForOldKeyExchange(reason),
       _ => false,
     };
 
@@ -516,7 +520,15 @@ const kAgentSignedLogLine = 'ssh_agent: A key here signed something for the host
 /// a jump host's, a console server's, Server Monitor's, a host form's
 /// test), with the time Settings gives (Connection timeout, which nothing
 /// read: each gave up after 15 seconds, a host form's test after 5).
-Future<SSHSocket> openSshSocket(String host, int port, Duration timeout) {
+///
+/// Through [proxy] where the host has one (5.0): an HTTP or a SOCKS5 proxy,
+/// or a proxy command, which is given [user] for its `%r`.
+Future<SSHSocket> openSshSocket(String host, int port, Duration timeout,
+    {ProxyRoute? proxy, String user = '', ConnectionLogCallback? onLog}) {
+  if (proxy != null) {
+    onLog?.call('proxy: Connecting through the host\'s ${proxy.logName}');
+    return dialThroughProxy(proxy, host, port, timeout, user: user, onLog: onLog);
+  }
   final open = SshService.debugOpenSocket;
   if (open != null) return open(host, port, timeout);
   return SSHSocket.connect(host, port, timeout: timeout);
@@ -553,6 +565,13 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   final HostKeyVerifyCallback onHostKeyVerify;
   final ConnectionLogCallback? onLog;
 
+  /// The host certificate authorities trusted for this host (5.0), and the
+  /// name it is reached by: where it offers certificates, host certificates
+  /// are offered ahead of plain keys, and a certificate the host shows comes
+  /// to [onHostKeyVerify] on its [SSHHostKey.certificate]. Null (no
+  /// authority covers the host) changes nothing.
+  final SSHHostCertificateTrust? hostCertificates;
+
   /// Shows the server's keyboard-interactive questions (a one-time code, a
   /// new password) to the person. Null for a connection nobody is watching,
   /// which answers them empty and so fails closed.
@@ -577,6 +596,10 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   /// Optional pre-connected socket (e.g. from a jump host tunnel).
   /// When provided, [connect] uses this instead of [SSHSocket.connect].
   final SSHSocket? tunnelSocket;
+
+  /// The proxy the connection to [host] goes through (5.0), where it is
+  /// dialled directly ([tunnelSocket] null).
+  final ProxyRoute? proxy;
 
   /// Optional intermediate jump-host SSH clients to clean up on
   /// disconnect.  Order is "nearest first": index 0 is the host
@@ -669,10 +692,12 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
     this.connectTimeout = const Duration(seconds: 15),
     required this.onHostKeyVerify,
     this.onLog,
+    this.hostCertificates,
     this.onAgentSigned,
     this.onServerQuestion,
     this.onSignInNotice,
     this.tunnelSocket,
+    this.proxy,
     List<SSHClient>? jumpClients,
     List<String>? jumpLabels,
   })  : jumpClients = jumpClients ?? const [],
@@ -796,6 +821,12 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
     _passwordAfterKey = null;
   }
 
+  /// Whether this connection may forward the agent ([forwardAgent] on):
+  /// not one made for files only or to carry a remote screen, which opens
+  /// no session that asks for the agent, so nothing on it is to sign for
+  /// the host.
+  bool _agentMayForward = true;
+
   /// Shared connect + authenticate core for [connect] and [connectExec]:
   /// builds the socket (or reuses a jump tunnel), offers the algorithm set,
   /// verifies the host key, and awaits userauth. Leaves [_client]
@@ -809,7 +840,7 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
       socket = tunnelSocket!;
     } else {
       onLog?.call('Resolving $host...');
-      socket = await openSshSocket(host, port, connectTimeout);
+      socket = await openSshSocket(host, port, connectTimeout, proxy: proxy, user: username, onLog: onLog);
       // The address the host's name was resolved to and reached (a direct
       // connection's only): where a built-in Mosh session sends its UDP.
       if (socket is SSHSocketPeer) _peerAddress = (socket as SSHSocketPeer).remoteAddress;
@@ -842,12 +873,15 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
     // SSHKeyPairAgent implements the in-memory agent protocol - it answers
     // identity and sign requests from the remote server using the same
     // key pairs that were used to authenticate this connection.
-    final SSHAgentHandler? agent = forwardAgent && localKeyPairs != null && localKeyPairs.isNotEmpty
-        ? SSHKeyPairAgent(localKeyPairs, onSigned: () => onAgentSigned?.call())
-        : null;
+    final SSHAgentHandler? agent =
+        forwardAgent && _agentMayForward && localKeyPairs != null && localKeyPairs.isNotEmpty
+            ? SSHKeyPairAgent(localKeyPairs, onSigned: () => onAgentSigned?.call())
+            : null;
 
     if (forwardAgent) {
-      onLog?.call('ssh_agent: Agent forwarding ${agent != null ? "enabled" : "skipped (no keys)"}');
+      onLog?.call(!_agentMayForward
+          ? 'ssh_agent: Agent forwarding not used: this connection opens no shell'
+          : 'ssh_agent: Agent forwarding ${agent != null ? "enabled" : "skipped (no keys)"}');
     }
 
     // The core's protocol trace goes to the user-visible connection log ONLY
@@ -883,6 +917,34 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
       onServerActive: () => deadline.relax(kServerQuestionPatience),
       onLog: onLog,
     );
+
+    // The host's key, and its certificate where it showed one (offered only
+    // where an authority is trusted for the host: [hostCertificates]).
+    Future<bool> verifyHostKey(String type, Uint8List keyBlob, SSHHostCertificateCheck? certificate) async {
+      onLog?.call('ssh_hostkey: Verifying host key ($type)');
+      if (certificate != null) onLog?.call('ssh_hostkey: ${hostCertificateLogLine(certificate)}');
+      final sshHostKey = SSHHostKey(type: type, bytes: keyBlob, certificate: certificate);
+      // The clock stops while this is answered, as for a server's own
+      // questions: where its person is asked whether to trust the key,
+      // reading a fingerprint takes longer than a server is given to
+      // reply, and the connection was closed under the question, before
+      // sign-in (which a server logs, and may ban an address for).
+      final bool accepted;
+      try {
+        accepted = await deadline.whileAsking(() => onHostKeyVerify(host, port, sshHostKey));
+      } on HostKeyNotAccepted catch (e) {
+        onLog?.call('ssh_hostkey: Host key REJECTED (${e.why.name})');
+        rethrow;
+      }
+      onLog?.call(accepted
+          ? 'ssh_hostkey: Host key accepted'
+          : 'ssh_hostkey: Host key REJECTED');
+      return accepted;
+    }
+
+    if (hostCertificates?.offersCertificates ?? false) {
+      onLog?.call('ssh_hostkey: Offering host certificates first: a certificate authority is trusted for this host');
+    }
 
     _client = SSHClient(
       socket,
@@ -925,26 +987,10 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
       // would leak the password into the server's auth log. The worker path
       // (Design B) uses the same answerer, so the rules cannot drift.
       onUserInfoRequest: answerer.handler,
-      onVerifyHostKey: (String type, Uint8List keyBlob) async {
-        onLog?.call('ssh_hostkey: Verifying host key ($type)');
-        final sshHostKey = SSHHostKey(type: type, bytes: keyBlob);
-        // The clock stops while this is answered, as for a server's own
-        // questions: where its person is asked whether to trust the key,
-        // reading a fingerprint takes longer than a server is given to
-        // reply, and the connection was closed under the question, before
-        // sign-in (which a server logs, and may ban an address for).
-        final bool accepted;
-        try {
-          accepted = await deadline.whileAsking(() => onHostKeyVerify(host, port, sshHostKey));
-        } on HostKeyNotAccepted catch (e) {
-          onLog?.call('ssh_hostkey: Host key REJECTED (${e.why.name})');
-          rethrow;
-        }
-        onLog?.call(accepted
-            ? 'ssh_hostkey: Host key accepted'
-            : 'ssh_hostkey: Host key REJECTED');
-        return accepted;
-      },
+      hostCertificates: hostCertificates,
+      onVerifyHostCertificate: (String type, Uint8List keyBlob, SSHHostCertificateCheck certificate) =>
+          verifyHostKey(type, keyBlob, certificate),
+      onVerifyHostKey: (String type, Uint8List keyBlob) => verifyHostKey(type, keyBlob, null),
       onAuthenticated: () {
         AppLogger.info('SSH authenticated to $host:$port');
         onLog?.call('ssh_auth: SSH_AUTH_SUCCESS - authenticated');
@@ -1130,12 +1176,12 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   /// host, no tunnel): what [host] was resolved to and connected to. Null
   /// through a jump host or a tunnel, whose socket's peer is not the host.
   ///
-  /// A proxied connection (SOCKS, HTTP CONNECT) must give null too, as a jump
-  /// host does: its socket's peer is the proxy, and a built-in Mosh session
-  /// sends its UDP to this address. The app has no such proxy today (Connect
-  /// Via is a jump host, which comes in as [tunnelSocket]); one added later
-  /// opens its socket as a tunnel does, or with one that is not an
-  /// [SSHSocketPeer] (test/services/ssh_peer_address_test.dart holds this).
+  /// Null too through a host's proxy (an HTTP or a SOCKS5 proxy, a proxy
+  /// command: [proxy]), as through a jump host: the socket [dialThroughProxy]
+  /// gives is no [SSHSocketPeer], since its peer is the proxy, not the host
+  /// (test/services/proxy_real_host_test.dart holds this). A built-in Mosh
+  /// session sends its UDP to this address; a Mosh host set to go through a
+  /// proxy is not opened at all (ZS-1029), as its UDP would go past it.
   String? get peerAddress => _peerAddress;
   String? _peerAddress;
 
@@ -1154,6 +1200,7 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   /// is no shell to take it.
   Future<void> connectForFiles({String? notice}) async {
     _filesOnly = true;
+    _agentMayForward = false;
     await _authenticateOrClose();
     onLog?.call('ssh_session: Signed in for files only (SFTP): no terminal is asked for');
     _isConnected = true;
@@ -1175,6 +1222,7 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   /// shown: a screen has no terminal to show it in. The end of the
   /// connection is said on [connectionState], as a dropped one is.
   Future<void> connectForScreen() async {
+    _agentMayForward = false;
     await _authenticateOrClose();
     onLog?.call('ssh_session: Signed in to reach a remote screen: no terminal or shell is asked for');
     _isConnected = true;
@@ -1412,10 +1460,42 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
   Stream<bool> get connectionState => _connectionStateController.stream;
 }
 
+/// What a connection's log says of a host certificate: whether it counts,
+/// why not where it does not, and which authority signed it, by its
+/// fingerprint (public), with its serial and key id.
+String hostCertificateLogLine(SSHHostCertificateCheck check) {
+  final c = check.certificate;
+  final verdict = check.accepted ? 'accepted' : 'not accepted (${check.problem!.name})';
+  return 'Host certificate $verdict: authority ${c.authorityFingerprint}, serial ${c.serial}, '
+      'key id "${asLogLine(c.keyId)}"';
+}
+
+/// What a host certificate shown with [hostKey] settles (5.0), the one rule
+/// for every connect that checks a host's key: true where one was shown and
+/// counts, and the host is then trusted with no question, whatever key it has
+/// (a changed one too; known keys and a team's pins stay as they are). Where
+/// one was shown and does not count, [whyNot] is given its check, to tell the
+/// person why (none is passed where nobody is there), and false: the host's
+/// key is then checked as any host's is (a team's pin, a known key, first use,
+/// a changed key). False too where none was shown.
+bool hostCertificateSettles(SSHHostKey hostKey, {void Function(SSHHostCertificateCheck check)? whyNot}) {
+  final certificate = hostKey.certificate;
+  if (certificate == null) return false;
+  if (certificate.accepted) return true;
+  whyNot?.call(certificate);
+  return false;
+}
+
 /// Minimal wrapper for host key data from dartssh2.
 class SSHHostKey {
   final String type;
   final Uint8List bytes;
 
-  const SSHHostKey({required this.type, required this.bytes});
+  /// Where the host showed an OpenSSH host certificate (only where an
+  /// authority was trusted for it: [SshService.hostCertificates]), what the
+  /// certificate came to. [type] and [bytes] are then the key it certifies,
+  /// as a plain key: what a known host's pin is compared with.
+  final SSHHostCertificateCheck? certificate;
+
+  const SSHHostKey({required this.type, required this.bytes, this.certificate});
 }

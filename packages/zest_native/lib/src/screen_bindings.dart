@@ -79,6 +79,22 @@ external int zestScreenViewAliveC(int handle, int view);
 @Native<Void Function(Uint64, Uint32)>(symbol: 'zest_screen_view_close', isLeaf: true)
 external void zestScreenViewCloseC(int handle, int view);
 
+/// A view that is [owner]'s (a number other than 0 its opener picks, a window's): its number, or 0.
+@Native<Uint32 Function(Uint64, Uint64, Uint32, Uint32, Uint32, Uint32, Uint32)>(symbol: 'zest_screen_view_open_owned', isLeaf: true)
+external int zestScreenViewOpenOwnedC(int handle, int owner, int x, int y, int width, int height, int divide);
+
+/// Closes a view where it is [owner]'s; nothing where that number is another's now.
+@Native<Void Function(Uint64, Uint32, Uint64)>(symbol: 'zest_screen_view_close_owned', isLeaf: true)
+external void zestScreenViewCloseOwnedC(int handle, int view, int owner);
+
+/// Closes every view of the session that [owner] opened: how many.
+@Native<Uint32 Function(Uint64, Uint64)>(symbol: 'zest_screen_views_close', isLeaf: true)
+external int zestScreenViewsCloseC(int handle, int owner);
+
+/// How many views the session has open.
+@Native<Uint32 Function(Uint64)>(symbol: 'zest_screen_views_open', isLeaf: true)
+external int zestScreenViewsOpenC(int handle);
+
 @Native<Void Function(Uint64)>(symbol: 'zest_screen_full_refresh', isLeaf: true)
 external void zestScreenFullRefreshC(int handle);
 
@@ -121,6 +137,35 @@ typedef TexturePixelBufferC = Pointer<Void> Function(Size, Size, Pointer<Void>);
 
 @Native<TexturePixelBufferC>(symbol: 'zest_texture_pixel_buffer')
 external Pointer<Void> zestTexturePixelBufferC(int width, int height, Pointer<Void> userData);
+
+/// The times a texture's picture went into what the engine draws (a lend, a buffer written, a post).
+@Native<Uint64 Function(Uint64)>(symbol: 'zest_texture_shown', isLeaf: true)
+external int zestTextureShownC(int id);
+
+/// 1 where something of a texture's picture was tried to be taken and is still owed.
+@Native<Int32 Function(Uint64)>(symbol: 'zest_texture_waiting', isLeaf: true)
+external int zestTextureWaitingC(int id);
+
+/// Why a texture's picture last could not go into what the engine draws (0: it always could).
+@Native<Uint32 Function(Uint64)>(symbol: 'zest_texture_fault', isLeaf: true)
+external int zestTextureFaultC(int id);
+
+/// A frame is in: posted to the texture's surface (Android, 5.0). 1 where it will be.
+@Native<Int32 Function(Uint64)>(symbol: 'zest_texture_post', isLeaf: true)
+external int zestTexturePostC(int id);
+
+/// The picture's size (iOS's and macOS's runners): (id, width out, height out), 1 where there is one.
+typedef TextureSizeC = Int32 Function(Uint64, Pointer<Uint32>, Pointer<Uint32>);
+
+@Native<TextureSizeC>(symbol: 'zest_texture_size')
+external int zestTextureSizeC(int id, Pointer<Uint32> width, Pointer<Uint32> height);
+
+/// The picture into a runner's buffer (iOS and macOS): (id, slot, pixels, stride, width, height,
+/// fresh), 1 written, 0 no picture, -1 another size, -2 refused.
+typedef TextureWriteC = Int32 Function(Uint64, Uint32, Pointer<Uint8>, Size, Uint32, Uint32, Uint8);
+
+@Native<TextureWriteC>(symbol: 'zest_texture_write')
+external int zestTextureWriteC(int id, int slot, Pointer<Uint8> dst, int stride, int width, int height, int fresh);
 
 /// rust/src/screen/framebuffer.rs FrameTile.
 final class ScreenFrameTileC extends Struct {

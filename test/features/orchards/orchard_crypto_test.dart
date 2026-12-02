@@ -472,7 +472,8 @@ void main() {
         );
 
     test('an RDP host is written in format 4; a VNC screen stays 3, FTPS 2 and the rest 1', () {
-      expect(kItemRecordFormat, 4);
+      // (A vault's trusted host certificate authority, 5.0, is format 5: team_host_ca_sync_test.)
+      expect(kItemRecordFormat, 5);
       expect(pc().toJson()['v'], 4);
       expect(pc().toJson().containsKey('min_reader'), isFalse, reason: 'its own format is the least reader');
       expect(itemRecordFormatOf('host', pc().data), 4);

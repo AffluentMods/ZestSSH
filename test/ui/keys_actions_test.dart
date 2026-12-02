@@ -13,7 +13,9 @@ import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zest_ssh_core/src/ssh_message.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/keys/key_action_dialogs.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/keys/key_agent.dart';
+import 'package:zestssh/features/keys/replace_key.dart';
 import 'package:zestssh/features/keys/replace_key_view.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -414,6 +416,39 @@ void main() {
       expect(find.byKey(ValueKey('keys-replace-host-h$i')), findsOneWidget);
     }
     expect(find.text(l10n.keysReplaceStart(3)), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('Replace on all hosts, done: the old key is not offered for deletion while another host still names it '
+      'in any way (here as its proxy sign-in)', (tester) async {
+    final id = await seed(tester);
+    await pump(tester);
+    await open(tester);
+    await tapKey(tester, 'keys-replace-on-hosts');
+    final hosts = await tester.runAsync(() => db.connectionsDao.getAll());
+    await tester.runAsync(() async {
+      // The three hosts moved to the new key; one more host signs in to its proxy with the old one.
+      await db.customStatement('UPDATE connections SET identity_id = NULL');
+      final now = DateTime.now();
+      await db.into(db.connections).insert(ConnectionsCompanion.insert(
+            id: 'h9',
+            label: 'jump-09',
+            host: '192.168.10.29',
+            proxy: Value(ProxySetting(kind: ProxyKind.socks5, host: '192.168.20.9', port: 1080, identityId: id).encode()),
+            createdAt: now,
+            updatedAt: now,
+          ));
+    });
+    final container = ProviderScope.containerOf(tester.element(find.byType(ReplaceKeyDialog)));
+    container.read(replaceKeyRunProvider.notifier).state = ReplaceRun(
+      oldId: id,
+      oldLabel: 'Ops laptop',
+      newLabel: 'Ops laptop (new)',
+      hosts: [for (final h in hosts!) ReplaceHost(host: h, step: ReplaceStep.done)],
+    );
+    await settle(tester);
+    expect(find.text(l10n.keysReplaceOldStillUsed), findsOneWidget, reason: 'the proxy of jump-09 still signs in with it');
+    expect(find.text(l10n.keysReplaceDeleteOldHint), findsNothing);
     await finish(tester);
   });
 

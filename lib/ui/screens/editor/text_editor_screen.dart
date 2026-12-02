@@ -258,18 +258,11 @@ Future<bool> makeRoomFor(BuildContext context, EditorWorkspace ws, String fileNa
     final choice = await askSaveChanges(context, close);
     if (choice == EditorCloseChoice.cancel || !context.mounted) return false;
     if (choice == EditorCloseChoice.discard) close.discarded = true;
-    if (choice == EditorCloseChoice.save) {
-      try {
-        await close.save();
-      } catch (e) {
-        if (context.mounted) {
-          showTopSnackBar(context,
-              AppLocalizations.of(context)!.editorNotSaved(editorFailureSaid(e, name: close.source.fileName, op: SftpOp.upload)),
-              isError: true, details: '$e');
-        }
-        return false;
-      }
-    }
+    // Saved as every other close saves: the file on its host looked at
+    // first, Save as root where needed; an edit typed in while it was
+    // written keeps its tab.
+    if (choice == EditorCloseChoice.save && !await _savedAllIn(context, close)) return false;
+    if (!context.mounted) return false;
   }
   ws.remove(close);
   return true;
@@ -287,6 +280,302 @@ void showEditorTabs(BuildContext context) {
   }
   if (ws.shown || ws.isEmpty) return;
   unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TextEditorScreen.tabs())));
+}
+
+// ── Saving ────────────────────────────────────────────────────────────
+//
+// The same for every save in the editor's window: the editor's own Save, its
+// closes, and the question of which tab to close for a 13th file (asked where
+// the editor's screen may not be showing at all, so these take the context
+// they are asked in).
+
+/// Saves [doc]: read-only refused, Save as root asked where the login
+/// account may not write it, and the file on its host looked at first (a
+/// change made there asks Save anyway, Reload or Cancel). Whether it saved.
+Future<bool> _saveIn(BuildContext context, EditorDocument doc) => _oneSaveAtATime(doc, () => _saveOnceIn(context, doc));
+
+/// A save of a document that is under way, from its first look at the host
+/// to its end, and the one more asked for meanwhile ([_oneSaveAtATime]).
+class _SaveRun {
+  _SaveRun(this.done);
+
+  /// Whether the save went through, once it is over.
+  final Future<bool> done;
+
+  /// The save asked for while this one runs: one, whatever the number of
+  /// times it was asked.
+  Future<bool>? next;
+}
+
+final _saveRuns = Expando<_SaveRun>('editor save');
+
+/// Runs [save] for [doc], one save of a document at a time, from its first
+/// look at the host to its end. [EditorDocument.saving] is set only once the
+/// write starts, after that look (a `stat` and a hash on the host): a held
+/// Ctrl+S, or a second click meanwhile, started a whole save of the same text
+/// each time, and an older write could end after a newer one and replace it.
+///
+/// A save asked for while one runs runs once after it, with the text as it
+/// is then (asked several times, still once); only where that one went
+/// through and something is still unsaved, so a save the person cancelled
+/// (a change on the host, Save as root) is not asked about again. Its answer
+/// is that of the save that ran for it.
+Future<bool> _oneSaveAtATime(EditorDocument doc, Future<bool> Function() save) async {
+  final running = _saveRuns[doc];
+  if (running != null) {
+    return running.next ??= () async {
+      // A tab closed or moved meanwhile is not saved from here.
+      if (!await running.done || doc.isDisposed) return false;
+      if (!doc.modified) return true;
+      return _oneSaveAtATime(doc, save);
+    }();
+  }
+  // A write begun some other way (a tab moved meanwhile): none on top of it.
+  if (doc.saving) return false;
+  final over = Completer<bool>();
+  _saveRuns[doc] = _SaveRun(over.future);
+  doc.saveUnderWay = true;
+  var saved = false;
+  try {
+    saved = await save();
+    return saved;
+  } finally {
+    doc.saveUnderWay = false;
+    _saveRuns[doc] = null;
+    over.complete(saved);
+  }
+}
+
+Future<bool> _saveOnceIn(BuildContext context, EditorDocument doc) async {
+  final l10n = AppLocalizations.of(context)!;
+  if (!doc.source.canSave) {
+    showTopSnackBar(context, l10n.editorReadOnly, isError: true);
+    return false;
+  }
+  // A file the login account may not write, on a host with sudo: Save
+  // (and Ctrl+S) asks what Save as root asks (3.4).
+  if (doc.access?.needsRoot ?? false) return _saveAsRootOnceIn(context, doc);
+  // Whether the file changed on its host since it was read: by its hash
+  // where the host can say it, so a file put back from an older copy is
+  // caught too.
+  if (!await _checkedOnHostIn(context, doc)) return false;
+  // A tab closed while its host was looked at (or a Reload read) is not
+  // written from here.
+  if (!context.mounted || doc.isDisposed) return false;
+  try {
+    await doc.save();
+    if (!context.mounted) return true;
+    showTopSnackBar(context, l10n.editorSaved(doc.source.fileName), isSuccess: true, duration: const Duration(seconds: 2));
+    return true;
+  } on EditorEncodeException catch (e) {
+    if (context.mounted) {
+      showTopSnackBar(context, l10n.editorCannotEncode(e.char, e.line, e.encoding.label), isError: true, details: '$e');
+    }
+    return false;
+  } catch (e) {
+    // Refused for want of the right to write it: where the host has sudo,
+    // Save as root is asked (the text is still here).
+    if (EditorSource.isPermissionDenied(e) && context.mounted) {
+      if (doc.access == null) await doc.loadAccess();
+      if (context.mounted && (doc.access?.canSudo ?? false)) return _saveAsRootOnceIn(context, doc, checked: true);
+    }
+    if (context.mounted) {
+      // Why, in the app's language, with what was thrown to copy.
+      showTopSnackBar(
+        context,
+        l10n.editorNotSaved(editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.upload)),
+        isError: true,
+        details: '$e',
+      );
+    }
+    return false;
+  }
+}
+
+/// Saves [doc] for something that lets its text go next (Save and close, a
+/// reopen in another encoding, a tab closed for a 13th file): true only where
+/// the save went through and nothing was typed or picked while it was under
+/// way. A save writes the text as it was when it started, so a newer edit is
+/// still unsaved then, and its tab stays open with it.
+Future<bool> _savedAllIn(BuildContext context, EditorDocument doc) async =>
+    await _saveIn(context, doc) && !doc.modified;
+
+/// Whether to go on with a save after a look at the file on its host: yes
+/// where it did not change, or the person said to save anyway; a Reload
+/// reads it again (and no save follows, unless something was typed while it
+/// was read and the person said to save that).
+///
+/// Where something typed is saved over the file as that Reload read it, the
+/// file read is what the save is checked against from then on: the host is
+/// looked at again, and a change made there after the read asks again, as
+/// any change does, rather than being written over unseen.
+Future<bool> _checkedOnHostIn(BuildContext context, EditorDocument doc) async {
+  while (await doc.changedOnHost()) {
+    if (!context.mounted || doc.isDisposed) return false;
+    final choice = await _promptSaveConflictIn(context, doc);
+    if (!context.mounted || doc.isDisposed || choice == _SaveConflictChoice.cancel) return false;
+    if (choice == _SaveConflictChoice.saveAnyway) return true;
+    EditorReloadRead? read;
+    final outcome = await _reloadIn(context, doc, onSaveTyped: (r) => read = r);
+    if (outcome != _ReloadOutcome.saveTyped || read == null || !context.mounted || doc.isDisposed) return false;
+    doc
+      ..baseline = read!.baseline
+      ..hostChangedAfterSave = false;
+  }
+  return context.mounted;
+}
+
+/// Save as root (3.4): asks first, the sudo password typed each time and
+/// never kept; the save goes through sudo on the host ([EditorSource.
+/// writeAsRoot]). [checked]: the look at the file on its host was made.
+Future<bool> _saveAsRootIn(BuildContext context, EditorDocument doc, {bool checked = false}) =>
+    _oneSaveAtATime(doc, () => _saveAsRootOnceIn(context, doc, checked: checked));
+
+Future<bool> _saveAsRootOnceIn(BuildContext context, EditorDocument doc, {bool checked = false}) async {
+  final l10n = AppLocalizations.of(context)!;
+  if (!checked && !await _checkedOnHostIn(context, doc)) return false;
+  if (!context.mounted) return false;
+  final saved = await askSaveAsRoot(
+    context,
+    doc,
+    save: (password) => doc.save(rootPassword: password),
+    said: (e) => switch (e) {
+      SudoRefusedException() => sudoRefusalSaid(e, l10n, host: Redactable.host(doc.source.hostLabel ?? '').display)!,
+      SudoFailedException(:final said) => l10n.editorSudoFailed(sudoWordsShown(said)),
+      EditorEncodeException(:final char, :final line, :final encoding) => l10n.editorCannotEncode(char, line, encoding.label),
+      _ => editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.upload),
+    },
+  );
+  if (saved && context.mounted) {
+    showTopSnackBar(context, l10n.editorSavedAsRoot(doc.source.fileName), isSuccess: true, duration: const Duration(seconds: 2));
+  }
+  return saved;
+}
+
+/// Ask what to do when the file changed on its host since it was read.
+Future<_SaveConflictChoice> _promptSaveConflictIn(BuildContext context, EditorDocument doc) async {
+  final l10n = AppLocalizations.of(context)!;
+  final res = await showZestModal<_SaveConflictChoice>(
+    context: context,
+    size: ZestModalSize.compact,
+    child: Builder(
+      builder: (ctx) => ZestDialogShell(
+        size: ZestModalSize.compact,
+        tone: ZestDialogTone.warning,
+        icon: LucideIcons.fileWarning,
+        title: l10n.textEditorFileChangedTitle,
+        body: ZestCallout(l10n.textEditorFileChangedBody),
+        tertiaryKey: const ValueKey('editor-conflict-reload'),
+        tertiaryAction: !doc.source.canReload
+            ? null
+            : (label: l10n.textEditorReload, onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.reload)),
+        secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.cancel)),
+        primaryKey: const ValueKey('editor-conflict-save'),
+        primaryDanger: true,
+        primaryAction: (
+          label: l10n.textEditorSaveAnyway,
+          icon: null,
+          onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.saveAnyway),
+        ),
+      ),
+    ),
+  );
+  return res ?? _SaveConflictChoice.cancel;
+}
+
+/// How a Reload ended ([_reloadIn]).
+enum _ReloadOutcome {
+  /// The file as read is the text now.
+  reloaded,
+
+  /// The text is as it was: the read failed, or what was typed while it was
+  /// read is kept (Cancel).
+  kept,
+
+  /// Something was typed while it was read, and the person said to save it:
+  /// the caller saves.
+  saveTyped,
+}
+
+/// The Reload of a document that is under way ([_reloadIn]).
+final _reloadRuns = Expando<Future<_ReloadOutcome>>('editor reload');
+
+/// Reads [doc]'s file again (in [as] where given), and says how it went.
+/// What is typed (or picked) while it is read is kept: the file as read
+/// takes its place only once the person says Don't save to the question a
+/// close asks ("Save changes?"). Where the person says Save there,
+/// [onSaveTyped] is handed what was read (the file on its host as it is
+/// now, which the save that follows is checked against).
+Future<_ReloadOutcome> _reloadIn(
+  BuildContext context,
+  EditorDocument doc, {
+  EditorEncoding? as,
+  void Function(EditorReloadRead read)? onSaveTyped,
+}) {
+  final run = _reloadOnceIn(context, doc, as: as, onSaveTyped: onSaveTyped);
+  _reloadRuns[doc] = run;
+  return run.whenComplete(() {
+    if (identical(_reloadRuns[doc], run)) _reloadRuns[doc] = null;
+  });
+}
+
+Future<_ReloadOutcome> _reloadOnceIn(
+  BuildContext context,
+  EditorDocument doc, {
+  EditorEncoding? as,
+  void Function(EditorReloadRead read)? onSaveTyped,
+}) async {
+  final l10n = AppLocalizations.of(context)!;
+  final started = doc.revision;
+  try {
+    final read = await doc.readForReload(as: as);
+    // Its tab closed while the file was read: nothing is asked about it.
+    if (doc.isDisposed) return _ReloadOutcome.kept;
+    if (doc.revision != started && doc.modified) {
+      if (!context.mounted) return _ReloadOutcome.kept;
+      final choice = await askSaveChanges(context, doc);
+      if (choice == EditorCloseChoice.cancel || !context.mounted || doc.isDisposed) return _ReloadOutcome.kept;
+      if (choice == EditorCloseChoice.save) {
+        onSaveTyped?.call(read);
+        return _ReloadOutcome.saveTyped;
+      }
+    }
+    doc.takeReload(read);
+    if (context.mounted) {
+      showTopSnackBar(context, l10n.textEditorReloadedFromServer, duration: const Duration(seconds: 2));
+    }
+    return _ReloadOutcome.reloaded;
+  } catch (e) {
+    if (context.mounted) {
+      showTopSnackBar(
+        context,
+        l10n.editorNotReloaded(editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.download)),
+        isError: true,
+        details: '$e',
+      );
+    }
+    return _ReloadOutcome.kept;
+  }
+}
+
+/// Waits until nothing is under way on [doc]: no save (with the one asked for
+/// meanwhile) and no Reload.
+Future<void> _settledIn(EditorDocument doc) async {
+  while (true) {
+    final save = _saveRuns[doc];
+    final reload = _reloadRuns[doc];
+    if (save == null && reload == null) return;
+    try {
+      if (save != null) {
+        await save.done;
+        final next = save.next;
+        if (next != null) await next;
+      }
+      if (reload != null) await reload;
+    } catch (_) {
+      // How it ended is said where it was started.
+    }
+  }
 }
 
 class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
@@ -632,12 +921,18 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       draft = null;
     }
     if (draft == null || !mounted || !_ws.docs.contains(doc) || doc.modified) return;
-    if (draft.text == doc.controller.text) {
+    final encoding = EditorEncoding.values.asNameMap()[draft.encoding];
+    final lineBreak = EditorLineBreak.values.asNameMap()[draft.lineBreak];
+    // The same as the file only where its text, what it is written in and
+    // its line endings all are (one that is not known here is not applied,
+    // and so changes nothing): a draft whose only change is one of these is
+    // a change, and is put back.
+    if (draft.text == doc.controller.text &&
+        (encoding == null || encoding == doc.encoding) &&
+        (lineBreak == null || lineBreak == doc.lineBreak)) {
       unawaited(_forgetDraft(doc));
       return;
     }
-    final encoding = EditorEncoding.values.asNameMap()[draft.encoding];
-    final lineBreak = EditorLineBreak.values.asNameMap()[draft.lineBreak];
     if (encoding != null) doc.saveWith(encoding);
     if (lineBreak != null && lineBreak != doc.lineBreak) doc.setLineBreak(lineBreak);
     doc.restoreText(draft.text);
@@ -834,136 +1129,15 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
 
   // ── Saving ────────────────────────────────────────────────────────
 
-  Future<bool> _save(EditorDocument doc) async {
-    final l10n = AppLocalizations.of(context)!;
-    if (doc.saving) return false;
-    if (!doc.source.canSave) {
-      showTopSnackBar(context, l10n.editorReadOnly, isError: true);
-      return false;
-    }
-    // A file the login account may not write, on a host with sudo: Save
-    // (and Ctrl+S) asks what Save as root asks (3.4).
-    if (doc.access?.needsRoot ?? false) return _saveAsRoot(doc);
-    // Whether the file changed on its host since it was read: by its hash
-    // where the host can say it, so a file put back from an older copy is
-    // caught too.
-    if (!await _checkedOnHost(doc)) return false;
-    try {
-      await doc.save();
-      if (!mounted) return true;
-      showTopSnackBar(context, l10n.editorSaved(doc.source.fileName), isSuccess: true, duration: const Duration(seconds: 2));
-      return true;
-    } on EditorEncodeException catch (e) {
-      if (mounted) {
-        showTopSnackBar(context, l10n.editorCannotEncode(e.char, e.line, e.encoding.label), isError: true, details: '$e');
-      }
-      return false;
-    } catch (e) {
-      // Refused for want of the right to write it: where the host has sudo,
-      // Save as root is asked (the text is still here).
-      if (EditorSource.isPermissionDenied(e) && mounted) {
-        if (doc.access == null) await doc.loadAccess();
-        if (mounted && (doc.access?.canSudo ?? false)) return _saveAsRoot(doc, checked: true);
-      }
-      if (mounted) {
-        // Why, in the app's language, with what was thrown to copy.
-        showTopSnackBar(
-          context,
-          l10n.editorNotSaved(editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.upload)),
-          isError: true,
-          details: '$e',
-        );
-      }
-      return false;
-    }
-  }
+  Future<bool> _save(EditorDocument doc) => _saveIn(context, doc);
 
-  /// Whether to go on with a save after a look at the file on its host: yes
-  /// where it did not change, or the person said to save anyway; a Reload
-  /// reads it again (and no save follows).
-  Future<bool> _checkedOnHost(EditorDocument doc) async {
-    if (await doc.changedOnHost()) {
-      if (!mounted) return false;
-      final choice = await _promptSaveConflict(doc);
-      if (!mounted || choice == _SaveConflictChoice.cancel) return false;
-      if (choice == _SaveConflictChoice.reload) {
-        await _reload(doc);
-        return false;
-      }
-    }
-    return mounted;
-  }
+  Future<bool> _savedAll(EditorDocument doc) => _savedAllIn(context, doc);
 
-  /// Save as root (3.4): asks first, the sudo password typed each time and
-  /// never kept; the save goes through sudo on the host ([EditorSource.
-  /// writeAsRoot]). [checked]: the look at the file on its host was made.
-  Future<bool> _saveAsRoot(EditorDocument doc, {bool checked = false}) async {
-    final l10n = AppLocalizations.of(context)!;
-    if (!checked && !await _checkedOnHost(doc)) return false;
-    if (!mounted) return false;
-    final saved = await askSaveAsRoot(
-      context,
-      doc,
-      save: (password) => doc.save(rootPassword: password),
-      said: (e) => switch (e) {
-        SudoRefusedException() => sudoRefusalSaid(e, l10n, host: Redactable.host(doc.source.hostLabel ?? '').display)!,
-        SudoFailedException(:final said) => l10n.editorSudoFailed(sudoWordsShown(said)),
-        EditorEncodeException(:final char, :final line, :final encoding) => l10n.editorCannotEncode(char, line, encoding.label),
-        _ => editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.upload),
-      },
-    );
-    if (saved && mounted) {
-      showTopSnackBar(context, l10n.editorSavedAsRoot(doc.source.fileName), isSuccess: true, duration: const Duration(seconds: 2));
-    }
-    return saved;
-  }
-
-  /// Ask what to do when the file changed on its host since it was read.
-  Future<_SaveConflictChoice> _promptSaveConflict(EditorDocument doc) async {
-    final l10n = AppLocalizations.of(context)!;
-    final res = await showZestModal<_SaveConflictChoice>(
-      context: context,
-      size: ZestModalSize.compact,
-      child: Builder(
-        builder: (ctx) => ZestDialogShell(
-          size: ZestModalSize.compact,
-          tone: ZestDialogTone.warning,
-          icon: LucideIcons.fileWarning,
-          title: l10n.textEditorFileChangedTitle,
-          body: ZestCallout(l10n.textEditorFileChangedBody),
-          tertiaryKey: const ValueKey('editor-conflict-reload'),
-          tertiaryAction: !doc.source.canReload
-              ? null
-              : (label: l10n.textEditorReload, onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.reload)),
-          secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.cancel)),
-          primaryKey: const ValueKey('editor-conflict-save'),
-          primaryDanger: true,
-          primaryAction: (
-            label: l10n.textEditorSaveAnyway,
-            icon: null,
-            onPressed: () => Navigator.pop(ctx, _SaveConflictChoice.saveAnyway),
-          ),
-        ),
-      ),
-    );
-    return res ?? _SaveConflictChoice.cancel;
-  }
+  Future<bool> _saveAsRoot(EditorDocument doc, {bool checked = false}) => _saveAsRootIn(context, doc, checked: checked);
 
   Future<void> _reload(EditorDocument doc, {EditorEncoding? as}) async {
-    final l10n = AppLocalizations.of(context)!;
-    try {
-      await doc.reload(as: as);
-      if (!mounted) return;
-      showTopSnackBar(context, l10n.textEditorReloadedFromServer, duration: const Duration(seconds: 2));
-    } catch (e) {
-      if (!mounted) return;
-      showTopSnackBar(
-        context,
-        l10n.editorNotReloaded(editorFailureSaid(e, name: doc.source.fileName, op: SftpOp.download)),
-        isError: true,
-        details: '$e',
-      );
-    }
+    // Typed while it was read, and the person said to save that.
+    if (await _reloadIn(context, doc, as: as) == _ReloadOutcome.saveTyped && mounted) await _save(doc);
   }
 
   // ── Closing, minimizing, moving ───────────────────────────────────
@@ -974,7 +1148,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     if (doc.modified) {
       final choice = await askSaveChanges(context, doc);
       if (!mounted || choice == EditorCloseChoice.cancel) return;
-      if (choice == EditorCloseChoice.save && !await _save(doc)) return;
+      if (choice == EditorCloseChoice.save && !await _savedAll(doc)) return;
       // Don't save throws the draft away too.
       if (choice == EditorCloseChoice.discard) doc.discarded = true;
     }
@@ -998,8 +1172,17 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       if (choice == EditorCloseChoice.save) {
         for (final d in unsaved) {
           _ws.activate(d);
-          if (!await _save(d)) return;
+          if (!await _savedAll(d)) return;
           if (!mounted) return;
+        }
+        // Each tab was saved in turn, and a tab saved earlier could be typed
+        // in while a later one was written: every tab is looked at again
+        // now, and the editor stays, in front of the first that still has
+        // changes.
+        final left = _ws.unsaved;
+        if (left.isNotEmpty) {
+          _ws.activate(left.first);
+          return;
         }
       }
       if (choice == EditorCloseChoice.discard) {
@@ -1059,6 +1242,11 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
   Future<void> _moveTo(EditorDocument doc, {int? to, bool dragged = false}) async {
     final link = _link;
     if (link == null) return;
+    // A save or a Reload under way ends first: the tab is handed on as it is
+    // then (what it saved counted as saved, the file it read in place), not
+    // as it was before, with the save or read left to end on a tab let go.
+    await _settledIn(doc);
+    if (!mounted || doc.isDisposed || !_ws.docs.contains(doc)) return;
     _noteScroll(doc);
     final result = dragged ? await link.draggedOut(doc) : await link.moveTo(doc, to: to);
     switch (result) {
@@ -1269,11 +1457,11 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final c = doc.controller;
     return {
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _save(doc),
+      const SingleActivator(LogicalKeyboardKey.keyS, control: true, includeRepeats: false): () => _save(doc),
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): _openFind,
       const SingleActivator(LogicalKeyboardKey.keyH, control: true): () => _openFind(replace: true),
       if (mac) ...{
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () => _save(doc),
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true, includeRepeats: false): () => _save(doc),
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openFind,
       },
       const SingleActivator(LogicalKeyboardKey.tab, control: true): () => _ws.activateIndex((_ws.activeIndex + 1) % _ws.length),
@@ -1289,7 +1477,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
           _cutLine(doc);
         },
         const SingleActivator(LogicalKeyboardKey.keyU, control: true): () => _uncut(doc),
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () => _save(doc),
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true, includeRepeats: false): () => _save(doc),
         const SingleActivator(LogicalKeyboardKey.keyW, control: true): _openFind,
         const SingleActivator(LogicalKeyboardKey.backslash, control: true): () => _openFind(replace: true),
         const SingleActivator(LogicalKeyboardKey.keyG, control: true): _showKeys,
@@ -1364,7 +1552,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       if (doc.modified) {
         final choice = await askSaveChanges(context, doc);
         if (!mounted || choice == EditorCloseChoice.cancel) return;
-        if (choice == EditorCloseChoice.save && !await _save(doc)) return;
+        if (choice == EditorCloseChoice.save && !await _savedAll(doc)) return;
       }
       await _reload(doc, as: pick.encoding);
     } else {

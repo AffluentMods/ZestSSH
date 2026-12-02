@@ -1,6 +1,17 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// The number pad's twin of the key [keyId], where it is one zoom is bound
+/// to by default: Ctrl and the pad's +, - or 0 zoom as Ctrl and =, - or 0
+/// do, while zoom is bound to those (with the same other keys held). Null
+/// for any other key.
+LogicalKeyboardKey? numberPadTwin(int? keyId) {
+  if (keyId == LogicalKeyboardKey.equal.keyId) return LogicalKeyboardKey.numpadAdd;
+  if (keyId == LogicalKeyboardKey.minus.keyId) return LogicalKeyboardKey.numpadSubtract;
+  if (keyId == LogicalKeyboardKey.digit0.keyId) return LogicalKeyboardKey.numpad0;
+  return null;
+}
+
 /// A single key combination - modifiers + a logical key.
 ///
 /// Stored on disk as a JSON string (see [toJson] / [fromJson]) so the

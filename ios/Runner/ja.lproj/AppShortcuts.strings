@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "${applicationName} でサーバーに接続";
 "SSH connect with ${applicationName}" = "${applicationName} で SSH 接続";
 "Open SSH connection with ${applicationName}" = "${applicationName} で SSH 接続を開く";
+"Run workflow with ${applicationName}" = "${applicationName} でワークフローを実行";
+"Run a saved workflow with ${applicationName}" = "${applicationName} で保存したワークフローを実行";
+"Run command on several servers with ${applicationName}" = "${applicationName} で複数のサーバーでコマンドを実行";
+"Run batch command with ${applicationName}" = "${applicationName} で一括コマンドを実行";

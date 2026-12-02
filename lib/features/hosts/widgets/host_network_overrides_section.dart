@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/services/proxy_failure_text.dart' show proxyCommandProblemText;
+import 'package:zestssh/ui/widgets/zest_field.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -41,10 +45,15 @@ class EffectiveTestConfig {
     this.identityKeyId,
     this.jumpChain = const [],
     this.network,
+    this.proxy,
   });
 
   final String host;
   final int port;
+
+  /// The proxy the probe's first connection goes through (5.0), as the form
+  /// or the network's row has it; null for none.
+  final ProxySetting? proxy;
 
   /// Explicit SSH username. Null means "derive from the identity" - the
   /// footer test passes null to preserve its original behaviour; a network
@@ -75,6 +84,67 @@ typedef TestProbe = Future<void> Function(EffectiveTestConfig cfg);
 /// misconfiguration and the picker UI gets unwieldy.
 const int _kMaxJumpHops = 3;
 
+/// What of a network rule a host's protocol follows as it connects, beside
+/// the address, the port and Skip on this network, which every protocol
+/// that has rules follows. The form shows a rule's field only where the
+/// host's protocol reads it: a field that is shown and not read is a rule
+/// the person believes is in force. (A Telnet host's rule offered an
+/// account, a key, jump hosts and a proxy, none of which Telnet has.)
+///
+/// What a rule holds for a field that is not shown (set while the host had
+/// another protocol, or on another device) stays in it, as the host's own
+/// Connect via and Proxy do: a jump host or a proxy the protocol cannot go
+/// through refuses the connection, and its message says where to change it.
+@immutable
+class RuleFields {
+  const RuleFields({this.account = true, this.key = true, this.jumpHosts = true, this.proxy = true});
+
+  /// The user name to sign in with.
+  final bool account;
+
+  /// The key to sign in with.
+  final bool key;
+
+  /// The jump hosts the host is reached through.
+  final bool jumpHosts;
+
+  /// The proxy the first connection goes through.
+  final bool proxy;
+
+  /// SSH, and a host that is SFTP only: every field.
+  static const all = RuleFields();
+
+  /// The fields the stored [protocol] follows.
+  static RuleFields of(String protocol) => switch (protocol) {
+        // Telnet signs in to nothing, and is one connection straight to the host.
+        'telnet' => const RuleFields(account: false, key: false, jumpHosts: false, proxy: false),
+        // The et program signs in with its own ssh, straight to the host.
+        'et' => const RuleFields(jumpHosts: false, proxy: false),
+        // A console server is signed in to over SSH, through a proxy where
+        // one is set, with no jump host.
+        'serial' => const RuleFields(jumpHosts: false),
+        // Mosh's SSH sign-in goes through the jump hosts (the built-in
+        // client's; the mosh program's is refused through one); its UDP
+        // goes through no proxy.
+        'mosh' => const RuleFields(proxy: false),
+        // An FTPS connection signs in with a key's user name and password,
+        // straight to the host: no jump host, no proxy.
+        'ftps' || 'ftpsImplicit' => const RuleFields(jumpHosts: false, proxy: false),
+        _ => all,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RuleFields &&
+      other.account == account &&
+      other.key == key &&
+      other.jumpHosts == jumpHosts &&
+      other.proxy == proxy;
+
+  @override
+  int get hashCode => Object.hash(account, key, jumpHosts, proxy);
+}
+
 /// Section embedded inside the host edit form that lets the user define
 /// per-network overrides for the host.
 ///
@@ -93,10 +163,15 @@ class HostNetworkOverridesSection extends ConsumerStatefulWidget {
     required this.baseIdentityKeyId,
     required this.baseJumpChain,
     required this.accentColor,
+    this.fields = RuleFields.all,
     this.isTesting = false,
     this.onTestReachability,
     this.onTestFullAuth,
   });
+
+  /// The fields of a rule the host's protocol follows: the others are not
+  /// shown.
+  final RuleFields fields;
 
   /// The connection's id, or null if this is a brand-new host (whose id
   /// hasn't been generated yet). When null, the section starts with all
@@ -193,6 +268,7 @@ class HostNetworkOverridesSectionState
       }
 
       if (!mounted) return;
+      _loadedPrint = _print(bakeDrafts(''));
       setState(() {
         _networks = networks;
         _loaded = true;
@@ -212,6 +288,22 @@ class HostNetworkOverridesSectionState
   }
 
   // ── Public API ──────────────────────────────────────────────────
+
+  /// What the drafts baked to as loaded: [changed] compares with it.
+  String? _loadedPrint;
+
+  /// The overrides [drafts] stand for, apart from the host and row ids.
+  static String _print(List<HostNetworkOverride> drafts) => [
+        for (final o in drafts)
+          [o.networkId, o.address, o.port, o.username, o.identityKeyId, o.jumpHostId, o.jumpHostChain?.join(','),
+                  o.skipHost, o.proxy]
+              .join(''),
+      ].join('');
+
+  /// Whether the person changed an override since the section loaded. A save
+  /// that did not writes none: it would put back what it loaded over an
+  /// override another device added or changed meanwhile (a sync).
+  bool get changed => _loaded && _print(bakeDrafts('')) != _loadedPrint;
 
   /// Build the list of overrides the parent should persist via
   /// [HostNetworkOverridesRepository.replaceForHost]. Drafts in
@@ -316,6 +408,7 @@ class HostNetworkOverridesSectionState
               baseUsername: widget.baseUsername,
               baseJumpChain: widget.baseJumpChain,
               currentHostId: widget.hostId,
+              fields: widget.fields,
               isTesting: widget.isTesting,
               onTestReachability: widget.onTestReachability,
               onTestFullAuth: widget.onTestFullAuth,
@@ -385,6 +478,13 @@ class _OverrideDraft {
     required this.identityKeyId,
     required this.jumpChain,
     this.jumpDirect = false,
+    required this.existingProxy,
+    required this.proxyKind,
+    required this.proxyHostController,
+    required this.proxyPortController,
+    required this.proxyCommandController,
+    required this.proxyIdentityId,
+    required this.proxyPlainSignIn,
   });
 
   factory _OverrideDraft.fromExisting(
@@ -404,9 +504,17 @@ class _OverrideDraft {
       if (existing?.jumpHostId != null) existing!.jumpHostId!,
       if (existing?.jumpHostChain != null) ...existing!.jumpHostChain!,
     ];
+    final proxy = ProxySetting.decode(existing?.proxy);
     return _OverrideDraft._(
       networkId: networkId,
       existingId: existing?.id,
+      existingProxy: existing?.proxy,
+      proxyKind: proxy == null || proxy.kind == ProxyKind.inherit ? ProxyKind.inherit : proxy.kind,
+      proxyHostController: TextEditingController(text: proxy?.host ?? ''),
+      proxyPortController: TextEditingController(text: (proxy?.port ?? 0) > 0 ? '${proxy!.port}' : ''),
+      proxyCommandController: TextEditingController(text: proxy?.command ?? ''),
+      proxyIdentityId: proxy?.identityId,
+      proxyPlainSignIn: proxy?.plainSignIn ?? false,
       mode: mode,
       addressController: addressCtl,
       portController: portCtl,
@@ -431,6 +539,30 @@ class _OverrideDraft {
   final TextEditingController usernameController;
   String? identityKeyId;
   final List<String> jumpChain;
+
+  /// The proxy on this network (5.0): as the host has it (inherit), none, or
+  /// one of its own; [existingProxy] is the column as it was read.
+  final String? existingProxy;
+  ProxyKind proxyKind;
+  final TextEditingController proxyHostController;
+  final TextEditingController proxyPortController;
+  final TextEditingController proxyCommandController;
+  String? proxyIdentityId;
+  bool proxyPlainSignIn;
+
+  /// The row's proxy, as it would be saved.
+  ProxySetting get proxy => switch (proxyKind) {
+        ProxyKind.http || ProxyKind.socks5 => ProxySetting(
+            kind: proxyKind,
+            host: proxyHostController.text.trim(),
+            port: int.tryParse(proxyPortController.text.trim()) ?? 0,
+            identityId: proxyIdentityId,
+            plainSignIn: proxyPlainSignIn,
+          ),
+        ProxyKind.command => ProxySetting(kind: ProxyKind.command, command: proxyCommandController.text.trim()),
+        ProxyKind.none => ProxySetting.none,
+        ProxyKind.inherit => ProxySetting.inherit,
+      };
 
   /// "(direct)" was chosen for the jump host: on this network the host is
   /// reached with no jump, whatever jump host the host itself has. Saved as
@@ -503,6 +635,15 @@ class _OverrideDraft {
           username: username.isEmpty ? null : username,
           identityKeyId: identityKeyId,
           jumpHostChain: chainOrNull,
+          // A proxy that is not one (no address, a command with a problem)
+          // is the host's own; one taken away travels as such.
+          // One this version cannot read is kept as it is while the rule's
+          // proxy is left as the host's, so the host stays refused (ZS-1028)
+          // rather than dialled directly; choosing one (None included)
+          // replaces it.
+          proxy: ProxySetting.isOfLaterKind(existingProxy) && proxy.kind == ProxyKind.inherit
+              ? existingProxy
+              : ProxySetting.toKeep(ProxySetting.decode(proxy.encode()) ?? ProxySetting.inherit, existingProxy),
         );
         // Skip rows that are "Override" but have no actionable content -
         // storing them is wasteful and reads as misleading in the UI.
@@ -514,6 +655,9 @@ class _OverrideDraft {
     addressController.dispose();
     portController.dispose();
     usernameController.dispose();
+    proxyHostController.dispose();
+    proxyPortController.dispose();
+    proxyCommandController.dispose();
   }
 }
 
@@ -532,6 +676,7 @@ class _OverrideRow extends ConsumerStatefulWidget {
     required this.baseUsername,
     required this.baseJumpChain,
     required this.currentHostId,
+    required this.fields,
     required this.isTesting,
     required this.onTestReachability,
     required this.onTestFullAuth,
@@ -541,6 +686,9 @@ class _OverrideRow extends ConsumerStatefulWidget {
   final Network network;
   final _OverrideDraft draft;
   final bool isMatched;
+
+  /// The fields the host's protocol follows ([RuleFields]).
+  final RuleFields fields;
 
   /// The winning trigger that made this network the current match, or null
   /// when this row isn't the matched one. Drives the "why" caption.
@@ -752,44 +900,59 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                     ],
                     onChanged: (_) => widget.onChanged(),
                   ),
-                  const SizedBox(height: 8),
-                  _OverrideField(
-                    label: l10n.hostNetworksUsername,
-                    controller: draft.usernameController,
-                    hint: l10n.hostNetworksUsernamePlaceholder(
-                      widget.baseUsername.isEmpty
-                          ? '-'
-                          : Redactable.username(widget.baseUsername)
-                              .displayIn(ref),
+                  // From here on, only what the host's protocol follows
+                  // ([RuleFields]).
+                  if (widget.fields.account) ...[
+                    const SizedBox(height: 8),
+                    _OverrideField(
+                      label: l10n.hostNetworksUsername,
+                      controller: draft.usernameController,
+                      hint: l10n.hostNetworksUsernamePlaceholder(
+                        widget.baseUsername.isEmpty
+                            ? '-'
+                            : Redactable.username(widget.baseUsername)
+                                .displayIn(ref),
+                      ),
+                      identifier: Redactable.username,
+                      inputFormatters: [
+                        // POSIX usernames cap at 32; allow a generous 64
+                        // for non-POSIX systems while still bounding input.
+                        LengthLimitingTextInputFormatter(64),
+                      ],
+                      onChanged: (_) => widget.onChanged(),
                     ),
-                    identifier: Redactable.username,
-                    inputFormatters: [
-                      // POSIX usernames cap at 32; allow a generous 64
-                      // for non-POSIX systems while still bounding input.
-                      LengthLimitingTextInputFormatter(64),
-                    ],
-                    onChanged: (_) => widget.onChanged(),
-                  ),
-                  const SizedBox(height: 12),
-                  _IdentityPicker(
-                    selectedId: draft.identityKeyId,
-                    label: l10n.hostNetworksKey,
-                    onChanged: _setIdentity,
-                  ),
-                  const SizedBox(height: 12),
-                  _JumpChainPicker(
-                    chain: draft.jumpChain,
-                    excludeHostId: widget.currentHostId,
-                    label: l10n.hostNetworksJumpHost,
-                    addLabel: l10n.hostNetworksJumpAddAnother,
-                    directLabel: l10n.hostNetworksJumpDirect,
-                    asHostLabel: l10n.hostNetworksJumpAsHost,
-                    direct: draft.jumpDirect,
-                    onAsHost: _setJumpAsHost,
-                    onSetAt: _setJumpAt,
-                    onAdd: _addJumpHop,
-                    onRemoveAt: _removeJumpAt,
-                  ),
+                  ],
+                  if (widget.fields.key) ...[
+                    const SizedBox(height: 12),
+                    _IdentityPicker(
+                      selectedId: draft.identityKeyId,
+                      label: l10n.hostNetworksKey,
+                      onChanged: _setIdentity,
+                    ),
+                  ],
+                  if (widget.fields.jumpHosts) ...[
+                    const SizedBox(height: 12),
+                    _JumpChainPicker(
+                      chain: draft.jumpChain,
+                      excludeHostId: widget.currentHostId,
+                      label: l10n.hostNetworksJumpHost,
+                      addLabel: l10n.hostNetworksJumpAddAnother,
+                      directLabel: l10n.hostNetworksJumpDirect,
+                      asHostLabel: l10n.hostNetworksJumpAsHost,
+                      direct: draft.jumpDirect,
+                      onAsHost: _setJumpAsHost,
+                      onSetAt: _setJumpAt,
+                      onAdd: _addJumpHop,
+                      onRemoveAt: _removeJumpAt,
+                    ),
+                  ],
+                  if (widget.fields.proxy) ...[
+                    const SizedBox(height: 12),
+                    _ProxyOverride(draft: draft, onChanged: () {
+                      setState(() {});
+                      widget.onChanged();
+                    }),
+                  ],
                   // Per-network enable/disable state for the host's saved
                   // port-forward rules. Renders nothing (incl. no spacing)
                   // when the host has no forwards. Only reachable for a saved
@@ -823,6 +986,126 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// A network rule's proxy (5.0): as the host has it, none on this network,
+/// or one of its own (HTTP, SOCKS5, or on a computer a command), with its
+/// address, port and sign-in as the host's own Proxy has them.
+class _ProxyOverride extends ConsumerWidget {
+  const _ProxyOverride({required this.draft, required this.onChanged});
+
+  final _OverrideDraft draft;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final team = ref.read(databaseProvider).isOrchard;
+    final kinds = [
+      ProxyKind.inherit,
+      ProxyKind.none,
+      ProxyKind.http,
+      ProxyKind.socks5,
+      if ((isDesktopPlatform && !team) || draft.proxyKind == ProxyKind.command) ProxyKind.command,
+    ];
+    String name(ProxyKind k) => switch (k) {
+          ProxyKind.inherit => l10n.proxyKindInherit,
+          ProxyKind.none => l10n.proxyKindNone,
+          ProxyKind.http => l10n.proxyKindHttp,
+          ProxyKind.socks5 => l10n.proxyKindSocks5,
+          ProxyKind.command => l10n.proxyKindCommand,
+        };
+    final network = draft.proxyKind == ProxyKind.http || draft.proxyKind == ProxyKind.socks5;
+    return Column(
+      key: ValueKey('host-network-proxy-${draft.networkId}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ZestSelect<ProxyKind>(
+          value: draft.proxyKind,
+          items: [for (final k in kinds) ZestSelectItem(k, name(k))],
+          onChanged: (v) {
+            if (v == draft.proxyKind) return;
+            draft.proxyKind = v;
+            onChanged();
+          },
+          frame: (value) => ZestField.custom(label: l10n.proxyLabel, child: value),
+        ),
+        if (network) ...[
+          const SizedBox(height: 8),
+          _OverrideField(
+            label: l10n.proxyAddress,
+            controller: draft.proxyHostController,
+            hint: 'proxy.example.com',
+            identifier: Redactable.address,
+            inputFormatters: [LengthLimitingTextInputFormatter(ProxySetting.maxHost)],
+            onChanged: (_) => onChanged(),
+          ),
+          const SizedBox(height: 8),
+          _OverrideField(
+            label: l10n.proxyPort,
+            controller: draft.proxyPortController,
+            hint: '${ProxySetting.defaultPortOf(draft.proxyKind)}',
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
+            onChanged: (_) => onChanged(),
+          ),
+          if (!team) ...[
+            const SizedBox(height: 8),
+            _IdentityPicker(
+              selectedId: draft.proxyIdentityId,
+              label: l10n.proxySignIn,
+              onChanged: (id) {
+                draft.proxyIdentityId = id;
+                onChanged();
+              },
+            ),
+            if (draft.proxyIdentityId != null) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(l10n.proxyPlainSignIn,
+                        style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary)),
+                  ),
+                  Switch(
+                    value: draft.proxyPlainSignIn,
+                    onChanged: (v) {
+                      draft.proxyPlainSignIn = v;
+                      onChanged();
+                    },
+                  ),
+                ],
+              ),
+              Text(l10n.proxyPlainSignInHint,
+                  style: TextStyle(
+                      fontSize: 11,
+                      height: 1.45,
+                      color: draft.proxyPlainSignIn ? AppColors.warning : AppColors.v3TextTertiary)),
+            ],
+          ],
+        ],
+        if (draft.proxyKind == ProxyKind.command) ...[
+          const SizedBox(height: 8),
+          _OverrideField(
+            label: l10n.proxyKindCommand,
+            controller: draft.proxyCommandController,
+            hint: 'nc -X connect -x proxy.example.com:8080 %h %p',
+            inputFormatters: [LengthLimitingTextInputFormatter(ProxySetting.maxCommand)],
+            onChanged: (_) => onChanged(),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(proxyCommandProblemText(l10n, draft.proxyCommandController.text) ?? l10n.proxyCommandHint,
+                style: TextStyle(fontSize: 11, height: 1.45, color: AppColors.v3TextTertiary)),
+          ),
+        ],
+        if (team) Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(l10n.proxyTeamNote, style: TextStyle(fontSize: 11, color: AppColors.v3TextTertiary)),
+        ),
+      ],
     );
   }
 }
@@ -2142,6 +2425,7 @@ class _TestAsControl extends ConsumerWidget {
       identityKeyId: preview.identityKeyId,
       jumpChain: preview.jumpChain,
       network: network.name,
+      proxy: preview.proxy,
     );
 
     final items = <PopupMenuEntry<_TestAsKind>>[

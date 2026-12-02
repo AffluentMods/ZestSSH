@@ -8,6 +8,9 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
+import 'package:zestssh/features/highlights/highlight_style.dart';
+import 'package:zestssh/features/triggers/trigger_act_editor.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart';
 import 'package:zestssh/features/triggers/trigger_runtime.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
@@ -37,6 +40,12 @@ class TriggerEditResult {
   final String? connectionId;
   final bool enabled;
 
+  /// How the highlight draws its text (5.0).
+  final TriggerHighlightStyle highlightStyle;
+
+  /// What it does when it matches (5.0).
+  final TriggerAct act;
+
   const TriggerEditResult({
     required this.name,
     required this.pattern,
@@ -47,6 +56,8 @@ class TriggerEditResult {
     required this.playSound,
     required this.connectionId,
     required this.enabled,
+    this.highlightStyle = TriggerHighlightStyle.plain,
+    this.act = TriggerAct.none,
   });
 }
 
@@ -83,6 +94,8 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
   late bool _enabled;
   late int? _highlightColor;
   late String? _connectionId;
+  late TriggerHighlightStyle _style;
+  late TriggerAct _act;
   String? _patternError;
 
   @override
@@ -97,6 +110,8 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
     _playSound = t?.playSound ?? false;
     _enabled = t?.enabled ?? true;
     _highlightColor = t?.highlightColor;
+    _style = TriggerHighlightStyle.decode(t?.highlightStyle) ?? TriggerHighlightStyle.plain;
+    _act = TriggerAct.decode(t?.triggerAction) ?? TriggerAct.none;
     // A scope pointing at a now-deleted host falls back to "All hosts".
     final scope = t?.connectionId;
     _connectionId = widget.connections.any((c) => c.id == scope) ? scope : null;
@@ -128,7 +143,8 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
       _name.text.trim().isNotEmpty &&
       _pattern.text.trim().isNotEmpty &&
       _patternError == null &&
-      (_notify || _highlight);
+      (_notify || _highlight || !_act.isNone) &&
+      triggerActReady(_act);
 
   void _save() {
     if (!_canSave) return;
@@ -142,6 +158,8 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
       playSound: _notify && _playSound,
       connectionId: _connectionId,
       enabled: _enabled,
+      highlightStyle: _highlight ? _style : TriggerHighlightStyle.plain,
+      act: _act,
     ));
   }
 
@@ -222,8 +240,12 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
         if (_highlight) ...[
           const SizedBox(height: 8),
           _colorPicker(),
+          const SizedBox(height: 12),
+          HighlightStylePicker(value: _style, onChanged: (s) => setState(() => _style = s)),
         ],
-        if (!_notify && !_highlight)
+        const SizedBox(height: 8),
+        TriggerActEditor(value: _act, labelWidth: 110, onChanged: (a) => setState(() => _act = a)),
+        if (!_notify && !_highlight && _act.isNone)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(

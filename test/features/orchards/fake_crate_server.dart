@@ -202,6 +202,11 @@ class FakeCrateServer implements CrateServer {
   /// for the tests of what they do; one test turns it off).
   bool newRecordKinds = true;
 
+  /// The level of the record's rules this server says it holds records to
+  /// in the list of Orchards ([serverRecordRules]); 0 as a server from before
+  /// levels.
+  int recordRules = 0;
+
   /// Puts an entry of a kind this app does not know after [orchardId]'s
   /// record, as a newer app's would be: served, not applied here.
   void serveNewerEntry(String orchardId, {String type = 'team.future'}) {
@@ -403,6 +408,7 @@ class FakeCrateServer implements CrateServer {
     if (gate != null) await gate();
     if (failOrchards) throw const OrchardServerException(503, null);
     newRecordKindsOn.value = newRecordKinds;
+    serverRecordRules.value = recordRules;
     return orchardsById.values.toList();
   }
 

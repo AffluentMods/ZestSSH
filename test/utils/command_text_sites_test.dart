@@ -54,6 +54,12 @@ void main() {
       'dropped text with every control character taken out: no line ends left',
     ),
     (
+      'lib/features/terminal_windows/terminal_window_app.dart',
+      'textInput(clean)',
+      'text dropped on the terminal of a window of its own (5.0), every control character taken out '
+          '(CommandText.withoutControlCharacters, the line above it): no line ends left',
+    ),
+    (
       'lib/ui/screens/terminal/widgets/soft_key_catalog.dart',
       'textInput(key)',
       'a key of the key bar',
@@ -222,6 +228,23 @@ void main() {
       'lib/features/mcp/mcp_service.dart': [
         '.sendInput(id, Uint8List.fromList(utf8.encode(CommandText.entered(command))));',
       ],
+      // A script's run(command) (5.0, step 1, a headless session of its
+      // own): one line (a line break is refused) with the line the shell
+      // prints when it ends, entered; where the shell takes a bracketed
+      // paste, pasted and then entered (the second review's 9: no control
+      // character in the line, so nothing in it ends the paste).
+      'lib/features/scripting/ssh_script_host.dart': [
+        "shell.write(Uint8List.fromList( utf8.encode(bracketedPaste ? '\\u001b[200~\$line\\u001b[201~\\r' : CommandText.entered(line))));",
+        // A password saved in ZestSSH (zest.secret, a security review), at a
+        // prompt: typed and entered.
+        'shell.write(Uint8List.fromList(utf8.encode(CommandText.entered(value))));',
+      ],
+      // A button's or a key's text (5.0, the button bar and keys that send):
+      // made ready as a snippet is (commandReadyToRun), typed, and entered
+      // where the button says Press Enter.
+      'lib/features/button_bar/run_zest_action.dart': [
+        'terminal.textInput(action.enter ? CommandText.entered(ready.command) : CommandText.typed(ready.command));',
+      ],
       // Run on hosts (3.0): one command on many hosts, handed whole.
       'lib/features/run/run_on_hosts.dart': [
         '.execute(CommandText.script(run.command))',
@@ -289,6 +312,8 @@ void main() {
           "the public key line the app made, given to Install on hosts' command on its standard input (read with read -r)",
       'lib/features/orchards/orchard_session_logs.dart':
           'a line of a session log',
+      'lib/services/session_log_service.dart':
+          "a line of a session log file on this device (its line end, and its closing line)",
       'lib/services/sudo_runner.dart':
           'the sudo password of Save as root and Retry with sudo, given to sudo -S on its standard input, which reads one line',
       'lib/features/tmux/tmux_controller.dart':

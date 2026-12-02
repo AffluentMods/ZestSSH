@@ -4,15 +4,26 @@
 // keys, what came becomes text) and puts the two spaces back. Visible-password
 // input, so keyboards neither compose nor correct nor learn what is typed on a
 // remote machine (the spike's, day 4; Gboard checked on the emulator).
+//
+// On a computer ([hardwareKeyboard]) the same client is held, hidden, while
+// the picture has the keyboard: keys go as key events (ScreenKeyboard), and
+// a key handled that way never reaches a text input; text that comes only
+// through the system's text input (an input method's commit, Windows' text
+// suggestions, Unicode another program types) is typed from here.
 import 'package:flutter/services.dart';
 
 import 'keysyms.dart';
 import 'screen_keyboard.dart';
 
 class ScreenSoftKeyboard with TextInputClient {
-  ScreenSoftKeyboard(this.keyboard);
+  ScreenSoftKeyboard(this.keyboard, {this.hardwareKeyboard = false});
 
   final ScreenKeyboard keyboard;
+
+  /// A computer's hidden text input beside its keyboard's key events: no
+  /// on-screen keyboard, the input method left to compose (plain text input,
+  /// not visible-password), Enter left to its key.
+  final bool hardwareKeyboard;
 
   /// RDP: characters on US keys go as their scancodes ([ScreenKeyboard.typeText]).
   bool usScancodes = false;
@@ -24,25 +35,27 @@ class ScreenSoftKeyboard with TextInputClient {
 
   bool get shown => _connection?.attached ?? false;
 
-  /// Shows the keyboard ([appearance]: the app's theme's brightness).
-  void show({Brightness appearance = Brightness.dark}) {
+  /// Shows the keyboard ([appearance]: the app's theme's brightness); on a
+  /// computer only holds the input, in the window's view [viewId].
+  void show({Brightness appearance = Brightness.dark, int? viewId}) {
     if (!shown) {
       _connection = TextInput.attach(
         this,
         TextInputConfiguration(
-          inputType: TextInputType.visiblePassword,
+          viewId: viewId,
+          inputType: hardwareKeyboard ? TextInputType.text : TextInputType.visiblePassword,
           autocorrect: false,
           enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
           enableDeltaModel: false,
-          inputAction: TextInputAction.newline,
+          inputAction: hardwareKeyboard ? TextInputAction.none : TextInputAction.newline,
           keyboardAppearance: appearance,
         ),
       );
       _value = _base;
       _connection!.setEditingState(_base);
     }
-    _connection!.show();
+    if (!hardwareKeyboard) _connection!.show();
   }
 
   void hide() {
@@ -73,7 +86,13 @@ class ScreenSoftKeyboard with TextInputClient {
     final deleted = old.length - p;
     final inserted = now.substring(p);
     if (deleted > 0) keyboard.backspace(deleted);
-    if (inserted.isNotEmpty) keyboard.typeText(inserted, usScancodes: usScancodes);
+    if (inserted.isNotEmpty) {
+      // The on-screen keyboard types a key at a time: with a modifier held
+      // on the key bar its character is a shortcut's key. A computer's
+      // hidden text input brings text (an input method's commit), not keys.
+      keyboard.typeText(inserted, usScancodes: usScancodes, keyByKey: !hardwareKeyboard);
+      if (hardwareKeyboard) keyboard.counts?.typedAsText += inserted.runes.length;
+    }
     if (now != _base.text || value.selection != _base.selection) {
       _value = _base;
       _connection?.setEditingState(_base);
@@ -83,7 +102,10 @@ class ScreenSoftKeyboard with TextInputClient {
   }
 
   @override
-  void performAction(TextInputAction action) => keyboard.tapKey(ScreenKey.enter);
+  void performAction(TextInputAction action) {
+    // On a computer Enter is a key, sent as one.
+    if (!hardwareKeyboard) keyboard.tapKey(ScreenKey.enter);
+  }
 
   @override
   void performPrivateCommand(String action, Map<String, dynamic> data) {}

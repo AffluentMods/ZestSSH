@@ -192,10 +192,8 @@ void main() {
     final theme = body('lib/ui/screens/settings/appearance_screen.dart', 'Future<void> _exportCurrentTheme() async {');
     expect(theme, contains('ConnectionShareService.shareFiles('));
     expect(theme, contains('l10n.appearanceThemeNotExported, isError: true'));
-    final fetched =
-        body('lib/ui/screens/sftp/sftp_browser_screen.dart', 'Future<void> _downloadAndShareFile(SftpEntry entry) async {');
-    expect(fetched, contains('shareDir = await ConnectionShareService.newShareFolder();'));
-    expect(fetched, contains('if (shareDir != null && await shareDir.exists()) await shareDir.delete(recursive: true);'));
+    // (A file fetched from a host to share it was the fourth, in the phone's own one-pane SFTP browser, which is
+    // gone: the two panes a phone has now share nothing.)
 
     // And nothing else in the app writes a file for the sheet into the folder of temporary files: the share sheet
     // is opened by these alone.
@@ -206,10 +204,12 @@ void main() {
     ]..sort();
     expect(opened, [
       'lib/features/hosts/host_share_file.dart',
+      // A file a host's sz saved in the download place (5.0), shared from
+      // there: nothing is written for the sheet.
+      'lib/features/zmodem/zmodem_strip.dart',
       'lib/services/connection_share_service.dart',
       'lib/ui/screens/settings/session_logs_screen.dart',
       'lib/ui/screens/settings/ssh_config_export.dart',
-      'lib/ui/screens/sftp/sftp_browser_screen.dart',
     ]);
   });
 }

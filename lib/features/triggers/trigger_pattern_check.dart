@@ -12,12 +12,16 @@
 ///   same text: a repeat inside a repeat, or alternatives that overlap, under a
 ///   repeat): refused, whatever the line's length.
 /// * More ways than can be tried for each place a match may start, with no loop at
-///   all (`a?a?a?...` thirty times): refused.
+///   all (`a?a?a?...` ten times or more): refused. Only the ways one text can take
+///   count: alternatives that begin with different characters are one way.
 /// * Polynomial ways, by how many loops can read the same text one after the
 ///   other. Each adds a power of the line's length, and so does a match that may
 ///   start anywhere. Up to the square is matched against [kTriggerMaxLineChars]
 ///   of a line, a cube against [kTriggerMaxOverlapLineChars], and from the fourth
-///   power on it is refused (`.*a.*b.*c`, `^.*a.*b.*c.*d`).
+///   power on it is refused (`.*a.*b.*c`, `^.*a.*b.*c.*d`). The ways through the
+///   rest of the pattern multiply that, so a pattern with many of them is matched
+///   against less of a line (`a?a?a?a?a?a?.*x`), and so is a loop around something
+///   that can read nothing (`(a?)+x`), which the engine pays several times over.
 /// * What looks around, where the shape of the pattern no longer says the cost: a
 ///   lookbehind with a repeat of any length (it is run backward, so what reads as
 ///   the end of it, with nothing after it to fail, is the start: `(?<=z(a+)+)b`
@@ -31,7 +35,21 @@
 /// cannot read the same text have one way to split a line between them (`\d+\.\d+`,
 /// `(\d+\.)+`). So what people write works: words, alternatives, `\b`, `\d+`, a `.*`
 /// or two between words. Pure Dart, as the engine is, and given every pattern once.
+///
+/// All of it holds only where this reader takes a pattern for what the engine does.
+/// Dart's RegExp, outside unicode mode (the only way a pattern is compiled here),
+/// reads the old escapes of JavaScript: `\040` is a space, `[\55]` is `-`, `[\c1]`
+/// is a control character. The reader reads each of them as the engine does, and
+/// what it has no reading for it refuses (`\c` before anything but a letter, a
+/// group that starts with a `?` it does not know); a test asks the engine about
+/// every escape, character by character
+/// (test/features/triggers/trigger_pattern_reading_test.dart). Where a set of
+/// characters is kept roughly (past ASCII), it is kept too wide for whether two
+/// places can read the same text, and too narrow for whether a loop reads
+/// whatever a line holds.
 library;
+
+import 'dart:math' as math;
 
 import 'package:zestssh/utils/type_name.dart';
 
@@ -55,9 +73,19 @@ const int _maxCount = 64;
 /// The most characters of a pattern's automaton, with its repeats laid out.
 const int _maxPositions = 1024;
 
-/// The most ways through a pattern from one place a match may start, loops
-/// counted once.
-const int _maxWays = 1 << 14;
+/// How much of a line a pattern is matched against that has a loop around
+/// something that can read nothing (`(a?)+x`, `(|a)+b`): each turn of such a loop
+/// costs the engine several times what a plain one does.
+const int kTriggerMaxEmptyLoopLineChars = 1024;
+
+/// The most ways through a pattern from one place a match may start that one
+/// text can take, loops counted once: each is tried, at every place.
+const int _maxWays = 1 << 8;
+
+/// The ways that cost nothing more, by the power of a line's length a pattern
+/// costs: past these, less of a line is read ([_lineFor]).
+const int _freeWaysSquare = 4;
+const int _freeWaysCube = 32;
 
 /// The most work spent reading one pattern: what takes more is refused. (A
 /// thousand characters of words between bars come to less than half of it, and
@@ -70,7 +98,6 @@ class TriggerPatternCheck {
   const TriggerPatternCheck._(this.refused, this.maxLine);
 
   static const fine = TriggerPatternCheck._(false, kTriggerMaxLineChars);
-  static const overlapping = TriggerPatternCheck._(false, kTriggerMaxOverlapLineChars);
   static const refusedOne = TriggerPatternCheck._(true, 0);
 
   final bool refused;
@@ -133,25 +160,42 @@ TriggerPatternCheck _check(String source, bool ignoreCase) {
   final work = _Work();
   // The power of a line's length it can cost: its loops that read the same text
   // one after the other, and one more where a match may start anywhere.
-  var power = _loopsOf(root, work) + (_startsAtStart(root) ? 0 : 1);
+  final whole = _costOf(root, work);
+  var power = whole.loops + (_startsAtStart(root) ? 0 : 1);
+  var ways = whole.ways;
   // What looks around is read as a pattern of its own, tried at each place it is
   // reached, a loop before it among them (a repeat around one, with a loop
-  // inside, was refused as it was read).
+  // inside, was refused as it was read): its ways, and those of every other, for
+  // each way that leads there.
   var inside = 0;
+  var insideWays = 0;
   for (final look in parser.looks) {
-    final loops = _loopsOf(look, work);
-    if (loops > inside) inside = loops;
+    final cost = _costOf(look, work);
+    if (cost.loops > inside) inside = cost.loops;
+    insideWays += cost.ways;
   }
   power += inside;
+  if (insideWays > 1) ways *= insideWays;
   if (parser.refused) throw const _CannotTell();
   // What a back-reference matches is whatever its group did: no automaton says
   // what that costs in a loop.
   if (parser.backReference && parser.hasLoop) throw const _CannotTell();
-  return power <= 2
-      ? TriggerPatternCheck.fine
-      : power == 3
-          ? TriggerPatternCheck.overlapping
-          : TriggerPatternCheck.refusedOne;
+  if (power > 3 || ways > _maxWays) return TriggerPatternCheck.refusedOne;
+  var line = _lineFor(power, ways);
+  if (parser.emptyLoop && line > kTriggerMaxEmptyLoopLineChars) line = kTriggerMaxEmptyLoopLineChars;
+  return line == kTriggerMaxLineChars ? TriggerPatternCheck.fine : TriggerPatternCheck._(false, line);
+}
+
+/// How much of a line a pattern is matched against that costs the [power]th power
+/// of its length, [ways] times over: all of what that power is given where the
+/// ways are few, and past that as much as costs what the few do on all of it.
+int _lineFor(int power, int ways) {
+  if (power <= 1) return kTriggerMaxLineChars;
+  final cube = power >= 3;
+  final base = cube ? kTriggerMaxOverlapLineChars : kTriggerMaxLineChars;
+  final free = cube ? _freeWaysCube : _freeWaysSquare;
+  if (ways <= free) return base;
+  return (base * math.pow(free / ways, 1 / power)).floor();
 }
 
 /// Whether a pattern can only match from the start of a line.
@@ -178,9 +222,16 @@ class _Work {
 class _Chars {
   int _low = 0;
   int _high = 0;
+
+  /// The buckets of the characters past ASCII it may hold (spaces apart): too
+  /// many rather than too few.
   int _rest = 0;
 
-  /// It holds a space past ASCII; it holds all of them.
+  /// It holds every character past ASCII (spaces apart) for sure: what a bucket
+  /// cannot say, as one character of many sets it.
+  bool _restAll = false;
+
+  /// It may hold a space past ASCII; it holds all of them for sure.
   bool _someSpaces = false;
   bool _allSpaces = false;
 
@@ -188,12 +239,41 @@ class _Chars {
       const {0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff}.contains(code) ||
       (code >= 0x2000 && code <= 0x200a);
 
+  /// The engine, told to ignore case, takes two characters for the same where
+  /// they have the same capital, a single code unit; and never one past ASCII
+  /// for an ASCII letter, nor the other way round (U+017F is no `s`, U+212A no
+  /// `k`). The capital [code] is matched by, or itself.
+  static int _capitalOf(int code) {
+    final capital = String.fromCharCode(code).toUpperCase();
+    return capital.length == 1 && (capital.codeUnitAt(0) < 128) == (code < 128) ? capital.codeUnitAt(0) : code;
+  }
+
+  /// The characters past ASCII that are matched by a capital other than
+  /// themselves, by that capital (the micro sign and the Greek mu, both forms of
+  /// the small sigma): worked out once, the first time one is asked for.
+  static final Map<int, List<int>> _sameCapital = () {
+    final found = <int, List<int>>{};
+    for (var code = 128; code <= 0xffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      final capital = _capitalOf(code);
+      if (capital != code) (found[capital] ??= []).add(code);
+    }
+    return found;
+  }();
+
   void add(int code, bool ignoreCase) {
     if (!ignoreCase) return _addOne(code);
-    final text = String.fromCharCode(code);
     _addOne(code);
-    for (final other in [text.toLowerCase(), text.toUpperCase()]) {
-      if (other.length == 1) _addOne(other.codeUnitAt(0));
+    if (code < 128) {
+      final letter = code | 0x20;
+      if (letter >= 0x61 && letter <= 0x7a) _addOne(code ^ 0x20);
+      return;
+    }
+    if (code >= 0xd800 && code <= 0xdfff) return;
+    final capital = _capitalOf(code);
+    _addOne(capital);
+    for (final other in _sameCapital[capital] ?? const <int>[]) {
+      _addOne(other);
     }
   }
 
@@ -216,6 +296,7 @@ class _Chars {
     if (to >= 128) {
       _rest = -1;
       _someSpaces = true;
+      if (from <= 128 && to >= 0xffff) _restAll = _allSpaces = true;
     }
   }
 
@@ -223,6 +304,7 @@ class _Chars {
     _low |= other._low;
     _high |= other._high;
     _rest |= other._rest;
+    _restAll = _restAll || other._restAll;
     _someSpaces = _someSpaces || other._someSpaces;
     _allSpaces = _allSpaces || other._allSpaces;
   }
@@ -231,16 +313,54 @@ class _Chars {
   void negate() {
     _low = ~_low;
     _high = ~_high;
-    _rest = -1;
+    // All of them where it held none for sure; none where it held all for sure.
+    final none = _rest == 0;
+    _rest = _restAll ? 0 : -1;
+    _restAll = none;
     final some = _someSpaces;
     _someSpaces = !_allSpaces;
     _allSpaces = !some;
   }
 
-  /// It holds whatever a line, with no line ending left in it, can hold.
+  /// It holds whatever a line, with no line ending left in it, can hold, for sure.
   bool get holdsAnyLine {
     final dot = _Chars.dot();
-    return dot._low & ~_low == 0 && dot._high & ~_high == 0 && dot._rest & ~_rest == 0 && _someSpaces && _allSpaces;
+    return dot._low & ~_low == 0 && dot._high & ~_high == 0 && _restAll && _allSpaces;
+  }
+
+  /// Whether it may hold [code]: exact for ASCII, too wide past it.
+  bool mayHold(int code) {
+    if (code < 64) return _low & (1 << code) != 0;
+    if (code < 128) return _high & (1 << (code - 64)) != 0;
+    if (_isSpace(code)) return _someSpaces;
+    return _rest & (1 << (code & 63)) != 0;
+  }
+
+  /// How many kinds of character a set is kept by ([eachKind]).
+  static const kinds = 193;
+
+  /// Calls [f] with each kind of character it may hold (an ASCII character, a
+  /// bucket of those past it, the spaces past it), and returns how many there
+  /// were. Two sets that can read one same character share a kind.
+  int eachKind(void Function(int kind) f) {
+    var count = 0;
+    void bits(int word, int from) {
+      for (var i = 0; i < 64; i++) {
+        if (word & (1 << i) != 0) {
+          f(from + i);
+          count++;
+        }
+      }
+    }
+
+    if (_low != 0) bits(_low, 0);
+    if (_high != 0) bits(_high, 64);
+    if (_rest != 0) bits(_rest, 128);
+    if (_someSpaces) {
+      f(192);
+      count++;
+    }
+    return count;
   }
 
   bool meets(_Chars other) =>
@@ -341,12 +461,43 @@ class _Parser {
   bool backReference = false;
   bool hasLoop = false;
 
+  /// A loop of any length around something that can read nothing.
+  bool emptyLoop = false;
+
   /// A repeat around something that looks around with a loop inside, a repeat of any
   /// length in a lookbehind, or a look inside a look.
   bool refused = false;
 
   /// How many looks the reader is inside.
   var _looksOpen = 0;
+
+  /// The groups of the whole pattern that keep what they read, counted as the
+  /// engine counts them before it reads a `\1`, and whether one has a name.
+  late final ({int count, bool named}) _groups = _countGroups();
+
+  ({int count, bool named}) _countGroups() {
+    var count = 0;
+    var named = false;
+    var inClass = false;
+    for (var i = 0; i < source.length; i++) {
+      final c = source[i];
+      if (c == r'\') {
+        i++;
+      } else if (inClass) {
+        if (c == ']') inClass = false;
+      } else if (c == '[') {
+        inClass = true;
+      } else if (c == '(') {
+        if (!source.startsWith('?', i + 1)) {
+          count++;
+        } else if (source.startsWith('<', i + 2) && !source.startsWith('=', i + 3) && !source.startsWith('!', i + 3)) {
+          count++;
+          named = true;
+        }
+      }
+    }
+    return (count: count, named: named);
+  }
 
   _Node parse() {
     final node = _either();
@@ -409,8 +560,18 @@ class _Parser {
       if (_looksWithLoop(atom)) refused = true;
       hasLoop = true;
     }
+    if (max == null && _readsNothing(atom)) emptyLoop = true;
     return _Repeat(atom, min, max);
   }
+
+  /// Whether [node] can match without reading a character.
+  static bool _readsNothing(_Node node) => switch (node) {
+        _One() => false,
+        _Check() => true,
+        _Sequence(:final items) => items.every(_readsNothing),
+        _Either(:final branches) => branches.any(_readsNothing),
+        _Repeat(:final child, :final min) => min == 0 || _readsNothing(child),
+      };
 
   static bool _looksWithLoop(_Node node) => switch (node) {
         _One() => false,
@@ -465,10 +626,16 @@ class _Parser {
   _Node _group() {
     final behind = source.startsWith('?<=', _at) || source.startsWith('?<!', _at);
     final look = _take('?=') || _take('?!') || _take('?<=') || _take('?<!');
-    if (!look && !_take('?:') && _take('?<')) {
-      final end = source.indexOf('>', _at);
-      if (end < 0) throw const _CannotTell();
-      _at = end + 1;
+    if (!look && !_take('?:')) {
+      if (_take('?<')) {
+        final end = source.indexOf('>', _at);
+        if (end < 0) throw const _CannotTell();
+        _at = end + 1;
+      } else if (_next == '?') {
+        // A kind of group this reader does not know (the engine knows no other
+        // today): nothing says what it would cost.
+        throw const _CannotTell();
+      }
     }
     if (look) {
       if (_looksOpen > 0) refused = true;
@@ -491,26 +658,37 @@ class _Parser {
       _at++;
       return _Check();
     }
-    if (c == 'k' && _at + 1 < source.length && source[_at + 1] == '<') {
-      final end = source.indexOf('>', _at);
+    // `\k<name>` is a back-reference only in a pattern with a named group: in
+    // any other the engine reads the k as itself, and what follows as it stands.
+    if (c == 'k' && _groups.named) {
+      final end = source.startsWith('<', _at + 1) ? source.indexOf('>', _at) : -1;
       if (end < 0) throw const _CannotTell();
       _at = end + 1;
       backReference = true;
       return _Check();
     }
     if (c.codeUnitAt(0) >= 0x31 && c.codeUnitAt(0) <= 0x39) {
-      while (!_ended && _next.codeUnitAt(0) >= 0x30 && _next.codeUnitAt(0) <= 0x39) {
-        _at++;
+      // A back-reference where the pattern has that many groups. Where it has
+      // not, the engine reads an octal escape (`\101` is `A`), or the digit as
+      // itself (`\8`): a character, which read as nothing would hide a way.
+      var end = _at;
+      var number = 0;
+      while (end < source.length && source.codeUnitAt(end) >= 0x30 && source.codeUnitAt(end) <= 0x39 && number <= _groups.count) {
+        number = number * 10 + source.codeUnitAt(end) - 0x30;
+        end++;
       }
-      backReference = true;
-      return _Check();
+      if (number <= _groups.count) {
+        _at = end;
+        backReference = true;
+        return _Check();
+      }
     }
     final set = _set(c);
     if (set != null) {
       _at++;
       return _One(set);
     }
-    return _character(_escapedCode());
+    return _character(_escapedCode(inClass: false));
   }
 
   /// What `\d` and the like stand for, by the letter [c]; null for anything else.
@@ -524,8 +702,10 @@ class _Parser {
         _ => null,
       };
 
-  /// The character an escape, read from just after its backslash, stands for.
-  int _escapedCode() {
+  /// The character an escape, read from just after its backslash, stands for, as
+  /// the engine reads it outside unicode mode; [inClass] inside a `[...]`, where
+  /// some are read another way.
+  int _escapedCode({required bool inClass}) {
     final c = _next;
     _at++;
     switch (c) {
@@ -539,14 +719,21 @@ class _Parser {
         return 0x0c;
       case 'r':
         return 0x0d;
-      case '0':
-        return 0;
+      case '0' || '1' || '2' || '3' || '4' || '5' || '6' || '7':
+        // The octal escapes of old JavaScript: `\040` is a space, `[\55]` a `-`.
+        // (Outside a class, a `\1` to `\9` that is a back-reference was taken
+        // for one before this is reached.)
+        return _octal(c.codeUnitAt(0) - 0x30);
       case 'c':
-        if (!_ended && RegExp('[A-Za-z]').hasMatch(_next)) {
+        // In a class a digit or `_` stands for a control character too.
+        if (!_ended && RegExp(inClass ? '[A-Za-z0-9_]' : '[A-Za-z]').hasMatch(_next)) {
           final code = _next.codeUnitAt(0) % 32;
           _at++;
           return code;
         }
+        // The engine reads the backslash as itself here and goes on from the
+        // `c`: not what anybody writes, and not read here.
+        throw const _CannotTell();
       case 'x':
         final code = _hex(2);
         if (code != null) return code;
@@ -555,6 +742,22 @@ class _Parser {
         if (code != null) return code;
     }
     return c.codeUnitAt(0);
+  }
+
+  /// The rest of an octal escape whose first digit was [value], as the engine
+  /// reads it: one more octal digit, and a third where the first two came to
+  /// less than 32 (so three digits stay under 256).
+  int _octal(int value) {
+    bool octalNext() => !_ended && _next.codeUnitAt(0) >= 0x30 && _next.codeUnitAt(0) <= 0x37;
+    if (octalNext()) {
+      value = value * 8 + _next.codeUnitAt(0) - 0x30;
+      _at++;
+      if (value < 32 && octalNext()) {
+        value = value * 8 + _next.codeUnitAt(0) - 0x30;
+        _at++;
+      }
+    }
+    return value;
   }
 
   int? _hex(int digits) {
@@ -611,8 +814,38 @@ class _Parser {
       set.addAll(preset);
       return null;
     }
-    return _escapedCode();
+    return _escapedCode(inClass: true);
   }
+}
+
+/// For tests: the characters the reader takes [source] to read, one answer for
+/// each place, where it reads single characters one after the other (no repeat,
+/// no alternative, nothing that looks around); null where it is anything else, or
+/// nothing this reader reads. Each answer says whether that place may read a
+/// code unit: exactly for ASCII, too widely past it.
+List<bool Function(int code)>? debugTriggerPatternCharacters(String source, {required bool ignoreCase}) {
+  final _Node root;
+  try {
+    root = _Parser(source, ignoreCase).parse();
+  } on _CannotTell {
+    return null;
+  }
+  // (A group around nothing, `()`, is a sequence of nothing.)
+  Iterable<_Node> flat(_Node node) => node is _Sequence ? node.items.expand(flat) : [node];
+  final items = flat(root).toList();
+  return items.every((n) => n is _One) ? [for (final n in items) (n as _One).chars.mayHold] : null;
+}
+
+/// For tests: whether the reader takes [source], a single character, to read
+/// whatever a line can hold; null where it is not a single character.
+bool? debugTriggerPatternHoldsAnyLine(String source, {required bool ignoreCase}) {
+  final _Node root;
+  try {
+    root = _Parser(source, ignoreCase).parse();
+  } on _CannotTell {
+    return null;
+  }
+  return root is _One ? root.chars.holdsAnyLine : null;
 }
 
 // ── The automaton ──────────────────────────────────────────────────────────
@@ -785,9 +1018,10 @@ List<List<int>> _parts(int root, List<int> Function(int) next) {
 }
 
 /// How many loops of [root] can read the same text one after the other, with
-/// something after them that can fail; throws [_CannotTell] for what grows
-/// exponentially, or is too much to read.
-int _loopsOf(_Node root, _Work work) {
+/// something after them that can fail, and how many ways one text can take
+/// through it from one place, loops counted once; throws [_CannotTell] for what
+/// grows exponentially, or is too much to read.
+({int loops, int ways}) _costOf(_Node root, _Work work) {
   final automaton = _Automaton();
   final whole = automaton.build(root);
   final follow = automaton.follow;
@@ -806,22 +1040,43 @@ int _loopsOf(_Node root, _Work work) {
     return follow[p].toList();
   });
 
-  // More ways through than can be tried, loops counted once.
+  // More ways through than can be tried, loops counted once. From one position a
+  // text goes on only to the positions that read its next character, so the ways
+  // on from it are, at most, those of the positions that can read one same
+  // character: `(foo|bar)x` is one way, `a?a?a` three.
   final partOf = <int, int>{
     for (var i = 0; i < parts.length; i++)
       for (final p in parts[i]) p: i,
   };
   final ways = List<int>.filled(parts.length, 1);
+  final byKind = List<int>.filled(_Chars.kinds, 0);
   for (var i = 0; i < parts.length; i++) {
     var sum = 0;
     for (final p in parts[i]) {
-      for (final q in follow[p]) {
-        if (partOf[q] != i) sum += ways[partOf[q]!];
-        if (sum > _maxWays) throw const _CannotTell();
+      final onward = [
+        for (final q in follow[p])
+          if (partOf[q] != i) q,
+      ];
+      if (onward.length == 1) {
+        sum += ways[partOf[onward.single]!];
+      } else if (onward.isNotEmpty) {
+        byKind.fillRange(0, byKind.length, 0);
+        var most = 0;
+        for (final q in onward) {
+          final onFromQ = ways[partOf[q]!];
+          final kinds = chars[q].eachKind((kind) {
+            final together = byKind[kind] += onFromQ;
+            if (together > most) most = together;
+          });
+          work.spend(1 + (kinds >> 3));
+        }
+        sum += most;
       }
+      if (sum > _maxWays) throw const _CannotTell();
     }
     if (sum > 0) ways[i] = sum;
   }
+  final waysFromStart = ways[partOf[start]!];
 
   // Two ways round a loop, reading the same text: the pairs of positions the
   // automaton can be in at once, one way and the other. A part of those holding
@@ -857,7 +1112,7 @@ int _loopsOf(_Node root, _Work work) {
       if ((part.length > 1 || follow[part.single].contains(part.single)) && part.any((p) => !safe.contains(p))) part,
   ];
   if (loops.length > 32) throw const _CannotTell();
-  if (loops.isEmpty) return 0;
+  if (loops.isEmpty) return (loops: 0, ways: waysFromStart);
 
   // One loop leads on to another reading the same text where some text takes
   // the automaton round the first, from it to the second, and round the second.
@@ -878,9 +1133,9 @@ int _loopsOf(_Node root, _Work work) {
     }
     if (length[i] > longest) longest = length[i];
     // Four is refused however the pattern starts; three alone, anchored, is not.
-    if (longest >= 4) return longest;
+    if (longest >= 4) break;
   }
-  return longest;
+  return (loops: longest, ways: waysFromStart);
 }
 
 /// Whether one text takes the automaton from [p] back to [p], from [p] to [q], and

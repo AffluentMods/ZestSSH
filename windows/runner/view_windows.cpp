@@ -318,6 +318,22 @@ void ViewWindows::OnCall(
     ShowWindow(w.top, SW_SHOWNORMAL);
     SetForegroundWindow(w.top);
     result->Success();
+  } else if (method == "frame") {
+    // Where the window is, in logical pixels as "place" takes them; nothing
+    // for a minimised one (its rectangle is off every screen).
+    RECT r;
+    if (IsIconic(w.top) || !GetWindowRect(w.top, &r)) {
+      result->Success();
+      return;
+    }
+    UINT dpi = GetDpiForWindow(w.top);
+    const double scale = dpi / 96.0;
+    result->Success(flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("x"), flutter::EncodableValue(static_cast<int>(r.left / scale))},
+        {flutter::EncodableValue("y"), flutter::EncodableValue(static_cast<int>(r.top / scale))},
+        {flutter::EncodableValue("width"), flutter::EncodableValue(static_cast<int>((r.right - r.left) / scale))},
+        {flutter::EncodableValue("height"), flutter::EncodableValue(static_cast<int>((r.bottom - r.top) / scale))},
+    }));
   } else if (method == "focus") {
     if (IsIconic(w.top)) ShowWindow(w.top, SW_RESTORE);
     ShowWindow(w.top, SW_SHOW);

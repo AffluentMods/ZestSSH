@@ -315,8 +315,8 @@ void main() {
       final waited = Stopwatch()..start();
       final connecting = ssh.connect();
       await greetWithBanner(server, tailscale);
-      await expectLater(
-          connecting, throwsA(isA<WorkerConnectionException>().having((e) => '$e', 'message', contains('timed out'))));
+      // The sign-in's own time-out, as on the main isolate.
+      await expectLater(connecting, throwsA(isA<SignInTimedOut>()));
       expect(waited.elapsed, lessThan(const Duration(seconds: 10)));
     }, timeout: const Timeout(Duration(seconds: 60)));
 
@@ -329,7 +329,7 @@ void main() {
       final waited = Stopwatch()..start();
       final connecting = ssh.connect();
       await greetWithBanner(server, 'Authorised users only. Activity is logged.');
-      await expectLater(connecting, throwsA(isA<WorkerConnectionException>()));
+      await expectLater(connecting, throwsA(isA<SignInTimedOut>()));
       expect(waited.elapsed, lessThan(const Duration(seconds: 10)));
       expect(shown, 0);
     }, timeout: const Timeout(Duration(seconds: 60)));

@@ -85,14 +85,17 @@ class CommandHistoryDao extends DatabaseAccessor<AppDatabase>
   /// then any other. Null when there is none.
   Future<String?> latestStartingWith(String prefix, {String? preferConnectionId}) async {
     if (prefix.isEmpty) return null;
+    // The prefix's length is SQLite's own (length(?), in characters, as
+    // substr counts): Dart's is in UTF-16 units, one more for each character
+    // outside the BMP (an emoji), which matched nothing after one.
     final row = await customSelect(
       'SELECT command FROM command_history '
-      'WHERE substr(command, 1, ?) = ? AND length(command) > ? '
+      'WHERE substr(command, 1, length(?)) = ? AND length(command) > length(?) '
       'ORDER BY (connection_id IS NOT NULL AND connection_id = ?) DESC, created_at DESC LIMIT 1',
       variables: [
-        Variable.withInt(prefix.length),
         Variable.withString(prefix),
-        Variable.withInt(prefix.length),
+        Variable.withString(prefix),
+        Variable.withString(prefix),
         Variable.withString(preferConnectionId ?? ''),
       ],
       readsFrom: {commandHistory},

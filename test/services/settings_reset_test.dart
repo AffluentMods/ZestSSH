@@ -49,10 +49,16 @@ void main() {
     final (prefs, values) = await filled();
     expect(prefs.getKeys(), values.keys.toSet(), reason: 'the store as it was filled');
 
-    await SettingsService(prefs).resetAllToDefaults();
+    expect(await SettingsService(prefs).resetAllToDefaults(), isTrue, reason: 'synced settings were written');
 
+    // A setting that syncs is written at its default (so that the reset travels, and is not undone
+    // by the next pull); every other one is removed.
+    final synced = {for (final key in SettingsService.resetKeys) if (SettingsService.isSyncedSettingKey(key)) key};
+    expect(synced, isNotEmpty);
+    final defaults = SettingsService(prefs).exportSyncedSettings();
+    expect(defaults.keys.toSet(), synced, reason: 'each written with the type it syncs as');
     for (final key in SettingsService.resetKeys) {
-      expect(prefs.containsKey(key), isFalse, reason: key);
+      expect(prefs.containsKey(key), synced.contains(key), reason: key);
     }
     for (final prefix in SettingsService.resetPrefixes) {
       expect(prefs.containsKey('${prefix}host-7'), isFalse, reason: prefix);
@@ -62,13 +68,21 @@ void main() {
       for (final prefix in SettingsService.keptPrefixes) '${prefix}host-7',
       'a_key_of_another_version',
     };
-    expect(prefs.getKeys(), kept);
+    expect(prefs.getKeys(), {...kept, ...synced});
     for (final key in kept) {
       expect(prefs.get(key), values[key], reason: key);
     }
-    // A second reset has nothing left to do.
+    // A second reset changes nothing more.
     await SettingsService(prefs).resetAllToDefaults();
-    expect(prefs.getKeys(), kept);
+    expect(prefs.getKeys(), {...kept, ...synced});
+    expect(SettingsService(prefs).exportSyncedSettings(), defaults);
+  });
+
+  test('a synced setting that was never set stays unset: nothing to send', () async {
+    SharedPreferences.setMockInitialValues({'app_theme_id': 'dracula'});
+    final prefs = await SharedPreferences.getInstance();
+    expect(await SettingsService(prefs).resetAllToDefaults(), isFalse);
+    expect(prefs.getKeys(), isEmpty);
   });
 
   test('a setting reads as its default afterwards; the app lock, sync and the first-run steps are as before',
@@ -187,7 +201,9 @@ void main() {
 
     final found = <String, String>{};
     texts.forEach((path, text) {
-      if (!text.contains('SharedPreferences') && !text.toLowerCase().contains('prefs')) return;
+      // (Any case: a file that reaches the store only through sharedPreferencesProvider is read too.)
+      final lower = text.toLowerCase();
+      if (!lower.contains('sharedpreferences') && !lower.contains('prefs')) return;
       for (final line in text.split('\n')) {
         if (!ofTheStore.hasMatch(line)) continue;
         for (final m in call.allMatches(line)) {
@@ -216,6 +232,8 @@ void main() {
     // The reading finds what it is to find.
     expect(found.length, greaterThan(120));
     expect(found.keys, containsAll(<String>['sync_dirty', 'terminal_theme', 'shortcut_overrides', 'settings_last_section']));
+    // A key written through a constant of a file that names the store only by its provider.
+    expect(found.keys, contains('mcp_host_scopes'));
 
     final listed = {...SettingsService.resetKeys, ...SettingsService.keptKeys};
     bool begun(String key) =>

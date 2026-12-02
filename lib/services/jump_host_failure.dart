@@ -1,3 +1,4 @@
+import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/utils/type_name.dart';
 
 /// What was being done at a jump host when it failed.
@@ -97,4 +98,22 @@ class JumpChainBroken implements Exception, HasTypeName {
 
   @override
   String get typeName => 'JumpChainBroken';
+}
+
+/// A host's way on the network the device is on that is not followed as it
+/// is set, so the host is not dialled: a client that makes a connection of
+/// its own and goes through no jump host, or rules for the network that
+/// could not be read. [message] is the app's own words for it, with its
+/// code ([code]).
+class HostRouteRefused implements Exception, HasTypeName {
+  const HostRouteRefused(this.message, this.code);
+
+  final String message;
+  final ErrorCode code;
+
+  @override
+  String toString() => message;
+
+  @override
+  String get typeName => 'HostRouteRefused';
 }

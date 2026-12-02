@@ -28,10 +28,7 @@ fn copy_true_color(
     bpp: usize,
 ) -> Result<(), VncError> {
     let mut buf = [255; 4];
-    std::io::Read::read_exact(
-        reader,
-        &mut buf[pad as usize..pad as usize + compressed_bpp],
-    )?;
+    reader.read_exact(&mut buf[pad as usize..pad as usize + compressed_bpp])?;
     pixels.extend_from_slice(&buf[..bpp]);
     Ok(())
 }

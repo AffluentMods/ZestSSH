@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:zestssh/features/shortcuts/shortcut_words.dart';
+import 'package:zestssh/features/button_bar/key_mappings.dart' show keyMappingsProvider;
+import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/features/shortcuts/default_bindings.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
@@ -212,6 +214,15 @@ class _KeyboardShortcutsPanelState
       child: _CaptureDialog(action: action),
     );
     if (captured == null) return;
+
+    // A key that sends (5.0) has it: refused, saying where it is.
+    if (ref.read(keyMappingsProvider).any((m) => m.key == captured)) {
+      if (context.mounted) {
+        showTopSnackBar(context, AppLocalizations.of(context)!.keyMapShortcutTaken(captured.displayLabel),
+            isWarning: true);
+      }
+      return;
+    }
 
     // Detect conflicts BEFORE writing.
     final conflicts =

@@ -14,6 +14,7 @@ import 'package:zestssh/ui/widgets/haptics.dart';
 import 'screen_controller.dart';
 import 'screen_painter.dart';
 import 'screen_pointer.dart' show ScreenButtons;
+import 'screen_soft_keyboard.dart';
 
 class ScreenView extends StatefulWidget {
   const ScreenView({
@@ -24,6 +25,7 @@ class ScreenView extends StatefulWidget {
     this.onMenuKey,
     this.menuKey = LogicalKeyboardKey.f8,
     this.insets,
+    this.catchText = false,
   });
 
   final ScreenController controller;
@@ -42,6 +44,14 @@ class ScreenView extends StatefulWidget {
   /// What the picture keeps clear at fit; the safe area by default.
   final EdgeInsets? insets;
 
+  /// A computer's (not a phone's, whose soft keyboard is its own): while the
+  /// picture has the keyboard it also holds a hidden text input, and text
+  /// that comes only through the system's text input (an input method's
+  /// commit, Windows' text suggestions, Unicode another program types, as
+  /// key presses Windows gives no character) is typed on the remote. Keys
+  /// go as key events still, and a key handled as one never reaches it.
+  final bool catchText;
+
   @override
   State<ScreenView> createState() => _ScreenViewState();
 }
@@ -49,6 +59,19 @@ class ScreenView extends StatefulWidget {
 class _ScreenViewState extends State<ScreenView> {
   FocusNode? _ownFocus;
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode(debugLabel: 'remote screen'));
+
+  /// The hidden text input while the picture has the keyboard ([ScreenView.catchText]).
+  ScreenSoftKeyboard? _text;
+
+  void _catchText(bool on) {
+    if (!on || !widget.catchText) {
+      _text?.hide();
+      _text = null;
+      return;
+    }
+    final text = _text ??= ScreenSoftKeyboard(_c.keyboard, hardwareKeyboard: true);
+    text.show(viewId: View.maybeOf(context)?.viewId);
+  }
   late ScreenPainter _painter;
 
   // What the widgets around the painter show: rebuilt only when it changes,
@@ -66,6 +89,11 @@ class _ScreenViewState extends State<ScreenView> {
   @override
   void didUpdateWidget(ScreenView old) {
     super.didUpdateWidget(old);
+    if (old.controller != widget.controller || old.catchText != widget.catchText) {
+      // Another keyboard to type into, or none: held again as the picture's focus says.
+      _catchText(false);
+      if (_focus.hasFocus) _catchText(true);
+    }
     if (old.controller != widget.controller) {
       old.controller.removeListener(_onChange);
       old.controller.keyboardFocused = false;
@@ -103,6 +131,7 @@ class _ScreenViewState extends State<ScreenView> {
 
   @override
   void dispose() {
+    _catchText(false);
     _c.removeListener(_onChange);
     // (A view that goes no longer has the keyboard: no system keys for it.)
     _c.keyboardFocused = false;
@@ -189,6 +218,7 @@ class _ScreenViewState extends State<ScreenView> {
             onFocusChange: (has) {
               // The system keys are taken only while the picture has the keyboard.
               _c.keyboardFocused = has;
+              _catchText(has);
               if (!has) {
                 _c.keyboard.releaseAll();
                 // The picture no longer has the keyboard (another window, a

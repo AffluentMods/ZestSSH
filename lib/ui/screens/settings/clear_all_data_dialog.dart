@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/command_window/command_window.dart' show commandWindowHistoryProvider;
+import 'package:zestssh/features/mcp/mcp_tokens.dart' show mcpTokensProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -80,10 +82,13 @@ Future<void> confirmClearAllData(BuildContext context, WidgetRef ref) async {
     await clearAllDataOnThisDevice(
       tree: ref.read(treeDatabaseProvider),
       secureStorage: ref.read(secureStorageProvider),
+      preferences: ref.read(sharedPreferencesProvider),
       // Every Orchard's copy here: the Orchard itself stays in its Crates for
       // the team (clearing through the Orchard on screen would delete it for
       // everyone).
       forgetOrchards: () => ref.read(orchardDatabasesProvider.notifier).forgetAll(),
+      // The AI apps' tokens stop working now, not at the next start, and no hosts stay chosen.
+      forgetAiApps: () => ref.read(mcpTokensProvider.notifier).removeAll(),
       turnSyncOff: syncOn
           ? () async {
               await disconnectSyncOnThisDevice(
@@ -97,6 +102,9 @@ Future<void> confirmClearAllData(BuildContext context, WidgetRef ref) async {
             }
           : null,
     );
+    // What the command window holds in memory of what was sent goes with
+    // what was kept of it.
+    ref.invalidate(commandWindowHistoryProvider);
     if (context.mounted) {
       showTopSnackBar(
         context,

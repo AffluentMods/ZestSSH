@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "${applicationName}에서 서버에 연결";
 "SSH connect with ${applicationName}" = "${applicationName}에서 SSH 연결";
 "Open SSH connection with ${applicationName}" = "${applicationName}에서 SSH 연결 열기";
+"Run workflow with ${applicationName}" = "${applicationName}에서 워크플로 실행";
+"Run a saved workflow with ${applicationName}" = "${applicationName}에서 저장된 워크플로 실행";
+"Run command on several servers with ${applicationName}" = "${applicationName}에서 여러 서버에 명령어 실행";
+"Run batch command with ${applicationName}" = "${applicationName}에서 일괄 명령어 실행";

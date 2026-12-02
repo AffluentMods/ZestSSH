@@ -497,11 +497,12 @@ Terminal _terminal(String user, String host) {
   return t;
 }
 
-SessionState _terminalSession(String id, String connectionId, String label) => SessionState(
+SessionState _terminalSession(String id, String connectionId, String label, {String host = '10.0.0.21'}) =>
+    SessionState(
       status: SessionStatus.connected,
       connectionId: connectionId,
       connectionLabel: label,
-      host: '10.0.0.21',
+      host: host,
       port: 22,
       username: 'deploy',
       session: TerminalSession(
@@ -625,7 +626,8 @@ void main() {
 
   /// A remote screen connected on the fake engine, [width] by [height].
   Future<(ScreenShellService, FakeScreenSession)> connectScreen(
-      WidgetTester tester, _Harness h, String connectionId, {required int width, required int height}) async {
+      WidgetTester tester, _Harness h, String connectionId,
+      {required int width, required int height, String address = '10.0.0.40'}) async {
     final toServer = StreamController<List<int>>();
     final fromServer = StreamController<Uint8List>();
     addTearDown(() {
@@ -633,7 +635,7 @@ void main() {
       unawaited(fromServer.close());
     });
     final shell = ScreenShellService(
-      target: const DirectTlsTarget('10.0.0.40', 5900),
+      target: DirectTlsTarget(address, 5900),
       trust: _ScreenTrust(),
       native: h.native,
       connectionId: connectionId,
@@ -721,6 +723,35 @@ void main() {
   }, variant: _computer);
 
   for (final themeId in const ['graphite', 'default_light']) {
+    testWidgets('computer: the pull tab in the black bar beside a fitted picture, the Menu button; the panel open with '
+        'the tab on its edge ($themeId)', (tester) async {
+      if (!shotsEnabled) return;
+      final h = await pumpShell(tester, themeId: themeId);
+      // A 4:3 remote, fitted in a wide tab: black bars either side.
+      final (shell, engine) = await connectScreen(tester, h, 'c-db', width: 1280, height: 1024, address: '192.168.10.31');
+      h.sessions.screens.add('s-db');
+      h.sessions.set({
+        's-web': _terminalSession('s-web', 'c-web', 'web-01', host: '192.168.10.21'),
+        's-db': screenState('s-db', 'c-db', 'db-primary', shell, host: '192.168.10.31'),
+      });
+      await front(tester, h, 's-db');
+      engine.frames.add(ScreenFrame(seq: 1, width: 1280, height: 1024, updates: 1, tiles: [_wholeTile(1280, 1024)]));
+      engine.emit(ScreenEventKind.frame, a: 1);
+      await settleFrames(tester);
+      await settle(tester);
+      final tab = find.byKey(const ValueKey('screen-pull-tab'));
+      expect(tab, findsOneWidget);
+      expect(find.byKey(const ValueKey('screen-toolbar-menu-face')), findsOneWidget);
+      await snap(tester, h.key, 'computer-screen-pull-tab-$themeId');
+      await tester.tap(tab);
+      await settle(tester);
+      expect(find.byKey(const ValueKey('screen-panel-pull-tab')), findsOneWidget);
+      await snap(tester, h.key, 'computer-screen-pull-tab-open-$themeId');
+      await tester.tap(find.byKey(const ValueKey('screen-panel-pull-tab')));
+      await settle(tester);
+      await tearDownShell(tester);
+    }, variant: _computer);
+
     testWidgets('computer: a screen in full screen, its line about the way out, and its bar at the top edge ($themeId)',
         (tester) async {
       if (!shotsEnabled) return;

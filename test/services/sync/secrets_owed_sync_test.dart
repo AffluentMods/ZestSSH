@@ -230,5 +230,55 @@ void main() {
       final data = await SyncService.decrypt(onStore.encryptedData, dek);
       expect(((data['secrets'] as Map)['k-1'] as Map)['password'], 'the new password');
     });
+
+    // Found in a review: a restore (a backup, the store taken whole) that left
+    // a key without its secret said it was done, and nothing kept the key
+    // from being sent without it.
+    test('a key a restore left without its secret is not sent: the next sync takes it again from the store first',
+        () async {
+      await passwordKey(a);
+      final v1 = await push(a, first: true);
+      final backup = SyncDataService.withoutStoreCount(await a.data.gatherAll());
+      await settings.setSyncServerVersion(v1);
+      final sent = store.store.counter;
+
+      // B restores a backup while its keychain refuses the key's password.
+      b.vault.refuses = (name) => name == password;
+      final restored = await b.data.restoreAll(backup, asBackup: true);
+      expect(restored.secretsOwed, {'identities/k-1'});
+      await b.data.owedUntilPulled(restored.secretsOwed);
+      expect(await b.data.labelsOfOwed(restored.secretsOwed), ['web']);
+      // Changes wait to be sent, as after any restore.
+      await settings.setSyncDirty(true);
+
+      await sync.triggerSync().timeout(const Duration(seconds: 20));
+      expect(store.store.counter, sent, reason: 'nothing was sent without the password');
+      expect(sync.syncError.value, lookupAppLocalizations(const Locale('en')).syncSecretsNotKept);
+      expect(await b.data.loadSecretsOwed(), {'identities/k-1'});
+
+      b.vault.refuses = null;
+      sync.resetFailures();
+      await sync.triggerSync().timeout(const Duration(seconds: 20));
+      expect(b.vault.kept[password], 'the old password', reason: 'taken again from the store');
+      expect(await b.data.loadSecretsOwed(), isEmpty);
+      final onStore = await SyncService.decrypt((await store.pull()).encryptedData, dek);
+      expect(((onStore['secrets'] as Map)['k-1'] as Map)['password'], 'the old password');
+    });
+
+    test('Retry from a backup writes what is owed and no longer holds sync back for it', () async {
+      await passwordKey(a);
+      final backup = SyncDataService.withoutStoreCount(await a.data.gatherAll());
+      b.vault.refuses = (name) => name == password;
+      final restored = await b.data.restoreAll(backup, asBackup: true);
+      await b.data.owedUntilPulled(restored.secretsOwed);
+      expect(await b.data.writeOwedSecrets(backup, restored.secretsOwed), {'identities/k-1'}, reason: 'still refused');
+
+      b.vault.refuses = null;
+      final left = await b.data.writeOwedSecrets(backup, restored.secretsOwed);
+      expect(left, isEmpty);
+      await b.data.secretsKept(restored.secretsOwed.difference(left));
+      expect(b.vault.kept[password], 'the old password');
+      expect(await b.data.loadSecretsOwed(), isEmpty);
+    });
   });
 }

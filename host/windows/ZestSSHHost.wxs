@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The ZestSSH Host for Windows (5.0, step 6.1): an MSI for Intune, Group Policy or a script.
+  It installs ZestSSHHost.ps1, TightVNC Server's unchanged files (the GPL's licence and source offer
+  beside them) and the Host's own screen server (zestssh-host-rdp.exe, built from host/rdp, with its
+  crates' licences), then runs the script as SYSTEM, which does the rest (see the script,
+  docs/host/zestssh-host-design.md and docs/host/zestssh-host-own-screen.md). TightVNC's own MSI is not
+  chained: Windows Installer runs one installation at a time, so the script registers TightVNC's service
+  itself, and the Host's screen server's service where OWNSCREEN=1.
+
+  Properties (all optional but one of ADMINKEYS, ADMINKEYSFILE or CAKEY; CONFIG may carry them all):
+    ADMINKEYS      one or more public keys, ';' between them
+    ADMINKEYSFILE  a path to a file of public keys, a line each
+    CAKEY          the team CA's public key;  PRINCIPALS  principal=account pairs, ';' between them
+    MODE           unattended (the default) or attended;  ATTENDLIMIT  minutes a VNC connection may last (60)
+                   attended: TightVNC and the Host's own screen server ask the person at the screen first;
+                   Windows' own Remote Desktop never asks, so RDP=1 with MODE=attended is refused.
+                   ATTENDLIMIT is the VNC screen's alone: with the Host's own screen server the person
+                   ends a viewer with the on-screen bar's Stop
+    KEYSONLY       1: SSH password sign-in off; 0: as it was; auto: off where the Host adds or starts OpenSSH (auto)
+    RDP            1: Windows' own Remote Desktop, through SSH only (0); never with MODE attended (refused)
+    OWNSCREEN      1: the Host's own screen server (version B, RDP), the service "ZestSSH Host screen" on
+                   127.0.0.1 only; unattended or attended (0: the program is installed, no service)
+    OWNSCREENASK   attended mode, the Host's own screen server: seconds the person has to answer, 5 to 120 (60)
+    SSHPROFILES    the networks SSH is let in from (Domain,Private)
+    CONFIG         a JSON file with any of the settings (one only administrators can change: the script
+                   refuses one a standard account owns or may change, or that is in a folder it may write to)
+
+  Who decides the settings: an administrator alone. The script runs as SYSTEM only on a first install or a
+  major upgrade, by an administrator or SYSTEM (AdminUser, with MSIUSEREALADMINDETECTION: the real thing,
+  not merely an elevated install); never on a repair (which any account can start: msiexec /f), a modify or
+  an uninstall's rollback. None of the settings is a secure property, so a standard account's values are
+  not passed to an elevated install at all. A major upgrade with none of ADMINKEYS, ADMINKEYSFILE, CAKEY or
+  CONFIG keeps the settings the Host was installed with last (Windows Installer keeps no properties), read
+  from the Host's own state. A failed install or upgrade undoes what its own run of the script changed and
+  nothing else (-Action Rollback, from the undo record that run wrote first).
+
+  Built by build.ps1 with WiX 5 (wix build -arch x64 -bindpath tvn=<TightVNC's files> -bindpath
+  rdp=<the folder of zestssh-host-rdp.exe, built from host/rdp>).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ZestSSH Host" Manufacturer="Affluent Labs" Version="$(var.Version)"
+           UpgradeCode="{6E1B4C3F-0D5A-4E7B-9A1C-5B2F8D3E7A10}" Scope="perMachine" Compressed="yes" InstallerVersion="500">
+    <!-- The old version is removed inside the new one's installation (after InstallInitialize), so that an
+         upgrade that fails puts the old version back, files, services and registration (removed before it,
+         it stayed removed: found on the test VM). -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer ZestSSH Host is installed already." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- The settings: public properties an administrator passes, none of them secure (a secure property is
+         passed to an elevated install from a standard account's command line too). ADMINKEYS, ADMINKEYSFILE,
+         CAKEY, PRINCIPALS and CONFIG are empty unless given. -->
+    <Property Id="MODE" Value="unattended" />
+    <Property Id="ATTENDLIMIT" Value="60" />
+    <Property Id="KEYSONLY" Value="auto" />
+    <Property Id="RDP" Value="0" />
+    <Property Id="OWNSCREEN" Value="0" />
+    <Property Id="OWNSCREENASK" Value="60" />
+    <Property Id="SSHPROFILES" Value="Domain,Private" />
+    <!-- AdminUser says whether the account installing is an administrator, not merely whether the install
+         runs elevated (a per-machine install always does). -->
+    <Property Id="MSIUSEREALADMINDETECTION" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <!-- Never a restart Windows Installer starts by itself: a repair (which any account may start, msiexec
+         /f, and which takes no properties) that finds the services' programs in use needs one, and a quiet
+         one restarted the computer (seen on the test VM, from a standard account). A restart that is needed
+         is said in the exit code (3010) for the administrator or the management tool to make. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <Launch Condition="Installed OR AdminUser"
+      Message="The ZestSSH Host is installed by an administrator (from an elevated command line, or by Intune, Group Policy or another tool that runs as SYSTEM)." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ZestSSH Host">
+        <Directory Id="TVNFOLDER" Name="TightVNC" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="HostFiles" Directory="INSTALLFOLDER">
+      <Component>
+        <File Name="ZestSSHHost.ps1" Id="ZestHostScript" Source="!(bindpath.host)ZestSSHHost.ps1" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Name="THIRD-PARTY.txt" Source="!(bindpath.host)THIRD-PARTY.txt" />
+      </Component>
+      <!-- The Host's own screen server (version B). Always installed, run only where OWNSCREEN=1: the
+           script registers its service. In Program Files, which only administrators change. Its service
+           (where there is one) is stopped when the version installed is removed, on an uninstall or an
+           upgrade, so that the program is not in use as it is removed; the script removes the service, or
+           (an upgrade) registers and starts it again. A repair does not stop it: nothing would start it
+           again (the script does not run on a repair). -->
+      <Component>
+        <File Name="zestssh-host-rdp.exe" Id="ZestHostRdp" Source="!(bindpath.rdp)zestssh-host-rdp.exe" />
+        <ServiceControl Id="ZestHostScreenStop" Name="ZestSSHHostScreen" Stop="uninstall" Wait="yes" />
+      </Component>
+      <Component>
+        <File Name="THIRD-PARTY-zestssh-host-rdp.txt" Source="!(bindpath.host)THIRD-PARTY-zestssh-host-rdp.txt" />
+      </Component>
+    </ComponentGroup>
+    <ComponentGroup Id="TightVncFiles" Directory="TVNFOLDER">
+      <!-- TightVNC's service, the same way: stopped as the version installed is removed (the script starts
+           it again on an upgrade). -->
+      <Component>
+        <File Name="tvnserver.exe" Source="!(bindpath.tvn)tvnserver.exe" KeyPath="yes" />
+        <ServiceControl Id="ZestTvnStop" Name="tvnserver" Stop="uninstall" Wait="yes" />
+      </Component>
+      <Component><File Name="sas.dll" Source="!(bindpath.tvn)sas.dll" /></Component>
+      <Component><File Name="screenhooks32.dll" Source="!(bindpath.tvn)screenhooks32.dll" /></Component>
+      <Component><File Name="screenhooks64.dll" Source="!(bindpath.tvn)screenhooks64.dll" /></Component>
+      <Component><File Name="hookldr.exe" Source="!(bindpath.tvn)hookldr.exe" /></Component>
+      <Component><File Name="LICENSE.txt" Source="!(bindpath.tvn)LICENSE.txt" /></Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="ZestSSH Host">
+      <ComponentGroupRef Id="HostFiles" />
+      <ComponentGroupRef Id="TightVncFiles" />
+    </Feature>
+
+    <!-- The script, as SYSTEM. The command line is formatted when the action is scheduled, so the
+         properties are in it; none of them is a secret (public keys, a CA's public key, choices). Each is in
+         quotes, and -FromMsi 1 comes first: the script then takes the MSI's parameters only, so a value that
+         broke out of its quotes cannot add another (-TightVncDir and the like are refused, a second -Action
+         is an error). Each run has its own name (ZestRunId, private: not set from a command line), which
+         its rollback and commit pass, so that they act on that run's undo record alone. -->
+    <SetProperty Id="ZestRunId" Value="[Date] [Time] [ProductCode]" After="CostFinalize" Sequence="execute" />
+    <SetProperty Id="ZestHostInstall" Before="ZestHostInstall" Sequence="execute"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]ZestSSHHost.ps1&quot; -FromMsi 1 -RunId &quot;[ZestRunId]&quot; -Action Install -AdminKeys &quot;[ADMINKEYS]&quot; -AdminKeysFile &quot;[ADMINKEYSFILE]&quot; -CaKey &quot;[CAKEY]&quot; -Principals &quot;[PRINCIPALS]&quot; -Mode &quot;[MODE]&quot; -AttendLimit &quot;[ATTENDLIMIT]&quot; -KeysOnly &quot;[KEYSONLY]&quot; -Rdp &quot;[RDP]&quot; -OwnScreen &quot;[OWNSCREEN]&quot; -OwnScreenAsk &quot;[OWNSCREENASK]&quot; -FirewallProfiles &quot;[SSHPROFILES]&quot; -Config &quot;[CONFIG]&quot;" />
+    <CustomAction Id="ZestHostInstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="no" Return="check" />
+
+    <!-- Where the install fails after the script ran (its own failure or a later one): what that run of the
+         script changed is undone, and nothing else. A Host that was there before (an upgrade) stays. -->
+    <SetProperty Id="ZestHostRollback" Before="ZestHostRollback" Sequence="execute"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]ZestSSHHost.ps1&quot; -FromMsi 1 -RunId &quot;[ZestRunId]&quot; -Action Rollback" />
+    <CustomAction Id="ZestHostRollback" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <!-- The install finished: the run's undo record goes. -->
+    <SetProperty Id="ZestHostCommit" Before="ZestHostCommit" Sequence="execute"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]ZestSSHHost.ps1&quot; -FromMsi 1 -RunId &quot;[ZestRunId]&quot; -Action Commit" />
+    <CustomAction Id="ZestHostCommit" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="commit" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="ZestHostUninstall" Before="ZestHostUninstall" Sequence="execute"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]ZestSSHHost.ps1&quot; -Action Uninstall" />
+    <CustomAction Id="ZestHostUninstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- A first install or a major upgrade (the new version is not installed yet), by an administrator:
+           never a repair (REINSTALL; any account may start one, and Windows Installer keeps no settings for
+           it), a modify or a patch. -->
+      <Custom Action="ZestHostRollback" After="InstallFiles" Condition="NOT Installed AND NOT REMOVE AND NOT REINSTALL AND AdminUser" />
+      <Custom Action="ZestHostInstall" After="ZestHostRollback" Condition="NOT Installed AND NOT REMOVE AND NOT REINSTALL AND AdminUser" />
+      <Custom Action="ZestHostCommit" After="ZestHostInstall" Condition="NOT Installed AND NOT REMOVE AND NOT REINSTALL AND AdminUser" />
+      <!-- An upgrade's removal of the old version leaves the Host as it is: the new one installs over it. -->
+      <Custom Action="ZestHostUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <?if $(var.TestRollback) = 1 ?>
+    <!-- A test MSI only (build.ps1 -TestRollback 1): WIXFAILWHENDEFERRED=1 makes the install fail at its
+         end, after the script ran, so that the rollback can be seen. -->
+    <CustomActionRef Id="Wix4FailWhenDeferred_X64" />
+    <?endif?>
+  </Package>
+</Wix>

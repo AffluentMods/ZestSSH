@@ -20,9 +20,9 @@ use ironrdp_egfx::client::{BitmapUpdate, GraphicsPipelineClient, GraphicsPipelin
 use ironrdp_egfx::compositor::OutputUpdate;
 use ironrdp_egfx::decode::H264Decoder;
 use ironrdp_egfx::pdu::{
-    CacheToSurfacePdu, CapabilitiesV8Flags, CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitiesV103Flags,
-    CapabilitiesV104Flags, CapabilitiesV107Flags, CapabilitySet, Codec1Type, GfxPdu, SolidFillPdu,
-    SurfaceToSurfacePdu, WireToSurface2Pdu,
+    Avc420BitmapStream, Avc444BitmapStream, CacheToSurfacePdu, CapabilitiesV8Flags, CapabilitiesV10Flags,
+    CapabilitiesV81Flags, CapabilitiesV103Flags, CapabilitiesV104Flags, CapabilitiesV107Flags, CapabilitySet,
+    Codec1Type, GfxPdu, SolidFillPdu, SurfaceToSurfacePdu, WireToSurface2Pdu,
 };
 use ironrdp_graphics::zgfx;
 use ironrdp_pdu::geometry::ExclusiveRectangle;
@@ -296,6 +296,25 @@ fn area(r: &ExclusiveRectangle) -> u64 {
     u64::from(r.right.saturating_sub(r.left)) * u64::from(r.bottom.saturating_sub(r.top))
 }
 
+/// What an H.264 picture's region rectangles draw, in pixels: the stream begins with as many
+/// rectangles as its sender likes (10 bytes each, held only to the message's length), and
+/// IronRDP copies each one out of the decoded frame and into the surface on its own, repeats
+/// and all. Each is counted as the part of the surface it can cover ([surface] pixels at most:
+/// IronRDP clips it to that). A stream IronRDP will not read either counts as nothing: it
+/// refuses it before it draws.
+fn avc_regions(codec: Codec1Type, data: &[u8], surface: u64) -> u64 {
+    let drawn = |stream: &Avc420BitmapStream<'_>| {
+        stream.rectangles.iter().fold(0u64, |sum, r| sum.saturating_add(area(r).min(surface)))
+    };
+    match codec {
+        Codec1Type::Avc420 => ironrdp_pdu::decode::<Avc420BitmapStream<'_>>(data).map(|s| drawn(&s)).unwrap_or(0),
+        Codec1Type::Avc444 | Codec1Type::Avc444v2 => ironrdp_pdu::decode::<Avc444BitmapStream<'_>>(data)
+            .map(|s| drawn(&s.stream1).saturating_add(s.stream2.as_ref().map_or(0, drawn)))
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// What the server's graphics commands may cost, looked at before IronRDP runs them. The
 /// message is decompressed here (ZGFX, with the fork's ceilings), its commands read and their
 /// work added up, and only then handed to IronRDP's client, wrapped again as not compressed.
@@ -378,7 +397,13 @@ impl Guard {
                 GfxPdu::EvictCacheEntry(p) => {
                     self.cached.remove(&p.cache_slot);
                 }
-                GfxPdu::WireToSurface1(p) => work = work.saturating_add(area(&p.destination_rectangle)),
+                // A picture: its rectangle once, or what its H.264 region rectangles come to
+                // where that is more.
+                GfxPdu::WireToSurface1(p) => {
+                    let surface = self.surfaces.get(&p.surface_id).copied().unwrap_or(0);
+                    let regions = avc_regions(p.codec_id, &p.bitmap_data, surface);
+                    work = work.saturating_add(area(&p.destination_rectangle).max(regions));
+                }
                 // RemoteFX Progressive names no rectangle: its surface, once.
                 GfxPdu::WireToSurface2(p) => {
                     work = work.saturating_add(self.surfaces.get(&p.surface_id).copied().unwrap_or(0));
@@ -1064,6 +1089,61 @@ mod tests {
         message(&mut g, &[fill(8), from_cache(8)]).unwrap();
         assert!(message(&mut g, &[fill(8), from_cache(9)]).is_err());
         message(&mut g, &[fill(16)]).unwrap();
+    }
+
+    // An H.264 picture names the rectangles of the decoded frame that changed, as many as fit the
+    // message (10 bytes each), and each is copied out of the frame and into the surface by
+    // itself: 100,000 of them, each the whole 4K surface, were a megabyte and a quarter of an
+    // hour inside one call. The guard counted such a picture as its destination, once.
+    #[test]
+    fn an_h264_pictures_region_rectangles_count_towards_a_messages_work() {
+        use ironrdp_egfx::pdu::*;
+        let (mut g, _) = pipeline();
+        screen_of(&mut g, 640, 480);
+        let stream = |regions: usize| Avc420BitmapStream {
+            rectangles: vec![rect(0, 0, 640, 480); regions],
+            quant_qual_vals: vec![QuantQuality { quantization_parameter: 22, progressive: false, quality: 100 }; regions],
+            data: &[0, 0, 0, 1, 0x65],
+        };
+        let picture = |codec: Codec1Type, data: Vec<u8>| {
+            GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id: 1,
+                codec_id: codec,
+                pixel_format: PixelFormat::XRgb,
+                destination_rectangle: rect(0, 0, 640, 480),
+                bitmap_data: data,
+            })
+        };
+        let avc420 = |regions: usize| picture(Codec1Type::Avc420, ironrdp_pdu::encode_vec(&stream(regions)).unwrap());
+        // As a server sends one: the changed parts of the frame, the screen once at most.
+        message(&mut g, &[avc420(1)]).unwrap();
+        message(&mut g, &[avc420(MAX_MESSAGE_COVER as usize)]).unwrap();
+        // The whole surface named again and again is refused before IronRDP has the message.
+        let e = message(&mut g, &[avc420(MAX_MESSAGE_COVER as usize + 1)]).err().unwrap();
+        assert!(format!("{e:?}").contains("times the screen"), "{e:?}");
+        let e = message(&mut g, &[avc420(100_000)]).err().unwrap();
+        assert!(format!("{e:?}").contains("times the screen"), "{e:?}");
+        // AVC444: both of its streams' rectangles count.
+        let avc444 = |first: usize, second: usize| {
+            let both = Avc444BitmapStream {
+                encoding: Encoding::LUMA_AND_CHROMA,
+                stream1: stream(first),
+                stream2: Some(stream(second)),
+            };
+            picture(Codec1Type::Avc444, ironrdp_pdu::encode_vec(&both).unwrap())
+        };
+        message(&mut g, &[avc444(8, 8)]).unwrap();
+        assert!(message(&mut g, &[avc444(8, 9)]).is_err());
+        // A rectangle larger than the surface counts as the surface (IronRDP clips it to that),
+        // and a picture of another codec as its destination, as before.
+        let wide = Avc420BitmapStream {
+            rectangles: vec![rect(0, 0, 60_000, 60_000); MAX_MESSAGE_COVER as usize],
+            quant_qual_vals: vec![QuantQuality { quantization_parameter: 22, progressive: false, quality: 100 }; MAX_MESSAGE_COVER as usize],
+            data: &[0, 0, 0, 1, 0x65],
+        };
+        message(&mut g, &[picture(Codec1Type::Avc420, ironrdp_pdu::encode_vec(&wide).unwrap())]).unwrap();
+        let raw = picture(Codec1Type::Uncompressed, vec![0; 640 * 480 * 4]);
+        message(&mut g, &[raw]).unwrap();
     }
 
     #[test]

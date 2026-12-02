@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/view/keysyms.dart';
+import 'package:zestssh/features/screens/view/screen_texture.dart' show EngineScreenTexture;
 import 'package:zestssh/features/screens/view/screen_touch.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -218,6 +219,36 @@ class ScreenSmoothScalingNotifier extends Notifier<bool> {
     unawaited(ref.read(sharedPreferencesProvider).setString(kScreenSmoothScalingKey, on ? 'on' : 'off'));
   }
 }
+
+/// Whether a remote screen's picture is drawn as one texture the graphics
+/// card keeps (screen_texture.dart): per device, on until its person turns
+/// it off in Settings, Remote screens, for a device whose graphics show a
+/// black or flickering screen that way. Off, every screen is the tiles'
+/// images. Read when a screen's view starts: an open one stays as it is.
+const kScreenEngineTextureKey = 'screen_engine_texture';
+
+final screenEngineTextureProvider =
+    NotifierProvider<ScreenEngineTextureNotifier, bool>(ScreenEngineTextureNotifier.new);
+
+class ScreenEngineTextureNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.watch(sharedPreferencesProvider).getBool(kScreenEngineTextureKey) ?? true;
+
+  void set({required bool on}) {
+    state = on;
+    unawaited(ref.read(sharedPreferencesProvider).setBool(kScreenEngineTextureKey, on));
+  }
+}
+
+/// Called as a screen's view starts, before its controller is made: the
+/// device's choice ([screenEngineTextureProvider]) decides whether the view
+/// asks the engine for a texture.
+void screenDrawingAtStart(WidgetRef ref) => EngineScreenTexture.userOff = !ref.read(screenEngineTextureProvider);
+
+/// Whether a screen moved to a window of its own may draw as one texture
+/// there (ScreenWindowPayload.engineTexture): the device's choice, and not
+/// where a texture of this run already showed nothing.
+bool screenTextureForWindow(WidgetRef ref) => ref.read(screenEngineTextureProvider) && !EngineScreenTexture.givenUp;
 
 /// Whether a Mac's Command key goes to a remote screen as Ctrl (4.0, step
 /// 4): per device, off until its person turns it on in a session's panel.

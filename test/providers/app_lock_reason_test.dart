@@ -91,4 +91,47 @@ void main() {
     await notifier.onAppResumed();
     expect(notifier.state, isFalse, reason: 'not five minutes yet');
   });
+
+  test('away six minutes with Auto-lock after 5: locked on return, though the way back passes through inactive',
+      () async {
+    final c = await container();
+    final notifier = c.read(isAppLockedProvider.notifier);
+    notifier.unlock();
+    lock.timeout = 5;
+    var clock = DateTime(2026, 12, 1, 9);
+    notifier.now = () => clock;
+    // resumed, inactive, hidden, paused ... then paused, hidden, inactive, resumed.
+    notifier.onAppBackgrounded(); // inactive
+    expect(c.read(appAwayProvider), isTrue);
+    notifier.onAppBackgrounded(); // paused
+    clock = clock.add(const Duration(minutes: 6));
+    notifier.onAppBackgrounded(); // inactive on the way back
+    final back = notifier.onAppResumed();
+    expect(c.read(appAwayProvider), isTrue, reason: 'away until the check of the return is done');
+    await back;
+    expect(notifier.state, isTrue, reason: 'six minutes away, counted from when it left');
+    expect(notifier.why, const AppLockReason(AppLockCause.away, 5));
+    expect(c.read(appAwayProvider), isFalse);
+  });
+
+  test('away two minutes with Auto-lock after 5: not locked, and no longer away once back', () async {
+    final c = await container();
+    final notifier = c.read(isAppLockedProvider.notifier);
+    notifier.unlock();
+    lock.timeout = 5;
+    var clock = DateTime(2026, 12, 1, 9);
+    notifier.now = () => clock;
+    notifier.onAppBackgrounded();
+    clock = clock.add(const Duration(minutes: 2));
+    notifier.onAppBackgrounded();
+    await notifier.onAppResumed();
+    expect(notifier.state, isFalse);
+    expect(c.read(appAwayProvider), isFalse);
+    // Left again before a slow check of the return was done: still away.
+    notifier.onAppBackgrounded();
+    final back = notifier.onAppResumed();
+    notifier.onAppBackgrounded();
+    await back;
+    expect(c.read(appAwayProvider), isTrue);
+  });
 }

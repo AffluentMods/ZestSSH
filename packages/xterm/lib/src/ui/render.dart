@@ -454,6 +454,19 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   /// Height of the entire terminal is expected to be a multiple of this value.
   double get lineHeight => _painter.cellSize.height;
 
+  /// The first and last buffer lines painted now, as [paint] picks them, or
+  /// null before the view is laid out or with no lines. (ZestSSH: what is
+  /// matched for the pinned highlights, which look at no other line.)
+  ({int first, int last})? get visibleLineRange {
+    if (!hasSize) return null;
+    final lines = _terminal.buffer.lines.length;
+    final charHeight = _painter.cellSize.height;
+    if (lines == 0 || charHeight <= 0) return null;
+    final first = (_scrollOffset - _padding.top) ~/ charHeight;
+    final last = (_scrollOffset + size.height + _padding.bottom) ~/ charHeight;
+    return (first: first.clamp(0, lines - 1), last: last.clamp(0, lines - 1));
+  }
+
   /// Get the top-left corner of the cell at [cellOffset] in pixels.
   Offset getOffset(CellOffset cellOffset) {
     final row = cellOffset.y;
@@ -709,11 +722,13 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     final effectFirstLine = firstLine.clamp(0, lines.length - 1);
     final effectLastLine = lastLine.clamp(0, lines.length - 1);
 
+    final styles = cellStylesFor(_controller.highlights, effectFirstLine, effectLastLine);
     for (var i = effectFirstLine; i <= effectLastLine; i++) {
       _painter.paintLine(
         canvas,
         offset.translate(0, (i * charHeight + _lineOffset).truncateToDouble()),
         lines[i],
+        styles: styles?[i],
       );
     }
 
@@ -744,7 +759,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     );
 
     if (_enableUrlDetection) {
-      _urlDetector.scan(lines, effectFirstLine, effectLastLine);
+      _urlDetector.scan(lines, effectFirstLine, effectLastLine, linkOf: _namedLink);
       _paintUrlUnderlines(canvas, effectFirstLine, effectLastLine);
     }
 
@@ -845,6 +860,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         continue;
       }
 
+      // A highlight that only styles its text lays no colour over it.
+      if (highlight.color.a == 0) continue;
+
       for (var segment in range.toSegments()) {
         if (segment.line < firstLine) {
           continue;
@@ -892,6 +910,20 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
   }
 
+  /// Which addresses of links a program named (OSC 8) this view takes as
+  /// links (the app's: the schemes it opens). One it refuses is plain text
+  /// here: not underlined, not opened, nothing shown for it. Null: all.
+  bool Function(String address)? acceptsLink;
+
+  /// The address of the link numbered [id] in this terminal, where it is one
+  /// this view takes.
+  String? _namedLink(int id) {
+    final address = _terminal.links.addressOf(id);
+    if (address == null) return null;
+    final accepts = acceptsLink;
+    return accepts == null || accepts(address) ? address : null;
+  }
+
   /// Returns the detected [TerminalUrl] at the given pixel position, or null.
   TerminalUrl? getUrlAt(Offset position) {
     if (!_enableUrlDetection) return null;
@@ -906,4 +938,32 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _urlDetector.rescanIfStale(_terminal.buffer.lines);
     return _urlDetector.getUrlAt(cellOffset);
   }
+}
+
+/// The cells each line from [firstLine] to [lastLine] draws in a style of
+/// its own, by line, from those of [highlights] that have one
+/// ([TerminalHighlight.style]), in their order (a later one wins where two
+/// cover a cell). Null where none has one, the common case.
+Map<int, List<TerminalCellStyle>>? cellStylesFor(
+  List<TerminalHighlight> highlights,
+  int firstLine,
+  int lastLine,
+) {
+  Map<int, List<TerminalCellStyle>>? out;
+  for (final highlight in highlights) {
+    final style = highlight.style;
+    if (style == null) continue;
+    final range = highlight.range?.normalized;
+    if (range == null || range.begin.y > lastLine || range.end.y < firstLine) {
+      continue;
+    }
+    for (final segment in range.toSegments()) {
+      if (segment.line < firstLine) continue;
+      if (segment.line > lastLine) break;
+      (out ??= {}).putIfAbsent(segment.line, () => []).add(
+            TerminalCellStyle(segment.start ?? 0, segment.end, style),
+          );
+    }
+  }
+  return out;
 }

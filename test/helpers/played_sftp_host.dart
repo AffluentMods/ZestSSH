@@ -67,6 +67,10 @@ class PlayedSftpHost {
   /// (posix-rename@openssh.com).
   final bool oneStepRename;
 
+  /// Whether its plain rename puts a file onto a name that is taken, as the
+  /// rename of some servers other than OpenSSH's does.
+  var renameReplaces = false;
+
   /// Its files, by path.
   final files = <String, PlayedFile>{};
 
@@ -375,8 +379,8 @@ class _Session {
         return (
           'rename ${request.oldPath} ${request.newPath}',
           request.requestId,
-          // SFTP's own rename: refused for a name that is taken.
-          () => _rename(request.requestId, request.oldPath, request.newPath, replacing: false),
+          // SFTP's own rename: refused for a name that is taken (by OpenSSH's server).
+          () => _rename(request.requestId, request.oldPath, request.newPath, replacing: _host.renameReplaces),
         );
       case SftpExtendedPacket.packetType:
         final request = SftpExtendedPacket.decode(packet);
@@ -411,7 +415,12 @@ class _Session {
     final writes = request.flags & 2 != 0;
     final creates = request.flags & 8 != 0;
     final truncates = request.flags & 16 != 0;
+    final onlyNew = request.flags & 32 != 0;
     var file = _host.files[request.path];
+    // Asked for as a new file only: refused where the name is taken, as OpenSSH's server does.
+    if (creates && onlyNew && (file != null || _host.isFolder(request.path))) {
+      return _status(request.requestId, SftpStatusCode.failure);
+    }
     if (file == null) {
       if (!creates || _madeUp(request.path)) return _status(request.requestId, SftpStatusCode.noSuchFile);
       if (_sealed(request.path)) return _status(request.requestId, SftpStatusCode.permissionDenied);

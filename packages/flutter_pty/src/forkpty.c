@@ -61,8 +61,10 @@ pid_t pty_forkpty(
     if (pid == 0)
     {
         setsid();
+        // (The child, a copy of the calling process: it ends without running
+        // that process's exit handlers.)
         if (ioctl(pts, TIOCSCTTY, (char *)NULL) == -1)
-            exit(-1);
+            _exit(127);
 
         dup2(pts, STDIN_FILENO);
         dup2(pts, STDOUT_FILENO);

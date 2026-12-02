@@ -9,6 +9,7 @@ import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/services/update_check_service.dart';
 import 'package:zestssh/services/update_manifest.dart';
 import 'package:zestssh/utils/type_name.dart';
+import 'package:zestssh/utils/windows_registry.dart';
 
 /// The in-app updater of the computers (3.0: a
 /// simple update button; a click, with no hosts open, shuts the app,
@@ -47,9 +48,28 @@ import 'package:zestssh/utils/type_name.dart';
 ///    and opens it.
 /// 5. At the next start, [UpdatePending] says whether the version is now the
 ///    new one; if not, the app says so with the installer's log (ZS-1905).
+///
+/// In the background (lib/services/background_update.dart), the same steps
+/// run apart: 2 and 3 as soon as a check finds a release, slowly and picked
+/// up again at the next start where the app quit halfway, into folders made
+/// as [_madeWorkDir] makes them under the app's own folder; 4 when the app
+/// quits normally, with [UpdateThen.atQuit] ([retarget]): the setup or the
+/// helper waits for the app to be gone, installs, and opens nothing.
 /// How long a download waits before it picks up a dropped connection
 /// again, each time: three times at most.
 const kDownloadResumeWaits = [Duration(seconds: 1), Duration(seconds: 2), Duration(seconds: 4)];
+
+/// What happens once an update is in: the app opens again (Update and
+/// restart), stays closed (Update and close), or it goes in as the app quits
+/// by itself and nothing is opened ([AppUpdater.retarget]).
+enum UpdateThen { reopen, stay, atQuit }
+
+/// The website installer's uninstall entry, by the AppId of
+/// installer/zestssh_setup.iss (Inno adds _is1): in HKEY_CURRENT_USER for
+/// one Windows account, HKEY_LOCAL_MACHINE for all (StoreHandover.uninstallKey
+/// names the same).
+const kWindowsUninstallKey =
+    r'Software\Microsoft\Windows\CurrentVersion\Uninstall\{F47AC10B-58CC-4372-A567-0E02B2C3D479}_is1';
 
 class AppUpdater {
   AppUpdater({
@@ -61,10 +81,12 @@ class AppUpdater {
     int? pid,
     Map<String, String>? environment,
     UpdatePlatform? platform,
+    String systemRoot = '/',
     Duration setupStartTimeout = kSetupStartTimeout,
     Duration setupPoll = const Duration(milliseconds: 250),
     Duration setupQuietWait = const Duration(milliseconds: 1500),
     List<Duration> resumeWaits = kDownloadResumeWaits,
+    bool Function(String installDir)? windowsNeedsAdmin,
   })  : _setupStartTimeout = setupStartTimeout,
         _resumeWaits = resumeWaits,
         _setupPoll = setupPoll,
@@ -76,7 +98,9 @@ class AppUpdater {
         _executable = executable ?? Platform.resolvedExecutable,
         _pid = pid ?? (Platform.isWindows || Platform.isLinux || Platform.isMacOS ? _ownPid() : 0),
         _env = environment ?? Platform.environment,
-        _platform = platform ?? UpdatePlatform.current;
+        _platform = platform ?? UpdatePlatform.current,
+        _systemRoot = systemRoot,
+        _windowsNeedsAdmin = windowsNeedsAdmin ?? _windowsInstallNeedsAdmin;
 
   final http.Client Function() _clientFactory;
   final ProcessStarter _start;
@@ -86,6 +110,10 @@ class AppUpdater {
   final int _pid;
   final Map<String, String> _env;
   final UpdatePlatform? _platform;
+  final bool Function(String installDir) _windowsNeedsAdmin;
+
+  /// Where Linux's system folders are (`/`): a test's own folder in tests.
+  final String _systemRoot;
   final Duration _setupStartTimeout;
   final Duration _setupPoll;
   final Duration _setupQuietWait;
@@ -115,6 +143,54 @@ class AppUpdater {
       throw FileSystemException('Others can open the folder made for the update', made.path);
     }
     return _workDirs[version] = made;
+  }
+
+  /// [workDir], made where it is not there yet ([_madeWorkDir]).
+  Future<Directory> workDirFor(String version) => _madeWorkDir(version);
+
+  /// Takes up again a folder an earlier run made for [version] ([_madeWorkDir]
+  /// under the same [tempRoot]), so that a download it held goes on and a
+  /// file it checked is used (background updates). Only a folder right in
+  /// that root, of the name [_madeWorkDir] gives, not a link, and (Linux,
+  /// macOS) one only this account can open. False, and nothing taken, where
+  /// it is not.
+  bool adoptWorkDir(String version, String path) {
+    final root = _tempRoot;
+    if (root == null) return false;
+    try {
+      if (!p.equals(p.dirname(p.normalize(path)), p.normalize(root.path))) return false;
+      if (!p.basename(path).startsWith('zestssh-update-${_safeName(version)}-')) return false;
+      if (FileSystemEntity.typeSync(path, followLinks: false) != FileSystemEntityType.directory) return false;
+      if (!Platform.isWindows && FileStat.statSync(path).mode & 0x3f != 0) return false;
+    } on FileSystemException {
+      return false;
+    }
+    _workDirs[version] = Directory(path);
+    return true;
+  }
+
+  /// The file [download] gives for [info] in its folder (there or not), or
+  /// null where no folder was made or taken up for it.
+  File? downloadedFile(UpdateInfo info) {
+    final dir = _workDirs[info.version];
+    final pkg = info.package;
+    if (dir == null || pkg == null) return null;
+    return File(p.join(dir.path, _safeName(pkg.fileName)));
+  }
+
+  /// Whether [file] is still the release's file, its size and SHA-256 the
+  /// signed ones (read in full: never on the UI's own time). Deleted where
+  /// it is there and is not.
+  Future<bool> stillTheRelease(File file, UpdateInfo info) async {
+    final pkg = info.package;
+    if (pkg == null) return false;
+    try {
+      if (!await file.exists()) return false;
+      await _checkStill(file, sha256: pkg.sha256, size: pkg.size);
+      return true;
+    } on UpdateFailure {
+      return false;
+    }
   }
 
   /// [file] as it is now against the [sha256] and [size] of the release: read
@@ -161,6 +237,17 @@ class AppUpdater {
           return CannotInstall(InstallBlock.systemPackage, place: p.dirname(_executable));
         }
         final dir = p.dirname(_executable);
+        // The ZestSSH package (apt or dnf, from the ZestSSH repository) puts
+        // the app in /opt/zestssh and its icon in /usr/share/pixmaps
+        // (tool/linux/build_linux_repo.sh); the archive's own script writes
+        // its menu entry into the person's home only, and no icon there. Its
+        // package manager updates it: a swap of the folder would leave the
+        // package's list of files wrong, and it said to download from the
+        // website (platform parity audit, November 2026).
+        if (_executable == p.join(_systemRoot, 'opt', 'zestssh', 'zestssh') &&
+            File(p.join(_systemRoot, 'usr', 'share', 'pixmaps', 'zestssh.png')).existsSync()) {
+          return CannotInstall(InstallBlock.packageManager, place: dir);
+        }
         // The swap renames the folder, so both it and the folder it is in
         // must be writable: a copy under /usr or /opt owned by root is not.
         if (!_writable(dir) || !_writable(p.dirname(dir))) {
@@ -200,10 +287,18 @@ class AppUpdater {
   /// [onProgress] is told the bytes so far and the bytes in all. Throws an
   /// [UpdateFailure] (ZS-1901, ZS-1903) or, where [cancel] was used,
   /// [UpdateCancelled].
+  ///
+  /// [resume] (background updates): what an earlier try left (its `.part`)
+  /// is hashed again and the rest asked for, and where this one stops on the
+  /// network or a cancel, its part stays for the next; a part that turns out
+  /// wrong is deleted all the same. [bytesPerSecond]: no faster than that,
+  /// so that it never takes the connection from the person's sessions.
   Future<File> download(
     UpdateInfo info, {
     void Function(int received, int total)? onProgress,
     UpdateCancelToken? cancel,
+    bool resume = false,
+    int? bytesPerSecond,
   }) async {
     final pkg = info.package;
     if (pkg == null || !isAllowedDownloadUrl(pkg.url)) {
@@ -211,11 +306,19 @@ class AppUpdater {
     }
     final File target;
     final File part;
+    var had = 0;
     try {
       final dir = await _madeWorkDir(info.version);
       target = File(p.join(dir.path, _safeName(pkg.fileName)));
       part = File('${target.path}.part');
-      if (await part.exists()) await part.delete();
+      if (await part.exists()) {
+        had = resume ? await part.length() : 0;
+        // Only a part shorter than the file is picked up again.
+        if (had <= 0 || had >= pkg.size) {
+          had = 0;
+          await part.delete();
+        }
+      }
       if (await target.exists()) await target.delete();
     } on FileSystemException catch (e) {
       throw UpdateFailure(ErrorCodes.updateDownloadFailed, 'The temporary folder could not be written: ${e.message}', e);
@@ -225,21 +328,36 @@ class AppUpdater {
     cancel?._onCancel = client.close;
     IOSink? out;
     try {
-      final resp = await _get(client, pkg.url, cancel);
-      final length = resp.contentLength;
-      if (length != null && length != pkg.size) {
-        throw UpdateFailure(ErrorCodes.updateFileMismatch,
-            'The site says the file is $length bytes; the signed release names ${pkg.size}.');
-      }
-      out = part.openWrite();
       var digest = _DigestSink();
       var hasher = crypto.sha256.startChunkedConversion(digest);
       var received = 0;
-      onProgress?.call(0, pkg.size);
+      http.StreamedResponse? coming;
+      if (had > 0) {
+        // What an earlier try wrote goes through the hash again, as it is
+        // now: the whole file is checked as one at the end.
+        await for (final chunk in part.openRead()) {
+          if (cancel?.cancelled ?? false) throw const UpdateCancelled();
+          hasher.add(chunk);
+          received += chunk.length;
+        }
+        out = part.openWrite(mode: FileMode.append);
+        onProgress?.call(received, pkg.size);
+      } else {
+        final resp = await _get(client, pkg.url, cancel);
+        final length = resp.contentLength;
+        if (length != null && length != pkg.size) {
+          throw UpdateFailure(ErrorCodes.updateFileMismatch,
+              'The site says the file is $length bytes; the signed release names ${pkg.size}.');
+        }
+        out = part.openWrite();
+        onProgress?.call(0, pkg.size);
+        coming = resp;
+      }
+      final paced = Stopwatch()..start();
+      var pacedBytes = 0;
       // A connection that drops mid-way is picked up where it stopped, a
       // few times (before, one try, and
       // "Connection closed while receiving data" ended it).
-      http.StreamedResponse? coming = resp;
       var resumes = 0;
       while (true) {
         try {
@@ -276,6 +394,12 @@ class AppUpdater {
             hasher.add(chunk);
             out!.add(chunk);
             onProgress?.call(received, pkg.size);
+            if (bytesPerSecond != null && bytesPerSecond > 0) {
+              pacedBytes += chunk.length;
+              final due = Duration(microseconds: pacedBytes * Duration.microsecondsPerSecond ~/ bytesPerSecond);
+              final ahead = due - paced.elapsed;
+              if (ahead > Duration.zero) await Future<void>.delayed(ahead);
+            }
           }
           break;
         } on UpdateFailure {
@@ -307,14 +431,15 @@ class AppUpdater {
       }
       await part.rename(target.path);
       return target;
-    } on UpdateFailure {
-      await _quietDelete(part, out);
+    } on UpdateFailure catch (f) {
+      // A part kept for the next try only where nothing said it is wrong.
+      await _quietDelete(part, out, keep: resume && f.code == ErrorCodes.updateDownloadFailed);
       rethrow;
     } on UpdateCancelled {
-      await _quietDelete(part, out);
+      await _quietDelete(part, out, keep: resume);
       rethrow;
     } catch (e) {
-      await _quietDelete(part, out);
+      await _quietDelete(part, out, keep: resume && (_dropped(e) || (cancel?.cancelled ?? false)));
       if (cancel?.cancelled ?? false) throw const UpdateCancelled();
       final what = e is TimeoutException
           ? 'The site sent nothing for 45 seconds.'
@@ -359,6 +484,12 @@ class AppUpdater {
         at = next;
         continue;
       }
+      if (code == 416 && from != null) {
+        // The part held is not the start of the file the site has: a part
+        // kept from before is never asked for again.
+        await resp.stream.drain<void>();
+        throw UpdateFailure(ErrorCodes.updateFileMismatch, 'The site has no bytes from $from on (416): the part held is not of this file.');
+      }
       if (code != 200 && !(code == 206 && from != null)) {
         await resp.stream.drain<void>();
         throw UpdateFailure(ErrorCodes.updateDownloadFailed, 'The site answered $code for ${at.path}.');
@@ -377,8 +508,11 @@ class AppUpdater {
   /// ([compareReleases]). [reopen] false: the new version is installed and
   /// not opened (Update and close: the app is updated
   /// and stays off).
+  ///
+  /// [lowPriority] (background updates): on Linux and macOS the unpacking
+  /// and the copy run under `nice`, behind whatever the person runs.
   Future<PreparedUpdate> prepare(UpdateInfo info, File file, InstallTarget target,
-      {required String currentVersion, int? currentBuild, bool reopen = true}) async {
+      {required String currentVersion, int? currentBuild, bool reopen = true, bool lowPriority = false}) async {
     // No downgrade, and no "update" to the version that runs.
     if (compareReleases(info.version, info.build, currentVersion, currentBuild) <= 0) {
       throw UpdateFailure(ErrorCodes.updateNotSigned,
@@ -401,6 +535,7 @@ class AppUpdater {
         return PreparedUpdate(
           version: info.version,
           build: info.build,
+          platform: UpdatePlatform.windows,
           executable: file.path,
           arguments: windowsInstallerArgs(logPath: log, relaunch: reopen),
           logPath: log,
@@ -410,20 +545,29 @@ class AppUpdater {
           checks: [(path: file.path, sha256: pkg.sha256, size: pkg.size)],
         );
       case UpdatePlatform.linux:
-        return _prepareLinux(info, file, target, dir, reopen: reopen);
+        return _prepareLinux(info, file, target, dir, reopen: reopen, lowPriority: lowPriority);
       case UpdatePlatform.macos:
-        return _prepareMac(info, file, target, dir, reopen: reopen);
+        return _prepareMac(info, file, target, dir, reopen: reopen, lowPriority: lowPriority);
     }
   }
 
+  /// Runs [exe] with [args], under `nice` where [low] and the system has it.
+  Future<ProcessResult> _runNiced(bool low, String exe, List<String> args) {
+    if (low) {
+      final nice = p.join(_systemRoot, 'usr', 'bin', 'nice');
+      if (File(nice).existsSync()) return _run(nice, ['-n', '10', exe, ...args]);
+    }
+    return _run(exe, args);
+  }
+
   Future<PreparedUpdate> _prepareLinux(UpdateInfo info, File file, InstallTarget target, Directory dir,
-      {required bool reopen}) async {
+      {required bool reopen, bool lowPriority = false}) async {
     final install = target.installDir;
-    final staging = p.join(p.dirname(install), '.zestssh-update-${_safeName(info.version)}');
+    final staging = await _newFolderBeside(install, '.zestssh-update-${_safeName(info.version)}-');
     try {
-      await _deleteIfThere(staging);
-      await Directory(staging).create();
-      final r = await _run('tar', ['-xzf', file.path, '-C', staging]);
+      // (A new folder of a name nobody can guess, that only this account can
+      // open: [_newFolderBeside].)
+      final r = await _runNiced(lowPriority, 'tar', ['-xzf', file.path, '-C', staging]);
       if (r.exitCode != 0) {
         await _deleteIfThere(staging);
         throw UpdateFailure(ErrorCodes.updateInstallFailed, 'Unpacking the archive failed (tar exit ${r.exitCode}): ${_short(r.stderr)}');
@@ -445,6 +589,7 @@ class AppUpdater {
       return PreparedUpdate(
         version: info.version,
         build: info.build,
+        platform: UpdatePlatform.linux,
         executable: '/bin/sh',
         arguments: [script.path, '$_pid', install, root, log, swapThen(reopen: reopen)],
         logPath: log,
@@ -458,13 +603,13 @@ class AppUpdater {
   }
 
   Future<PreparedUpdate> _prepareMac(UpdateInfo info, File file, InstallTarget target, Directory dir,
-      {required bool reopen}) async {
+      {required bool reopen, bool lowPriority = false}) async {
     final bundle = target.installDir;
     final mount = p.join(dir.path, 'mnt');
-    final staged = p.join(p.dirname(bundle), '.${p.basenameWithoutExtension(bundle)}-update-${_safeName(info.version)}.app');
+    final staged = await _newFolderBeside(bundle, '.${p.basenameWithoutExtension(bundle)}-update-${_safeName(info.version)}-', suffix: '.app');
     var attached = false;
     try {
-      await _deleteIfThere(staged);
+      // (Made new and empty: ditto copies the app into it, [_newFolderBeside].)
       await Directory(mount).create(recursive: true);
       final a = await _run('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount, file.path]);
       if (a.exitCode != 0) {
@@ -475,7 +620,7 @@ class AppUpdater {
       final same = apps.where((d) => p.basename(d.path) == p.basename(bundle)).toList();
       final source = same.isNotEmpty ? same.first : (apps.length == 1 ? apps.single : null);
       if (source == null) throw const UpdateFailure(ErrorCodes.updateInstallFailed, 'The disk image holds no ZestSSH app.');
-      final c = await _run('/usr/bin/ditto', [source.path, staged]);
+      final c = await _runNiced(lowPriority, '/usr/bin/ditto', [source.path, staged]);
       if (c.exitCode != 0) {
         throw UpdateFailure(ErrorCodes.updateInstallFailed, 'The app could not be copied from the disk image (ditto exit ${c.exitCode}): ${_short(c.stderr)}');
       }
@@ -502,6 +647,7 @@ class AppUpdater {
       return PreparedUpdate(
         version: info.version,
         build: info.build,
+        platform: UpdatePlatform.macos,
         executable: '/bin/sh',
         arguments: [script.path, '$_pid', bundle, staged, log, swapThen(reopen: reopen)],
         logPath: log,
@@ -520,6 +666,69 @@ class AppUpdater {
         if (d.exitCode != 0) await _run('/usr/bin/hdiutil', ['detach', '-force', mount]);
       }
     }
+  }
+
+  /// [prepared] with what follows the install set to [then], for this run of
+  /// the app (its process id is what the setup or the helper waits for): a
+  /// release prepared in the background is started by Restart to update
+  /// ([UpdateThen.reopen]), Update and close ([UpdateThen.stay]) or as the
+  /// app quits ([UpdateThen.atQuit]: the setup is told the app's process id
+  /// with /ONQUIT and opens nothing, and the app does not wait for its log;
+  /// the helper is told "quit"). The files are the same ones, checked again
+  /// by [launch].
+  PreparedUpdate retarget(PreparedUpdate prepared, UpdateThen then) {
+    final List<String> arguments;
+    switch (prepared.platform) {
+      case UpdatePlatform.windows:
+        arguments = windowsInstallerArgs(
+          logPath: prepared.logPath,
+          relaunch: then == UpdateThen.reopen,
+          onQuitPid: then == UpdateThen.atQuit ? _pid : null,
+        );
+      case UpdatePlatform.linux:
+      case UpdatePlatform.macos:
+        final a = prepared.arguments;
+        if (a.length != 6) throw StateError('The helper is started with six arguments, not ${a.length}');
+        arguments = [a[0], '$_pid', a[2], a[3], a[4], swapThenFor(then)];
+      case null:
+        throw StateError('A prepared update names its platform');
+    }
+    return PreparedUpdate(
+      version: prepared.version,
+      build: prepared.build,
+      platform: prepared.platform,
+      executable: prepared.executable,
+      arguments: arguments,
+      logPath: prepared.logPath,
+      staged: prepared.staged,
+      waitsForSetupLog: prepared.platform == UpdatePlatform.windows && then != UpdateThen.atQuit,
+      checks: prepared.checks,
+    );
+  }
+
+  /// Whether the setup would have Windows ask to allow it (UAC): a copy
+  /// installed for every account on the PC (its uninstall entry in
+  /// HKEY_LOCAL_MACHINE, where Inno updates it as an administrator), or one
+  /// in a folder this account cannot write to. Such an update is never
+  /// installed as the app quits: a question from Windows as it goes would
+  /// make no sense to the person. False on Linux and macOS (their checks
+  /// are in [check]).
+  bool needsAdmin(InstallTarget target) =>
+      target.platform == UpdatePlatform.windows && _windowsNeedsAdmin(target.installDir);
+
+  static bool _windowsInstallNeedsAdmin(String dir) {
+    if (!Platform.isWindows) return false;
+    String norm(String s) => s.trim().replaceAll(RegExp(r'[\\/]+$'), '').toLowerCase();
+    try {
+      final mine = readRegistryString(RegistryRoot.currentUser, kWindowsUninstallKey, 'InstallLocation');
+      if (mine != null && norm(mine) == norm(dir)) return false;
+      final all = readRegistryString(RegistryRoot.localMachine, kWindowsUninstallKey, 'InstallLocation') ??
+          readRegistryString(RegistryRoot.localMachine32, kWindowsUninstallKey, 'InstallLocation');
+      if (all != null && norm(all) == norm(dir)) return true;
+    } catch (_) {
+      // (The registry could not be read: the folder says it.)
+    }
+    return !_writable(dir);
   }
 
   // ── 4. Launch ───────────────────────────────────────────────────────
@@ -545,15 +754,26 @@ class AppUpdater {
   ///   reads it before it would close the app).
   /// [onWaiting] is called once the setup has been quiet for a moment (the
   /// UAC prompt is likely up), for the dialog to say so.
-  Future<void> launch(PreparedUpdate prepared, {UpdateCancelToken? cancel, void Function()? onWaiting}) async {
+  ///
+  /// [beforeStart] runs once everything is checked, just before the start
+  /// (an update at quit notes itself there: nothing is noted for a file
+  /// that turned out changed).
+  Future<void> launch(PreparedUpdate prepared,
+      {UpdateCancelToken? cancel, void Function()? onWaiting, Future<void> Function()? beforeStart}) async {
     try {
       for (final c in prepared.checks) {
         await _checkStill(File(c.path), sha256: c.sha256, size: c.size);
+      }
+      // The new folder or app beside the old one must still be there.
+      final staged = prepared.staged;
+      if (staged != null && !await Directory(staged).exists()) {
+        throw UpdateFailure(ErrorCodes.updateFileMismatch, 'The new version made beside this one is gone: $staged');
       }
     } on UpdateFailure {
       if (prepared.staged != null) await _deleteIfThere(prepared.staged!);
       rethrow;
     }
+    await beforeStart?.call();
     if (prepared.waitsForSetupLog) return _launchSetup(prepared, cancel, onWaiting);
     try {
       await _start(prepared.executable, prepared.arguments, mode: ProcessStartMode.detached);
@@ -672,10 +892,11 @@ class AppUpdater {
     }
   }
 
-  static Future<void> _quietDelete(File part, IOSink? out) async {
+  static Future<void> _quietDelete(File part, IOSink? out, {bool keep = false}) async {
     try {
       await out?.close();
     } catch (_) {}
+    if (keep) return;
     try {
       if (await part.exists()) await part.delete();
     } catch (_) {}
@@ -721,23 +942,45 @@ String windowsCancelMarkerFor(String logPath) => '$logPath.cancelled';
 /// the app to quit, and for the app's word that it stopped waiting); without
 /// /RELAUNCH it opens nothing once it has installed (Update and close;
 /// installer/zestssh_setup.iss, UpdateRequested and IsUpdateRelaunch).
-List<String> windowsInstallerArgs({required String logPath, bool relaunch = true}) => [
+/// [onQuitPid] (an update installed as the app quits by itself): /ONQUIT=
+/// with the app's process id, never with /RELAUNCH. The setup waits for that
+/// process to be gone, never ends a ZestSSH itself, and installs nothing
+/// where a ZestSSH is open again by then (InstallAtQuitMayGoOn, and once
+/// more in PrepareToInstall). So it is told not to close applications
+/// either (/NOCLOSEAPPLICATIONS): with /CLOSEAPPLICATIONS, as every other
+/// update has it, the setup closed a ZestSSH opened again after it had
+/// looked, by force.
+List<String> windowsInstallerArgs({required String logPath, bool relaunch = true, int? onQuitPid}) => [
       '/VERYSILENT',
       '/SUPPRESSMSGBOXES',
       '/NORESTART',
-      '/CLOSEAPPLICATIONS',
+      if (onQuitPid != null) '/NOCLOSEAPPLICATIONS' else '/CLOSEAPPLICATIONS',
       '/FROMAPP',
-      if (relaunch) '/RELAUNCH',
+      if (onQuitPid != null) '/ONQUIT=$onQuitPid' else if (relaunch) '/RELAUNCH',
       '/LOG=$logPath',
     ];
+
+/// What the Windows setup leaves beside its log where it installed nothing
+/// at quit because ZestSSH was open again (or had not quit within a
+/// minute), and the helpers the same beside theirs: the update is not a
+/// failure then, and goes in at a later quit (takeLastUpdate).
+String updateSkippedMarkerFor(String logPath) => '$logPath.skipped';
 
 /// The helper's last argument (Linux, macOS): "open" opens the app once it
 /// is done, "stay" leaves it closed (Update and close), the old version put
 /// back too.
 String swapThen({required bool reopen}) => reopen ? 'open' : 'stay';
 
+/// [swapThen] for each [UpdateThen]: "quit" is "stay", and nothing is
+/// changed where another ZestSSH runs from the same place by then.
+String swapThenFor(UpdateThen then) => switch (then) {
+      UpdateThen.reopen => 'open',
+      UpdateThen.stay => 'stay',
+      UpdateThen.atQuit => 'quit',
+    };
+
 /// The Linux helper, run as
-/// `/bin/sh swap.sh <pid> <install folder> <new folder> <log> <open|stay>`.
+/// `/bin/sh swap.sh <pid> <install folder> <new folder> <log> <open|stay|quit>`.
 /// Every value comes in as an argument and is only ever
 /// used inside double quotes: no path is written into this text, so no
 /// folder name can run as a command.
@@ -750,7 +993,10 @@ const String kLinuxSwapScript = r'''#!/bin/sh
 #   $2  the install folder (where zestssh is)
 #   $3  the new version, unpacked beside it
 #   $4  the log file
-#   $5  open (the default): open ZestSSH when done; stay: leave it closed
+#   $5  open (the default): open ZestSSH when done; stay: leave it closed;
+#       quit: the app quit by itself with the update ready: leave it closed,
+#       and change nothing where another ZestSSH runs from the folder by
+#       then (it goes in at a later quit; "$4.skipped" says so)
 set -u
 pid="$1"
 app="$2"
@@ -763,20 +1009,49 @@ open_app() {
     nohup "$app/zestssh" >/dev/null 2>&1 &
   fi
 }
+skipped() {
+  if [ "$then" = "quit" ]; then
+    : >"$log.skipped"
+  fi
+}
+# Whether a ZestSSH runs from the install folder (another window of it, or
+# one opened again since the app quit).
+others_running() {
+  self=$(readlink -f -- "$app/zestssh" 2>/dev/null) || self="$app/zestssh"
+  for exe in /proc/[0-9]*/exe; do
+    target=$(readlink -- "$exe" 2>/dev/null) || continue
+    if [ "$target" = "$self" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 echo "ZestSSH update helper: waiting for the app (pid $pid) to quit"
 if [ -z "$app" ] || [ ! -d "$app" ] || [ -z "$new" ] || [ ! -x "$new/zestssh" ]; then
   echo "The install folder or the new version is missing: nothing was changed."
   exit 1
 fi
 tries=0
+# Half a second a turn; where sleep takes whole seconds only (POSIX, a
+# BusyBox built without fractions) a second, counted as two turns.
 while kill -0 "$pid" 2>/dev/null; do
-  tries=$((tries + 1))
   if [ "$tries" -ge 120 ]; then
     echo "The app did not quit within a minute: nothing was changed."
+    skipped
     exit 1
   fi
-  sleep 0.5
+  if sleep 0.5 2>/dev/null; then
+    tries=$((tries + 1))
+  else
+    sleep 1
+    tries=$((tries + 2))
+  fi
 done
+if [ "$then" = "quit" ] && others_running; then
+  echo "ZestSSH is open again: nothing was changed. The update goes in when it next quits."
+  skipped
+  exit 3
+fi
 old="$app.old.$$"
 if ! mv -- "$app" "$old"; then
   echo "The old version could not be moved aside: nothing was changed."
@@ -800,7 +1075,7 @@ exit 0
 ''';
 
 /// The macOS helper, run as
-/// `/bin/sh swap.sh <pid> <ZestSSH.app> <new .app beside it> <log> <open|stay>`,
+/// `/bin/sh swap.sh <pid> <ZestSSH.app> <new .app beside it> <log> <open|stay|quit>`,
 /// as the Linux one: values as arguments only, always in double quotes.
 const String kMacSwapScript = r'''#!/bin/sh
 # ZestSSH update helper (macOS). ZestSSH starts it, detached, just before it
@@ -812,7 +1087,10 @@ const String kMacSwapScript = r'''#!/bin/sh
 #   $2  the app bundle (.../ZestSSH.app)
 #   $3  the new app bundle, beside it
 #   $4  the log file
-#   $5  open (the default): open ZestSSH when done; stay: leave it closed
+#   $5  open (the default): open ZestSSH when done; stay: leave it closed;
+#       quit: the app quit by itself with the update ready: leave it closed,
+#       and change nothing where the app runs again by then (it goes in at a
+#       later quit; "$4.skipped" says so)
 set -u
 pid="$1"
 app="$2"
@@ -825,20 +1103,41 @@ open_app() {
     /usr/bin/open "$app"
   fi
 }
+skipped() {
+  if [ "$then" = "quit" ]; then
+    : >"$log.skipped"
+  fi
+}
+# Whether a program inside the app runs (it was opened again since it quit).
+others_running() {
+  /bin/ps -axo comm= 2>/dev/null | /usr/bin/grep -Fq -- "$app/Contents/MacOS/"
+}
 echo "ZestSSH update helper: waiting for the app (pid $pid) to quit"
 if [ -z "$app" ] || [ ! -d "$app" ] || [ -z "$new" ] || [ ! -d "$new/Contents/MacOS" ]; then
   echo "The app or the new version is missing: nothing was changed."
   exit 1
 fi
 tries=0
+# Half a second a turn; where sleep takes whole seconds only (POSIX, a
+# BusyBox built without fractions) a second, counted as two turns.
 while kill -0 "$pid" 2>/dev/null; do
-  tries=$((tries + 1))
   if [ "$tries" -ge 120 ]; then
     echo "The app did not quit within a minute: nothing was changed."
+    skipped
     exit 1
   fi
-  sleep 0.5
+  if sleep 0.5 2>/dev/null; then
+    tries=$((tries + 1))
+  else
+    sleep 1
+    tries=$((tries + 2))
+  fi
 done
+if [ "$then" = "quit" ] && others_running; then
+  echo "ZestSSH is open again: nothing was changed. The update goes in when it next quits."
+  skipped
+  exit 3
+fi
 old="$app.old.$$"
 if ! mv -- "$app" "$old"; then
   echo "The old app could not be moved aside: nothing was changed."
@@ -896,6 +1195,10 @@ enum InstallBlock {
   /// Linux: a Flatpak, a Snap or an AppImage, which their system updates.
   systemPackage,
 
+  /// Linux: the ZestSSH package from its apt or dnf repository, which the
+  /// package manager updates.
+  packageManager,
+
   /// macOS: run from the disk image itself.
   diskImage,
 
@@ -927,6 +1230,7 @@ class PreparedUpdate {
   const PreparedUpdate({
     required this.version,
     this.build,
+    this.platform,
     required this.executable,
     required this.arguments,
     required this.logPath,
@@ -940,6 +1244,10 @@ class PreparedUpdate {
   /// The release's build number, where its manifest names one: the start
   /// after the update tells two builds of one version apart by it.
   final int? build;
+
+  /// What it was prepared for ([AppUpdater.retarget] builds its arguments
+  /// again by it).
+  final UpdatePlatform? platform;
   final String executable;
   final List<String> arguments;
 
@@ -1019,4 +1327,34 @@ class _DigestSink implements Sink<crypto.Digest> {
 
   @override
   void close() {}
+}
+
+/// A new folder beside [path] (the install folder, or the app), for the new
+/// version to be unpacked or copied into before the helper puts it in place:
+/// of a name nobody can guess ([prefix], a random part, then [suffix]) and,
+/// on Linux and macOS, that only this account can open. It was a folder of a
+/// fixed name, used as it was found: where the app lives in a folder every
+/// account may write to (a sticky one such as /tmp or /Users/Shared), another
+/// account could make that folder first, open to all; the old one could not
+/// be deleted, the new version was unpacked into it, and that account could
+/// swap the program in it before the helper moved it into place.
+Future<String> _newFolderBeside(String path, String prefix, {String suffix = ''}) async {
+  Directory? made;
+  try {
+    made = await Directory(p.dirname(path)).createTemp(prefix);
+    if (!Platform.isWindows && FileStat.statSync(made.path).mode & 0x3f != 0) {
+      throw FileSystemException('Others can open the folder made for the new version', made.path);
+    }
+    // A rename never replaces what another account made there (a sticky
+    // folder refuses it), nor a folder that holds anything.
+    if (suffix.isNotEmpty) made = await made.rename('${made.path}$suffix');
+    return made.path;
+  } on FileSystemException catch (e) {
+    try {
+      if (made != null && await made.exists()) await made.delete(recursive: true);
+    } on FileSystemException {
+      // (Left behind, empty: a folder of this account's own.)
+    }
+    throw UpdateFailure(ErrorCodes.updateInstallFailed, 'No folder could be made for the new version beside this one: ${e.message}', e);
+  }
 }

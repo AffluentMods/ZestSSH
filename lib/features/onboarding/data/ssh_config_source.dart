@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart' show decodeCsvBytes, kCsvMaxBytes, kCsvMaxHosts;
 import 'package:zestssh/features/cloud_import/import_away.dart';
+import 'package:zestssh/features/hosts/proxy_import.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/onboarding/data/display_text_sanitizer.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/utils/ssh_config_parser.dart';
@@ -23,7 +25,19 @@ class OnboardingSshEntry {
     this.user,
     this.identityFile,
     this.proxyJump,
+    this.proxy,
+    this.proxyNote,
   });
+
+  /// Its `ProxyCommand` as a proxy of its own (5.0): an HTTP or a SOCKS5
+  /// proxy where it is a common form of one, else a proxy command
+  /// ([proxyFromOpenSsh]). Null where it has none, where it is a jump host
+  /// (then in [proxyJump]), or where `ProxyJump` is set too.
+  final ProxySetting? proxy;
+
+  /// A `ProxyCommand` the app cannot run (it needs a shell), kept as written
+  /// for the host's note.
+  final String? proxyNote;
 
   /// The (expanded) Host alias - always concrete, never a pattern.
   final String alias;
@@ -202,7 +216,17 @@ class SshConfigSource {
         final portRaw = values['Port'];
         final user = values['User'];
         final identityFile = values['IdentityFile'];
-        final proxyJump = values['ProxyJump'];
+        var proxyJump = values['ProxyJump'];
+        // ProxyCommand (5.0), where no ProxyJump is set: a proxy, a jump
+        // host written as `ssh -W %h:%p bastion`, or a line for the note.
+        ProxySetting? proxy;
+        String? proxyNote;
+        if (proxyJump == null || proxyJump.trim().isEmpty) {
+          final imported = proxyFromOpenSsh(values['ProxyCommand']);
+          proxy = imported.proxy;
+          proxyJump = imported.jumpHost;
+          proxyNote = imported.noteLine == null ? null : sanitizeDisplayText(imported.noteLine!, maxLen: 1024);
+        }
 
         // Port: default 22, but a present-and-invalid port is a hard skip.
         int port = 22;
@@ -256,6 +280,8 @@ class SshConfigSource {
           user: safeUser,
           identityFile: safeIdentity,
           proxyJump: proxyJump,
+          proxy: proxy,
+          proxyNote: proxyNote,
         ));
       }
     }

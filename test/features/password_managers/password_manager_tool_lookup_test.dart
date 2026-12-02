@@ -19,12 +19,16 @@ void main() {
     bool mac = false,
     Map<String, List<String>> dirs = const {},
     String? configured,
+    Set<String> othersCanChange = const {},
+    List<String>? aside,
   }) =>
       findPasswordManagerCli(kind,
           configured: configured,
           environment: env,
           exists: files.contains,
           listDir: (d) => dirs[d] ?? const [],
+          placeTrusted: (p) => !othersCanChange.contains(p),
+          setAside: aside?.add,
           isWindows: windows,
           isMacOS: mac);
 
@@ -87,6 +91,45 @@ void main() {
             packages: ['Bitwarden.CLI_x'],
           }),
           isNull);
+    });
+  });
+
+  group('Windows, a place other accounts of the PC can write to', () {
+    // On a PC without Chocolatey any account may make C:\ProgramData\chocolatey\bin and put a bw.exe there.
+    const planted = r'C:\ProgramData\chocolatey\bin\bw.exe';
+    const real = r'C:\Tools\bw.exe';
+    final env = {...winEnv, 'ProgramData': r'C:\ProgramData', 'Path': r'C:\Windows;C:\Tools'};
+
+    test('a tool planted there never wins over the real one, and is never run where it is the only one', () {
+      final aside = <String>[];
+      expect(
+          find(PasswordManagerKind.bitwarden, {planted, real}, env,
+              windows: true, othersCanChange: {planted}, aside: aside),
+          real);
+      expect(aside, [planted]);
+      aside.clear();
+      expect(find(PasswordManagerKind.bitwarden, {planted}, env, windows: true, othersCanChange: {planted}, aside: aside),
+          isNull);
+      expect(aside, [planted], reason: 'the setup says where it is, for the person to choose it or not');
+      // The same file, where only administrators and the person can change it, is used as ever.
+      expect(find(PasswordManagerKind.bitwarden, {planted}, env, windows: true), planted);
+    });
+
+    test('a folder of the PATH that others can write to is passed over too', () {
+      expect(find(PasswordManagerKind.onePassword, {r'C:\Tools\op.exe'}, env, windows: true, othersCanChange: {r'C:\Tools\op.exe'}),
+          isNull);
+    });
+
+    test('the path the person chose is theirs: used as it is', () {
+      expect(
+          find(PasswordManagerKind.bitwarden, {planted, real}, env,
+              windows: true, othersCanChange: {real}, configured: real),
+          real);
+    });
+
+    test('nothing is asked of a Mac or Linux', () {
+      expect(find(PasswordManagerKind.onePassword, {'/usr/bin/op'}, const {}, othersCanChange: {'/usr/bin/op'}),
+          '/usr/bin/op');
     });
   });
 

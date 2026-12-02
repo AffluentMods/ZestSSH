@@ -4,8 +4,9 @@
 // everything the session can do, in its groups, each with a line that
 // says what it does; the older menu where the view gives no action list) and
 // Disconnect. The touch button asks which mode, each with its line. It hides itself a moment after it was
-// last used; a tab at the top brings it back (a tap on the picture is a
-// click on the remote, so the picture itself cannot).
+// last used; on a phone a round button on an edge brings it back, on a
+// tablet a tab at the top (a tap on the picture is a click on the remote, so
+// the picture itself cannot).
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -66,10 +67,22 @@ class ScreenPhoneToolbar extends ConsumerStatefulWidget {
     this.clipboardOn = false,
     this.clipboardTogglable = false,
     this.menu,
+    this.menuState,
     this.onAction,
     this.displays,
     this.onDisplay,
+    this.onSheet,
+    this.onPanelCover,
   });
+
+  /// Told how much of the screen's bottom the open panel covers as it slides
+  /// in and out: the picture moves up out from under it.
+  final ValueChanged<double>? onPanelCover;
+
+  /// Told true as the bar opens something over the picture (the panel, the
+  /// touch question, the display picker) and false once it has gone: the
+  /// page keeps the bar shown meanwhile, and its usual time after.
+  final ValueChanged<bool>? onSheet;
 
   /// The host's name (masked while recording).
   final String label;
@@ -89,6 +102,12 @@ class ScreenPhoneToolbar extends ConsumerStatefulWidget {
   /// gave none.
   final ScreenMenuState? menu;
   final ValueChanged<ScreenAction>? onAction;
+
+  /// The session's state as its page keeps it, for the panel: the panel
+  /// follows it for as long as it is open. The bar hides itself (and its
+  /// own copy of [menu] goes with it) while the panel may stay open, so a
+  /// panel that followed the bar's copy stopped showing what was picked.
+  final ValueListenable<ScreenMenuState>? menuState;
 
   /// The remote's displays and what picks one (null: all of them): with
   /// both, and more than one display, the bar has the display button and
@@ -126,11 +145,27 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
     super.dispose();
   }
 
+  /// Tells the page ([ScreenPhoneToolbar.onSheet]) that what [shown] opened
+  /// over the picture is there, and when it has gone, however it went.
+  Future<T> _whileOpen<T>(Future<T> Function() shown) async {
+    widget.onSheet?.call(true);
+    try {
+      return await shown();
+    } finally {
+      widget.onSheet?.call(false);
+    }
+  }
+
   Future<void> _openPanel() async {
     final onAction = widget.onAction;
     if (onAction == null) return;
-    await showScreenPanel(context,
-        state: _menu, onAction: onAction, displays: widget.displays, onDisplay: widget.onDisplay);
+    await _whileOpen(() => showScreenPanel(context,
+        state: widget.menuState ?? _menu,
+        onAction: onAction,
+        displays: widget.displays,
+        onDisplay: widget.onDisplay,
+        compact: true,
+        onCover: widget.onPanelCover));
   }
 
   Future<void> _askTouchMode() async {
@@ -139,7 +174,7 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
       widget.onToggleMode();
       return;
     }
-    final picked = await showScreenTouchModeQuestion(context, current: widget.touchMode);
+    final picked = await _whileOpen(() => showScreenTouchModeQuestion(context, current: widget.touchMode));
     if (picked == null || !mounted) return;
     if (picked != widget.touchMode) onAction(ScreenAction.ofTouch(picked));
     announceScreenTouchMode(context, picked);
@@ -223,7 +258,10 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
         child: Row(
           children: [
-            button('screen-phone-back', LucideIcons.chevronLeft, l10n.screenPhoneBack, onBack),
+            // Back to the list, the screen still connected: the arrow a phone's
+            // terminal has for it (a chevron at the bar's end read as a handle
+            // that folds the bar away).
+            button('screen-phone-back', LucideIcons.arrowLeft, l10n.screenPhoneBack, onBack),
             Expanded(
               child: Text(
                 Redactable.host(label).displayIn(ref),
@@ -240,7 +278,8 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
             // group and three fingers sideways are still there.
             if (w.displays != null && w.onDisplay != null && barWidth >= _displayButtonFrom)
               if (barWidth >= _displayWordsFrom && textScale <= 1.3)
-                ScreenDisplayButton(displays: w.displays!, onDisplay: w.onDisplay!, ink: _ink)
+                // Its list keeps the bar shown, as the icon's does.
+                ScreenDisplayButton(displays: w.displays!, onDisplay: w.onDisplay!, ink: _ink, onSheet: w.onSheet)
               else
                 ValueListenableBuilder<ScreenDisplays>(
                   valueListenable: w.displays!,
@@ -249,14 +288,19 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
                           'screen-display-button',
                           LucideIcons.monitor,
                           d.shown == null ? l10n.screenDisplayAll : l10n.screenDisplayOf(d.shown! + 1, d.list.length),
-                          () => unawaited(showScreenDisplayPicker(context, displays: w.displays!, onDisplay: w.onDisplay!)),
+                          () => unawaited(_whileOpen(() =>
+                              showScreenDisplayPicker(context, displays: w.displays!, onDisplay: w.onDisplay!))),
                         )
                       : const SizedBox.shrink(),
                 ),
+            // The mode in use, as its icon and its name; a tap asks which (with
+            // no question to ask, it switches, and says to what).
             button(
               'screen-phone-mode',
-              touch ? LucideIcons.pointer : LucideIcons.touchpad,
-              touch ? l10n.screenPhoneUseMouse : l10n.screenPhoneUseTouch,
+              ScreenAction.ofTouch(touchMode).icon,
+              w.onAction != null
+                  ? l10n.screenPhoneTouchModeNow(ScreenAction.ofTouch(touchMode).labelIn(l10n))
+                  : (touch ? l10n.screenPhoneUseMouse : l10n.screenPhoneUseTouch),
               () => unawaited(_askTouchMode()),
             ),
             button('screen-phone-keyboard', LucideIcons.keyboard, l10n.screenPhoneKeyboard, onToggleKeyboard,

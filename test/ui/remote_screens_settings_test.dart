@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
+import 'package:zestssh/features/screens/view/screen_texture.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -95,6 +96,36 @@ void main() {
     expect(SettingsService.isProfileKey(kScreenScalingDefaultKey), isTrue);
   });
 
+  test('drawing with the graphics card: on by default, the device\'s, put back by a reset, and said to support when off',
+      () async {
+    var c = await container({});
+    expect(c.read(screenEngineTextureProvider), isTrue);
+    c.read(screenEngineTextureProvider.notifier).set(on: false);
+    expect(c.read(screenEngineTextureProvider), isFalse);
+    expect(c.read(sharedPreferencesProvider).getBool(kScreenEngineTextureKey), isFalse);
+    c = await container({kScreenEngineTextureKey: false});
+    expect(c.read(screenEngineTextureProvider), isFalse);
+    expect(SettingsService.isResetKey(kScreenEngineTextureKey), isTrue);
+    expect(SettingsService.isProfileKey(kScreenEngineTextureKey), isFalse, reason: "this device's graphics, whoever uses it");
+  });
+
+  testWidgets('a screen\'s view reads the choice as it starts: off, it asks the engine for no texture', (tester) async {
+    addTearDown(() => EngineScreenTexture.userOff = false);
+    for (final on in [false, true]) {
+      SharedPreferences.setMockInitialValues({kScreenEngineTextureKey: on});
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: Consumer(builder: (context, ref, _) {
+          screenDrawingAtStart(ref);
+          return const SizedBox();
+        }),
+      ));
+      expect(EngineScreenTexture.userOff, !on);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   test('the menu keys as the remote takes them: F8 to F12', () {
     expect([for (final k in ScreenMenuKey.values) k.label], ['F8', 'F9', 'F10', 'F11', 'F12']);
     expect(ScreenMenuKey.f9.key.keysym, 0xffc6);
@@ -127,6 +158,7 @@ void main() {
     expect(find.text(en.settingsScreenScalingDefault), findsOneWidget);
     expect(find.text(en.settingsScreenRecording), findsOneWidget);
     expect(find.text(en.settingsScreenClipboardDefault), findsOneWidget);
+    expect(find.text(en.settingsScreenGpuDrawing), findsOneWidget);
     expect(find.text(en.settingsScreenMenuKey), findsNothing, reason: "a computer's key");
     Finder field(String key) =>
         find.descendant(of: find.byKey(ValueKey(key)), matching: find.byKey(const ValueKey('setting-choice-field')));
@@ -151,6 +183,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.getString(kScreenClipboardDefaultKey), 'off');
     expect(tester.widget<SwitchListTile>(clipboard).value, isFalse);
+    // Drawing with the graphics card: on until turned off.
+    final gpu = find.byKey(const ValueKey('screen-settings-gpu-drawing'));
+    expect(tester.widget<SwitchListTile>(gpu).value, isTrue);
+    await tester.ensureVisible(gpu);
+    await tester.tap(gpu);
+    await tester.pumpAndSettle();
+    expect(prefs.getBool(kScreenEngineTextureKey), isFalse);
+    expect(tester.widget<SwitchListTile>(gpu).value, isFalse);
     expect(find.descendant(of: field('screen-settings-touch'), matching: find.text(en.settingsScreenTouchModeMouse)),
         findsOneWidget);
     await tester.pumpWidget(const SizedBox());

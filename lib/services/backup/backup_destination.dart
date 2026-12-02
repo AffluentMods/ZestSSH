@@ -3,7 +3,10 @@ import 'dart:io';
 /// Metadata for a backup file stored in a [BackupDestination].
 class BackupFileInfo {
   final String filename;
-  final DateTime createdAt;
+
+  /// When the place says the file was made or last changed; null where it
+  /// does not say, or says it in a form that cannot be read.
+  final DateTime? createdAt;
   final int sizeBytes;
 
   /// Which destination this file lives in (matches [BackupDestination.id]).
@@ -18,15 +21,22 @@ class BackupFileInfo {
 
   Map<String, dynamic> toJson() => {
         'filename': filename,
-        'createdAt': createdAt.toIso8601String(),
+        'createdAt': createdAt?.toIso8601String(),
         'sizeBytes': sizeBytes,
         'destinationId': destinationId,
       };
 
+  /// Newest first; the undated last.
+  static int newestFirst(BackupFileInfo a, BackupFileInfo b) {
+    final at = a.createdAt, bt = b.createdAt;
+    if (at == null || bt == null) return at == null ? (bt == null ? 0 : 1) : -1;
+    return bt.compareTo(at);
+  }
+
   factory BackupFileInfo.fromJson(Map<String, dynamic> json) {
     return BackupFileInfo(
       filename: json['filename'] as String,
-      createdAt: DateTime.parse(json['createdAt'] as String),
+      createdAt: DateTime.tryParse('${json['createdAt'] ?? ''}'),
       sizeBytes: json['sizeBytes'] as int,
       destinationId: json['destinationId'] as String,
     );

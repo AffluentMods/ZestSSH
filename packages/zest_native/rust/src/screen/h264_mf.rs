@@ -341,39 +341,73 @@ impl MfH264Decoder {
             return Err(DecoderError::msg("bottom-up picture"));
         }
         let stride = pitch as usize;
-        let rows = f.height as usize;
-        let chroma_rows = rows.div_ceil(2);
-        let luma = stride * rows;
-        let need = if f.planar { luma + 2 * (stride / 2) * chroma_rows } else { luma + stride * chroma_rows };
-        if (len as usize) < need || stride < f.width as usize {
-            unlock();
-            return Err(DecoderError::msg(format!(
-                "picture buffer too small: {len} bytes for {}x{} at stride {stride}",
-                f.width, f.height
-            )));
-        }
+        let need = match planes_len(f.planar, width, height, stride) {
+            Ok(need) if (len as usize) >= need => need,
+            Ok(_) => {
+                unlock();
+                return Err(DecoderError::msg(format!(
+                    "picture buffer too small: {len} bytes for {}x{} at stride {stride}",
+                    f.width, f.height
+                )));
+            }
+            Err(e) => {
+                unlock();
+                return Err(e);
+            }
+        };
         // SAFETY: the buffer is locked and at least `need` bytes long.
         let all = unsafe { std::slice::from_raw_parts(base, need) };
-        let y = all[..luma].to_vec();
-        let (u, v, chroma_stride) = if f.planar {
-            let c = (stride / 2) * chroma_rows;
-            (all[luma..luma + c].to_vec(), all[luma + c..luma + 2 * c].to_vec(), stride / 2)
-        } else {
-            let cw = (f.width as usize).div_ceil(2);
-            let mut u = vec![0u8; cw * chroma_rows];
-            let mut v = vec![0u8; cw * chroma_rows];
-            for r in 0..chroma_rows {
-                let row = &all[luma + r * stride..luma + r * stride + 2 * cw];
-                for (c, uv) in row.chunks_exact(2).enumerate() {
-                    u[r * cw + c] = uv[0];
-                    v[r * cw + c] = uv[1];
-                }
-            }
-            (u, v, cw)
-        };
+        let planes = split_planes(all, f.planar, width, height, stride);
         unlock();
-        Ok(Planes { width, height, y, u, v, luma_stride: stride, chroma_stride })
+        planes
     }
+}
+
+/// The bytes a picture of [width] x [height] takes in the decoder's buffer at [stride] bytes per
+/// luma row: I420 (planar) with chroma rows of half the stride, rounded up, so that an odd width
+/// (and stride) still has a chroma sample for its last column; NV12 with interleaved chroma rows
+/// at the luma stride, which must then hold both samples of every chroma column.
+fn planes_len(planar: bool, width: u16, height: u16, stride: usize) -> DecoderResult<usize> {
+    let (w, rows) = (usize::from(width), usize::from(height));
+    let chroma_width = w.div_ceil(2);
+    if stride < w || (!planar && stride < 2 * chroma_width) {
+        return Err(DecoderError::msg(format!("stride {stride} too small for a picture {w} wide")));
+    }
+    let chroma_rows = rows.div_ceil(2);
+    let luma = stride * rows;
+    Ok(if planar { luma + 2 * stride.div_ceil(2) * chroma_rows } else { luma + stride * chroma_rows })
+}
+
+/// The picture's planes out of [all], the decoder's buffer as [planes_len] measures it (at least
+/// that long), in the layout [yuv420_to_rgba] and the pipeline read: chroma rows at least half the
+/// width, rounded up.
+fn split_planes(all: &[u8], planar: bool, width: u16, height: u16, stride: usize) -> DecoderResult<Planes> {
+    let need = planes_len(planar, width, height, stride)?;
+    if all.len() < need {
+        return Err(DecoderError::msg(format!("picture buffer too small: {} bytes, {need} needed", all.len())));
+    }
+    let rows = usize::from(height);
+    let chroma_rows = rows.div_ceil(2);
+    let luma = stride * rows;
+    let y = all[..luma].to_vec();
+    let (u, v, chroma_stride) = if planar {
+        let cs = stride.div_ceil(2);
+        let c = cs * chroma_rows;
+        (all[luma..luma + c].to_vec(), all[luma + c..luma + 2 * c].to_vec(), cs)
+    } else {
+        let cw = usize::from(width).div_ceil(2);
+        let mut u = vec![0u8; cw * chroma_rows];
+        let mut v = vec![0u8; cw * chroma_rows];
+        for r in 0..chroma_rows {
+            let row = &all[luma + r * stride..luma + r * stride + 2 * cw];
+            for (c, uv) in row.chunks_exact(2).enumerate() {
+                u[r * cw + c] = uv[0];
+                v[r * cw + c] = uv[1];
+            }
+        }
+        (u, v, cw)
+    };
+    Ok(Planes { width, height, y, u, v, luma_stride: stride, chroma_stride })
 }
 
 impl Drop for MfH264Decoder {

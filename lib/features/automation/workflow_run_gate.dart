@@ -1,12 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:zestssh/features/scripting/script_runs.dart' show scriptHostsProvider;
+import 'package:zestssh/features/scripting/script_plan.dart' show planScript;
 import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
+import 'package:zestssh/features/scripting/saved_scripts.dart' show scriptSourceMark;
+import 'package:zestssh/features/scripting/widgets/script_step_plan.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/workflow.dart';
 import 'package:zestssh/providers/automation_provider.dart';
-import 'package:zestssh/providers/core_providers.dart' show activeSpaceProvider;
+import 'package:zestssh/providers/core_providers.dart' show activeSpaceProvider, treeDatabaseProvider;
+import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' show runsCommands;
+import 'package:zestssh/providers/workflow_provider.dart' show workflowsProvider;
+import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/automation_service.dart';
 import 'package:zestssh/services/dangerous_command_service.dart';
 import 'package:zestssh/ui/screens/snippets/widgets/snippet_variable_dialog.dart';
@@ -38,6 +48,12 @@ String? workflowRunRefusal(T Function<T>(ProviderListenable<T> provider) read, A
 /// says on how many hosts. Then a snippet that says Confirm before running is
 /// asked about, where that question did not cover it, as a snippet run from
 /// anywhere else is (commandReadyToRun).
+///
+/// A Script step (5.0) is Squeezed's: without it the upgrade page opens, as
+/// everywhere a script is run, and nothing runs. One whose script changed since
+/// its person said yes to its plan shows the new plan first ([lookAtScriptStepPlan]):
+/// Cancel, and nothing runs; Approve, and the step keeps it, for this run and,
+/// where the workflow is saved, for every run after it, a schedule's too.
 Future<Workflow?> workflowReadyToRun(BuildContext context, Workflow workflow) async {
   final l10n = AppLocalizations.of(context)!;
   // Read once: what asked may be gone by the time a question is answered.
@@ -45,10 +61,19 @@ Future<Workflow?> workflowReadyToRun(BuildContext context, Workflow workflow) as
   final navigator = Navigator.of(context, rootNavigator: true);
   final service = container.read(automationServiceProvider);
 
+  if (workflow.steps.any((s) => !s.disabled && s.type == WorkflowStepType.script) && !container.read(isProProvider)) {
+    unawaited(GoRouter.of(context).push<void>(Routes.upgrade));
+    return null;
+  }
+
   final steps = <WorkflowStep>[];
   for (final step in workflow.steps) {
-    final filled = step.disabled ? step : await _askForVariables(navigator, service, step, l10n);
+    var filled = step.disabled ? step : await _askForVariables(navigator, service, step, l10n);
     if (filled == null) return null;
+    if (!filled.disabled && filled.type == WorkflowStepType.script) {
+      filled = await _scriptPlanLookedAt(navigator, container, workflow, filled);
+      if (filled == null) return null;
+    }
     steps.add(filled);
   }
 
@@ -110,6 +135,41 @@ Future<Workflow?> workflowReadyToRun(BuildContext context, Workflow workflow) as
   return workflow.copyWith(steps: steps);
 }
 
+/// Script [step], its plan looked at again where its script changed since its
+/// person said yes to it, where what they said yes to has no plan's mark or
+/// steps (from before those were kept: a security review), or
+/// where its plan today reaches other hosts than then (B6: the run refused it,
+/// with no plan shown); null for Cancel. A script that is gone fails at its
+/// turn, and says which it was.
+Future<WorkflowStep?> _scriptPlanLookedAt(
+  NavigatorState navigator,
+  ProviderContainer container,
+  Workflow workflow,
+  WorkflowStep step,
+) async {
+  final id = step.scriptId;
+  final script = id == null ? null : await container.read(treeDatabaseProvider).scriptsDao.getById(id);
+  if (script == null) return step;
+  final given = step.scriptApproval;
+  // (An approval with no plan's mark never matches today's.)
+  if (given != null && given.source == scriptSourceMark(script.source) && given.steps != null) {
+    final today = await planScript(script.source, container.read(scriptHostsProvider));
+    // The same hosts, and the same lines typed in the same order unless its person said its commands
+    // change from run to run: a plan that types anything else (the script's other branch, on another
+    // day), leaves a piece out or types its pieces in another order is shown first, as the run that
+    // follows is held to what was approved (a security review).
+    final sameSteps = given.varies || today.sequenceMark == given.sequence;
+    if (today.mark == given.plan && sameSteps) return step;
+  }
+  final asking = navigator.context;
+  if (!asking.mounted) return null;
+  final approval = await lookAtScriptStepPlan(asking, script);
+  if (approval == null) return null;
+  // From now on with nobody there too (a schedule, a link, another app).
+  await container.read(workflowsProvider.notifier).notePlanSeen(workflow.id, step.id, script.id, approval);
+  return step.copyWith(scriptApproval: approval);
+}
+
 /// The hosts [step] names or takes in that a command can run on.
 Future<List<String>> _hostsReached(AutomationService service, WorkflowStep step) async => [
       for (final h in await service.hostsOfStep(step))
@@ -117,8 +177,8 @@ Future<List<String>> _hostsReached(AutomationService service, WorkflowStep step)
     ];
 
 /// What [step] runs on a host, each of them: its command and its alternatives,
-/// or its snippet's, the very text a run sends.
-@visibleForTesting
+/// or its snippet's, the very text a run sends. (Also what an alert that runs
+/// a workflow is agreed to by: trigger_act_target.dart.)
 Future<List<CommandAsked>> workflowStepCommands(AutomationService service, WorkflowStep step) async {
   switch (step.type) {
     case WorkflowStepType.execute:
@@ -136,8 +196,11 @@ Future<List<CommandAsked>> workflowStepCommands(AutomationService service, Workf
           shown: snippetCommandShown(snippet.command, step.variables),
         ),
       ];
+    // A script's commands are its plan's, which marks what the check flags.
     case WorkflowStepType.delay:
     case WorkflowStepType.notify:
+    case WorkflowStepType.script:
+    case WorkflowStepType.newer:
       return const [];
   }
 }

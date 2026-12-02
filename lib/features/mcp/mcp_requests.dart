@@ -9,6 +9,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
+import 'package:zestssh/features/scripting/script_approvals.dart' show ScriptCommandQuestion;
+import 'package:zestssh/features/scripting/script_plan.dart' show ScriptPlan;
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
 
@@ -16,7 +18,7 @@ import 'package:zestssh/utils/type_name.dart';
 sealed class McpRequest {
   McpRequest({required this.caller, required this.hostName});
 
-  /// The AI app, as it named itself.
+  /// The AI app: its token, the person's label for it and what it named itself.
   final McpCaller caller;
 
   /// The host the question is about, as the host list shows it.
@@ -36,7 +38,7 @@ sealed class McpRequest {
 /// May the AI app open a session to this host? Opening runs what the person
 /// set to run as the host opens (its start-up command, the port forwards
 /// that start by themselves), so it is asked once for each host and app
-/// until ZestSSH locks, or AI apps are turned off or get a new token. A
+/// until ZestSSH locks, AI apps are turned off or that app is removed. A
 /// session already open is not asked about.
 class McpOpenRequest extends McpRequest {
   McpOpenRequest({required super.caller, required super.hostName});
@@ -58,8 +60,52 @@ class McpRunRequest extends McpRequest {
   final List<String> dangers;
 }
 
+/// May the AI app run the person's script [scriptName], as its dry run's [plan] shows (5.0, step
+/// 5)? Asked every run, on the person's device: only their Run starts it, and nothing the AI app
+/// sends answers it.
+class McpScriptPlanRequest extends McpRequest {
+  McpScriptPlanRequest({required super.caller, required this.scriptName, required this.plan, this.meantFor = const []})
+      : super(hostName: plan.hosts.join(', '));
+
+  final String scriptName;
+  final ScriptPlan plan;
+
+  /// The hosts and group the script says it is for (its hint).
+  final List<String> meantFor;
+}
+
+/// May the AI app read the text of the person's script [scriptName] (5.0, step 5: read_script)?
+/// Asked once for each script's text and app, until ZestSSH locks, AI apps are turned off or the
+/// app is removed; an edit of the script asks again. The app gets the whole text as it is, a
+/// password written in it too: nothing is masked (a scrub cannot be made reliable on code).
+class McpReadScriptRequest extends McpRequest {
+  McpReadScriptRequest({required super.caller, required this.scriptName}) : super(hostName: '');
+
+  final String scriptName;
+}
+
+/// During a run an AI app started: may the script open its first session to a host, or type
+/// [question]'s text there? Asked for every one (ScriptApprovals, askEveryCommand and
+/// askEveryOpen), in the same line as the AI app's other questions.
+class McpScriptQuestionRequest extends McpRequest {
+  McpScriptQuestionRequest({required super.caller, required this.question}) : super(hostName: question.hostName);
+
+  final ScriptCommandQuestion question;
+}
+
 /// The question waiting for the person, if any.
 final mcpRequestProvider = StateProvider<McpRequest?>((ref) => null);
+
+/// How many of the in-app AI's panels are on screen: while one is, the in-app AI's questions that
+/// [inlineQuestion] says are answered in it are answered on its tool cards instead of a dialog; once
+/// none is, an open one goes to a dialog as any AI app's does.
+final inAppQuestionsShownProvider = StateProvider<int>((ref) => 0);
+
+/// Whether [request] is answered on the in-app AI's tool card where its panel is on screen: the
+/// in-app AI's questions of one Allow or Deny. A script's plan and its run's questions keep their own
+/// dialogs, as for any AI app.
+bool inlineQuestion(McpRequest request) =>
+    request.caller.inApp && request is! McpScriptPlanRequest && request is! McpScriptQuestionRequest;
 
 /// The questions waiting their turn behind the one on screen.
 final mcpWaitingProvider = Provider<List<McpRequest>>((ref) => []);

@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter/foundation.dart';
 import 'package:zestssh/database/database.dart';
-import 'package:zestssh/features/orchards/guardrails.dart' show OrchardAccessRefused;
+import 'package:zestssh/features/orchards/guardrails.dart' show OrchardAccessRefused, keyVaultAwayIn, keyVaultsOnRouteIn;
 import 'package:zestssh/features/orchards/record/local_record.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
@@ -90,14 +90,16 @@ bool mayWatch(OrchardRecord record, String crateId, String uid, int nowSeconds) 
 /// watched Crate and would sign in to anything but a host of that same
 /// Crate. Sessions to those hosts are the ones that are watched, so the
 /// Crate's keys sign in nowhere else: not to a host of another Crate, and
-/// not to an address typed for a quick connect.
+/// not to an address typed for a quick connect. This is the strictest form
+/// of a key carrying its Crate's rules away from its Crate's hosts
+/// ([keyVaultAwayIn]): a watched session cannot follow the key there, so it
+/// does not go, where session logs and the SFTP and forwarding switches go
+/// with it instead ([keyVaultsOnRouteIn]).
 Future<void> requireWatchedKeyHostIn(AppDatabase db, String identityId, String connectionId) async {
   final record = await latestRecordIn(db);
   if (record == null) return;
-  final placement = CratePlacement(db);
-  final keyCrate = await placement.crateOf('key', identityId);
-  if (keyCrate == null || !(record.crates[keyCrate]?.watched ?? false)) return;
-  if (await placement.crateOf('host', connectionId) != keyCrate) {
+  final keyCrate = await keyVaultAwayIn(db, identityId, connectionId);
+  if (keyCrate != null && (record.crates[keyCrate]?.watched ?? false)) {
     throw OrchardAccessRefused(gl10n.watchedKeyOtherHost);
   }
 }

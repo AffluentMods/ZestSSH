@@ -1,5 +1,6 @@
-/// ZestSSH for the person's own AI (4.1 preview): the MCP server's switch,
-/// port and token, the server itself while it runs, and the tools it offers.
+/// ZestSSH for the person's own AI (4.1 preview): the MCP server's switch
+/// and port, the server itself while it runs, and the tools it offers. (The
+/// AI apps' tokens, one for each since 5.0, are mcp_tokens.dart's.)
 ///
 /// What an AI app may do, and what the person decides:
 ///
@@ -9,9 +10,9 @@
 ///   the preview offers none of them (a team's rules, its watched vaults and
 ///   its session logs were made for people at the keyboard).
 /// * See the sessions open on those hosts, and open one: the person allows
-///   it once for each host until ZestSSH locks, or AI apps are turned off or
-///   get a new token (opening runs the host's start-up command and starts its
-///   port forwards), and the session opens
+///   it once for each host and app until ZestSSH locks, AI apps are turned
+///   off or that app is removed (opening runs the host's start-up command and
+///   starts its port forwards), and the session opens
 ///   in ZestSSH as one the person opened would, asking them what it would ask
 ///   them (a host key, a password).
 /// * Read what a session's terminal shows: the person allows it once for
@@ -20,6 +21,11 @@
 ///   it, only once they allowed that very command, every time, in ZestSSH's
 ///   own window (an AI app could not be trusted to ask for them). The
 ///   dangerous command check runs on it first and its finding is shown.
+/// * Run one of the person's own scripts (5.0, step 5): its plan is shown on
+///   their device every run and only their Run starts it; then every host it
+///   opens and every command it types is asked about, as for any run an AI
+///   app starts. The AI app sees a script's name and description, never its
+///   text.
 ///
 /// Everything an AI app did is kept in the activity list (the automation
 /// history of the person's Tree), without what the hosts printed.
@@ -31,12 +37,16 @@
 /// A plan that ends stops it; the switch is kept for when it comes back.
 library;
 
+import 'package:zestssh/features/activity/activity_log.dart';
+import 'package:zestssh/features/scripting/saved_scripts.dart' show scriptSourceMark;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:xterm/xterm.dart' show BufferLine, Terminal;
@@ -44,13 +54,26 @@ import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithD
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/mcp/mcp_scopes.dart';
+import 'package:zestssh/features/scripting/host_scope.dart';
 import 'package:zestssh/features/mcp/mcp_server.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
+import 'package:zestssh/features/scripting/saved_scripts.dart' show kScriptDescriptionMax, kScriptDraftsKept, kScriptNameMax, scriptSourceFits;
+import 'package:zestssh/features/scripting/script_api.dart' show ScriptMcpTool, kMcpTools, kScriptApiVersion;
+import 'package:zestssh/features/scripting/script_approvals.dart' show ScriptCommandQuestion;
+import 'package:zestssh/features/scripting/script_language.dart';
+import 'package:zestssh/features/scripting/script_record.dart' show ScriptStarter;
+import 'package:zestssh/features/scripting/script_runner.dart' show ScriptRunStatus;
+import 'package:zestssh/features/scripting/script_runs.dart' show ScriptRunOutcome;
+import 'package:zestssh/features/scripting/script_service.dart' show ScriptsNeedSqueezed, runKeptScript, scriptMeantFor;
+import 'package:zestssh/features/scripting/widgets/script_run_panel.dart';
 import 'package:zestssh/features/terminal/terminal_reader.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
+import 'package:zestssh/router/router.dart' show routerProvider;
 import 'package:zestssh/services/dangerous_command_service.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/error_kind.dart';
@@ -88,31 +111,6 @@ class McpPortNotifier extends Notifier<int> {
 /// Ports a person may pick: above the ones a system keeps for itself.
 bool mcpPortIsValid(int port) => port >= 1024 && port <= 65535;
 
-/// Where the token is kept: this computer's keychain.
-const kMcpTokenKey = 'mcp_token';
-
-/// The token AI apps send, made the first time it is asked for.
-final mcpTokenProvider = AsyncNotifierProvider<McpTokenNotifier, String>(McpTokenNotifier.new);
-
-class McpTokenNotifier extends AsyncNotifier<String> {
-  @override
-  Future<String> build() async {
-    final storage = ref.read(secureStorageProvider);
-    final kept = await storage.read(key: kMcpTokenKey);
-    if (kept != null && kept.startsWith('zmcp_')) return kept;
-    final made = newMcpToken();
-    await storage.write(key: kMcpTokenKey, value: made);
-    return made;
-  }
-
-  /// A new token: every AI app set up with the old one stops working.
-  Future<void> renew() async {
-    final made = newMcpToken();
-    await ref.read(secureStorageProvider).write(key: kMcpTokenKey, value: made);
-    state = AsyncData(made);
-  }
-}
-
 /// The endpoint for [port].
 String mcpUrl(int port) => 'http://127.0.0.1:$port$kMcpPath';
 
@@ -131,6 +129,13 @@ class McpStarting extends McpStatus {
   const McpStarting();
 }
 
+/// Not started: the AI apps' tokens could not be read from the keychain
+/// ([code], the kind of failure).
+class McpTokensUnread extends McpStatus {
+  const McpTokensUnread(this.code);
+  final String code;
+}
+
 class McpListening extends McpStatus {
   const McpListening(this.port);
   final int port;
@@ -143,8 +148,9 @@ class McpFailed extends McpStatus {
   final bool inUse;
 }
 
-/// The server: started and stopped as the switch, the port, the token and
-/// the database change. The app's root keeps it alive.
+/// The server: started and stopped as the switch, the port and the database
+/// change. The app's root keeps it alive. The AI apps' tokens are read at
+/// every request: adding or removing one does not restart it.
 final mcpServerProvider = NotifierProvider<McpServerController, McpStatus>(McpServerController.new);
 
 class McpServerController extends Notifier<McpStatus> {
@@ -155,15 +161,22 @@ class McpServerController extends Notifier<McpStatus> {
     final dbReady = ref.watch(dbReadyProvider);
     final squeezed = ref.watch(isProProvider);
     if (!isDesktopPlatform || !enabled || !dbReady || !squeezed) return const McpOff();
-    // Watched only now: the token is made the first time it is needed (AI
-    // apps turned on, or Settings showing it), never kept for a person who
-    // has not turned AI apps on.
-    final value = ref.watch(mcpTokenProvider).valueOrNull;
-    if (value == null) return const McpStarting();
+    // Watched only now: the tokens are read the first time they are needed
+    // (AI apps turned on, or Settings showing them), never for a person who
+    // has not turned AI apps on. Only whether they are read: one added,
+    // removed or used does not start the server again.
+    // Read (true), not to be read (false: the keychain refused; Retry in
+    // Settings reads them again), or being read (null).
+    final read = ref.watch(mcpTokensProvider
+        .select((tokens) => tokens.hasValue ? true : (tokens.hasError && !tokens.isLoading ? false : null)));
+    if (read == false) {
+      final error = ref.read(mcpTokensProvider).error;
+      return McpTokensUnread(error == null ? 'Exception' : errorKind(error));
+    }
+    if (read == null) return const McpStarting();
 
-    // These tools are this server's, and the server this token's: a new
-    // token, AI apps turned off or the plan ending make new ones, so what the
-    // person allowed under the old token is asked again.
+    // These tools are this server's: AI apps turned off or the plan ending
+    // make new ones, so what the person allowed before is asked again.
     final tools = McpTools(ref);
     ref.onDispose(tools.close);
     final server = McpServer(
@@ -172,10 +185,24 @@ class McpServerController extends Notifier<McpStatus> {
         serverVersion: ref.read(appVersionProvider).valueOrNull ?? '4.1',
         instructions: kMcpInstructions,
         tools: tools.all,
+        apiVersion: kScriptApiVersion,
       ),
-      token: value,
+      tokens: () => ref.read(mcpTokensProvider).valueOrNull ?? const [],
+      onUsed: (token) => ref.read(mcpTokensProvider.notifier).used(token.id, DateTime.now()),
       port: port,
     );
+    // An app the person removed: its next request is refused (the server
+    // reads the tokens at each one), its calls still running end with their
+    // questions taken back, and what it was allowed is forgotten. The other
+    // apps go on.
+    ref.listen<AsyncValue<List<McpAppToken>>>(mcpTokensProvider, (before, now) {
+      final kept = {for (final t in now.valueOrNull ?? const <McpAppToken>[]) t.id};
+      for (final t in before?.valueOrNull ?? const <McpAppToken>[]) {
+        if (kept.contains(t.id)) continue;
+        server.protocol.cancelToken(t.id);
+        tools.forget(t.id);
+      }
+    });
     var disposed = false;
     ref.onDispose(() {
       disposed = true;
@@ -210,8 +237,34 @@ const kMcpInstructions =
     'open_session opens a host in ZestSSH, where the person can see it, once they allow opening that host. '
     'read_output needs the person to allow '
     'reading each session once; run_command types one command into a session and needs the person to allow that '
-    'command, every time, in ZestSSH\'s window, so say what you are about to run and why. Passwords and keys are '
-    'never given out. Team hosts are not offered.';
+    'command, every time, in ZestSSH\'s window, so say what you are about to run and why. list_scripts and '
+    'run_script run one of the person\'s own scripts: they see its plan and start it, then allow each host and '
+    'command. read_script gives a script\'s whole text, once the person allows it for that text (anything written in '
+    'it, a password too: nothing is masked); propose_script leaves a script you wrote as a draft, which never runs '
+    'until the person saves it. Scripts are JavaScript or TypeScript (types only, taken out before a run). The '
+    'person chooses which of their hosts each AI app may use: a host outside that is '
+    'never listed and is refused (out_of_scope). Saved passwords and keys are never given out. Team hosts are not '
+    'offered.';
+
+/// [t], one of [kMcpTools], as the server offers it (its name, title, description, arguments and
+/// hints), answered by [run].
+McpTool mcpToolOf(ScriptMcpTool t, Future<McpToolResult> Function(Map<String, Object?> args, McpCaller caller) run) =>
+    McpTool(
+      name: t.name,
+      title: t.title,
+      description: t.about,
+      inputSchema: t.inputSchema,
+      readOnly: t.readsOnly,
+      destructive: t.destructive,
+      idempotent: t.idempotent,
+      openWorld: t.reachesHosts,
+      run: run,
+    );
+
+/// Where a script run an AI app started shows its panel (the app's navigator, as its questions are
+/// shown: answerMcpRequests); null where nothing is on screen.
+final mcpNavigatorProvider = Provider<BuildContext? Function()>(
+    (ref) => () => ref.read(routerProvider).routerDelegate.navigatorKey.currentContext);
 
 // ── The tools ────────────────────────────────────────────────────────
 
@@ -230,8 +283,11 @@ final _formatCharacter = RegExp(r'\p{Cf}', unicode: true);
 /// command needs one (a tab that is part of a word is written `$'\t'`).
 final _otherSpace = RegExp(r'(?! )[\s\p{Z}]', unicode: true);
 
-/// Protocols a session can be opened for and typed into: those with a
-/// terminal and an encrypted connection.
+/// Protocols a session can be opened for, read and typed into: those with a
+/// terminal and an encrypted connection. A telnet or serial session, or a
+/// shell of this computer, that the person has open is not offered
+/// ([McpTools._ownSession]): what is typed there would cross the network in
+/// the clear, or run on the person's own computer.
 const _openable = {'ssh', 'mosh', 'et'};
 
 /// How many lines of the end of the terminal [McpTools] looks at to tell
@@ -257,127 +313,113 @@ class McpTools {
   final Ref _ref;
 
   /// Sessions whose terminal the person let an AI app read: for each session
-  /// id, the apps it was allowed for, by the name each gave. These tools
-  /// last as long as one token (see [McpServerController]), so an approval
-  /// is for that token too.
+  /// id, the apps it was allowed for, each by its token ([_who]): never by
+  /// the name an app gives, which another app can give too.
   final _readable = <String, Set<String>>{};
 
   /// The hosts an AI app was let open a session to: the host's id and the
-  /// name the app gave, a line apart. Like [_readable], until ZestSSH locks,
-  /// AI apps get a new token or are turned off.
+  /// app ([_who]), a line apart. Like [_readable], until ZestSSH locks, AI
+  /// apps are turned off or that app is removed ([forget]).
   final _openAllowed = <String>{};
 
-  /// Ends when ZestSSH locks or these tools are put away ([_halt]): every
-  /// question asked under it is taken back, and an answer to one asked under
-  /// an older one does nothing.
-  Completer<void> _epoch = Completer<void>();
+  /// The scripts an AI app was let read: the script's id, its text's mark and the app ([_who]), a
+  /// line apart. Like [_readable], until ZestSSH locks, AI apps are turned off or that app is removed.
+  final _scriptsReadable = <String>{};
+
+  /// Made anew when ZestSSH locks or these tools are put away ([_halt]): an
+  /// answer to a question asked under an older one does nothing.
+  Object _epoch = Object();
+
+  /// The calls under way that [_halt] ends (their questions are taken back,
+  /// their waits stop): one for each, made by [_untilHalt] and taken off when
+  /// its call is over. (They all listened to one future that lived until the
+  /// next lock, which so kept every question ever asked, a command or a whole
+  /// script plan with it, for as long as ZestSSH stayed unlocked.)
+  final _underWay = <Completer<void>>{};
+
+  /// How many calls [_halt] would end now.
+  @visibleForTesting
+  int get callsUnderWay => _underWay.length;
+
+  /// Completes at the next [_halt], for one call: taken off [_underWay] when
+  /// the call is over.
+  Completer<void> _untilHalt() {
+    final halted = Completer<void>();
+    _underWay.add(halted);
+    return halted;
+  }
 
   /// The server these tools were made for has stopped.
   bool _closed = false;
 
-  /// The server stopped (AI apps turned off, a new token, the plan ended).
+  /// The server stopped (AI apps turned off, the plan ended).
   void close() {
     _closed = true;
     _halt();
   }
 
+  /// The person removed the AI app with the token [tokenId]: what it was
+  /// allowed is forgotten (a token made later is another app, asked anew).
+  void forget(String tokenId) {
+    final who = mcpTokenScopeKey(tokenId);
+    for (final apps in _readable.values) {
+      apps.remove(who);
+    }
+    _openAllowed.removeWhere((key) => key.endsWith('\n$who'));
+    _scriptsReadable.removeWhere((key) => key.endsWith('\n$who'));
+  }
+
   void _halt() {
     _readable.clear();
     _openAllowed.clear();
-    final ended = _epoch;
-    _epoch = Completer<void>();
-    if (!ended.isCompleted) ended.complete();
+    _scriptsReadable.clear();
+    _epoch = Object();
+    final ended = _underWay.toList();
+    _underWay.clear();
+    for (final halted in ended) {
+      if (!halted.isCompleted) halted.complete();
+    }
   }
 
-  static String _app(McpCaller caller) => caller.name ?? '';
+  /// Who [caller] is, for what it was allowed: its token, or the in-app AI
+  /// (under a key no token has: an app that calls itself what the in-app AI
+  /// is called shared the in-app AI's approvals while they went by name).
+  /// Null for a caller with neither, which none that comes through the
+  /// server is: nothing allowed is kept for it (what it is allowed is never
+  /// written down, so it is asked every time).
+  static String? _who(McpCaller caller) => mcpScopeKey(caller);
 
-  List<McpTool> all() => [
-        McpTool(
-          name: 'list_hosts',
-          title: 'List hosts',
-          description: 'Lists the SSH hosts in the person\'s own ZestSSH host list: id, name, address, port, user, '
-              'protocol, group, tags, and whether a session is open. Optionally filtered by text in the name, '
-              'address, group or tags. Never returns passwords or keys.',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'query': {'type': 'string', 'description': 'Only hosts whose name, address, group or tags contain this text.'},
-            },
-            'additionalProperties': false,
-          },
-          readOnly: true,
-          idempotent: true,
-          run: _listHosts,
-        ),
-        McpTool(
-          name: 'list_sessions',
-          title: 'List open sessions',
-          description: 'Lists the terminal sessions open in ZestSSH on the person\'s own hosts: session id, host id, '
-              'host name, status (connecting, connected, disconnected, error) and when it started.',
-          inputSchema: const {'type': 'object', 'additionalProperties': false},
-          readOnly: true,
-          idempotent: true,
-          run: _listSessions,
-        ),
-        McpTool(
-          name: 'open_session',
-          title: 'Open a session',
-          description: 'Opens a terminal session to a host (by its id from list_hosts) in ZestSSH, where the person '
-              'can see it, or returns the session already open to it. The person allows opening each host once '
-              'until ZestSSH locks or the token changes (no answer in 2 minutes is no). Waits up to 30 seconds for it to connect; '
-              'ZestSSH may ask the person something first (a host key, a password).',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'host_id': {'type': 'string', 'description': 'The host\'s id, from list_hosts.'},
-            },
-            'required': ['host_id'],
-            'additionalProperties': false,
-          },
-          run: _openSession,
-        ),
-        McpTool(
-          name: 'read_output',
-          title: 'Read a session\'s output',
-          description: 'Returns the last lines a session\'s terminal shows, scrollback included. The person is asked '
-              'once per session to allow it.',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'session_id': {'type': 'string', 'description': 'The session\'s id, from list_sessions or open_session.'},
-              'lines': {'type': 'integer', 'minimum': 1, 'maximum': 2000, 'description': 'How many lines (default 100).'},
-            },
-            'required': ['session_id'],
-            'additionalProperties': false,
-          },
-          readOnly: true,
-          run: _readOutput,
-        ),
-        McpTool(
-          name: 'run_command',
-          title: 'Run a command',
-          description: 'Types one command line into a session\'s terminal and returns what it printed. The person '
-              'must allow this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes '
-              'means nothing was typed. Waits for the output to settle, up to wait_seconds.',
-          inputSchema: const {
-            'type': 'object',
-            'properties': {
-              'session_id': {'type': 'string', 'description': 'The session\'s id.'},
-              'command': {'type': 'string', 'description': 'One command line, no line breaks.'},
-              'wait_seconds': {
-                'type': 'integer',
-                'minimum': 0,
-                'maximum': 120,
-                'description': 'How long to wait for output (default 10).',
-              },
-            },
-            'required': ['session_id', 'command'],
-            'additionalProperties': false,
-          },
-          destructive: true,
-          run: _runCommand,
-        ),
-      ];
+  /// Whether [caller]'s token is no longer one of the person's AI apps: they
+  /// removed it while its call was running.
+  bool _removed(McpCaller caller) {
+    final id = caller.tokenId;
+    // (Not read here for the first time: the server has read them before
+    // any call of a token comes.)
+    if (id == null || !_ref.exists(mcpTokensProvider)) return false;
+    final tokens = _ref.read(mcpTokensProvider).valueOrNull;
+    return tokens != null && !tokens.any((t) => t.id == id);
+  }
+
+  /// The tools that ask the person (their activity's approval is that question).
+  static const _asks = {'mcp_open_session', 'mcp_read_output', 'mcp_run_command', 'mcp_run_script', 'mcp_read_script'};
+
+  /// What answers each tool of [kMcpTools], by its name.
+  late final Map<String, Future<McpToolResult> Function(Map<String, Object?> args, McpCaller caller)> _runs = {
+    'list_hosts': _listHosts,
+    'list_sessions': _listSessions,
+    'open_session': _openSession,
+    'read_output': _readOutput,
+    'run_command': _runCommand,
+    'list_scripts': _listScripts,
+    'run_script': _runScript,
+    'read_script': _readScript,
+    'propose_script': _proposeScript,
+  };
+
+  /// The tools, as the API's table has them (kMcpTools, script_api.dart: 5.0, step 4): their names,
+  /// titles, descriptions, arguments and hints; each answered here, with the questions its row says
+  /// it asks.
+  List<McpTool> all() => [for (final t in kMcpTools) mcpToolOf(t, _runs[t.name]!)];
 
   // ── Shared ──
 
@@ -393,27 +435,34 @@ class McpTools {
   /// answer ([refused] for a no).
   ///
   /// A yes counts only where nothing changed while the question was up: the
-  /// server still runs with the same token (these tools not put away),
+  /// server still runs (these tools not put away), the app was not removed,
   /// ZestSSH did not lock (not even to be unlocked again) and is not locked.
   /// A question a lock or a stop took back closes by itself, but the person
   /// could have clicked in the same moment.
   Future<McpToolResult?> _ask(McpRequest request, McpCaller caller, String refused) async {
     final epoch = _epoch;
+    final halted = _untilHalt();
     final bool allowed;
     try {
       allowed = await askMcp(
         _ref.read,
         request,
-        cancelled: Future.any([epoch.future, if (caller.cancelled != null) caller.cancelled!]),
+        cancelled: Future.any([halted.future, if (caller.cancelled != null) caller.cancelled!]),
       );
     } on McpQuestionsWaiting {
       return const McpToolResult.error('The person has questions from AI apps waiting already, so nothing was asked. '
           'Try again once they have answered those.');
+    } finally {
+      _underWay.remove(halted);
     }
     if (!allowed) return McpToolResult.error(refused);
     if (_closed || !identical(epoch, _epoch)) {
-      return const McpToolResult.error('ZestSSH locked, or AI apps were turned off or given a new token, while the '
-          'person was being asked. Nothing was done.');
+      return const McpToolResult.error('ZestSSH locked, or AI apps were turned off, while the person was being '
+          'asked. Nothing was done.');
+    }
+    if (_removed(caller)) {
+      return const McpToolResult.error('This AI app was removed in ZestSSH while the person was being asked. Nothing '
+          'was done.');
     }
     final why = _blocked();
     if (why != null) return McpToolResult.error(why);
@@ -427,19 +476,69 @@ class McpTools {
   ActiveSessionsNotifier get _sessions => _ref.read(activeSessionsProvider.notifier);
 
   /// The session [id], where it is a terminal of a host in the person's
-  /// Tree, working in the Tree (not a team's session).
-  Future<({SessionState state, String connectionId})?> _ownSession(String id, {Set<String>? treeHosts}) async {
+  /// Tree, working in the Tree (not a team's session), over one of the
+  /// protocols a session is opened for ([_openable]).
+  Future<({SessionState state, String connectionId})?> _ownSession(String id, {Map<String, String>? treeHosts}) async {
+    final found = await _treeSession(id, treeHosts: treeHosts);
+    if (found == null || !_openable.contains(found.protocol)) return null;
+    return (state: found.state, connectionId: found.connectionId);
+  }
+
+  /// The session [id] with its host's protocol, where it is a terminal of a
+  /// host in the person's Tree, working in the Tree: whatever its protocol.
+  Future<({SessionState state, String connectionId, String protocol})?> _treeSession(String id,
+      {Map<String, String>? treeHosts}) async {
     final state = _ref.read(activeSessionsProvider)[id];
     final connId = state?.connectionId;
     if (state == null || connId == null) return null;
     if (_sessions.spaceOfConnection(connId) is OrchardSpace) return null;
     if (_sessions.isFilesOnly(id) || _sessions.isScreen(id)) return null;
-    final own = treeHosts ?? await _treeHostIds();
-    if (!own.contains(connId)) return null;
-    return (state: state, connectionId: connId);
+    final protocol = (treeHosts ?? await _treeHostProtocols())[connId];
+    if (protocol == null) return null;
+    return (state: state, connectionId: connId, protocol: protocol);
   }
 
-  Future<Set<String>> _treeHostIds() async => {for (final c in await _tree.connectionsDao.getAll()) c.id};
+  /// The hosts of the person's Tree: each one's protocol, by its id.
+  Future<Map<String, String>> _treeHostProtocols() async =>
+      {for (final c in await _tree.connectionsDao.getAll()) c.id: c.protocol};
+
+  /// What a call for the session [id] is answered where [_ownSession] gives none: that there is no
+  /// such session; or, for a session of a host [caller] may use that is not over one of [_openable],
+  /// that such a session is not read or typed into (an app that may not use the host learns nothing
+  /// of it).
+  Future<McpToolResult> _noSession(String id, McpCaller caller) async {
+    final found = await _treeSession(id);
+    if (found != null && !_openable.contains(found.protocol) && await _inScope(caller, found.connectionId)) {
+      return McpToolResult.error('${found.state.connectionLabel} is a ${found.protocol} session; only SSH, Mosh and '
+          'Eternal Terminal sessions are read or typed into from here. Nothing was asked or done. The person can use '
+          'it in ZestSSH.');
+    }
+    return McpToolResult.error('No terminal session $id on the person\'s own hosts (list_sessions).');
+  }
+
+  // ── Scopes (5.0, step 5.4) ──
+
+  /// The hosts [caller] may reach, as the person set them for it (none until they did), read at every
+  /// call and again after every question: a change is the next call's, a call already waiting included.
+  HostScope _scope(McpCaller caller) => _ref.read(mcpScopesProvider.notifier).ofCaller(caller);
+
+  Future<bool> _inScope(McpCaller caller, String hostId) async {
+    final scope = _scope(caller);
+    if (scope.kind == HostScopeKind.all) return true;
+    final c = await _tree.connectionsDao.getById(hostId);
+    return c != null && scope.allows(c.id, c.groupId);
+  }
+
+  /// The refusal of [action] for a host out of [caller]'s scope, kept in the activity log as every
+  /// other refusal of the tools is: before the person is asked, and after, where the scope changed
+  /// while they were.
+  McpToolResult _outOfScope(McpCaller caller, String hostName,
+      {required String action, required String connectionId, String command = ''}) {
+    _log(action, caller, connectionId: connectionId, command: command, success: false);
+    return McpToolResult.error(
+        'out_of_scope: $hostName is not among the hosts the person lets ${caller.shownName ?? 'this app'} use. They '
+        'choose them in ZestSSH, Settings > AI apps. Nothing was asked or done.');
+  }
 
   void _log(String action, McpCaller caller, {String connectionId = '', String command = '', required bool success}) {
     try {
@@ -449,14 +548,31 @@ class McpTools {
         timestamp: Value(DateTime.now()),
         action: Value(action),
         connectionId: Value(connectionId),
-        command: Value(command),
+        // As the activity log keeps it: on one line, cut, and not at all where it looks like it
+        // carries a secret (a password after -p, a token in a header).
+        command: Value(activityDetail(command) ?? ''),
         snippetName: Value(caller.shownName ?? 'AI app'),
         success: Value(success),
         elapsedMs: const Value(0),
-      )).then((_) => dao.trim(500)));
+      )).then((_) => dao.trim(500)).catchError((Object e) {
+        // (A database closed meanwhile, as ZestSSH locks.)
+        AppLogger.warning('MCP: the activity was not kept (${errorKind(e)})');
+      }));
     } catch (e) {
       AppLogger.warning('MCP: the activity was not kept (${errorKind(e)})');
     }
+    // The one activity log (5.0, step 5.7): an AI app's, the approval its question, where it asks;
+    // after the history above, which is queued first.
+    unawaited(logActivity(
+      _tree,
+      actor: ActivityActor.aiApp,
+      actorName: caller.shownName,
+      hostId: connectionId,
+      action: action.replaceFirst('mcp_', ''),
+      command: command,
+      approval: _asks.contains(action) ? (success ? ActivityApproval.asked : ActivityApproval.none) : null,
+      outcome: success ? 'ok' : 'refused',
+    ));
   }
 
   // ── list_hosts ──
@@ -465,6 +581,7 @@ class McpTools {
     final why = _blocked();
     if (why != null) return McpToolResult.error(why);
     final query = args.optionalString('query')?.trim().toLowerCase();
+    final scope = _scope(caller);
     final hosts = await _hosts();
     final tags = await _tree.connectionTagsDao.getAllAssignments();
     final open = {
@@ -474,6 +591,8 @@ class McpTools {
     final out = <Map<String, Object?>>[];
     for (final h in hosts) {
       final c = h.connection;
+      // Never offered where it is out of the app's scope.
+      if (!scope.allows(c.id, c.groupId)) continue;
       final hostTags = tags[c.id] ?? const <String>[];
       final entry = <String, Object?>{
         'id': c.id,
@@ -493,7 +612,10 @@ class McpTools {
       out.add(entry);
     }
     _log('mcp_list_hosts', caller, success: true);
-    final text = out.isEmpty
+    final text = scope.kind == HostScopeKind.none
+        ? 'The person has not chosen any hosts for ${caller.shownName ?? 'this app'} yet. They choose them in ZestSSH, '
+            'Settings > AI apps.'
+        : out.isEmpty
         ? 'No hosts${query == null || query.isEmpty ? '' : ' match "$query"'}.'
         : out.map((h) {
             final user = h['user'] == null ? '' : '${h['user']}@';
@@ -511,9 +633,10 @@ class McpTools {
     final why = _blocked();
     if (why != null) return McpToolResult.error(why);
     final out = <Map<String, Object?>>[];
-    final treeHosts = await _treeHostIds();
+    final treeHosts = await _treeHostProtocols();
     for (final MapEntry(key: id, value: s) in _ref.read(activeSessionsProvider).entries) {
       if (await _ownSession(id, treeHosts: treeHosts) == null) continue;
+      if (!await _inScope(caller, s.connectionId!)) continue;
       out.add({
         'session_id': id,
         'host_id': s.connectionId,
@@ -538,6 +661,9 @@ class McpTools {
     final host = (await _hosts()).where((h) => h.connection.id == hostId).firstOrNull;
     if (host == null) return McpToolResult.error('No host with id $hostId in the person\'s own host list.');
     final c = host.connection;
+    if (!_scope(caller).allows(c.id, c.groupId)) {
+      return _outOfScope(caller, c.label, action: 'mcp_open_session', connectionId: c.id);
+    }
     if (!_openable.contains(c.protocol)) {
       _log('mcp_open_session', caller, connectionId: c.id, success: false);
       return McpToolResult.error('${c.label} is a ${c.protocol} host; only SSH, Mosh and Eternal Terminal hosts can be '
@@ -545,11 +671,12 @@ class McpTools {
     }
     // Opening a host runs what the person set to run as it opens (its
     // start-up command, the port forwards that start by themselves), so the
-    // person agrees first, once for each host and app until ZestSSH locks or
-    // AI apps get a new token or are turned off. A session already open is
-    // only handed back: nothing runs.
+    // person agrees first, once for each host and app until ZestSSH locks,
+    // AI apps are turned off or the app is removed. A session already open
+    // is only handed back: nothing runs.
     if (_openTerminalOf(c.id) == null) {
-      final key = '${c.id}\n${_app(caller)}';
+      final who = _who(caller);
+      final key = '${c.id}\n$who';
       if (!_openAllowed.contains(key)) {
         final refusal = await _ask(McpOpenRequest(caller: caller, hostName: c.label), caller,
             'The person did not allow opening a session to ${c.label}.');
@@ -557,7 +684,10 @@ class McpTools {
           _log('mcp_open_session', caller, connectionId: c.id, success: false);
           return refusal;
         }
-        _openAllowed.add(key);
+        if (!await _inScope(caller, c.id)) {
+          return _outOfScope(caller, c.label, action: 'mcp_open_session', connectionId: c.id);
+        }
+        if (who != null) _openAllowed.add(key);
       }
     }
     final id = _sessions.startSession(c, space: const TreeSpace());
@@ -612,21 +742,28 @@ class McpTools {
     final id = args.requireString('session_id');
     final lines = args.optionalInt('lines', fallback: 100, min: 1, max: 2000);
     final own = await _ownSession(id);
-    if (own == null) return McpToolResult.error('No terminal session $id on the person\'s own hosts (list_sessions).');
-    if (!(_readable[id]?.contains(_app(caller)) ?? false)) {
+    if (own == null) return _noSession(id, caller);
+    if (!await _inScope(caller, own.connectionId)) {
+      return _outOfScope(caller, own.state.connectionLabel, action: 'mcp_read_output', connectionId: own.connectionId);
+    }
+    final who = _who(caller);
+    if (!(_readable[id]?.contains(who) ?? false)) {
       final refusal = await _ask(McpReadRequest(caller: caller, hostName: own.state.connectionLabel), caller,
           'The person did not allow reading this session.');
       if (refusal != null) {
         _log('mcp_read_output', caller, connectionId: own.connectionId, success: false);
         return refusal;
       }
-      // (Unless the session ended meanwhile: what was allowed for it ends
-      // with it.)
+      // (Unless the session ended, or its host left the app's scope, meanwhile:
+      // a yes is kept only for a session still open on a host still in scope.)
       final status = _ref.read(activeSessionsProvider)[id]?.status;
       if (status == null || status == SessionStatus.disconnected || status == SessionStatus.error) {
         return const McpToolResult.error('The session ended.');
       }
-      _readable.putIfAbsent(id, () => <String>{}).add(_app(caller));
+      if (!await _inScope(caller, own.connectionId)) {
+        return _outOfScope(caller, own.state.connectionLabel, action: 'mcp_read_output', connectionId: own.connectionId);
+      }
+      if (who != null) _readable.putIfAbsent(id, () => <String>{}).add(who);
     }
     final terminal = _ref.read(activeSessionsProvider)[id]?.session?.terminal;
     if (terminal == null) return const McpToolResult.error('The session has no terminal yet (still connecting).');
@@ -638,8 +775,23 @@ class McpTools {
   // ── run_command ──
 
   Future<McpToolResult> _runCommand(Map<String, Object?> args, McpCaller caller) async {
+    final halted = _untilHalt();
+    try {
+      return await _runCommandUntil(halted.future, args, caller);
+    } finally {
+      _underWay.remove(halted);
+    }
+  }
+
+  Future<McpToolResult> _runCommandUntil(Future<void> halted, Map<String, Object?> args, McpCaller caller) async {
     final why = _blocked();
     if (why != null) return McpToolResult.error(why);
+    // What the whole call is under, its output's wait included: a lock, AI apps turned off, the app
+    // removed, its hosts changed or the app giving up end it, and what the command printed is not
+    // given then.
+    final epoch = _epoch;
+    var gaveUp = false;
+    final over = Future.any([halted, if (caller.cancelled != null) caller.cancelled!.then((_) => gaveUp = true)]);
     final id = args.requireString('session_id');
     final command = args.requireString('command');
     final waitSeconds = args.optionalInt('wait_seconds', fallback: 10, min: 0, max: 120);
@@ -660,9 +812,22 @@ class McpTools {
           'zero-width character); send it without one.');
     }
     final own = await _ownSession(id);
-    if (own == null) return McpToolResult.error('No terminal session $id on the person\'s own hosts (list_sessions).');
+    if (own == null) return _noSession(id, caller);
     if (own.state.status != SessionStatus.connected) {
       return McpToolResult.error('The session is ${own.state.status.name}, not connected.');
+    }
+    if (!await _inScope(caller, own.connectionId)) {
+      return _outOfScope(caller, own.state.connectionLabel,
+          action: 'mcp_run_command', connectionId: own.connectionId, command: command);
+    }
+    // The command is typed after whatever the session's line holds, and run with it at its Enter:
+    // the person is asked about it only where that line holds nothing and no full-screen program
+    // has the screen, and it is typed only where nothing at all was typed there meanwhile.
+    final line = _sessions.shellLineOf(id);
+    final busy = _lineNotClear(line);
+    if (busy != null) {
+      _log('mcp_run_command', caller, connectionId: own.connectionId, command: command, success: false);
+      return busy;
     }
     final dangers = [for (final m in DangerousCommandService.checkFilled(command)) m.pattern];
     final refusal = await _ask(
@@ -674,8 +839,25 @@ class McpTools {
       _log('mcp_run_command', caller, connectionId: own.connectionId, command: command, success: false);
       return refusal;
     }
+    // The scope changed while the person was asked: nothing is typed.
+    if (!await _inScope(caller, own.connectionId)) {
+      return _outOfScope(caller, own.state.connectionLabel,
+          action: 'mcp_run_command', connectionId: own.connectionId, command: command);
+    }
     final terminal = _ref.read(activeSessionsProvider)[id]?.session?.terminal;
     if (terminal == null) return const McpToolResult.error('The session has gone.');
+    // Looked at again, with nothing awaited between this and the typing.
+    final now = _sessions.shellLineOf(id);
+    final changed = _lineNotClear(now) ??
+        (now!.stamp == line!.stamp
+            ? null
+            : const McpToolResult.error('Something was typed into the session while the person was asked, so its '
+                'command line may not be the one they allowed the command onto. Nothing was typed. Call run_command '
+                'again.'));
+    if (changed != null) {
+      _log('mcp_run_command', caller, connectionId: own.connectionId, command: command, success: false);
+      return changed;
+    }
     // The line the command is typed on, which the terminal moves up as
     // lines come and drops once its scrollback is full: where it is
     // afterwards is where the command's output starts. (Counting lines
@@ -687,10 +869,58 @@ class McpTools {
     if (!sent) return const McpToolResult.error('The session has no shell to type into.');
     // What it printed is returned here, as the question says; reading the
     // rest of the session (its scrollback, what comes later) stays read_output's
-    // own question.
-    await _quiet(terminal, Duration(seconds: waitSeconds));
+    // own question. Only while the app may still have it: the wait ends as
+    // its access does, and its access is looked at again before anything is
+    // given.
+    final host = own.state.connectionLabel;
+    await _quiet(terminal, Duration(seconds: waitSeconds),
+        over: over, goesOn: () async => _accessEnded(epoch, caller, gaveUp) == null && await _inScope(caller, own.connectionId));
+    final ended = _accessEnded(epoch, caller, gaveUp) ??
+        (await _inScope(caller, own.connectionId)
+            ? null
+            : McpToolResult.error('out_of_scope: the person took $host out of the hosts this app may use while the '
+                'command ran. The command was typed; what it printed is not given.'));
+    if (ended != null) return ended;
     final text = _capped(_printedSince(terminal, mark).join('\n'));
     return McpToolResult(text.isEmpty ? '(nothing printed yet)' : text);
+  }
+
+  /// Why a command [caller] had typed under [epoch] has its output withheld, or null where the app
+  /// may still have it: ZestSSH locked (even to be unlocked again), AI apps were turned off, the
+  /// app was removed, or it gave up on its call ([gaveUp]).
+  McpToolResult? _accessEnded(Object epoch, McpCaller caller, bool gaveUp) {
+    if (_closed || !identical(epoch, _epoch) || _blocked() != null) {
+      return const McpToolResult.error('ZestSSH locked, or AI apps were turned off, while the command ran. The command '
+          'was typed; what it printed is not given.');
+    }
+    if (_removed(caller)) {
+      return const McpToolResult.error('This AI app was removed in ZestSSH while the command ran. The command was '
+          'typed; what it printed is not given.');
+    }
+    if (gaveUp) {
+      return const McpToolResult.error('The call was cancelled while the command ran. The command was typed; what it '
+          'printed is not given.');
+    }
+    return null;
+  }
+
+  /// Why a command cannot be typed onto the session's [line] (ActiveSessionsNotifier.shellLineOf)
+  /// now, or null where it can: a full-screen program (an editor, a pager, tmux) would take it as
+  /// its own keys, and text typed on the line and not entered yet would run with it. Nothing of
+  /// what the line holds is said: the AI app may not have been let read the session.
+  static McpToolResult? _lineNotClear(({bool clear, bool fullScreen, int stamp})? line) {
+    if (line == null) return const McpToolResult.error('The session has gone.');
+    if (line.fullScreen) {
+      return const McpToolResult.error('The session is in a full-screen program (an editor, a pager, tmux or the '
+          'like), which would take the command as its own keys. Nothing was asked or typed. Ask the person to leave '
+          'it, then try again.');
+    }
+    if (!line.clear) {
+      return const McpToolResult.error("The session's command line holds something typed and not entered yet, which "
+          'would run together with the command. Nothing was asked or typed. Ask the person to finish or clear that '
+          'line in ZestSSH (Enter, or Ctrl+C), then try again.');
+    }
+    return null;
   }
 
   /// The terminal's lines from [mark] on, a line the terminal folded to fit
@@ -742,15 +972,20 @@ class McpTools {
   }
 
   /// Waits until the terminal's text has not changed for a second after it
-  /// first changed, or [limit] went by.
-  Future<void> _quiet(Terminal terminal, Duration limit) async {
+  /// first changed, or [limit] went by; at once when [over] completes, or
+  /// when [goesOn] (asked at every look) says no.
+  Future<void> _quiet(Terminal terminal, Duration limit, {Future<void>? over, Future<bool> Function()? goesOn}) async {
     if (limit == Duration.zero) return;
+    var ended = false;
+    unawaited(over?.then((_) => ended = true));
     final end = DateTime.now().add(limit);
     var last = _tail(terminal);
     var stillSince = DateTime.now();
     var changed = false;
     while (DateTime.now().isBefore(end)) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final tick = Future<void>.delayed(const Duration(milliseconds: 200));
+      await (over == null ? tick : Future.any([tick, over]));
+      if (ended || (goesOn != null && !await goesOn())) return;
       final now = _tail(terminal);
       if (now != last) {
         last = now;
@@ -760,6 +995,261 @@ class McpTools {
         return;
       }
     }
+  }
+
+  // ── list_scripts ──
+
+  /// Why the person's scripts cannot be listed or run: they are Squeezed's (the server stops when
+  /// the plan ends; a call can come in between).
+  String? _needsSqueezed() => _ref.read(isProProvider)
+      ? null
+      : "Scripts need ZestSSH Squeezed, which this person's plan does not have now. Nothing was run.";
+
+  Future<McpToolResult> _listScripts(Map<String, Object?> args, McpCaller caller) async {
+    final why = _blocked() ?? _needsSqueezed();
+    if (why != null) return McpToolResult.error(why);
+    final query = args.optionalString('query')?.trim().toLowerCase();
+    final scripts = [...await _tree.scriptsDao.getAll()]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final out = <Map<String, Object?>>[];
+    for (final s in scripts) {
+      if (query != null && query.isNotEmpty && !'${s.name} ${s.description ?? ''}'.toLowerCase().contains(query)) {
+        continue;
+      }
+      out.add({
+        'id': s.id,
+        'name': s.name,
+        'description': s.description,
+        'language': (scriptLanguageOf(s.source) ?? ScriptLanguage.javascript).id,
+        // (Only what the app's scope holds: the name of a host it may not use is never given it.)
+        'meant_for': await scriptMeantFor(_tree, s, within: _scope(caller)),
+        'last_run': s.lastEndedAs == null
+            ? null
+            : {'ended_as': s.lastEndedAs, 'at': s.lastRunAt?.toUtc().toIso8601String()},
+      });
+    }
+    _log('mcp_list_scripts', caller, success: true);
+    final text = out.isEmpty
+        ? 'No scripts${query == null || query.isEmpty ? '' : ' match "$query"'}.'
+        : out.map((s) {
+            final about = s['description'] == null ? '' : ': ${s['description']}';
+            final language = s['language'] == ScriptLanguage.typescript.id ? ', TypeScript' : '';
+            final meant = (s['meant_for'] as List).isEmpty ? '' : ' (for ${(s['meant_for'] as List).join(', ')})';
+            final last = s['last_run'] == null ? '' : ', last run ${(s['last_run'] as Map)['ended_as']}';
+            return '- ${s['name']} (id ${s['id']}$language)$about$meant$last';
+          }).join('\n');
+    return McpToolResult(text, structured: {'scripts': out});
+  }
+
+  // ── run_script ──
+
+  /// Runs one of the person's scripts as any run an AI app starts (ScriptStarter.aiApp): its plan
+  /// put to the person in the line of AI apps' questions ([_ask]: the queue's cap, the 2 minutes
+  /// from the call's arrival, taken back by a lock, a stop or the app giving up), which only their
+  /// Run answers; then before the first session on each host and before every command, each a
+  /// question of its own in that line ([_askDuringRun]). On the person's own hosts only
+  /// (scriptHostsProvider, signed in as the app signs in), with its output in a panel on screen
+  /// where there is one, and stopped when the call ends unanswered, ZestSSH locks or AI apps stop.
+  Future<McpToolResult> _runScript(Map<String, Object?> args, McpCaller caller) async {
+    final halted = _untilHalt();
+    try {
+      return await _runScriptUntil(halted.future, args, caller);
+    } finally {
+      _underWay.remove(halted);
+    }
+  }
+
+  Future<McpToolResult> _runScriptUntil(Future<void> halted, Map<String, Object?> args, McpCaller caller) async {
+    final why = _blocked() ?? _needsSqueezed();
+    if (why != null) return McpToolResult.error(why);
+    final id = args.requireString('script_id');
+    final script = await _tree.scriptsDao.getById(id);
+    if (script == null) return McpToolResult.error('No script with id $id in the person\'s scripts (list_scripts).');
+    final epoch = _epoch;
+    final over = Future.any([halted, if (caller.cancelled != null) caller.cancelled!]);
+    final meantFor = await scriptMeantFor(_tree, script);
+    final panel = ScriptRunPanelController(name: script.name);
+    String? notRun;
+    final ScriptRunOutcome outcome;
+    try {
+      outcome = await runKeptScript(
+        _ref.read,
+        script,
+        startedBy: ScriptStarter.aiApp,
+        // The app's scope around the script's own, read at every call of the run.
+        outerScope: () => _scope(caller),
+        approvePlan: (plan, takenBack) async {
+          final request = McpScriptPlanRequest(caller: caller, scriptName: script.name, plan: plan, meantFor: meantFor);
+          unawaited(takenBack.then((_) => request.reply(false)));
+          final refusal = await _ask(request, caller, 'The person did not run the script. Nothing was opened or typed.');
+          notRun = refusal?.text;
+          return refusal == null;
+        },
+        ask: (question) => _askDuringRun(question, caller, epoch, over),
+        onOutput: panel.add,
+        onRunStarted: (record, stop) {
+          unawaited(over.then((_) => stop()));
+          panel.start(record, stop);
+          final context = _ref.read(mcpNavigatorProvider)();
+          if (context != null && context.mounted) unawaited(showScriptRunPanel(context, panel));
+        },
+      );
+    } on ScriptsNeedSqueezed {
+      return McpToolResult.error(_needsSqueezed() ?? 'Scripts need ZestSSH Squeezed. Nothing was run.');
+    }
+    panel.end(outcome.record);
+    final result = outcome.result;
+    final endedAs = outcome.record.endedAs ?? 'error';
+    _log('mcp_run_script', caller, command: script.name, success: result?.status == ScriptRunStatus.ok);
+    if (result == null) {
+      return McpToolResult.error(notRun ?? 'ZestSSH is locked on this computer, so the script did not run.');
+    }
+    final printed = _capped(result.output.join('\n'));
+    final error = result.error;
+    final text = StringBuffer('${script.name} ended: $endedAs.');
+    if (error != null) text.write(' ${error.name}: ${error.message}${error.line == null ? '' : ' (line ${error.line})'}');
+    text.write(printed.isEmpty ? '\n(it printed nothing)' : '\nWhat it printed:\n$printed');
+    return McpToolResult(
+      text.toString(),
+      structured: {
+        'script_id': script.id,
+        'ended_as': endedAs,
+        // What it printed, not the value it ended with: that is whatever its last line gave, which a
+        // script seldom means to hand anyone (a security review).
+        if (error != null) 'error': {'name': error.name, 'message': error.message, 'line': error.line},
+        'output': printed,
+        'output_cut': result.outputCut,
+      },
+      isError: result.status != ScriptRunStatus.ok,
+    );
+  }
+
+  /// A question of a run an AI app started, put to the person as the AI app's other questions are
+  /// ([askMcp]): its 2 minutes from when it is asked (the run reaches it later than the call came),
+  /// taken back by a lock, a stop or the app giving up ([over]). A yes counts only where ZestSSH
+  /// did not lock and these tools were not put away meanwhile.
+  Future<bool> _askDuringRun(ScriptCommandQuestion question, McpCaller caller, Object epoch, Future<void> over) async {
+    final request = McpScriptQuestionRequest(
+      caller: caller.during(caller.cancelled, arrivedAt: DateTime.now()),
+      question: question,
+    );
+    // The run took the question back (Stop, its end, its own 2 minutes).
+    unawaited(question.answer.then((_) => request.reply(false)));
+    final bool yes;
+    try {
+      yes = await askMcp(_ref.read, request, cancelled: over);
+    } on McpQuestionsWaiting {
+      return false;
+    }
+    return yes && !_closed && identical(epoch, _epoch) && _blocked() == null && !_removed(caller);
+  }
+
+  // ── read_script ──
+
+  /// One of the person's scripts, its whole text as it is, once they allowed it for that app and that
+  /// text (a security review: a scrub cannot be made reliable on code, so
+  /// nothing is masked and nothing is promised; the question says the whole text goes, passwords
+  /// too; an edit asks again).
+  Future<McpToolResult> _readScript(Map<String, Object?> args, McpCaller caller) async {
+    final why = _blocked() ?? _needsSqueezed();
+    if (why != null) return McpToolResult.error(why);
+    final id = args.requireString('script_id');
+    final script = await _tree.scriptsDao.getById(id);
+    if (script == null) return McpToolResult.error('No script with id $id in the person\'s scripts (list_scripts).');
+    final mark = scriptSourceMark(script.source);
+    final who = _who(caller);
+    final key = '$id\n$mark\n$who';
+    if (!_scriptsReadable.contains(key)) {
+      final refusal = await _ask(McpReadScriptRequest(caller: caller, scriptName: script.name), caller,
+          'The person did not allow reading this script.');
+      if (refusal != null) {
+        _log('mcp_read_script', caller, command: script.name, success: false);
+        return refusal;
+      }
+      if (who != null) _scriptsReadable.add(key);
+    }
+    // Read again: what was allowed is that text, which an edit meanwhile is not.
+    final now = await _tree.scriptsDao.getById(id);
+    if (now == null) return const McpToolResult.error('The script was deleted meanwhile.');
+    if (scriptSourceMark(now.source) != mark) {
+      return const McpToolResult.error('The script was edited while the person was asked: call read_script again, '
+          'and they are asked about the new text.');
+    }
+    _log('mcp_read_script', caller, command: now.name, success: true);
+    // Its language is its "// zest-language:" line; one this ZestSSH does not know is said as written.
+    final language = scriptLanguageOf(now.source)?.id ?? scriptLanguageWords(now.source) ?? 'javascript';
+    return McpToolResult(
+      '${now.name} (id ${now.id}, $language), its whole text:\n${now.source}',
+      structured: {'script_id': now.id, 'name': now.name, 'language': language, 'source': now.source},
+    );
+  }
+
+  // ── propose_script ──
+
+  /// What an AI app wrote, left as a draft in Scripts marked as its own: it never runs, and is no
+  /// kept script until the person saves it in the editor. Nothing is asked: nothing happens.
+  Future<McpToolResult> _proposeScript(Map<String, Object?> args, McpCaller caller) async {
+    final why = _blocked() ?? _needsSqueezed();
+    if (why != null) return McpToolResult.error(why);
+    final name = args.requireString('name').trim();
+    var source = args.requireString('source');
+    // Its language (5.0): what the call says, else what its "// zest-language:" line says, else
+    // JavaScript; a TypeScript draft carries the line, which is where a script keeps its language.
+    final said = args.optionalString('language');
+    final asked = said == null ? null : ScriptLanguage.byId(said);
+    if (said != null && asked == null) {
+      return const McpToolResult.error('language is javascript or typescript. Nothing was kept.');
+    }
+    final written = scriptLanguageOf(source);
+    if (written == null) {
+      return McpToolResult.error('Its "// zest-language:" line says "${scriptLanguageWords(source)}"; ZestSSH runs '
+          'javascript and typescript. Nothing was kept.');
+    }
+    if (asked != null && asked != written && scriptLanguageWords(source) != null) {
+      return McpToolResult.error('language says ${asked.id}, and its "// zest-language:" line says ${written.id}: '
+          'make them the same. Nothing was kept.');
+    }
+    final language = asked ?? written;
+    source = withScriptLanguage(source, language);
+    final description = args.optionalString('description')?.trim();
+    if (name.length > kScriptNameMax) return McpToolResult.error('The name is longer than $kScriptNameMax characters.');
+    if (_otherSpace.hasMatch(name) || _formatCharacter.hasMatch(name) || name.runes.any((r) => r < 0x20 || r == 0x7f)) {
+      return const McpToolResult.error('The name has a line break, a tab, an unusual space or an invisible character; '
+          'give it a plain one.');
+    }
+    if (!scriptSourceFits(source)) {
+      return const McpToolResult.error('The script is empty, or longer than ZestSSH takes (1 MB of UTF-8).');
+    }
+    // What the person reads before saving it: no character that shows nothing or turns the text's
+    // direction, so that it cannot read one way and run another (a security review).
+    if (_formatCharacter.hasMatch(source) || (description != null && _formatCharacter.hasMatch(description))) {
+      return const McpToolResult.error('The script or its description has an invisible or a text-direction character '
+          '(a Unicode format character, such as U+202E or U+200B); write it without them. Nothing was kept.');
+    }
+    final dao = _tree.scriptsDao;
+    final id = const Uuid().v4();
+    final app = caller.shownName ?? 'AI app';
+    final kept = await dao.insertDraftWithin(max: kScriptDraftsKept, ScriptDraftsCompanion.insert(
+      id: id,
+      name: name,
+      source: source,
+      description: Value(description == null || description.isEmpty
+          ? null
+          : (description.length > kScriptDescriptionMax ? description.substring(0, kScriptDescriptionMax) : description)),
+      proposedBy: app,
+      createdAt: DateTime.now(),
+    ));
+    if (!kept) {
+      return const McpToolResult.error('The person has $kScriptDraftsKept drafts from AI apps to look at already. '
+          'Ask them to save or delete some first. Nothing was kept.');
+    }
+    _log('mcp_propose_script', caller, command: name, success: true);
+    return McpToolResult(
+      'Kept as a draft in ZestSSH\'s Scripts (${language.label}), marked as written by $app (draft id $id). It does not '
+      'run, and is not one of the person\'s scripts until they look at it and save it there; then run_script can run '
+      'it, its plan shown to them first.',
+      structured: {'draft_id': id, 'language': language.id},
+    );
   }
 
   /// At most 64 KB of text, the end of it kept.

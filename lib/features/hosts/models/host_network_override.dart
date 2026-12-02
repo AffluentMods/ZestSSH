@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 
 /// Per-host override that mutates the effective connection config when a
 /// specific network matches.
@@ -22,6 +23,7 @@ class HostNetworkOverride {
     this.jumpHostId,
     this.jumpHostChain,
     this.skipHost,
+    this.proxy,
   }) : assert(
           jumpHostId == null || jumpHostChain == null,
           'jumpHostId and jumpHostChain are mutually exclusive - '
@@ -61,6 +63,10 @@ class HostNetworkOverride {
   /// If true, this host is unreachable from this network.
   final bool? skipHost;
 
+  /// The proxy on this network (5.0), as its column keeps it (ProxySetting's
+  /// JSON). Null, or one of kind inherit = the host's own.
+  final String? proxy;
+
   HostNetworkOverride copyWith({
     String? id,
     String? hostId,
@@ -72,6 +78,7 @@ class HostNetworkOverride {
     Object? jumpHostId = _sentinel,
     Object? jumpHostChain = _sentinel,
     Object? skipHost = _sentinel,
+    Object? proxy = _sentinel,
   }) {
     return HostNetworkOverride(
       id: id ?? this.id,
@@ -90,6 +97,7 @@ class HostNetworkOverride {
           ? this.jumpHostChain
           : jumpHostChain as List<String>?,
       skipHost: skipHost == _sentinel ? this.skipHost : skipHost as bool?,
+      proxy: proxy == _sentinel ? this.proxy : proxy as String?,
     );
   }
 
@@ -103,7 +111,15 @@ class HostNetworkOverride {
         identityKeyId == null &&
         jumpHostId == null &&
         jumpHostChain == null &&
+        !overridesProxy &&
         (skipHost == null || skipHost == false);
+  }
+
+  /// Whether it sets a proxy of its own on this network (none counts, and so
+  /// does one of a kind a later version made, which refuses the host here).
+  bool get overridesProxy {
+    final p = ProxySetting.decode(proxy);
+    return (p != null && p.kind != ProxyKind.inherit) || ProxySetting.isOfLaterKind(proxy);
   }
 
   /// Encode the optional jump chain as JSON (or null). Storage layer.

@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import com.affluentlabs.zestssh.fido.FidoChannel
 import com.affluentlabs.zestssh.passkeys.PasskeyChannel
 import com.affluentlabs.zestssh.scheduler.ScheduledLaunchTokens
+import com.affluentlabs.zestssh.screens.ScreenTextureChannel
 import com.affluentlabs.zestssh.scheduler.TaskSchedulerManager
 import com.affluentlabs.zestssh.widget.QuickConnectWidget
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -39,6 +40,10 @@ class MainActivity : FlutterFragmentActivity() {
     // The phone's own passkeys (3.3), on zestssh/passkeys.
     private var passkeys: PasskeyChannel? = null
     private var fido: FidoChannel? = null
+
+    // A remote screen's picture as one texture the engine draws (5.0), on
+    // zestssh/screen_texture (screens/ScreenTextureChannel.kt).
+    private var screenTextures: ScreenTextureChannel? = null
 
     // Automation intent action constants
     companion object {
@@ -164,15 +169,6 @@ class MainActivity : FlutterFragmentActivity() {
                     startForegroundService(intent)
                     result.success(null)
                 }
-                "updateCount" -> {
-                    val count = call.argument<Int>("count") ?: 1
-                    val intent = Intent(this, SshForegroundService::class.java).apply {
-                        action = SshForegroundService.ACTION_UPDATE_COUNT
-                        putExtra(SshForegroundService.EXTRA_COUNT, count)
-                    }
-                    startService(intent)
-                    result.success(null)
-                }
                 "stopService" -> {
                     stopService(Intent(this, SshForegroundService::class.java))
                     result.success(null)
@@ -296,6 +292,9 @@ class MainActivity : FlutterFragmentActivity() {
         fido?.dispose()
         fido = FidoChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
+        screenTextures?.dispose()
+        screenTextures = ScreenTextureChannel(flutterEngine)
+
         // Volume keys event channel (for sending key events to Flutter)
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -331,11 +330,25 @@ class MainActivity : FlutterFragmentActivity() {
         passkeys = null
         fido?.dispose()
         fido = null
+        screenTextures?.dispose()
+        screenTextures = null
+        // An engine of this activity's own is destroyed with it (in super.onDestroy()).
+        val engineGoes = cachedEngineId == null
         super.onDestroy()
+        // The Dart side ended with the engine, and the foreground service may keep the process:
+        // the remote screen sessions it left are ended here, after it, so nothing of it can
+        // open another.
+        if (engineGoes) ScreenTextureChannel.endOrphanedSessions()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The intent this activity now answers: what setAutomationResult
+        // checks is the intent that came last (a deep link's automation is
+        // not one launched for a result), not the one it was first started
+        // with. Only once that first one was asked for (getInitialAutomation),
+        // or it would be lost and this one run twice.
+        if (launchAnswered) setIntent(intent)
         // Forward deep links when app is already running
         val uri = intent.data?.toString()
         if (uri != null) {

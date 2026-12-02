@@ -432,13 +432,26 @@ class TmuxControlParser {
   /// scrollback is a few MB; only a host that opens `%begin` and never
   /// closes it gets near this. Past it, lines are dropped (the reply is
   /// flagged [TmuxReply.truncated]) so a hostile stream cannot grow memory
-  /// without bound.
+  /// without bound. Each line kept counts as its bytes and
+  /// [blockLineCost].
   static const int maxBlockBytes = 32 * 1024 * 1024;
+
+  /// What a line of a reply block costs to keep besides its bytes (its list
+  /// object, its place in the list, the text made of it at the block's end).
+  /// Counted by its bytes alone, an empty line was free, and a block of line
+  /// ends and nothing else was kept without bound. The longest capture asked
+  /// for has 20,000 lines and a little over, which this adds about 1 MB to.
+  static const int blockLineCost = 64;
 
   static const Utf8Decoder _utf8 = Utf8Decoder(allowMalformed: true);
 
   _State _state;
-  final BytesBuilder _carry = BytesBuilder(copy: false);
+
+  /// What waits for the bytes after it: the first bytes of a marker or a
+  /// terminator, or a control line with no end yet. It grows in place (each
+  /// piece copied in once), so a long line that comes in many small pieces
+  /// costs its length once, not once for every piece.
+  final BytesBuilder _carry = BytesBuilder();
 
   /// What came after a marker held ([holdAtMarker]).
   final BytesBuilder _held = BytesBuilder(copy: false);
@@ -508,6 +521,24 @@ class TmuxControlParser {
     if (chunk.isEmpty) return events;
     Uint8List buf;
     if (_carry.isNotEmpty) {
+      // A control line with no end yet, and none in these bytes either: they
+      // are added to it and nothing is read. (Joined and looked through for
+      // every piece, a line of N bytes in pieces of k cost N * N / k: 2 MiB
+      // in pieces of 128 bytes held the app for ten seconds.)
+      if (_state == _State.control &&
+          _carriedLine == _carry.length &&
+          !chunk.contains(0x0a)) {
+        if (_carry.length + chunk.length > maxLineBytes) {
+          // Not protocol any more: dropped, with what is left of it.
+          _carry.clear();
+          _carriedLine = 0;
+          _skippingLine = true;
+        } else {
+          _carry.add(chunk);
+          _carriedLine = _carry.length;
+        }
+        return events;
+      }
       _carry.add(chunk);
       buf = _carry.takeBytes();
     } else {
@@ -528,6 +559,8 @@ class TmuxControlParser {
     _skippingLine = false;
     _inBlock = false;
     _blockLines.clear();
+    _blockBytes = 0;
+    _blockTruncated = false;
   }
 
   /// The stream ended: release anything still held back (a partial marker in
@@ -620,7 +653,8 @@ class TmuxControlParser {
         return buf.length;
       }
       _carriedLine = buf.length - lineStart;
-      _carry.add(_slice(buf, lineStart, buf.length));
+      // (Copied by the builder: no copy of its own is needed.)
+      _carry.add(Uint8List.sublistView(buf, lineStart));
     }
     return buf.length;
   }
@@ -677,7 +711,9 @@ class TmuxControlParser {
         events.add(flow);
         return;
       }
-      final len = end - start;
+      // What is kept is counted: the line's bytes and what a line costs
+      // whatever its length.
+      final len = end - start + blockLineCost;
       if (_blockBytes + len > maxBlockBytes) {
         _blockTruncated = true;
         return;
@@ -708,6 +744,8 @@ class TmuxControlParser {
         _inBlock = true;
         _blockError = false;
         _blockLines.clear();
+        _blockBytes = 0;
+        _blockTruncated = false;
         _blockNum = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
         _blockFlags = parts.length > 2 ? (int.tryParse(parts[2]) ?? 1) : 1;
       case '%output':

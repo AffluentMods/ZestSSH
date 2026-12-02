@@ -27,7 +27,6 @@ class SshForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "zestssh_ssh_connections"
         const val NOTIFICATION_ID = 9001
-        const val ACTION_UPDATE_COUNT = "com.affluentlabs.zestssh.UPDATE_COUNT"
         const val EXTRA_COUNT = "connection_count"
         // The open sessions' names, one line each when the notification is pulled
         // down (3.2): a host with several sessions comes once, "web-02 (2)".
@@ -43,21 +42,16 @@ class SshForegroundService : Service() {
         val count = intent?.getIntExtra(EXTRA_COUNT, 1) ?: 1
         val names = intent?.getStringArrayListExtra(EXTRA_NAMES) ?: arrayListOf()
 
-        if (intent?.action == ACTION_UPDATE_COUNT) {
-            // Just update the notification text
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(NOTIFICATION_ID, buildNotification(count, names))
+        // Started (or started again with the current count and names) as a
+        // foreground service.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(count, names),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
         } else {
-            // Start as foreground service
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification(count, names),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, buildNotification(count, names))
-            }
+            startForeground(NOTIFICATION_ID, buildNotification(count, names))
         }
 
         return START_STICKY

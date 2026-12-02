@@ -1,3 +1,4 @@
+import 'package:zestssh/features/ai/widgets/ai_panel.dart' show aiPanelOpenProvider, aiPendingSelectionProvider, showAiSheet;
 import 'dart:async';
 import 'dart:io';
 
@@ -10,8 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
-import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/ui/widgets/terminal_link_open.dart' show openTerminalLink, terminalLinkOpens, terminalLinkShown;
 import 'package:zestssh/ui/widgets/mosh_contact_mark.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/features/hosts/pending_files.dart';
@@ -22,17 +23,18 @@ import 'package:zestssh/features/orchards/widgets/team_logged_indicator.dart';
 import 'package:zestssh/features/sharing/session_shares.dart';
 import 'package:zestssh/ui/screens/sharing/share_session_dialog.dart';
 import 'package:zestssh/ui/screens/sharing/share_widgets.dart';
+import 'package:zestssh/features/screens/host/zest_host_waiting.dart' show ZestHostWaitingNote;
 import 'package:zestssh/ui/screens/sharing/watch_ui.dart';
 import 'package:zestssh/l10n/list_names.dart';
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/services/clipboard_manager.dart';
+import 'package:zestssh/services/volume_keys.dart';
 import 'package:zestssh/features/terminal/session_announcer.dart';
 import 'package:zestssh/features/terminal/terminal_reader.dart';
 import 'package:zestssh/features/triggers/trigger_highlight_binder.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
-import 'package:zestssh/providers/sftp_delete_hold_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
@@ -47,12 +49,19 @@ import 'package:zestssh/features/tmux/tmux_session_host.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_session_view.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_start_question.dart';
+import 'package:zestssh/features/logon_actions/logon_actions_strip.dart';
+import 'package:zestssh/features/session_logs/session_log_indicator.dart';
+import 'package:zestssh/features/button_bar/button_bar_providers.dart';
+import 'package:zestssh/features/button_bar/button_bar_ui.dart' show ButtonBarKeysPage, showButtonBarEditor;
+import 'package:zestssh/features/button_bar/key_mappings.dart' show keyMappingsProvider, keyThatSends;
+import 'package:zestssh/features/button_bar/run_zest_action.dart' show runZestAction;
+import 'package:zestssh/features/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:zestssh/features/zmodem/zmodem_strip.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/features/snippets/run_snippet.dart';
-import 'package:zestssh/features/snippets/save_snippet.dart';
+import 'package:zestssh/features/terminal/terminal_extras.dart';
 import 'package:zestssh/ui/screens/port_forward/port_forward_screen.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
 import 'package:zestssh/ui/screens/sftp/sftp_dual_pane_screen.dart';
 import 'package:zestssh/ui/screens/snippets/snippets_screen.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/connection_error_view.dart';
@@ -69,8 +78,7 @@ import 'package:zestssh/ui/screens/terminal/terminals_shown.dart';
 import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart';
 import 'package:zestssh/ui/screens/terminal/soft_keyboard_return.dart';
 import 'package:zestssh/ui/screens/home/widgets/quick_connect_bar.dart' show quickConnectFocusWanted;
-import 'package:zestssh/ui/screens/snippets/widgets/snippet_edit_dialog.dart';
-import 'package:zestssh/providers/snippet_providers.dart';
+import 'package:zestssh/ui/screens/security/lock_curtain.dart' show LockCurtain;
 import 'package:zestssh/providers/os_detection_providers.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
@@ -81,7 +89,6 @@ import 'package:zestssh/ui/widgets/paste_question.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/command_text.dart';
-import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -92,6 +99,13 @@ import 'package:zestssh/features/screens/phone/phone_screen_view.dart';
 import 'package:zestssh/features/screens/session/screen_round_trip.dart';
 import 'package:zestssh/features/screens/session/screen_shell_service.dart';
 import 'package:zestssh/features/terminal/send_to_server.dart';
+import 'package:zestssh/features/command_window/command_window_panel.dart' show showCommandWindowSheet;
+import 'package:zestssh/features/type_password/type_password_picker.dart' show showTypeSavedPassword;
+import 'package:zestssh/features/script_recorder/script_recording_ui.dart' show ScriptRecordingStrip, toggleScriptRecording;
+import 'package:zestssh/features/script_recorder/script_recordings.dart' show scriptRecordingsProvider;
+import 'package:zestssh/features/highlights/pinned_highlight_binder.dart';
+import 'package:zestssh/features/highlights/pinned_highlights_ui.dart';
+import 'package:zestssh/providers/sftp_delete_hold_provider.dart';
 
 // TODO: Decompose this 1300+ line file into smaller widgets:
 // - terminal_gestures.dart (pinch/swipe/multi-finger logic)
@@ -255,12 +269,6 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     return touch != null && now != null && now != touch.selection;
   }
 
-  // ── Volume key mapping (Android) ──
-  static const _volumeKeyChannel =
-      MethodChannel('com.affluentlabs.zestssh/volume_keys');
-  static const _volumeKeyEvents =
-      EventChannel('com.affluentlabs.zestssh/volume_keys/events');
-  StreamSubscription? _volumeKeySub;
 
   /// How often the keyboard was asked for while tmux shows in place of the
   /// terminal ([_showSoftKeyboard]): tmux's pane in front takes it.
@@ -294,6 +302,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     super.initState();
     // The session in front, for support's Setup details (TerminalsShown).
     TerminalsShown.add(widget.sessionId);
+    // What a button of the session's button bar asks of the app (5.0).
+    // (Its own session: a button of the other pane's bar is not for this one.)
+    _appActions = ref.read(appActionRunnerProvider)..add(_runAppAction, session: () => widget.sessionId);
     WidgetsBinding.instance.addObserver(this);
     _terminalController.addListener(_onSelectionChanged);
     _setupVolumeKeys();
@@ -306,6 +317,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
 
     // Sync soft keyboard modifier to the global provider so the
     // terminal's onOutput handler can apply Ctrl/Alt to system keyboard input.
+    // A key held already (on another screen's row, or the large screen's
+    // before the phone was folded) starts held here, and is shown so.
+    _softKeyModifier.value = ref.read(mobileSoftKeyModifierProvider);
     _softKeyModifier.addListener(() {
       if (mounted) {
         ref.read(mobileSoftKeyModifierProvider.notifier).state =
@@ -363,17 +377,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     final enabled = ref.read(volumeKeysEnabledProvider);
     if (!enabled) return;
 
-    _volumeKeyChannel.invokeMethod('setEnabled', {'enabled': true});
-    _volumeKeySub = _volumeKeyEvents.receiveBroadcastStream().listen((event) {
-      if (event is! String) return;
-      final sessions = ref.read(activeSessionsProvider.notifier);
-
+    VolumeKeys.hold(this, (up) {
       // Send ANSI escape sequences for Page Up / Page Down
-      if (event == 'volume_up') {
-        sessions.sendInput(widget.sessionId, Uint8List.fromList('\x1b[5~'.codeUnits)); // Page Up
-      } else if (event == 'volume_down') {
-        sessions.sendInput(widget.sessionId, Uint8List.fromList('\x1b[6~'.codeUnits)); // Page Down
-      }
+      ref.read(activeSessionsProvider.notifier).sendInput(
+          widget.sessionId, Uint8List.fromList((up ? '\x1b[5~' : '\x1b[6~').codeUnits));
     });
   }
 
@@ -389,16 +396,14 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
   @override
   void dispose() {
     TerminalsShown.remove(widget.sessionId);
+    _appActions.remove(_runAppAction);
     _keyboardReturn.dispose();
     _softKeyModifier.dispose();
     _longPressTimer?.cancel();
     _autoCloseTimer?.cancel();
     _dataReceptionTimer?.cancel();
     // Disable volume key interception
-    if (Platform.isAndroid) {
-      _volumeKeyChannel.invokeMethod('setEnabled', {'enabled': false});
-    }
-    _volumeKeySub?.cancel();
+    VolumeKeys.release(this);
     _terminalController.removeListener(_onSelectionChanged);
     WidgetsBinding.instance.removeObserver(this);
     _terminalFocusNode.dispose();
@@ -602,6 +607,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
               onMicPressed: () => _handleMic(sessionState),
               isListening: _isListening,
               onShowKeyboard: hardware.keyboardOnTap ? null : _showSoftKeyboard,
+              // The command window (5.0): a sheet over the row.
+              onCommandWindow: _openCommandWindow,
+              // The session's button bar (5.0), a page of the row, while it
+              // has buttons.
+              buttonsPage: ref.watch(sessionButtonBarProvider(widget.sessionId)).buttons.isEmpty
+                  ? null
+                  : (height) => ButtonBarKeysPage(sessionId: widget.sessionId, height: height),
               onlyMissingKeys: hardwareRow == HardwareKeysRow.missingOnly && hardware.rowHidden,
             ),
           )
@@ -710,6 +722,31 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                 onBroadcastConfig: _hasMultipleSessions(ref) && !filesOnly
                     ? () => _showBroadcastPanel(ref)
                     : null,
+                // The command window (5.0): not for a session that is files
+                // only, nor on a computer, where it is docked in the shell.
+                onCommandWindow: sessionState.status == SessionStatus.connected && !filesOnly && !isDesktopPlatform
+                    ? _openCommandWindow
+                    : null,
+                // The editor of the session's button bar (5.0): not for a
+                // session that is files only.
+                onButtonBar: filesOnly ? null : () => unawaited(showButtonBarEditor(context, sessionId: widget.sessionId)),
+                // A password saved in Keys typed at a sudo, enable or su
+                // prompt (5.0). Where it may not be typed (Telnet, a local
+                // shell, recording mode), choosing it says why.
+                onTypePassword: sessionState.status == SessionStatus.connected && !filesOnly
+                    ? () => unawaited(showTypeSavedPassword(context, ref, widget.sessionId))
+                    : null,
+                // Record as script (5.0): what is typed here as a draft
+                // script; Stop recording while it records. Where it cannot
+                // record (Telnet, a team's host), choosing it says why.
+                onRecordScript: sessionState.status == SessionStatus.connected && !filesOnly
+                    ? () => unawaited(toggleScriptRecording(context, ref, widget.sessionId))
+                    : null,
+                recordingScript: ref.watch(scriptRecordingsProvider.select((m) => m.containsKey(widget.sessionId))),
+                // Pinned highlights (5.0): the list, to add and remove.
+                onHighlights: filesOnly || sessionState.session == null
+                    ? null
+                    : () => showPinnedHighlights(context, sessionId: widget.sessionId),
                 onSessionInfo: sessionState.status == SessionStatus.connected
                     ? () => SessionInfoDialog.show(
                           context,
@@ -750,6 +787,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
               )),
               // Logged for its team: said for as long as it is.
               TeamLoggedStrip(sessionId: widget.sessionId),
+              // Its own log on this device (5.0): writing or paused, with
+              // Pause or Resume.
+              SessionLogStrip(sessionId: widget.sessionId),
               // Shared with teammates (3.0): said for as long as it is, with
               // who has the keyboard; a tap opens who is there.
               SessionShareStrip(sessionId: widget.sessionId, always: true),
@@ -758,6 +798,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
               // Output that asks for tmux control mode with nobody having
               // asked for tmux: whether to start it.
               TmuxStartQuestion(sessionId: widget.sessionId),
+              // Logon actions (5.0), as they run, above the terminal.
+              LogonActionsStrip(sessionId: widget.sessionId),
+              // ZMODEM (5.0): sz or rz run on the host, above the terminal.
+              ZmodemStrip(sessionId: widget.sessionId),
+              // Record as script (5.0): said while it records, with Stop and
+              // Discard.
+              ScriptRecordingStrip(sessionId: widget.sessionId),
 
               // Mobile session tabs (shown when 2+ sessions are active)
               if (!isDesktopPlatform)
@@ -786,6 +833,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                   theme: terminalTheme,
                   focusNode: _findFocus,
                   onShowLine: (line) => _terminalViewKey.currentState?.scrollToLine(line),
+                  // Pin as highlight (5.0).
+                  onPin: (text, {required caseSensitive, required wholeWord}) => pinFromFind(
+                      context, ref, widget.sessionId, text,
+                      caseSensitive: caseSensitive, wholeWord: wholeWord),
                   onClose: () {
                     setState(() => _showSearch = false);
                     // Re-focus terminal after search closes so cursor
@@ -799,6 +850,11 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                     });
                   },
                 ),
+
+              // The session's pinned highlights (5.0), where it has any;
+              // not in tmux mode, whose panes are terminals of their own.
+              if (!ref.watch(tmuxHostProvider(widget.sessionId)).active)
+                PinnedHighlightChips(sessionId: widget.sessionId),
 
               // Broadcast banner
               if (ref.watch(broadcastModeProvider).enabled)
@@ -857,6 +913,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     );
   }
 
+  /// The command window (5.0) for this session: a sheet over the row of keys
+  /// to write a command, or several lines, in calmly, and send them.
+  void _openCommandWindow() {
+    unawaited(showCommandWindowSheet(context, sessionId: widget.sessionId));
+  }
+
   /// The on-screen keyboard, asked for by the row's key for it: taps bring
   /// it up from now on as well. In tmux mode, for tmux's pane in front (it
   /// asked the terminal hidden behind tmux, and nothing came up).
@@ -891,6 +953,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     if (inTerminal) {
       ref.read(hardwareKeyboardUseProvider.notifier).key(event,
           softKeyboardOpen: defaultTargetPlatform == TargetPlatform.android && _keyboardReturn.open);
+      // A key that sends (5.0), from a keyboard typed into this terminal:
+      // never while ZestSSH is locked, nor under a dialog.
+      final here = ModalRoute.of(context);
+      final mapping = keyThatSends(event, ref.read(keyMappingsProvider),
+          locked: ref.read(isAppLockedProvider), inTerminal: here == null || here.isCurrent);
+      if (mapping != null) {
+        unawaited(runZestAction(context, ref, mapping.action, sessionId: widget.sessionId));
+        return KeyEventResult.handled;
+      }
     }
     final shortcut = tabletShortcutFor(event);
     if (shortcut == null || (inTerminal && shortcut.typedByTerminalOn())) return KeyEventResult.ignored;
@@ -931,6 +1002,109 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
 
   /// The terminal's text a size larger ([delta] 1), smaller (-1), or back to
   /// [resetTo]; kept, as a pinch keeps it.
+  /// What a button of the session's button bar asks of the app (5.0), where
+  /// this screen has it, each as the screen's own toolbar, menu or key does
+  /// it and only where that one is offered: Find, the command window, zoom,
+  /// Settings, recording mode, the next and the previous session, Disconnect
+  /// (asked first), a new host, quick connect, Help and support, Lock
+  /// ZestSSH, copy the selection, paste, the host's files, broadcast, the
+  /// AI, the session's details and tmux. False for the rest, which only a
+  /// computer's shell has (the palette, full screen, the sidebar and the host
+  /// panel, panes, the last closed tab), and where this session cannot do it
+  /// now: the button's notice then says so.
+  late final AppActionRunner _appActions;
+
+  bool _runAppAction(ShortcutAction action) {
+    if (!mounted || ref.read(isAppLockedProvider)) return false;
+    final sessionState = ref.read(activeSessionsProvider)[widget.sessionId];
+    final connected = sessionState?.status == SessionStatus.connected;
+    // (A session that is files only has no terminal to type into or read.)
+    final filesOnly = ref.read(activeSessionsProvider.notifier).isFilesOnly(widget.sessionId);
+    switch (action) {
+      case ShortcutAction.findInTerminal:
+        setState(() => _showSearch = true);
+      case ShortcutAction.commandWindow:
+        _openCommandWindow();
+      case ShortcutAction.zoomIn:
+        _zoom(1);
+      case ShortcutAction.zoomOut:
+        _zoom(-1);
+      case ShortcutAction.resetZoom:
+        _zoom(0, resetTo: 14);
+      case ShortcutAction.settings:
+        unawaited(context.push(Routes.settings));
+      case ShortcutAction.toggleRecordingMode:
+        unawaited(ref.read(settingsUpdaterProvider).setRecordingMode(!ref.read(recordingModeProvider)));
+      // The session beside this one, as two fingers swiped or Ctrl+Tab.
+      case ShortcutAction.nextTab || ShortcutAction.previousTab:
+        if (!_hasSessionToSwitchTo()) return false;
+        _switchSession(action == ShortcutAction.nextTab ? 1 : -1);
+      // Asked first, as the toolbar's power button asks.
+      case ShortcutAction.closeTab:
+        unawaited(_disconnect());
+      case ShortcutAction.newConnection:
+        unawaited(context.push(Routes.connectionEdit));
+      // Home's list of hosts, its quick connect field with the keyboard.
+      case ShortcutAction.quickConnect:
+        quickConnectFocusWanted.value = true;
+        context.go(Routes.home);
+      case ShortcutAction.supportHub:
+        unawaited(context.push(Routes.supportHub));
+      // (Nothing where the app lock is off: a lock with nothing to open it.)
+      case ShortcutAction.lockApp:
+        if (!ref.read(securityLockEnabledProvider)) return false;
+        unawaited(LockCurtain.lockByYou(ref));
+      case ShortcutAction.copySelection:
+        final terminal = _typingTarget(sessionState);
+        if (terminal == null || filesOnly) return false;
+        _copySelection(terminal);
+      case ShortcutAction.paste:
+        final terminal = _typingTarget(sessionState);
+        if (terminal == null || filesOnly || !connected) return false;
+        unawaited(_pasteToTerminal(terminal));
+      // The host's files, as the toolbar opens them.
+      case ShortcutAction.toggleSftpPanel:
+        if (sessionState == null || !_isSshSession(sessionState)) return false;
+        unawaited(_openSftp(sessionState));
+      case ShortcutAction.toggleBroadcast:
+        if (filesOnly || !_hasMultipleSessions(ref)) return false;
+        _showBroadcastPanel(ref);
+      // (Where a computer's shell stands, its docked panel; else the sheet.)
+      case ShortcutAction.toggleAiPanel:
+        if (desktopShellInUse) {
+          ref.read(aiPanelOpenProvider.notifier).state = true;
+        } else {
+          unawaited(showAiSheet(context, ref));
+        }
+      case ShortcutAction.toggleSessionInfo:
+        if (sessionState == null || !connected) return false;
+        final connectionId = sessionState.connectionId;
+        unawaited(SessionInfoDialog.show(
+          context,
+          host: sessionState.host,
+          username: sessionState.username,
+          port: sessionState.port,
+          connectedAt: sessionState.session?.startedAt,
+          detectedOs: connectionId == null ? null : ref.read(detectedOsProvider(connectionId)),
+          connectionLabel: sessionState.connectionLabel,
+        ));
+      case ShortcutAction.openTmux:
+        if (sessionState == null || !_isSshSession(sessionState) || filesOnly || !connected) return false;
+        final host = ref.read(tmuxHostProvider(widget.sessionId));
+        if (!host.active) host.begin();
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  /// Whether there is another session to go to ([_switchSession]).
+  bool _hasSessionToSwitchTo() {
+    final active = ref.read(activeSessionsProvider).entries.where(
+        (e) => e.value.status == SessionStatus.connected || e.value.status == SessionStatus.connecting);
+    return active.length >= 2 && active.any((e) => e.key == widget.sessionId);
+  }
+
   void _zoom(int delta, {double? resetTo}) {
     final size = clampTerminalFontSize(resetTo ?? ref.read(terminalFontSizeProvider) + delta);
     ref.read(terminalFontSizeProvider.notifier).state = size;
@@ -1277,6 +1451,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                     terminal: sessionState.session!.terminal,
                     controller: _terminalController,
                     connectionId: sessionState.session!.connectionId,
+                    // What Find pinned (5.0), marked live.
+                    child: PinnedHighlightBinder(
+                    sessionId: widget.sessionId,
+                    terminal: sessionState.session!.terminal,
+                    controller: _terminalController,
+                    viewKey: _terminalViewKey,
                     child: TerminalView(
                       sessionState.session!.terminal,
                       key: _terminalViewKey,
@@ -1343,12 +1523,17 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                         if (ref.read(desktopMiddleClickPasteProvider)) _quickPasteFromClipboard(sessionState);
                       },
                       onUrlTap: (url) => _openUrl(url),
+                      // A link a program named for its text (OSC 8): its address beside the
+                      // pointer that rests on it, and a link only where the app opens it.
+                      linkTooltip: terminalLinkShown,
+                      acceptsLink: terminalLinkOpens,
                       onTapUp: (details, cellOffset) {
                         _handleTerminalTap(
                           sessionState.session!.terminal,
                           cellOffset,
                         );
                       },
+                    ),
                     ),
                   ),
                   ),
@@ -1510,6 +1695,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: WatchWaitingPanel(sessionId: widget.sessionId),
+                ),
+                // The ZestSSH Host's own screen, attended: waiting for
+                // the person at it to say yes.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: ZestHostWaitingNote(connectionId: sessionState.connectionId),
                 ),
               ],
             ),
@@ -1759,8 +1950,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       }
       return;
     }
-    // An FTPS host (3.4): its files in the two-pane browser, on a phone too
-    // (the phone's own browser speaks SFTP alone so far).
+    // An FTPS host (3.4): its files in the two-pane browser, on a phone too,
+    // through its own file source.
     if (shell is FtpsShellService) {
       final client = shell.client;
       if (client == null || !mounted) return;
@@ -1787,26 +1978,21 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       await sftp.open();
 
       if (mounted) {
-        final isDesktop = isDesktopPlatform;
+        // The two panes on a phone too, as an FTPS host's files open (5.0): the phone's own one-pane
+        // browser had no local pane, permissions, search, preview, sync, bookmarks or archives
+        // (platform parity audit, November 2026).
+        final holds = ref.read(sftpDeleteHoldProvider);
         await Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (context) => isDesktop
-                ? SftpDualPaneScreen(
-                    sftp: sftp,
-                    connectionLabel: sessionState.connectionLabel,
-                    initialSessionId: widget.sessionId,
-                  )
-                : SftpBrowserScreen(
-                    sftp: sftp,
-                    connectionLabel: sessionState.connectionLabel,
-                    connectionId: sessionState.connectionId,
-                    username: sessionState.username,
-                    sessionId: widget.sessionId,
-                  ),
+            builder: (context) => SftpDualPaneScreen(
+              sftp: sftp,
+              connectionLabel: sessionState.connectionLabel,
+              initialSessionId: widget.sessionId,
+            ),
           ),
         );
-        // Its held deletes made first (closed under them, they failed).
-        await (isDesktop ? sftp.close() : closePhoneSftp(ref.read(sftpDeleteHoldProvider), sftp));
+        // Its held deletes (kept under this session's id) made first: closed under them, they failed.
+        await holds.commitSessionThenClose(widget.sessionId, sftp.close);
       }
     } catch (e) {
       if (mounted) {
@@ -1910,39 +2096,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     );
   }
 
-  /// Saves the currently selected terminal text as a new snippet.
-  ///
-  /// Opens the snippet editor pre-filled with the selected text as the
-  /// command. The user can set a label, category, etc. before saving.
+  /// Saves the currently selected terminal text as a new snippet
+  /// (saveTextAsSnippet), the selection cleared once it is saved.
   Future<void> _saveSelectionAsSnippet(String text) async {
-    if (text.isEmpty) return;
-
-    // snippetCategoriesProvider is now a synchronous derived Provider
-    // (live off snippetsProvider) - read it directly, no `.future`.
-    final categories = ref.read(snippetCategoriesProvider);
-
-    final result = await showSnippetEditDialog(
-      context: context,
-      existingCategories: categories,
-      initialCommand: text.trim(),
-    );
-
-    if (result != null && mounted) {
-      final crud = ref.read(snippetCrudProvider);
-      final saved = await saveSnippetSaying(
-        context,
-        name: result.label,
-        added: true,
-        write: () => crud.create(
-          label: result.label,
-          command: result.command,
-          category: result.category,
-          confirmBeforeRun: result.confirmBeforeRun,
-          metadata: result.metadata,
-        ),
-      );
-      if (saved && mounted) _terminalController.clearSelection();
-    }
+    if (await saveTextAsSnippet(context, ref, text) && mounted) _terminalController.clearSelection();
   }
 
   // ─── Terminal context menu ──────────────────────────────────────
@@ -1984,6 +2141,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       hasSelection: hasSelection,
       isRecording: _isRecording,
       keysRow: debugPhoneKeysRow ?? !isDesktopPlatform,
+      logLabel: sessionLogMenuLabel(AppLocalizations.of(context)!, widget.sessionId),
     );
 
     final Future<String?> picked;
@@ -2055,18 +2213,32 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
         // ── Terminal actions ──
         case 'find':
           setState(() => _showSearch = true);
+        case 'askAi':
+          final selection = hasSelection ? _selectedText : null;
+          if (desktopShellInUse) {
+            if (selection != null) ref.read(aiPendingSelectionProvider.notifier).state = selection;
+            ref.read(aiPanelOpenProvider.notifier).state = true;
+          } else {
+            unawaited(showAiSheet(context, ref, selection: selection));
+          }
         case 'copyAll':
           _copySession(terminal);
         case 'readScreen':
           showTerminalReader(context, terminal: terminal, name: sessionState.connectionLabel);
         case 'paste':
           _pasteToTerminal(terminal);
+        case 'commandWindow':
+          _openCommandWindow();
+        case 'highlights':
+          showPinnedHighlights(context, sessionId: widget.sessionId);
         case 'sendFile':
           pickAndSendToTerminal(context, ref, sessionId: widget.sessionId, terminal: terminal);
         case 'clipboard':
-          _showClipboardHistory(terminal);
+          showClipboardHistory(context, ref, terminal);
         case 'record':
           _toggleRecording(sessionState);
+        case 'sessionLog':
+          toggleSessionLogPause(context, widget.sessionId);
         case 'export':
           _exportTranscript(terminal, sessionState.connectionLabel);
         case 'share':
@@ -2226,114 +2398,6 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     final terminal = _typingTarget(sessionState);
     if (terminal == null) return;
     await pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId);
-  }
-
-  void _showClipboardHistory(Terminal terminal) {
-    final entries = ref.read(clipboardManagerProvider);
-    if (entries.isEmpty) {
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!.terminalClipboardHistoryEmpty,
-      );
-      return;
-    }
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                Icon(LucideIcons.clipboardPaste,
-                    size: 18, color: AppColors.accentInk),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizations.of(context)!.terminalClipboardHistory,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: () {
-                    ref.read(clipboardManagerProvider.notifier).clear();
-                    Navigator.pop(sheetContext);
-                  },
-                  child: Text(AppLocalizations.of(context)!.terminalClearAll),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.4,
-            ),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: entries.length,
-              separatorBuilder: (_, _) =>
-                  const Divider(height: 1, indent: 16),
-              itemBuilder: (context, index) {
-                final entry = entries[index];
-                final preview = entry.text.length > 100
-                    ? '${entry.text.substring(0, 100)}...'
-                    : entry.text;
-                return ListTile(
-                  dense: true,
-                  title: Text(
-                    preview,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      fontSize: 12,
-                    ),
-                  ),
-                  onTap: () async {
-                    Navigator.pop(sheetContext);
-                    // As a paste may type it, and asked first where the shell
-                    // would run its lines as they arrive.
-                    final text = Terminal.pasteable(entry.text);
-                    if (text.isEmpty || !mounted) return;
-                    // (The screen's own context: the sheet's is gone with it.)
-                    if (!await askBeforeLinesRun(this.context, terminal, text) || !mounted) return;
-                    // Check for dangerous commands
-                    if (ref.read(dangerousCommandProtectionProvider)) {
-                      final dangers = DangerousCommandService.checkFilled(text);
-                      if (dangers.isNotEmpty && mounted) {
-                        final result = await showDangerousCommandDialog(
-                          this.context,
-                          command: text,
-                          matches: dangers,
-                          isPaste: true,
-                        );
-                        if (result.dontAskAgain) {
-                          await ref
-                              .read(settingsUpdaterProvider)
-                              .setDangerousCommandProtection(false);
-                        }
-                        if (!result.proceed) return;
-                      }
-                    }
-                    // Use paste() for bracketed paste mode support
-                    terminal.paste(text);
-                  },
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   /// Toggle session transcript recording on/off. Stopping SAVES the
@@ -2510,65 +2574,24 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     }
   }
 
-  /// URL schemes safe to hand to the OS from untrusted terminal output.
-  /// Blocks javascript:, data:, file:, blob:, vbscript:, etc. Enforced at the
-  /// sink here (mirrors the desktop path) so the check never depends on every
-  /// URL producer staying narrow.
-  static const _allowedUrlSchemes = {'http', 'https', 'ssh', 'sftp', 'ftp'};
-
-  /// Open a URL in the system browser after user confirmation.
-  /// Security: terminal output is untrusted (from remote server), so always
-  /// confirm before opening URLs to prevent drive-by navigation attacks.
-  Future<void> _openUrl(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return;
-
-    // Reject dangerous schemes (javascript:, data:, file:, …) before the
-    // dialog is even shown.
-    if (!_allowedUrlSchemes.contains(uri.scheme.toLowerCase())) return;
-
-    // Ask for confirmation before opening URLs from terminal output
-    final confirmed = await ZestConfirmDialog.show(
-      context,
-      tone: ZestDialogTone.neutral,
-      title: AppLocalizations.of(context)!.terminalOpenUrlTitle,
-      // The address itself, whole: what is opened is what is read here. (A
-      // direction override in it drew it as another address.)
-      body: withHiddenCharactersShown(url),
-      confirmLabel: AppLocalizations.of(context)!.terminalOpen,
-    );
-    if (confirmed != true) return;
-
-    try {
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched && mounted) {
-        showTopSnackBar(
-          context,
-          AppLocalizations.of(context)!.terminalCouldNotOpenUrl(withHiddenCharactersShown(url)),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        showTopSnackBar(
-          context,
-          AppLocalizations.of(context)!.terminalOpenUrlFailed,
-          isError: true, details: '$e'
-        );
-      }
-    }
-  }
+  /// Opens a link the terminal showed, after the one question every
+  /// terminal asks ([openTerminalLink]): it names the host the link goes to
+  /// and shows the address as it is, and only the schemes a terminal's link
+  /// may have are opened.
+  Future<void> _openUrl(String url) => openTerminalLink(context, url);
 
   // ─── Disconnect ────────────────────────────────────────────────
 
   Future<void> _disconnect() async {
+    final label = ref.read(activeSessionsProvider)[widget.sessionId]?.connectionLabel ?? '';
     final confirmed = await ZestConfirmDialog.show(
       context,
       tone: ZestDialogTone.destructive,
       title: AppLocalizations.of(context)!.terminalDisconnect,
-      body: AppLocalizations.of(context)!.terminalDisconnectConfirm,
+      // The session by its host's name: with two panes up, which one ends.
+      body: label.isEmpty
+          ? AppLocalizations.of(context)!.terminalDisconnectConfirm
+          : AppLocalizations.of(context)!.mobileSessionTabsDisconnectConfirm(Redactable.host(label).display),
       confirmLabel: AppLocalizations.of(context)!.terminalDisconnect,
     );
 
@@ -2604,6 +2627,7 @@ List<_TerminalActionGroup> _terminalActionGroups(
   required bool hasSelection,
   required bool isRecording,
   bool keysRow = false,
+  String? logLabel,
 }) =>
     [
       if (hasSelection)
@@ -2621,8 +2645,13 @@ List<_TerminalActionGroup> _terminalActionGroups(
           _TerminalAction('copyAll', LucideIcons.boxSelect, l10n.terminalCopyFromScreen),
           _TerminalAction('readScreen', LucideIcons.scrollText, l10n.terminalReadScreen),
           _TerminalAction('paste', LucideIcons.clipboardPaste, l10n.terminalPaste),
+          // A phone's and a tablet's (a computer docks it in its shell).
+          if (keysRow) _TerminalAction('commandWindow', LucideIcons.textCursorInput, l10n.commandWindowTitle),
           _TerminalAction('sendFile', LucideIcons.paperclip, l10n.terminalSendFile),
           _TerminalAction('find', LucideIcons.search, l10n.terminalFind),
+          // The in-app AI (5.0), with the selection offered as an attachment.
+          _TerminalAction('askAi', LucideIcons.sparkles, l10n.aiPanelInputHint),
+          _TerminalAction('highlights', LucideIcons.highlighter, l10n.pinnedHighlightsTitle),
           _TerminalAction('clipboard', LucideIcons.clipboardList, l10n.terminalClipboardHistory),
           _TerminalAction(
             'record',
@@ -2630,6 +2659,8 @@ List<_TerminalActionGroup> _terminalActionGroups(
             isRecording ? l10n.terminalStopRecording : l10n.terminalRecordSession,
             iconColor: isRecording ? AppColors.error : AppColors.brandOrange,
           ),
+          // Its own log (5.0): Pause or Resume, where it writes one.
+          if (logLabel != null) _TerminalAction('sessionLog', LucideIcons.fileText, logLabel),
           _TerminalAction('export', LucideIcons.download, l10n.terminalExportTranscript),
           _TerminalAction('share', LucideIcons.share2, l10n.terminalShareTranscript),
           if (kOrchardsEnabled) _TerminalAction('shareSession', LucideIcons.users, l10n.shareMenuItem),

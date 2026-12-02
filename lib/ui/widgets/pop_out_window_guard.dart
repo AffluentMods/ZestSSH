@@ -65,6 +65,8 @@ class _PopOutWindowGuardState extends State<PopOutWindowGuard> {
   }
 
   void _active() {
+    // Under the cover nothing reaches the window: input there is not someone working in it.
+    if (widget.locked.value) return;
     final now = DateTime.now();
     final last = _lastSent;
     if (last != null && now.difference(last) < widget.activityEvery) return;

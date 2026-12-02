@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -22,6 +23,8 @@ import 'package:zestssh/services/profiles/profile_manager.dart';
 import 'package:zestssh/services/profiles/profile_preferences.dart';
 import 'package:zestssh/services/profiles/profile_vault.dart';
 import 'package:zestssh/services/secret_seal.dart';
+import 'package:zestssh/services/settings_service.dart';
+import 'package:zestssh/services/sync_data_service.dart';
 
 import 'profile_world.dart';
 
@@ -243,6 +246,56 @@ void main() {
       await db.close();
     });
 
+    test('a key whose secret secure storage does not take here: not brought back whole, and noted for sync, so the '
+        'next push does not send it as a key whose secret was taken off', () async {
+      final manager = world.launch();
+      await manager.start();
+      final db = await manager.openCurrent();
+      SecretSeal.openTree = db;
+      await db.into(db.identities).insert(IdentitiesCompanion.insert(
+          id: 'guest-key', label: 'a key', username: 'deploy', authMethod: 'publicKey', createdAt: DateTime.utc(2026, 10, 30)));
+      await world.keychainOf(Profiles.current!, db).write(key: 'identity_key_guest-key', value: 'PRIVATE KEY OF THE COPY');
+      final dir = ProfilePaths.ofProfile(world.base, manager.currentEntry!.id);
+      await db.close();
+      final copies = Directory(p.join(dir.path, 'migration_backups'))..createSync(recursive: true);
+      File(p.join(dir.path, 'zestssh.db')).copySync(p.join(copies.path, 'pre_v53_to_v54_1793000000000.db'));
+      final wal = File(p.join(dir.path, 'zestssh.db-wal'));
+      if (wal.existsSync()) wal.copySync(p.join(copies.path, 'pre_v53_to_v54_1793000000000.db-wal'));
+      Profiles.debugReset();
+      final next = world.launch();
+      await next.start();
+      final open = await next.openCurrent();
+      SecretSeal.openTree = open;
+      await open.customStatement('DELETE FROM identities');
+
+      final found = await next.dataElsewhere(open);
+      expect(found?.kind, DataElsewhereKind.copy);
+      final settings = SettingsService(next.prefs);
+      await settings.setSyncServerVersion(7);
+      final into = SyncDataService(
+        database: open,
+        connectionsDao: open.connectionsDao,
+        identitiesDao: open.identitiesDao,
+        groupsDao: open.connectionGroupsDao,
+        knownHostsDao: open.knownHostsDao,
+        snippetsDao: open.snippetsDao,
+        snippetCategoriesDao: open.snippetCategoriesDao,
+        portForwardRulesDao: open.portForwardRulesDao,
+        networksDao: open.networksDao,
+        connectionTagsDao: open.connectionTagsDao,
+        secureStorage: _RefusesOne(world.keychainOf(Profiles.current!, open), 'identity_key_guest-key'),
+        settingsService: settings,
+      );
+      await expectLater(
+        next.bringBack(found!, into),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', contains('a key'))),
+      );
+      expect(await into.loadSecretsOwed(), {'identities/guest-key'},
+          reason: 'not noted: the next push sent it bare, and every other device took its key off');
+      expect(settings.syncServerVersion, 0, reason: "this device's place in the store is forgotten");
+      await open.close();
+    });
+
     test('a copy that the key here does not open is not offered', () async {
       final (manager, db) = await emptiedGuestWithCopy();
       final copy = Directory(p.join(ProfilePaths.ofProfile(world.base, manager.currentEntry!.id).path, 'migration_backups'))
@@ -296,4 +349,31 @@ void main() {
       await db.close();
     });
   });
+}
+
+/// [inner], refusing to keep [name] (a keychain that says no).
+class _RefusesOne implements FlutterSecureStorage {
+  _RefusesOne(this.inner, this.name);
+
+  final FlutterSecureStorage inner;
+  final String name;
+
+  @override
+  dynamic noSuchMethod(Invocation i) {
+    final key = i.namedArguments[#key] as String?;
+    switch (i.memberName) {
+      case #write:
+        if (key == name) return Future<void>.error(StateError('the keychain did not take it'));
+        return inner.write(key: key!, value: i.namedArguments[#value] as String?);
+      case #read:
+        return inner.read(key: key!);
+      case #delete:
+        return inner.delete(key: key!);
+      case #readAll:
+        return inner.readAll();
+      case #containsKey:
+        return inner.containsKey(key: key!);
+    }
+    return super.noSuchMethod(i);
+  }
 }

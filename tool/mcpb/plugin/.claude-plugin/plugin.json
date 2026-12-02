@@ -1,0 +1,37 @@
+{
+  "name": "zestssh",
+  "displayName": "ZestSSH",
+  "version": "1.0.0",
+  "description": "Let Claude use ZestSSH on your computer: list your hosts and sessions, and run commands you allow one at a time in ZestSSH.",
+  "author": {
+    "name": "Affluent Labs LLC",
+    "email": "support@zestssh.com",
+    "url": "https://zestssh.com"
+  },
+  "homepage": "https://docs.zestssh.com/features/automation/ai-apps-mcp/",
+  "repository": "https://github.com/AffluentMods/ZestSSH",
+  "license": "MIT",
+  "keywords": ["ssh", "terminal", "sysadmin", "devops", "servers", "remote"],
+  "icon": "./icon.png",
+  "documentationUrl": "https://docs.zestssh.com/features/automation/ai-apps-mcp/",
+  "supportUrl": "https://zestssh.com/support",
+  "privacyPolicyUrl": "https://zestssh.com/privacy",
+  "termsOfServiceUrl": "https://zestssh.com/terms",
+  "userConfig": {
+    "token": {
+      "type": "string",
+      "title": "ZestSSH token",
+      "description": "This app's own token from ZestSSH: Settings > AI apps > Add an AI app (it starts with zmcp_). It is sent only to ZestSSH on this computer (127.0.0.1).",
+      "sensitive": true,
+      "required": true
+    },
+    "port": {
+      "type": "number",
+      "title": "Port",
+      "description": "The port ZestSSH shows in Settings > AI apps. Leave 47390 unless you changed it there.",
+      "default": 47390,
+      "min": 1024,
+      "max": 65535
+    }
+  }
+}

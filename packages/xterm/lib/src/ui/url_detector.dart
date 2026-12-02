@@ -16,11 +16,17 @@ class TerminalUrl {
   /// The URL string.
   final String url;
 
+  /// Whether the program in the terminal named this address for the text
+  /// (OSC 8), which then says whatever the program wrote: the address is not
+  /// what is shown. False for an address read out of the text itself.
+  final bool explicit;
+
   const TerminalUrl({
     required this.row,
     required this.startCol,
     required this.endCol,
     required this.url,
+    this.explicit = false,
   });
 
   /// Returns true if the given cell position falls within this URL.
@@ -57,7 +63,12 @@ class UrlDetector {
   int _lastLastLine = -1;
   int _lastBufferLength = -1;
   int _lastTextClock = -1;
+  int _lastLinkClock = -1;
   IndexAwareCircularBuffer<BufferLine>? _lastLines;
+
+  /// The address of a link by its number in a cell ([BufferLine.getLinkId]),
+  /// as the last [scan] was given it.
+  String? Function(int id)? _linkOf;
 
   /// Returns the list of URLs detected in the visible range.
   List<TerminalUrl> get urls => _urls;
@@ -65,11 +76,19 @@ class UrlDetector {
   /// Scans the visible lines in [lines] from [firstLine] to [lastLine]
   /// (inclusive) for URLs. Results are cached and only recomputed when the
   /// visible range, the buffer length or any text changes.
+  ///
+  /// [linkOf] gives the address of a link a program named for its text (OSC
+  /// 8) by the number its cells keep; such text is a link to that address
+  /// whatever it says, and where it also reads as an address itself, the
+  /// address read out of it is no link: one place opens one address, the
+  /// one the terminal was told.
   void scan(
     IndexAwareCircularBuffer<BufferLine> lines,
     int firstLine,
-    int lastLine,
-  ) {
+    int lastLine, {
+    String? Function(int id)? linkOf,
+  }) {
+    _linkOf = linkOf ?? _linkOf;
     // Skip if this exact range of these lines was scanned and no text
     // changed since. (The range and the length alone say nothing of the
     // text: after `clear`, or once the scrollback is full, both stay as
@@ -78,7 +97,8 @@ class UrlDetector {
         firstLine == _lastFirstLine &&
         lastLine == _lastLastLine &&
         lines.length == _lastBufferLength &&
-        BufferLine.textClock == _lastTextClock) {
+        BufferLine.textClock == _lastTextClock &&
+        BufferLine.linkClock == _lastLinkClock) {
       return;
     }
 
@@ -87,6 +107,7 @@ class UrlDetector {
     _lastLastLine = lastLine;
     _lastBufferLength = lines.length;
     _lastTextClock = BufferLine.textClock;
+    _lastLinkClock = BufferLine.linkClock;
 
     final result = <TerminalUrl>[];
 
@@ -113,15 +134,23 @@ class UrlDetector {
         continue;
       }
 
-      // The rows of one run of text, and where each starts in it.
+      // The rows of one run of text, where each starts in it, and the cell of
+      // each code unit of it on its row: a link's columns are cells, and
+      // after a wide character, an emoji or an accent on the row a position
+      // in the text is no column. (Taken for one, the underline and what a
+      // click opened were cells left of the link, on a line such as
+      // "⏺ 🔗 https://...".)
       final starts = <int>[];
       final rows = <int>[];
+      final cells = <int>[];
       final text = StringBuffer();
       var r = row;
       while (true) {
         starts.add(text.length);
         rows.add(r);
-        text.write(lines[r].getText());
+        final read = lines[r].getTextWithCells();
+        text.write(read.text);
+        cells.addAll(read.cells);
         final next = r + 1;
         if (next >= lines.length || rows.length >= _maxRunRows) break;
         if (lines[next].isWrapped ||
@@ -155,14 +184,49 @@ class UrlDetector {
           final from = start > rowStart ? start : rowStart;
           final to = end < rowEnd ? end : rowEnd;
           if (from >= to) continue;
+          final line = lines[rows[i]];
+          final last = cells[to - 1];
+          final lastWidth = line.getWidth(last);
           result.add(TerminalUrl(
             row: rows[i],
-            startCol: from - rowStart,
-            endCol: to - rowStart,
+            startCol: cells[from],
+            endCol: last + (lastWidth < 1 ? 1 : lastWidth),
             url: url,
           ));
         }
       }
+    }
+
+    // The links a program named (OSC 8): each run of cells of one link on a
+    // row, first in the list, and nothing read out of the text where one is.
+    final named = <TerminalUrl>[];
+    final addressOf = _linkOf;
+    if (addressOf != null) {
+      for (var r = firstLine < 0 ? 0 : firstLine; r <= lastLine && r < lines.length; r++) {
+        final line = lines[r];
+        final cells = line.length;
+        var c = 0;
+        while (c < cells) {
+          final id = line.getLinkId(c);
+          if (id == 0) {
+            c++;
+            continue;
+          }
+          var end = c + 1;
+          while (end < cells && line.getLinkId(end) == id) {
+            end++;
+          }
+          final address = addressOf(id);
+          if (address != null) {
+            named.add(TerminalUrl(row: r, startCol: c, endCol: end, url: address, explicit: true));
+          }
+          c = end;
+        }
+      }
+    }
+    if (named.isNotEmpty) {
+      result.removeWhere((read) => named.any((n) => n.row == read.row && n.startCol < read.endCol && read.startCol < n.endCol));
+      result.insertAll(0, named);
     }
 
     _urls = result;
@@ -184,7 +248,9 @@ class UrlDetector {
   /// next row starts with something a link holds.
   static bool _runsOn(String text, BufferLine line, BufferLine next) {
     final rowText = line.getText();
-    if (rowText.length < line.length) return false;
+    // Full to its last cell (a wide character is two cells and one unit of
+    // the text, so the text's length says nothing of that).
+    if (rowText.isEmpty || line.getTrimmedLength(line.length) < line.length) return false;
     final nextText = next.getText();
     if (nextText.isEmpty || !_linkCharacter.hasMatch(nextText[0])) return false;
     if (!_linkCharacter.hasMatch(rowText[rowText.length - 1])) return false;
@@ -216,6 +282,7 @@ class UrlDetector {
     _lastLastLine = -1;
     _lastBufferLength = -1;
     _lastTextClock = -1;
+    _lastLinkClock = -1;
     _lastLines = null;
     _urls = const [];
   }

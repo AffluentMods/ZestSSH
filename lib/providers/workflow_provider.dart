@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:zestssh/features/activity/activity_log.dart';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -8,6 +9,8 @@ import 'package:zestssh/database/database.dart' as db;
 import 'package:zestssh/database/daos/workflows_dao.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
+import 'package:zestssh/features/scripting/script_workflow_step.dart';
+import 'package:zestssh/features/scripting/widgets/script_dialogs.dart' show showScriptCommandQuestion;
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/models/os_kind.dart';
 import 'package:zestssh/models/workflow.dart';
@@ -15,6 +18,7 @@ import 'package:zestssh/providers/automation_provider.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/os_detection_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
+import 'package:zestssh/router/router.dart' show routerProvider;
 import 'package:zestssh/services/notification_service.dart';
 import 'package:zestssh/services/workflow_service.dart';
 import 'package:zestssh/utils/logger.dart';
@@ -130,6 +134,21 @@ final workflowServiceProvider = Provider<WorkflowService>((ref) {
     automationService,
     notice: (kind, title, body) => showWorkflowNotice(ref, kind, title, body),
     osFamilyOf: (connectionId) => workflowOsFamilyOf(ref.read(osDetectionCacheProvider)[connectionId]),
+    // A Script step: with its person there, what its plan did not show is asked
+    // where the app is on screen; with nobody there, it is refused.
+    runScript: (step, {required unattended, cancel}) => runScriptStep(
+      ref.read,
+      step,
+      unattended: unattended,
+      cancel: cancel,
+      ask: (question) {
+        final context = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
+        if (context == null || !context.mounted) return Future.value(false);
+        return showScriptCommandQuestion(context, question);
+      },
+      // Its plan reaches other hosts than the one approved: a notice to look at it.
+      notice: (title, body) => showWorkflowNotice(ref, WorkflowNoticeKind.failed, title, body),
+    ),
   );
 });
 
@@ -182,20 +201,35 @@ class WorkflowNotifier extends StateNotifier<List<Workflow>> {
     _load();
   }
 
+  /// Completes once the first read of the list has ended (read or failed).
+  final _loaded = Completer<void>();
+
   // ── Persistence (Drift database) ─────────────────────────────
 
   Future<void> _load() async {
     try {
       final rows = await _dao.getAll();
-      state = rows.map(_fromDbRow).toList();
-      AppLogger.info('WorkflowNotifier: loaded ${state.length} workflows');
+      if (mounted) state = rows.map(_fromDbRow).toList();
+      AppLogger.info('WorkflowNotifier: loaded ${rows.length} workflows');
     } catch (e, stack) {
       AppLogger.error('WorkflowNotifier: failed to load workflows', e, stack);
-      state = const [];
+      if (mounted) state = const [];
+    } finally {
+      if (!_loaded.isCompleted) _loaded.complete();
     }
   }
 
+  /// The workflow [workflowId] of the list, once the list has been read: the list starts empty and
+  /// is read when something first asks for it, so the first button press or alert match that looked
+  /// at it at once found nothing ("no longer there") where nothing had shown the list yet.
+  Future<Workflow?> findLoaded(String workflowId) async {
+    await _loaded.future;
+    return mounted ? getById(workflowId) : null;
+  }
+
   /// Convert a Drift [db.WorkflowRow] row to the domain [Workflow] model.
+  static Workflow fromDbRow(db.WorkflowRow row) => _fromDbRow(row);
+
   static Workflow _fromDbRow(db.WorkflowRow row) {
     final steps = (jsonDecode(row.stepsJson) as List<dynamic>)
         .map((e) => WorkflowStep.fromJson(e as Map<String, dynamic>))
@@ -210,10 +244,13 @@ class WorkflowNotifier extends StateNotifier<List<Workflow>> {
       lastRunAt: row.lastRunAt,
       notifyOnFailure: row.notifyOnFailure,
       notifyOnSuccess: row.notifyOnSuccess,
+      onEvents: WorkflowEventTrigger.listFromJson(row.eventsJson),
     );
   }
 
   /// Convert a domain [Workflow] model to a Drift [db.WorkflowsCompanion].
+  static db.WorkflowsCompanion toCompanion(Workflow w) => _toCompanion(w);
+
   static db.WorkflowsCompanion _toCompanion(Workflow w) {
     return db.WorkflowsCompanion(
       id: Value(w.id),
@@ -223,6 +260,7 @@ class WorkflowNotifier extends StateNotifier<List<Workflow>> {
       enabled: Value(w.enabled),
       notifyOnFailure: Value(w.notifyOnFailure),
       notifyOnSuccess: Value(w.notifyOnSuccess),
+      eventsJson: Value(w.onEvents.isEmpty ? null : jsonEncode([for (final t in w.onEvents) t.toJson()])),
       createdAt: Value(w.createdAt),
       lastRunAt: Value(w.lastRunAt),
     );
@@ -300,6 +338,48 @@ class WorkflowNotifier extends StateNotifier<List<Workflow>> {
       for (final w in state)
         if (w.id == workflowId) w.copyWith(lastRunAt: when) else w,
     ];
+  }
+
+  /// Keeps what its person said yes to ([approval]) when they looked at the
+  /// plan of step [stepId] of [workflowId], where that step still runs
+  /// [scriptId]: from then on it runs with nobody there too, as they said
+  /// (the tick with it, in place of the one before). Not a change of the
+  /// workflow otherwise.
+  Future<void> notePlanSeen(String workflowId, String stepId, String scriptId, ScriptStepApproval approval) async {
+    final workflow = state.where((w) => w.id == workflowId).firstOrNull;
+    if (workflow == null) return;
+    bool isIt(WorkflowStep s) => s.id == stepId && s.type == WorkflowStepType.script && s.scriptId == scriptId;
+    if (!workflow.steps.any(isIt)) return;
+    await updateWorkflow(workflow.copyWith(steps: [
+      for (final s in workflow.steps) isIt(s) ? s.copyWith(scriptApproval: approval) : s,
+    ]));
+  }
+
+  /// Turns off the events that start the person's own workflow [workflowId], read from the database
+  /// as it is now and written as the events alone. [index]: that trigger alone, kept off (one that
+  /// started too often). None: every event, as unticking it in the editor does (a plain trigger
+  /// goes, one with hosts or a limit of its own stays, off). The list in memory is told too: a later
+  /// change of the workflow from it (its on/off switch, a plan looked at) wrote the trigger back on.
+  Future<void> turnOffEvents(String workflowId, {int? index}) async {
+    final tree = _ref.read(treeDatabaseProvider);
+    final row = await tree.workflowsDao.getById(workflowId);
+    if (row == null) return;
+    final events = WorkflowEventTrigger.listFromJson(row.eventsJson);
+    var off = events;
+    if (index != null) {
+      off = [for (final (i, t) in events.indexed) i == index ? t.copyWith(enabled: false) : t];
+    } else {
+      for (final e in WorkflowEvent.values) {
+        off = WorkflowEventTrigger.ticked(off, e, false);
+      }
+    }
+    await tree.workflowsDao.updateEvents(workflowId, off.isEmpty ? null : jsonEncode([for (final t in off) t.toJson()]));
+    if (mounted && identical(_dao.attachedDatabase, tree)) {
+      state = [
+        for (final w in state)
+          if (w.id == workflowId) w.copyWith(onEvents: off) else w,
+      ];
+    }
   }
 
   /// Toggle a workflow's enabled state.
@@ -460,6 +540,22 @@ class WorkflowNotifier extends StateNotifier<List<Workflow>> {
           doneOf[stepIndex] = 0;
         },
         onStepComplete: (stepIndex, totalSteps, stepResult) {
+          // The one activity log (5.0, step 5.7): each step's host and command, how it ended; by the
+          // person, or the trigger or scheduled task whose run this is, under its approval.
+          final step = runnable.steps.where((s) => s.id == stepResult.stepId).firstOrNull;
+          if (!stepResult.skipped) {
+            unawaited(logActivity(
+              unattended ? _ref.read(treeDatabaseProvider) : _dao.attachedDatabase,
+              actor: actorNow(ActivityActor.person),
+              actorName: workflow.name,
+              hostId: stepResult.connectionId,
+              action: 'step',
+              command: step?.type == WorkflowStepType.execute ? step?.command : (step?.scriptName ?? step?.snippetName),
+              approval: approvalNow(unattended: unattended),
+              outcome: stepResult.success ? 'ok' : (stepResult.needsCredentials ? 'refused' : 'failed'),
+              exitCode: stepResult.exitCode,
+            ));
+          }
           final done = doneOf[stepIndex] = (doneOf[stepIndex] ?? 0) + 1;
           activeNotifier.onStepComplete(
             done >= (hostsOf[stepIndex] ?? 1) ? stepIndex + 1 : stepIndex,

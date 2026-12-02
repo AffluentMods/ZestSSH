@@ -60,6 +60,21 @@ void main() {
       expect(compareVersions('1.5.10', '1.5.9'), greaterThan(0));
     });
 
+    // "5.0.0-rc1" read as 5.0.0 (its last part, "0-rc1", is not a number):
+    // a copy on the release candidate was told it ran the release, and a
+    // candidate of the next patch ("5.0.1-rc1") read as 5.0.0.
+    test('a pre-release is lower than its release, and higher than the release before', () {
+      expect(compareVersions('5.0.0-rc1', '5.0.0'), lessThan(0));
+      expect(compareVersions('5.0.0', '5.0.0-rc1'), greaterThan(0));
+      expect(compareVersions('5.0.0-rc1', '4.3.0'), greaterThan(0));
+      expect(compareVersions('5.0.1-rc1', '5.0.0'), greaterThan(0));
+      expect(compareVersions('5.0.0-rc.2', '5.0.0-rc.10'), lessThan(0));
+      expect(compareVersions('5.0.0-beta', '5.0.0-rc1'), lessThan(0));
+      expect(compareVersions('5.0.0-rc1', '5.0.0-rc1'), 0);
+      expect(compareVersions('5.0.0-rc1+330', '5.0.0-rc1+329'), 0);
+      expect(compareVersions('5.0.0+330', '5.0.0-rc1'), greaterThan(0));
+    });
+
     test('a malformed component is treated as 0, never "newer"', () {
       // A hostile/garbage manifest must not be able to claim it is ahead.
       expect(compareVersions('1.5.x', '1.5.0'), 0);

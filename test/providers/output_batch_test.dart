@@ -191,7 +191,11 @@ void main() {
     expect(body, contains('batch.add(text, data.length)'));
     for (final perChunk in [
       'appendOutput',
-      'SessionLogService.append',
+      // (A raw session log, 5.0, takes the bytes as they came, once a chunk:
+      // SessionLogService.appendBytes, a lookup that does nothing where the
+      // session has no raw log. The text log is written once a batch.)
+      'SessionLogService.append(',
+      'SessionLogService.appendPane',
       'TeamSessionLogs.append',
       'processOutput',
       'sessionDataActivityProvider',

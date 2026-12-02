@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart' show Terminal, TerminalView;
+import 'package:zestssh/features/ai/widgets/ai_panel.dart' show AiDock, aiPanelOpenProvider, aiPendingSelectionProvider;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -26,6 +28,8 @@ import 'package:zestssh/ui/screens/security/lock_curtain.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_search_bar.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_session_view.dart';
 import 'package:zestssh/features/shortcuts/default_bindings.dart';
+import 'package:zestssh/features/terminal_windows/move_to_window.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart' show TerminalWindows, tabMovableToWindow;
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
 import 'package:zestssh/features/shortcuts/shortcut_key.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
@@ -33,6 +37,7 @@ import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/features/workspaces/widgets/workspace_save_dialog.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
+import 'package:zestssh/features/host_cas/host_cert_words.dart';
 import 'package:zestssh/models/pane_layout.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart';
@@ -47,6 +52,9 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/workspace_providers.dart';
 import 'package:zestssh/features/workspaces/widgets/workspace_open_dialog.dart';
+import 'package:zestssh/features/workspaces/workspaces_kept_aside_notice.dart';
+import 'package:zestssh/providers/saved_tab_groups_provider.dart'
+    show SavedWorkspacesKeptAside, savedTabGroupsProvider, savedWorkspacesKeptAsideProvider;
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/router/link_pages.dart' show openAutomationTab, openShellSection;
 import 'package:zestssh/features/automation/automation_tab.dart' show AutomationTab;
@@ -61,6 +69,7 @@ import 'package:zestssh/services/session_ssh.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/services/tray_service.dart';
+import 'package:zestssh/services/app_quit.dart';
 import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/providers/monitor_poll_providers.dart';
 import 'package:zestssh/providers/monitoring_providers.dart';
@@ -106,7 +115,7 @@ import 'package:zestssh/ui/widgets/update_banner.dart';
 import 'package:zestssh/ui/widgets/update_dialog.dart' show showLastUpdateResult, showUpdateDialog;
 import 'package:zestssh/services/update_check_service.dart' show UpdateInfo;
 import 'package:zestssh/providers/update_providers.dart'
-    show UpdateRestart, appBuildNumberProvider, autoUpdateStartProvider, inAppUpdateSupportedProvider, takeLastUpdate, updateOpenSessionCountProvider;
+    show QuitUpdate, UpdateRestart, autoUpdateStartProvider, backgroundUpdateProvider, inAppUpdateSupportedProvider, lastUpdateProvider, updateOpenSessionCountProvider;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
@@ -119,7 +128,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/command_palette_item.dart';
 import 'package:zestssh/ui/widgets/command_palette.dart';
 import 'package:zestssh/services/clipboard_manager.dart';
-import 'package:zestssh/ui/widgets/terminal_paste.dart' show pasteClipboardIntoTerminal;
+import 'package:zestssh/ui/widgets/terminal_paste.dart' show pasteClipboardIntoTerminal, typeDroppedPaths;
 import 'package:zestssh/ui/screens/terminal/widgets/password_prompt_dialog.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/server_question_dialog.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/sign_in_link_dialog.dart';
@@ -156,6 +165,15 @@ import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout, touchDesk
 import 'package:zestssh/features/orchards/setup/setup_command_host.dart' show restoresSavedTabsAtStart;
 import 'package:zestssh/utils/after_next_frame.dart';
 import 'package:zestssh/features/terminal/send_to_server.dart';
+import 'package:zestssh/features/command_window/command_window.dart';
+import 'package:zestssh/features/command_window/command_window_panel.dart';
+import 'package:zestssh/features/button_bar/button_bar_providers.dart';
+import 'package:zestssh/features/button_bar/button_bar_ui.dart' show showButtonBarEditor, toggleButtonBar;
+import 'package:zestssh/features/button_bar/key_mappings.dart' show keyMappingsProvider, keyThatSends;
+import 'package:zestssh/features/button_bar/run_zest_action.dart' show runZestAction;
+import 'package:zestssh/features/button_bar/zest_action.dart' show ZestAction;
+import 'package:zestssh/features/type_password/type_password_picker.dart' show showTypeSavedPassword;
+import 'package:zestssh/features/script_recorder/script_recording_ui.dart' show scriptRecordingMenuLabel, toggleScriptRecording;
 
 /// The main desktop shell with sidebar, tabbed terminals, and status bar.
 ///
@@ -226,12 +244,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// `ref` throws "Cannot use 'ref' after the widget was disposed".
   late final ClipboardManager _clipboardManager;
 
+  /// What a button of a button bar asks of the app (5.0): this shell answers
+  /// ([_runAppAction]) while it is up. Captured, as [_clipboardManager] is,
+  /// for [dispose].
+  late final AppActionRunner _appActions;
+  SessionActionRunner? _sessionActions;
+
   /// Told when a broadcast stops by itself.
   StreamSubscription<String>? _broadcastStops;
-
-  /// A Mac's Quit from outside the app (the Dock, logging out) ends it as
-  /// the app's own Quit does ([_endTheApp]); null on other systems.
-  AppLifecycleListener? _systemQuit;
 
   /// Whether this shell has the Settings pop-up on screen. The provider
   /// says Settings is asked for; this says whether it is shown, which the
@@ -255,10 +275,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // Capture the clipboard manager notifier for use in dispose() - see
     // [_clipboardManager] field doc.
     _clipboardManager = ref.read(clipboardManagerProvider.notifier);
+    _appActions = ref.read(appActionRunnerProvider)..add(_runAppAction);
+    // A button or a key that sends pressed in a terminal window of its own
+    // runs here, where its questions can be asked.
+    if (!_onTouch) {
+      _sessionActions = ref.read(sessionActionRunnerProvider);
+      _sessionActions?.handler = _runForWindow;
+      _sessionActions?.sendFiles = _sendFilesForWindow;
+      _sessionActions?.dictate = _dictateForWindow;
+    }
     _setupCloseConfirmation();
     _setupTray();
+    // A Mac's Quit from outside the app (the Dock, logging out) ends it as
+    // the app's own Quit does ([_endTheApp]), and the databases close after
+    // (AppQuit). Other systems do not ask.
     if (defaultTargetPlatform == TargetPlatform.macOS) {
-      _systemQuit = AppLifecycleListener(onExitRequested: _onSystemQuit);
+      AppQuit.askToEnd = _onSystemQuit;
+      AppQuit.listen();
     }
     // On a phone's or a tablet's large screen (4.0) this shell is
     // Home, at touch size: it counts itself, so that what opens a page or a
@@ -278,7 +311,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _checkDeleteFailures();
     // "Update and restart" quits through here (update_dialog.dart).
     UpdateRestart.endApp = _endForUpdate;
-    if (!_onTouch) _checkLastUpdate();
+    if (!_onTouch) {
+      _checkLastUpdate();
+      // An update downloaded in the background by an earlier run is taken
+      // up now (or its download goes on), whatever the check's schedule.
+      ref.read(backgroundUpdateProvider);
+    }
     // A report that could not be sent last time (spec 8d) is delivered by
     // the ticket poller, which the app starts once the database is open.
     // Register a hardware-level key handler so shortcuts like Ctrl+K work
@@ -334,9 +372,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       ShortcutService.pendingConnection.removeListener(_appIconShortcutSoon);
     }
     HardwareKeyboard.instance.removeHandler(_hardwareKeyHandler);
+    _appActions.remove(_runAppAction);
+    if (_sessionActions?.handler == _runForWindow) _sessionActions?.handler = null;
+    if (_sessionActions?.sendFiles == _sendFilesForWindow) _sessionActions?.sendFiles = null;
+    if (_sessionActions?.dictate == _dictateForWindow) _sessionActions?.dictate = null;
     quickConnectLinkText.removeListener(_quickConnectFromLink);
     _broadcastStops?.cancel();
-    _systemQuit?.dispose();
+    if (AppQuit.askToEnd == _onSystemQuit) AppQuit.askToEnd = null;
     if (UpdateRestart.endApp == _endForUpdate) UpdateRestart.endApp = null;
     // The app locked, as a rule: this screen goes, and can answer nothing more.
     // The window's close and the tray's Quit are the app's own from here
@@ -374,6 +416,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// Returns true if the shortcut was handled (prevents propagation).
   bool _hardwareKeyHandler(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
+    // A key typed into another of the app's windows is that window's.
+    if (_keyboardInAnotherWindow()) return false;
     if (isTouchLayout && _terminalHasFocus()) {
       ref.read(hardwareKeyboardUseProvider.notifier).key(event);
     }
@@ -478,6 +522,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _toggleDictation();
         return true;
       }
+      // The command window (5.0) opens from the terminal the typing is in:
+      // its default (Ctrl+Shift+O) is no terminal input either.
+      if (ref.read(shortcutBindingsProvider).matches(event, ShortcutAction.commandWindow)) {
+        _toggleCommandWindow();
+        return true;
+      }
+      // A new window, from the terminal too: its default (Cmd+N on a Mac)
+      // reaches no shell. (A Mac's menu bar has the key itself.)
+      if (!isTouchLayout &&
+          defaultTargetPlatform != TargetPlatform.macOS &&
+          ref.read(shortcutBindingsProvider).matches(event, ShortcutAction.newWindow)) {
+        unawaited(openNewTerminalWindow(context));
+        return true;
+      }
+      // A key that sends (5.0): a text typed, or a snippet run, in the
+      // terminal the keyboard is in. Only there: never in a field, a dialog
+      // or the command window, and never while ZestSSH is locked.
+      if (_keyThatSends(event)) return true;
       // Everything else flows untouched into TerminalView → pty.
       return false;
     }
@@ -549,6 +611,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _toggleDictation();
       return true;
     }
+    if (!editorFront && bindings.matches(event, ShortcutAction.commandWindow)) {
+      _toggleCommandWindow();
+      return true;
+    }
+    if (!isTouchLayout &&
+        defaultTargetPlatform != TargetPlatform.macOS &&
+        bindings.matches(event, ShortcutAction.newWindow)) {
+      unawaited(openNewTerminalWindow(context));
+      return true;
+    }
 
     // Let all other keys propagate to the terminal
     return false;
@@ -591,7 +663,40 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _terminalHasFocus() {
     final focus = FocusManager.instance.primaryFocus;
     return focus?.debugLabel == 'TerminalPane' ||
-        focus?.context?.findAncestorWidgetOfExactType<TerminalView>() != null;
+        focus?.context?.findAncestorWidgetOfExactType<TerminalView>() != null ||
+        // The command window typing live (5.0): its keys are the terminals'.
+        CommandWindowKeys.liveHasFocus();
+  }
+
+  /// The key Settings binds [action] to, as a menu bar item shows and takes
+  /// it; null where it has none.
+  SingleActivator? _menuShortcut(ShortcutAction action) {
+    final key = ref.read(shortcutBindingsProvider).bindingFor(action);
+    if (key == null) return null;
+    return SingleActivator(
+      LogicalKeyboardKey.findKeyByKeyId(key.keyId) ?? LogicalKeyboardKey(key.keyId),
+      control: key.ctrl,
+      shift: key.shift,
+      alt: key.alt,
+      meta: key.meta,
+    );
+  }
+
+  /// Whether [tab] can go to a window of its own (terminals only).
+  bool _tabMovable(WorkTab tab) => tabMovableToWindow(tab, ref.read(activeSessionsProvider),
+      filesOnly: ref.read(filesOnlySessionsProvider),
+      screens: ref.read(screenSessionsProvider),
+      tmux: tmuxSessionsOf(tab, ref.read(activeSessionsProvider.notifier)));
+
+  /// True when the keyboard is in another window this engine draws (on
+  /// Windows the app's windows of their own are views of this engine, and
+  /// share its keyboard): none of this window's keys act from there.
+  bool _keyboardInAnotherWindow() {
+    final at = FocusManager.instance.primaryFocus?.context;
+    if (at == null || !mounted) return false;
+    final here = View.maybeOf(context);
+    final there = View.maybeOf(at);
+    return here != null && there != null && here != there;
   }
 
   /// True when the keyboard is in a remote screen's picture (4.0): every key
@@ -628,11 +733,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           }
         });
       };
-      TrayService.instance?.onQuit = () async {
-        await MultiWindowService.instance.closeAllWindows();
-        await _commitPendingDeletes();
-        ref.read(activeSessionsProvider.notifier).endAllSessions();
-        await destroyAppWindow();
+      // The tray's Quit ends the app the way the window's close and Cmd+Q do
+      // (the open tabs and the last session kept, each step said on screen,
+      // a second Quit meanwhile waiting for the first). It asks nothing: the
+      // window may be hidden in the tray, where a question would not be seen,
+      // and a Quit from the lock screen's tray goes straight on too.
+      TrayService.instance?.onQuit = () {
+        unawaited(_endTheApp(ask: false));
       };
     } catch (_) {
       // Tray may not be initialised (missing icon asset, etc.)
@@ -765,23 +872,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     String? firstNewTabId;
     String? firstNewSessionId;
     String? activeTabIdToSelect;
-    var freeCapHit = false;
+    // The tabs that were in terminal windows of their own as the app closed.
+    final wereInWindows = <({String tabId, int window})>[];
 
-    for (var i = 0; i < snapshots.length; i++) {
-      final snap = snapshots[i];
-      final liveTree = await _materialiseSnapshotTree(
-        snap.paneTreeOfConnIds,
-        dao: dao,
-        sessionsNotifier: sessionsNotifier,
-        workTabsNotifier: workTabsNotifier,
-        panePaths: snap.panePaths,
-      );
-      if (liveTree == null) {
-        // Out of session quota or every connection vanished - stop here.
-        freeCapHit = true;
-        break;
-      }
-      final firstSid = liveTree.allLeaves.first.sessionIds.first;
+    // Each tab with a session for every host in it, opened as it was (signed
+    // in as another of its accounts, its files only). A tab whose hosts are
+    // all gone is left out and the tabs after it still open; only the plan's
+    // session limit stops them.
+    final opened = await openKeptTabs(
+      snapshots,
+      hostOf: dao.getById,
+      start: (conn, launch) => workTabsNotifier.startWithoutTab(() =>
+          sessionsNotifier.startRestoredSession(conn, asAccount: launch?.account, filesOnly: launch?.files ?? false)),
+      seedPaths: ref.read(sftpPanePathsProvider.notifier).seed,
+    );
+    if (!mounted) return;
+    final freeCapHit = opened.limitReached;
+    for (final (:index, tree: liveTree) in opened.tabs) {
+      final snap = snapshots[index];
+      final firstSid = liveTree.allLeaves.firstWhere((l) => !l.isPlaceholder).sessionIds.first;
       final tabId = workTabsNotifier.createTab(firstSid);
       workTabsNotifier.replaceTabTree(tabId, liveTree);
       if (snap.customName != null) {
@@ -791,11 +900,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       if (snap.colorIndex != null) {
         workTabsNotifier.setTabColor(tabId, snap.colorIndex);
       }
+      if (snap.window case final window?) {
+        wereInWindows.add((tabId: tabId, window: window));
+        continue;
+      }
       firstNewTabId ??= tabId;
       firstNewSessionId ??= firstSid;
-      if (activeTabIndex != null && i == activeTabIndex) {
+      if (activeTabIndex != null && index == activeTabIndex) {
         activeTabIdToSelect = tabId;
       }
+    }
+    // They go back to windows of their own, those that shared one together;
+    // one that cannot go stays a tab here. (Before the tab in front is
+    // picked, so that it is one of this window's.)
+    if (wereInWindows.isNotEmpty && !_onTouch) {
+      await restoreTabsToWindows(TerminalWindows.instance, wereInWindows);
+      if (!mounted) return;
+      final left = ref.read(workTabsProvider).tabs;
+      firstNewTabId ??= left.firstOrNull?.id;
+      firstNewSessionId ??= left.firstOrNull?.sessionIds.firstOrNull;
     }
 
     // Select the previously-active tab (or the first restored one) so that
@@ -821,68 +944,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         AppLocalizations.of(context)!.desktopShellSomeSessionsNotRestored,
       );
     }
-  }
-
-  /// Walk a [paneTreeOfConnIds] and produce a fresh tree with newly spawned
-  /// session ids. Returns null if any connection cannot be resolved or the
-  /// session quota is exhausted (so the caller can stop early).
-  Future<PaneNode?> _materialiseSnapshotTree(
-    PaneNode tree, {
-    required ConnectionsDao dao,
-    required ActiveSessionsNotifier sessionsNotifier,
-    required WorkTabsNotifier workTabsNotifier,
-    Map<String, SftpPanePaths> panePaths = const {},
-  }) async {
-    if (tree is PaneLeaf) {
-      final newSids = <String>[];
-      for (final cid in tree.sessionIds) {
-        final conn = await dao.getById(cid);
-        if (conn == null) continue; // skip vanished connections
-        // Suppress the auto-tab spawn for this session - we're routing it
-        // into a tree we're building ourselves.
-        workTabsNotifier.expectSplitSession();
-        final sid = sessionsNotifier.startRestoredSession(conn);
-        if (sid == null) return null; // free-tier cap hit
-        newSids.add(sid);
-      }
-      if (newSids.isEmpty) return null;
-      // An SFTP leaf gets its remembered folders back under its fresh session
-      // id, before the leaf mounts (remember-last-folder spec, section 1).
-      final restored = panePaths[tree.id];
-      if (tree.type == 'sftp' && restored != null) {
-        ref.read(sftpPanePathsProvider.notifier).seed(newSids.first, restored);
-      }
-      return PaneLeaf(
-        sessionIds: newSids,
-        activeIndex: tree.activeIndex.clamp(0, newSids.length - 1),
-        type: tree.type,
-      );
-    }
-    if (tree is PaneSplit) {
-      final left = await _materialiseSnapshotTree(
-        tree.first,
-        dao: dao,
-        sessionsNotifier: sessionsNotifier,
-        workTabsNotifier: workTabsNotifier,
-        panePaths: panePaths,
-      );
-      if (left == null) return null;
-      final right = await _materialiseSnapshotTree(
-        tree.second,
-        dao: dao,
-        sessionsNotifier: sessionsNotifier,
-        workTabsNotifier: workTabsNotifier,
-        panePaths: panePaths,
-      );
-      if (right == null) return null;
-      return PaneSplit(
-        first: left,
-        second: right,
-        axis: tree.axis,
-        ratio: tree.ratio,
-      );
-    }
-    return null;
   }
 
   /// Legacy flat-list restore (no group structure). Kept as a fallback for
@@ -1022,6 +1083,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         unawaited(ref.read(activeSessionsProvider.notifier).endAllSessions());
       }),
     ]);
+    // An update made ready in the background goes in once the app is gone
+    // (its installer started here; nothing where the quit is an update's).
+    await QuitUpdate.run();
     if (destroy) await destroyAppWindow();
     return true;
   }
@@ -1031,9 +1095,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final _closingStep = ValueNotifier<String?>(null);
 
   /// A Mac's Quit from outside the app (the Dock, logging out): it ends as
-  /// the app's own Quit ends it, or stays where the question was answered no.
-  Future<ui.AppExitResponse> _onSystemQuit() async =>
-      await _endTheApp(destroy: false) ? ui.AppExitResponse.exit : ui.AppExitResponse.cancel;
+  /// the app's own Quit ends it (true), or stays where the question was
+  /// answered no (false). AppQuit closes the databases after a true.
+  Future<bool> _onSystemQuit() => _endTheApp(destroy: false);
 
   /// App quit with delete holds outstanding: commit them before the sessions
   /// close, with a hard 5s timeout so a stalled server can never hang the quit
@@ -1085,11 +1149,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// the installer's log behind Copy details (update_dialog.dart).
   void _checkLastUpdate() {
     unawaited(() async {
-      final running = await ref.read(appVersionProvider.future).catchError((_) => '');
-      if (running.isEmpty || !mounted) return;
-      final runningBuild = await ref.read(appBuildNumberProvider.future);
-      if (!mounted) return;
-      final last = await takeLastUpdate(ref.read(sharedPreferencesProvider), running, runningBuild: runningBuild);
+      // Read once in a run (the background updater waits for it before it
+      // clears away the folder the installer's log is in).
+      final last = await ref.read(lastUpdateProvider.future).catchError((_) => null);
       if (last == null || !mounted) return;
       afterNextFrame((_) {
         if (mounted) showLastUpdateResult(context, last);
@@ -1392,7 +1454,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ref.listen<WorkTabsState>(workTabsProvider, (_, tabs) {
       final dictation = ref.read(dictationProvider);
       final id = dictation.sessionId;
-      if (dictation.listening && id != null && !dictationSessionShown(tabs.activeTab, id)) {
+      if (dictation.listening &&
+          id != null &&
+          !dictationSessionShown(tabs.activeTab, id, inWindows: TerminalWindows.instance.shown.value)) {
         unawaited(ref.read(dictationProvider.notifier).stop());
       }
     });
@@ -1457,6 +1521,29 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         );
         // Clear so subsequent connections re-trigger
         ref.read(hostKeyAutoAcceptProvider.notifier).state = null;
+      }
+    });
+
+    // Saved workspaces that could not be read were kept aside as the list was
+    // read: the person is told once for each value kept aside.
+    ref.listen<SavedWorkspacesKeptAside?>(savedWorkspacesKeptAsideProvider, (prev, next) {
+      if (next == null || !mounted) return;
+      showWorkspacesKeptAsideNotice(context, next);
+      unawaited(ref.read(savedTabGroupsProvider.notifier).keptAsideTold(next));
+    });
+
+    // A host certificate that did not count (5.0): the connection went on, or
+    // asked, by the host's key; the person is told why.
+    ref.listen<HostCertificateNoticeEvent?>(hostCertificateNoticeProvider, (prev, next) {
+      if (next != null && mounted) {
+        showTopSnackBar(
+          context,
+          hostCertificateNoticeText(AppLocalizations.of(context)!, next),
+          isWarning: true,
+          duration: const Duration(seconds: 10),
+          width: 520,
+        );
+        ref.read(hostCertificateNoticeProvider.notifier).state = null;
       }
     });
 
@@ -1908,10 +1995,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   if (sshSid != null) _openSftpForSession(sshSid);
                 case 'mergeGroup':
                   _mergeColorGroupInto(tabId);
+                case 'detach':
+                  // To a window of its own; its sessions go on, still this
+                  // window's (TerminalWindows).
+                  await moveTabToWindow(context, tabId);
                 case 'clearColor':
                   ref.read(workTabsProvider.notifier).setTabColor(tabId, null);
                 default:
-                  if (action.startsWith('color:')) {
+                  if (action.startsWith('moveTo:')) {
+                    final to = int.tryParse(action.substring(7));
+                    if (to != null) await moveTabToWindow(context, tabId, to: to);
+                  } else if (action.startsWith('color:')) {
                     final idx = int.tryParse(action.substring(6));
                     if (idx != null) {
                       ref
@@ -2177,6 +2271,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               // beside whatever the user is looking at, so a bug can be
               // reproduced on screen while the form is open.
               _helpDockIfOpen(),
+              // The in-app AI's panel (5.0), beside whatever is on screen as the Help panel is.
+              _aiDockIfOpen(),
               // The setup guide docks on the right while you work. It was only
               // ever mounted in the retired Modern layout, so the "Setup guide"
               // buttons on Automation, Server Monitor and Snippets did nothing.
@@ -2322,6 +2418,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         PlatformMenu(
           label: l10n.desktopMenuFile,
           menus: [
+            // Another window with tabs of its own (its key as Settings binds
+            // it, Cmd+N unless changed there).
+            PlatformMenuItem(
+              label: l10n.termWindowNewWindow,
+              shortcut: _menuShortcut(ShortcutAction.newWindow),
+              onSelected: () => unawaited(openNewTerminalWindow(context)),
+            ),
             PlatformMenuItem(
               label: l10n.desktopQuickConnect,
               shortcut:
@@ -2429,6 +2532,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               PlatformMenuItem(
                 label: l10n.desktopMenuToggleAlwaysOnTop,
                 onSelected: _toggleAlwaysOnTop,
+              ),
+              // The button bar under the session's header (5.0).
+              PlatformMenuItem(
+                label: buttonBarShows(ref.watch(buttonBarShownProvider),
+                        hasButtons: (() {
+                          final sid = _sessionShownInFront();
+                          return sid != null && ref.read(sessionButtonBarProvider(sid)).buttons.isNotEmpty;
+                        })())
+                    ? l10n.buttonBarHide
+                    : l10n.buttonBarShow,
+                onSelected: _outOfHub(() => toggleButtonBar(context, ref, sessionId: _sessionShownInFront())),
               ),
             ]),
           ],
@@ -2684,6 +2798,183 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final sessions = ref.read(activeSessionsProvider.notifier);
     if (sid != null && (sessions.isScreen(sid) || sessions.isFilesOnly(sid))) sid = null;
     unawaited(toggleDictation(context, ref, sid));
+  }
+
+  /// Runs the key that sends (5.0) [event] is, where it is one and the
+  /// keyboard is in a session's own terminal (a pane, a tmux pane): true then,
+  /// and the key goes no further. Never while ZestSSH is locked, never from
+  /// the command window typing live, a shared session's view or a replay.
+  bool _keyThatSends(KeyEvent event) {
+    final at = FocusManager.instance.primaryFocus?.context;
+    final view = at?.findAncestorWidgetOfExactType<TerminalView>();
+    final sid = at == null || view == null
+        ? null
+        : at.findAncestorWidgetOfExactType<TmuxSessionView>()?.host.sessionId ??
+            ref
+                .read(activeSessionsProvider)
+                .entries
+                .where((e) => identical(e.value.session?.terminal, view.terminal))
+                .map((e) => e.key)
+                .firstOrNull;
+    final mapping = keyThatSends(
+      event,
+      ref.read(keyMappingsProvider),
+      locked: ref.read(isAppLockedProvider),
+      inTerminal: sid != null && _shellInFront && !CommandWindowKeys.liveHasFocus(),
+    );
+    if (mapping == null || sid == null) return false;
+    unawaited(runZestAction(context, ref, mapping.action, sessionId: sid));
+    return true;
+  }
+
+  /// [action] for the session [sessionId], which a terminal window of its
+  /// own shows (a button of its bar or a key that sends, pressed there): as
+  /// a button here runs it, with why nothing ran told to [onRefused].
+  Future<bool> _runForWindow(ZestAction action, String sessionId, bool Function(String why) onRefused) async {
+    if (!mounted) return false;
+    return runZestAction(context, ref, action, sessionId: sessionId, onRefused: (why) {
+      // (Refused after a question that brought this window to the front: said here.)
+      if (!onRefused(why) && mounted) showTopSnackBar(context, why, isWarning: true);
+    });
+  }
+
+  /// Speech to text for the session [sessionId], which a terminal window of
+  /// its own shows (its key or the tab's menu there): as its key here.
+  Future<void> _dictateForWindow(String sessionId, {required void Function(String text) say}) async {
+    if (!mounted || ref.read(isAppLockedProvider)) return;
+    await toggleDictation(context, ref, sessionId, say: say);
+  }
+
+  /// Files for the session [sessionId], which a terminal window of its own
+  /// shows: dropped on its terminal there ([paths]), the image on the
+  /// clipboard ([image], a paste there with no text), or picked now. As this
+  /// window's terminal takes them: an SSH session's server gets them and
+  /// their paths there are typed; any other terminal gets dropped paths as
+  /// they are on this computer.
+  Future<void> _sendFilesForWindow(String sessionId,
+      {List<String>? paths, bool image = false, required void Function(String text) say}) async {
+    if (!mounted || ref.read(isAppLockedProvider)) return;
+    final terminal = ref.read(activeSessionsProvider.notifier).typingTerminalOf(sessionId);
+    if (terminal == null) return say(AppLocalizations.of(context)!.buttonBarNotConnected);
+    if (image) {
+      await pasteImageToServer(context, ref, sessionId: sessionId, terminal: terminal, say: say);
+    } else if (paths == null) {
+      await pickAndSendToTerminal(context, ref, sessionId: sessionId, terminal: terminal, say: say);
+    } else if (sshServiceOfShell(ref.read(activeSessionsProvider)[sessionId]?.session?.shell) != null) {
+      await sendFilesToTerminal(context, ref,
+          sessionId: sessionId,
+          terminal: terminal,
+          files: [for (final p in paths) FileToSend.path(p.split(RegExp(r'[\\/]')).last, p)],
+          say: say);
+    } else {
+      typeDroppedPaths(context, terminal, paths, say: say);
+    }
+  }
+
+  /// One of the app's own actions, asked for by a button of a button bar
+  /// (5.0): done as its key does it. False where it cannot be done here (the
+  /// app locked, an action that is no app action's, a pane action with the
+  /// file editor in front).
+  bool _runAppAction(ShortcutAction action) {
+    if (!mounted || ref.read(isAppLockedProvider)) return false;
+    final editorFront = _editorInFront;
+    switch (action) {
+      case ShortcutAction.commandPalette:
+        unawaited(_showCommandPalette());
+      case ShortcutAction.quickConnect:
+        unawaited(_showQuickConnect());
+      case ShortcutAction.newConnection:
+        ConnectionEditScreen.showAdaptive(context);
+      case ShortcutAction.settings:
+        _openSettingsSection();
+      case ShortcutAction.toggleFullscreen:
+        _toggleFullscreen();
+      case ShortcutAction.supportHub:
+        _toggleSupportHub();
+      case ShortcutAction.lockApp:
+        if (!ref.read(securityLockEnabledProvider)) return false;
+        unawaited(LockCurtain.lockByYou(ref));
+      case ShortcutAction.reopenLastTab:
+        _reopenLastClosedTab();
+      case ShortcutAction.nextTab:
+        _stepTab(1);
+      case ShortcutAction.previousTab:
+        _stepTab(-1);
+      case ShortcutAction.toggleSidebar:
+        ref.read(desktopSettingsUpdaterProvider).toggleSidebarCollapsed();
+      case ShortcutAction.toggleHostPanel:
+        ref.read(desktopSettingsUpdaterProvider).toggleHostPanel();
+      case ShortcutAction.zoomIn:
+        _adjustFontSize(1);
+      case ShortcutAction.zoomOut:
+        _adjustFontSize(-1);
+      case ShortcutAction.resetZoom:
+        _adjustFontSize(0, resetTo: 14.0);
+      case ShortcutAction.toggleAiPanel:
+        _toggleAiPanel();
+      case ShortcutAction.toggleSessionInfo:
+        final current = ref.read(sessionSlidePanelVisibleProvider);
+        ref.read(sessionSlidePanelVisibleProvider.notifier).state = !current;
+      case ShortcutAction.toggleBroadcast:
+        _toggleBroadcast();
+      case ShortcutAction.toggleRecordingMode:
+        _toggleRecordingMode();
+      case ShortcutAction.toggleSftpPanel:
+        _toggleSftp();
+      // What acts on the session in front: not behind the file editor.
+      case ShortcutAction.closeTab ||
+            ShortcutAction.splitRight ||
+            ShortcutAction.splitDown ||
+            ShortcutAction.closeSplit ||
+            ShortcutAction.maximizePane ||
+            ShortcutAction.findInTerminal ||
+            ShortcutAction.copySelection ||
+            ShortcutAction.paste ||
+            ShortcutAction.openTmux ||
+            ShortcutAction.commandWindow when editorFront:
+        return false;
+      case ShortcutAction.closeTab:
+        unawaited(_closeCurrentTab());
+      case ShortcutAction.splitRight:
+        _splitPane(SplitDirection.horizontal);
+      case ShortcutAction.splitDown:
+        _splitPane(SplitDirection.vertical);
+      case ShortcutAction.closeSplit:
+        _closeFocusedPane();
+      case ShortcutAction.maximizePane:
+        _toggleMaximizePane();
+      case ShortcutAction.findInTerminal:
+        _findInTerminal();
+      case ShortcutAction.copySelection:
+        _copySelection();
+      case ShortcutAction.paste:
+        _pasteToTerminal();
+      case ShortcutAction.openTmux:
+        _openTmuxForSelectedTab();
+      case ShortcutAction.commandWindow:
+        _toggleCommandWindow();
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  /// The command window (5.0), docked under the terminals: its key, the
+  /// session's menu and the palette open it and give it the keyboard; with the
+  /// keyboard already in it, its key closes it and gives the keyboard back to
+  /// the terminal in front. (Not behind the file editor, out of sight.)
+  void _toggleCommandWindow() {
+    if (_editorInFront) return;
+    final open = ref.read(commandWindowOpenProvider);
+    final inWindow =
+        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<CommandWindowPanel>() != null;
+    if (open && inWindow) {
+      ref.read(commandWindowOpenProvider.notifier).state = false;
+      ref.read(terminalKeyboardAskProvider.notifier).state++;
+      return;
+    }
+    ref.read(commandWindowOpenProvider.notifier).state = true;
+    ref.read(commandWindowFocusAskProvider.notifier).state++;
   }
 
   String? _sessionShownInFront() {
@@ -3073,6 +3364,36 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       add(l10n.desktopCmdCategorySessions, l10n.desktopShortcutFindInTerminal,
           LucideIcons.search, _findInTerminal,
           shortcut: accel(ShortcutAction.findInTerminal), desc: l10n.paletteDescFind);
+      // A command, or several lines, written under the terminal and sent to
+      // one session or many (5.0).
+      add(l10n.desktopCmdCategorySessions, l10n.commandWindowTitle, LucideIcons.textCursorInput,
+          _toggleCommandWindow,
+          shortcut: accel(ShortcutAction.commandWindow), desc: l10n.shortcutHelpCommandWindow);
+      // The button bar under the session's header (5.0): shown or hidden,
+      // and its editor.
+      final barOf = _sessionShownInFront();
+      final barShown = buttonBarShows(ref.read(buttonBarShownProvider),
+          hasButtons: barOf != null && ref.read(sessionButtonBarProvider(barOf)).buttons.isNotEmpty);
+      add(l10n.desktopCmdCategorySessions, barShown ? l10n.buttonBarHide : l10n.buttonBarShow, LucideIcons.layoutGrid,
+          () => toggleButtonBar(context, ref, sessionId: _sessionShownInFront()),
+          desc: l10n.buttonBarPaletteDesc);
+      add(l10n.desktopCmdCategorySessions, l10n.buttonBarEditBar, LucideIcons.slidersHorizontal,
+          () => unawaited(showButtonBarEditor(context, sessionId: _sessionShownInFront())),
+          desc: l10n.buttonBarPaletteDesc);
+      // A password saved in Keys typed into the session in front, at a sudo,
+      // enable or su prompt (5.0). Into a Telnet or local one it is refused,
+      // and why is said.
+      final typePasswordInto = _sessionShownInFront();
+      if (typePasswordInto != null) {
+        add(l10n.desktopCmdCategorySessions, l10n.typePasswordTitle, LucideIcons.keyRound,
+            () => unawaited(showTypeSavedPassword(context, ref, typePasswordInto)),
+            desc: l10n.typePasswordNote);
+        // What is typed in the session in front as a draft script (5.0), or
+        // Stop recording while it records.
+        add(l10n.desktopCmdCategorySessions, scriptRecordingMenuLabel(l10n, ref, typePasswordInto), LucideIcons.circleDot,
+            () => unawaited(toggleScriptRecording(context, ref, typePasswordInto)),
+            desc: l10n.recordPaletteDesc);
+      }
       // Only with an SSH session in the tab in front: tmux control mode runs
       // over SSH, and offering it on a local shell led to a dead end.
       if (_sshSessionInFront() != null) {
@@ -3171,11 +3492,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // 'Close all tabs' above, so they were duplicate palette entries.
 
     // ── Window ──
-    add(l10n.desktopCmdCategoryWindow, l10n.desktopShortcutToggleFullscreen,
-        LucideIcons.maximize2, _toggleFullscreen,
-        shortcut: accel(ShortcutAction.toggleFullscreen), desc: l10n.paletteDescFullscreen);
-    add(l10n.desktopCmdCategoryWindow, l10n.desktopMenuToggleAlwaysOnTop,
-        LucideIcons.pin, _toggleAlwaysOnTop, desc: l10n.paletteDescAlwaysOnTop);
+    // A computer's: a tablet's large screen has no window of its own (no window service starts there,
+    // main.dart), so both did nothing (platform parity audit, November 2026).
+    if (!_onTouch) {
+      add(l10n.desktopCmdCategoryWindow, l10n.desktopShortcutToggleFullscreen,
+          LucideIcons.maximize2, _toggleFullscreen,
+          shortcut: accel(ShortcutAction.toggleFullscreen), desc: l10n.paletteDescFullscreen);
+      add(l10n.desktopCmdCategoryWindow, l10n.desktopMenuToggleAlwaysOnTop,
+          LucideIcons.pin, _toggleAlwaysOnTop, desc: l10n.paletteDescAlwaysOnTop);
+      // Another window with tabs of its own, and the tab in front to a
+      // window of its own: their sessions are still this window's.
+      add(l10n.desktopCmdCategoryWindow, l10n.termWindowNewWindow, LucideIcons.copyPlus,
+          () => unawaited(openNewTerminalWindow(context)),
+          shortcut: accel(ShortcutAction.newWindow), desc: l10n.paletteDescNewWindow);
+      final front = ref.read(workTabsProvider).activeTab;
+      if (front != null && !_editorInFront && _tabMovable(front)) {
+        add(l10n.desktopCmdCategoryWindow, l10n.pillDetachToNewWindow, LucideIcons.externalLink,
+            () => unawaited(moveTabToWindow(context, front.id)), desc: l10n.paletteDescDetachTab);
+      }
+    }
 
     // ── Navigate ──
     add(l10n.desktopCmdCategoryNavigate, l10n.desktopConnections, LucideIcons.server,
@@ -3253,6 +3588,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         () => _openHelp(HelpPage.contactSupport), desc: l10n.paletteDescWriteSupport);
     add(l10n.desktopMenuHelp, l10n.ticketsTitle, LucideIcons.inbox,
         () => _openHelp(HelpPage.tickets), desc: l10n.paletteDescTickets);
+    add(l10n.desktopMenuHelp, kInAppAiName, LucideIcons.sparkles, _toggleAiPanel,
+        shortcut: accel(ShortcutAction.toggleAiPanel), desc: l10n.aiPaletteDesc);
     if (ref.read(assistantOfferedHereProvider).valueOrNull != false) {
       add(l10n.desktopMenuHelp, l10n.astryxTitle, LucideIcons.sparkles,
           () => _openHelp(HelpPage.askAstryx), desc: l10n.astryxPaletteDesc);
@@ -3826,9 +4163,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
       // The split-spawned session must NOT get its own tab - it lives in
       // the active tab's split tree.
-      ref.read(workTabsProvider.notifier).expectSplitSession();
       // The split signs in as the session it is split from.
-      final newSessionId = ref.read(activeSessionsProvider.notifier).startLike(sourceSessionId, conn);
+      final newSessionId = ref
+          .read(workTabsProvider.notifier)
+          .startWithoutTab(() => ref.read(activeSessionsProvider.notifier).startLike(sourceSessionId, conn));
       if (newSessionId == null) {
         showTopSnackBar(context,
             l10n.desktopShellFreeTierLimit(freeSessionLimit),
@@ -3958,6 +4296,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _handleKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return;
+    if (_keyboardInAnotherWindow()) return;
 
     final isCtrl = HardwareKeyboard.instance.isControlPressed;
     final isShift = HardwareKeyboard.instance.isShiftPressed;
@@ -4117,6 +4456,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // none.)
 
     // Ctrl+Shift+S → Toggle SFTP panel
+    if (bindings.matches(event, ShortcutAction.toggleAiPanel)) {
+      _toggleAiPanel();
+      return;
+    }
+
     if (bindings.matches(event, ShortcutAction.toggleSftpPanel)) {
       _toggleSftp();
       return;
@@ -4151,21 +4495,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
   }
 
-  /// The number pad's twins of the keys zoom is bound to by default: Ctrl
-  /// and the pad's +, - or 0 zoom as Ctrl and =, - or 0 do, while zoom is
-  /// bound to those (with the same other keys held).
-  static final Map<int, LogicalKeyboardKey> _padTwins = {
-    LogicalKeyboardKey.equal.keyId: LogicalKeyboardKey.numpadAdd,
-    LogicalKeyboardKey.minus.keyId: LogicalKeyboardKey.numpadSubtract,
-    LogicalKeyboardKey.digit0.keyId: LogicalKeyboardKey.numpad0,
-  };
-
   /// [action]'s key as Settings binds it, or that key's twin on the number
-  /// pad ([_padTwins]).
+  /// pad ([numberPadTwin]; a terminal window of its own zooms by them too).
   bool _matchesOrPadTwin(ShortcutBindings bindings, KeyEvent event, ShortcutAction action) {
     if (bindings.matches(event, action)) return true;
     final binding = bindings.bindingFor(action);
-    final twin = _padTwins[binding?.keyId];
+    final twin = numberPadTwin(binding?.keyId);
     if (binding == null || twin == null || event.logicalKey != twin) return false;
     return ShortcutKey(
       keyId: twin.keyId,
@@ -4500,6 +4835,28 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     } finally {
       if (mounted) setState(() => _hubHiddenForCapture = false);
     }
+  }
+
+  /// The in-app AI's panel (5.0), a layout sibling of the content as the Help panel is. Nothing while
+  /// closed.
+  Widget _aiDockIfOpen() {
+    if (!ref.watch(aiPanelOpenProvider)) return const SizedBox.shrink();
+    return const AiDock();
+  }
+
+  /// The AI panel's shortcut and palette entry: opens it, offering what is selected in the terminal
+  /// the keyboard is in as an attachment (nothing goes unless the person attaches it), or closes it.
+  void _toggleAiPanel() {
+    final open = ref.read(aiPanelOpenProvider);
+    if (!open) {
+      final view = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TerminalView>();
+      final selection = view?.controller?.selection;
+      if (view != null && selection != null) {
+        final text = view.terminal.buffer.getText(selection);
+        if (text.trim().isNotEmpty) ref.read(aiPendingSelectionProvider.notifier).state = text;
+      }
+    }
+    ref.read(aiPanelOpenProvider.notifier).state = !open;
   }
 
   /// The Help panel as a layout sibling of the content, in every layout, so

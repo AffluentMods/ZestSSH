@@ -290,6 +290,28 @@ bool windowsDriveIsEmptySync(String root) {
   return windowsDiskSpaceSync(root) == null;
 }
 
+/// Free and total bytes of the disk holding [directory] on this device, or
+/// null where the system cannot say: Windows' own call ([windowsDiskSpace]),
+/// elsewhere `df -Pk` (its data row is filesystem, 1024-blocks, used,
+/// available, capacity, mounted on).
+Future<({int free, int total})?> localDiskSpace(String directory) async {
+  try {
+    if (Platform.isWindows) return await windowsDiskSpace(directory);
+    final res = await Process.run('df', ['-Pk', directory]);
+    if (res.exitCode != 0) return null;
+    final lines = res.stdout.toString().trim().split('\n');
+    if (lines.length < 2) return null;
+    final cols = lines[1].trim().split(RegExp(r'\s+'));
+    if (cols.length < 4) return null;
+    final totalKb = int.tryParse(cols[1]);
+    final availKb = int.tryParse(cols[3]);
+    if (totalKb == null || availKb == null) return null;
+    return (free: availKb * 1024, total: totalKb * 1024);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Free and total bytes of the volume holding [directory] (a drive root, a
 /// folder or a `\\server\share` path), or null when Windows cannot say.
 ///

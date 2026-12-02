@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:zestssh/models/workflow.dart' show WorkflowEvent;
+import 'package:zestssh/models/workflow_event.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +10,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:zestssh/features/triggers/trigger_pattern_check.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/host_cas/host_cas.dart' show hostCertificateTrustIn;
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/models/workflow.dart' show WorkflowStep;
@@ -506,8 +510,10 @@ class AutomationService {
   bool _disposed = false;
 
   /// How a saved host is signed in to ([TaskSignIn]): as a session to it is,
-  /// in the app. Without it (tests of what a task does with a connection it
-  /// was given) the host is dialled at the address it is saved with.
+  /// in the app, through the host's proxy where it has one. Without it (tests
+  /// of what a task does with a connection it was given) the host is dialled
+  /// at the address it is saved with, and one set to go through a proxy is
+  /// refused.
   final TaskSignIn? _signIn;
 
   /// Whom a host with no key chosen is signed in as: Settings' default user,
@@ -535,6 +541,9 @@ class AutomationService {
 
   /// Execute a command on a saved connection by ID or label.
   ///
+  /// (Signed in through the sign-in scripts use; the command code stays here
+  /// for now: the follow-up is noted at automationServiceProvider, 5.0 step 5.)
+  ///
   /// [unattended] MUST be `true` for any run that fires with no user present -
   /// scheduled workflows, `zestssh://` deep links, external intents, API-key
   /// automation. When true, the target identity's credential is only used if
@@ -543,6 +552,22 @@ class AutomationService {
   /// user clicked Run) and internal callers like the agentless monitor leave it
   /// at the default `false` and are never gated.
   Future<AutomationResult> executeCommand({
+    required String connectionId,
+    required String command,
+    Duration timeout = const Duration(seconds: 30),
+    bool unattended = false,
+  }) async {
+    final result = await _executeCommand(connectionId: connectionId, command: command, timeout: timeout, unattended: unattended);
+    // A command that ran and failed is an event (5.0, step 5.5): its host and exit code, never its output.
+    final code = result.exitCode;
+    if (!result.success && code != null && code != 0) {
+      WorkflowEvents.fire(WorkflowEventData(WorkflowEvent.commandFailed,
+          hostId: await resolveConnectionId(connectionId) ?? connectionId, exitCode: code));
+    }
+    return result;
+  }
+
+  Future<AutomationResult> _executeCommand({
     required String connectionId,
     required String command,
     Duration timeout = const Duration(seconds: 30),
@@ -584,6 +609,19 @@ class AutomationService {
       return _runSignedIn(connection, signIn, command: command, timeout: timeout, unattended: unattended);
     }
 
+    // Without the session's sign-in (only where none was given: the app always gives it), the
+    // host is dialled at the address it is saved with, which goes through no proxy. A host set to
+    // go through one is refused here, never reached past it (a value that cannot be read counts).
+    final proxy = connection.proxy;
+    if (proxy != null && proxy.isNotEmpty && (ProxySetting.decode(proxy)?.isProxy ?? true)) {
+      return const AutomationResult(
+        success: false,
+        output: '',
+        error: 'This host goes through a proxy, which this way of running a command does not use. Nothing was sent.',
+        elapsed: Duration.zero,
+      );
+    }
+
     final ({
       String username,
       String? password,
@@ -616,27 +654,7 @@ class AutomationService {
       command: command,
       timeout: timeout,
       compatibilityMode: connection.compatibilityMode,
-    );
-  }
-
-  /// Execute a command by explicit host/user/port (no saved connection needed).
-  Future<AutomationResult> executeOnHost({
-    required String host,
-    required String username,
-    int port = 22,
-    String? password,
-    required String command,
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    _assertNotDisposed();
-
-    return _execute(
-      host: host,
-      port: port,
-      username: username,
-      password: password,
-      command: command,
-      timeout: timeout,
+      hostId: connection.id,
     );
   }
 
@@ -892,6 +910,7 @@ class AutomationService {
     required Duration timeout,
     SSHSocket? socket,
     bool compatibilityMode = false,
+    String? hostId,
   }) async {
     final stopwatch = Stopwatch()..start();
     final progress = _TaskProgress();
@@ -908,6 +927,21 @@ class AutomationService {
         throw TimeoutException('TCP connect timed out', timeout);
       });
 
+      // The host's key, and its certificate where it showed one: a
+      // certificate that counts settles it with no question, as for a
+      // session; one that does not is logged, and the key is checked as any
+      // host's is for a run with nobody there.
+      Future<bool> verifyHostKey(SSHHostKey hostKey) async {
+        if (hostCertificateSettles(hostKey,
+            whyNot: (check) => AppLogger.warning(
+                'Automation: host certificate of $host:$port not accepted (${check.problem!.name}); checking its key'))) {
+          return true;
+        }
+        final key = await _verifyHostKey(host, port, hostKey);
+        if (key != HostKeyVerifyResult.trusted) keyRefused = key;
+        return key == HostKeyVerifyResult.trusted;
+      }
+
       client = SSHClient(
         socket,
         username: username,
@@ -923,11 +957,12 @@ class AutomationService {
         // prompt (once) and fails every other prompt closed (empty).
         onUserInfoRequest: KeyboardInteractiveAnswerer(password: password)
             .handler,
-        onVerifyHostKey: (String type, Uint8List fingerprint) async {
-          final key = await _verifyHostKey(host, port, type, fingerprint);
-          if (key != HostKeyVerifyResult.trusted) keyRefused = key;
-          return key == HostKeyVerifyResult.trusted;
-        },
+        // Host certificates offered and checked with the authorities of the
+        // host's space (your Tree) that cover it, as a session's are.
+        hostCertificates: await hostCertificateTrustIn(_db, host, port, hostId: hostId),
+        onVerifyHostCertificate: (String type, Uint8List key, SSHHostCertificateCheck certificate) =>
+            verifyHostKey(SSHHostKey(type: type, bytes: key, certificate: certificate)),
+        onVerifyHostKey: (String type, Uint8List key) => verifyHostKey(SSHHostKey(type: type, bytes: key)),
         keepAliveInterval: const Duration(seconds: 15),
       );
       _activeClients.add(client);
@@ -1153,11 +1188,10 @@ class AutomationService {
   Future<HostKeyVerifyResult> _verifyHostKey(
     String host,
     int port,
-    String type,
-    Uint8List fingerprint,
+    SSHHostKey hostKey,
   ) async {
     final knownHostsService = KnownHostsService(_db.knownHostsDao);
-    final hostKey = SSHHostKey(type: type, bytes: fingerprint);
+    final type = hostKey.type;
     final result = (await knownHostsService.verify(host, port, hostKey, tellsPerson: false)).result;
 
     switch (result) {

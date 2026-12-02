@@ -55,6 +55,13 @@ class TelnetService implements ShellService {
     _socket = await openSocket(host, port, timeout: connectTimeout);
     _isConnected = true;
     _connectionStateController.add(true);
+    // A write to a host that has closed the connection fails through the socket's done future
+    // (Broken pipe, Connection reset by peer on Linux and macOS): it ends the session as onError does,
+    // instead of reaching the zone as an error nobody handles.
+    _socket!.done.then<void>((_) {}, onError: (Object error) {
+      _isConnected = false;
+      AppLogger.warning('Telnet write to $host:$port failed: $error');
+    });
 
     _socket!.listen(
       _handleData,
@@ -73,46 +80,63 @@ class TelnetService implements ShellService {
     AppLogger.info('Telnet connected to $host:$port');
   }
 
-  /// Process incoming data, stripping Telnet control sequences.
+  /// Where the reading of the host's bytes stands at the end of a read: a
+  /// read can end anywhere in a command (after its IAC, after its verb, in
+  /// a subnegotiation), and the command goes on in the next read.
+  _TelnetRead _read = _TelnetRead.text;
+
+  /// The verb of a command whose option byte has not come yet.
+  int _pendingVerb = 0;
+
+  /// Hands [data] to the reading of the host's bytes as if it came from the
+  /// socket.
+  @visibleForTesting
+  void debugRead(Uint8List data) => _handleData(data);
+
+  /// Process incoming data, stripping Telnet control sequences. A command
+  /// cut by the end of a read is carried into the next ([_read]), never
+  /// shown as text.
   void _handleData(Uint8List data) {
     final output = <int>[];
-    var i = 0;
 
-    while (i < data.length) {
-      if (data[i] == _iac && i + 1 < data.length) {
-        final cmd = data[i + 1];
-        if (cmd == _will || cmd == _wont || cmd == _do || cmd == _dont) {
-          if (i + 2 < data.length) {
-            _handleOption(cmd, data[i + 2]);
-            i += 3;
-            continue;
+    for (final b in data) {
+      switch (_read) {
+        case _TelnetRead.text:
+          if (b == _iac) {
+            _read = _TelnetRead.command;
+          } else {
+            output.add(b);
           }
-        } else if (cmd == _sb) {
-          // Skip sub-negotiation
-          final seIndex = _findSE(data, i + 2);
-          i = seIndex + 1;
-          continue;
-        } else if (cmd == _iac) {
-          // Escaped IAC → literal 255
-          output.add(_iac);
-          i += 2;
-          continue;
-        }
+        case _TelnetRead.command:
+          if (b == _iac) {
+            // Escaped IAC: a literal 255.
+            output.add(_iac);
+            _read = _TelnetRead.text;
+          } else if (b == _will || b == _wont || b == _do || b == _dont) {
+            _pendingVerb = b;
+            _read = _TelnetRead.option;
+          } else if (b == _sb) {
+            _read = _TelnetRead.subnegotiation;
+          } else {
+            // A command of two bytes (NOP, Go Ahead, Data Mark and the
+            // like): nothing to show and nothing to answer.
+            _read = _TelnetRead.text;
+          }
+        case _TelnetRead.option:
+          _handleOption(_pendingVerb, b);
+          _read = _TelnetRead.text;
+        case _TelnetRead.subnegotiation:
+          // Its bytes are skipped up to IAC SE; nothing is kept of them.
+          if (b == _iac) _read = _TelnetRead.subnegotiationIac;
+        case _TelnetRead.subnegotiationIac:
+          // IAC SE ends it; IAC IAC is a 255 inside it.
+          _read = b == _se ? _TelnetRead.text : _TelnetRead.subnegotiation;
       }
-      output.add(data[i]);
-      i++;
     }
 
     if (output.isNotEmpty) {
       _stdoutController.add(Uint8List.fromList(output));
     }
-  }
-
-  int _findSE(Uint8List data, int start) {
-    for (var i = start; i < data.length - 1; i++) {
-      if (data[i] == _iac && data[i + 1] == _se) return i + 1;
-    }
-    return data.length;
   }
 
   void _handleOption(int command, int option) {
@@ -177,4 +201,22 @@ class TelnetService implements ShellService {
 
   @override
   Stream<bool> get connectionState => _connectionStateController.stream;
+}
+
+/// Where [TelnetService] stands in the host's bytes between two reads.
+enum _TelnetRead {
+  /// Text for the terminal.
+  text,
+
+  /// After an IAC: the command's verb comes next.
+  command,
+
+  /// After WILL, WONT, DO or DONT: the option comes next.
+  option,
+
+  /// Inside a subnegotiation, up to its IAC SE.
+  subnegotiation,
+
+  /// After an IAC inside a subnegotiation.
+  subnegotiationIac,
 }

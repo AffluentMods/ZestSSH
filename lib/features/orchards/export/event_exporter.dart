@@ -724,6 +724,7 @@ class OrchardEventExporter {
         _english,
         who: _who(event.uid, names),
         item: name ?? _english.crateItemUnnamed,
+        why: event.why,
       ),
     );
   }

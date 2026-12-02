@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/services/ssh_service.dart';
+import 'package:zestssh/services/proxy_dialer.dart' show ProxyRoute;
 import 'package:zestssh/services/ssh_auth_prompts.dart';
 import 'package:zestssh/utils/logger.dart';
 
@@ -273,6 +274,13 @@ class SerialOverSshService implements ShellService {
   /// Host key verification callback.
   final HostKeyVerifyCallback onHostKeyVerify;
 
+  /// The host certificate authorities trusted for the console server (5.0),
+  /// as for a host ([SshService.hostCertificates]): where it offers
+  /// certificates, host certificates are offered ahead of plain keys, and a
+  /// certificate the server shows comes to [onHostKeyVerify] on its
+  /// [SSHHostKey.certificate]. Null changes nothing.
+  final SSHHostCertificateTrust? hostCertificates;
+
   /// Optional connection progress logger.
   final ConnectionLogCallback? onLog;
 
@@ -310,12 +318,19 @@ class SerialOverSshService implements ShellService {
     this.passwordAfterKey,
     required this.serialConfig,
     required this.onHostKeyVerify,
+    this.hostCertificates,
     this.onLog,
     this.onServerQuestion,
     this.onSignInNotice,
     this.compatibilityMode = false,
     this.connectTimeout = const Duration(seconds: 15),
+    this.proxy,
   });
+
+  /// The way through the console server's proxy (5.0), where it has one:
+  /// the connection is made through it, as an SSH host's is
+  /// ([openSshSocket]).
+  final ProxyRoute? proxy;
 
   /// How long the connection to the console server may take to open
   /// (Settings).
@@ -338,7 +353,7 @@ class SerialOverSshService implements ShellService {
     );
 
     onLog?.call('Resolving $host...');
-    final socket = await openSshSocket(host, port, connectTimeout);
+    final socket = await openSshSocket(host, port, connectTimeout, proxy: proxy, user: username, onLog: onLog);
     onLog?.call('tcp_connect: Connected to $host:$port');
 
     onLog?.call('ssh_session: Starting SSH-2.0 protocol negotiation');
@@ -369,6 +384,32 @@ class SerialOverSshService implements ShellService {
     );
     final links = SignInLinkBanners(onSignInNotice, deadline: deadline, withdrawn: questionsWithdrawn.future, onLog: onLog);
 
+    // The console server's key, and its certificate where it showed one
+    // (offered only where an authority is trusted for it: [hostCertificates]).
+    Future<bool> verifyHostKey(String type, Uint8List keyBlob, SSHHostCertificateCheck? certificate) async {
+      onLog?.call('ssh_hostkey: Verifying host key ($type)');
+      if (certificate != null) onLog?.call('ssh_hostkey: ${hostCertificateLogLine(certificate)}');
+      final sshHostKey = SSHHostKey(type: type, bytes: keyBlob, certificate: certificate);
+      // (The clock stops while its person is asked about this key, as in
+      // SshService for a host: it ran, and whoever read a fingerprint for
+      // longer than a server is given had the sign-in time out.)
+      final bool accepted;
+      try {
+        accepted = await deadline.whileAsking(() => onHostKeyVerify(host, port, sshHostKey));
+      } on HostKeyNotAccepted catch (e) {
+        onLog?.call('ssh_hostkey: Host key REJECTED (${e.why.name})');
+        rethrow;
+      }
+      onLog?.call(accepted
+          ? 'ssh_hostkey: Host key accepted'
+          : 'ssh_hostkey: Host key REJECTED');
+      return accepted;
+    }
+
+    if (hostCertificates?.offersCertificates ?? false) {
+      onLog?.call('ssh_hostkey: Offering host certificates first: a certificate authority is trusted for this host');
+    }
+
     _client = SSHClient(
       socket,
       username: username,
@@ -385,24 +426,10 @@ class SerialOverSshService implements ShellService {
         onLog?.call('ssh_auth: Server sent a login banner');
         links.banner(message);
       },
-      onVerifyHostKey: (String type, Uint8List keyBlob) async {
-        onLog?.call('ssh_hostkey: Verifying host key ($type)');
-        final sshHostKey = SSHHostKey(type: type, bytes: keyBlob);
-        // (The clock stops while its person is asked about this key, as in
-        // SshService for a host: it ran, and whoever read a fingerprint for
-        // longer than a server is given had the sign-in time out.)
-        final bool accepted;
-        try {
-          accepted = await deadline.whileAsking(() => onHostKeyVerify(host, port, sshHostKey));
-        } on HostKeyNotAccepted catch (e) {
-          onLog?.call('ssh_hostkey: Host key REJECTED (${e.why.name})');
-          rethrow;
-        }
-        onLog?.call(accepted
-            ? 'ssh_hostkey: Host key accepted'
-            : 'ssh_hostkey: Host key REJECTED');
-        return accepted;
-      },
+      hostCertificates: hostCertificates,
+      onVerifyHostCertificate: (String type, Uint8List keyBlob, SSHHostCertificateCheck certificate) =>
+          verifyHostKey(type, keyBlob, certificate),
+      onVerifyHostKey: (String type, Uint8List keyBlob) => verifyHostKey(type, keyBlob, null),
       onAuthenticated: () {
         AppLogger.info('Serial-over-SSH authenticated to $host:$port');
         onLog?.call('ssh_auth: SSH_AUTH_SUCCESS - authenticated');

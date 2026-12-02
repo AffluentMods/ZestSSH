@@ -35,7 +35,8 @@ void main() {
       );
 
   group('a review of the check', () {
-    bool refused(String pattern) => checkTriggerPattern(pattern, ignoreCase: false).refused;
+    // (As the app asks: flags in front, `(?i)`, are taken off first.)
+    bool refused(String pattern) => triggerPatternCheck(pattern, caseSensitive: true).refused;
 
     // Each of these ran for seconds on a line of under 200 characters, and doubled
     // with each more, with no way to stop it, on the isolate the screen shares.
@@ -407,6 +408,95 @@ void main() {
     });
   });
 
+  // Each of these passed, read against 4096 characters of a line, and took from
+  // a third of a second to five seconds on one line of a's (found in a review):
+  // the ways through a pattern were allowed up to 16,384 for each place a match
+  // may start, whatever else the pattern cost.
+  group('what passes costs little on any one line', () {
+    TriggerPatternCheck check(String pattern) => triggerPatternCheck(pattern, caseSensitive: true);
+    final looks = [for (final c in 'abcdefghijklmnopqrstuvwxyz'.split('')) '(?=.*$c)'].join();
+
+    test('too many ways through, with no loop at all, are refused from ten choices on', () {
+      for (final pattern in [r'(?:a?){14}b', r'(?:a?){13}b', '${'a?' * 14}b', '${'a?' * 10}b', r'(?:\d?){12}x', r'(?:\w?\d?){6}!']) {
+        expect(check(pattern).refused, isTrue, reason: pattern);
+        expect(triggerRegExp(pattern, caseSensitive: true), isNull, reason: pattern);
+      }
+    });
+
+    test('the few ways people write, and choices that are one way for any text, read a whole line', () {
+      for (final pattern in [
+        r'\d?\d?\d?x',
+        '${'a?' * 8}b',
+        r'v?\d+\.\d+(\.\d+)?(-\w+)?',
+        r'([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}',
+        r'(GET|POST|PUT|DELETE|PATCH|HEAD) /\S* HTTP',
+        '(?:${List.generate(250, (i) => String.fromCharCodes([0x61 + i ~/ 10, 0x61 + i % 10])).join('|')})',
+        '${'(a|b)' * 200}x',
+        r'.*x',
+        r'user(name)?:.*x',
+        r'(.)+x',
+        r'^(?!.*DEBUG).*ERROR',
+      ]) {
+        expect(check(pattern).refused, isFalse, reason: pattern);
+        expect(check(pattern).maxLine, kTriggerMaxLineChars, reason: pattern);
+      }
+    });
+
+    test('many ways with a loop to go through for each read less of a line', () {
+      expect(check(r'a?a?a?.*x').maxLine, inExclusiveRange(2048, kTriggerMaxLineChars));
+      expect(check(r'a?a?a?a?a?a?.*x').maxLine, inInclusiveRange(512, 1024));
+      expect(check('${looks}x').maxLine, inInclusiveRange(1024, 2048));
+      expect(check('${'a?' * 6}foo.*bar.*baz').maxLine, inExclusiveRange(128, kTriggerMaxOverlapLineChars));
+      expect(check('${'a?' * 8}.*x').refused, isTrue);
+    });
+
+    test('a loop around what can read nothing reads less of a line', () {
+      for (final pattern in [r'(.?)+x', r'(a?)+$', r'(|a)+$', r'(?:\B|a)+b', r'(.|^)+x', r'(?:a*)*', r'(\s?\w?)+!']) {
+        final found = check(pattern);
+        if (found.refused) continue;
+        expect(found.maxLine, lessThanOrEqualTo(kTriggerMaxEmptyLoopLineChars), reason: pattern);
+      }
+      expect(check(r'(.?)+x').maxLine, kTriggerMaxEmptyLoopLineChars);
+      expect(check(r'(?:\B|a)+b').maxLine, kTriggerMaxEmptyLoopLineChars);
+      expect(check(r'(a?){3}x').maxLine, kTriggerMaxLineChars, reason: 'three times is no loop');
+    });
+
+    test('and each comes back in good time on the line that cost it most', () {
+      final lines = ['${'a' * 4095}!', 'a' * 4096, '${'x' * 4071}abcdefghijklmnopqrstuvwxy'];
+      for (final pattern in [
+        r'(?:a?){14}b',
+        r'(?:a?){13}b',
+        '${'a?' * 14}b',
+        '${'a?' * 8}b',
+        r'(.?)+x',
+        r'(a?)+$',
+        r'(|a)+$',
+        r'(?:\B|a)+b',
+        r'(.)+x',
+        r'((?=a)a)+$',
+        r'(?ms)(.|^)+x',
+        r'([\d\D])+a$',
+        r'.*x',
+        r'a?a?a?.*x',
+        r'a?a?a?a?a?a?.*x',
+        '${looks}x',
+        '${'(a|b)' * 200}x',
+        '${'a?' * 6}foo.*bar.*baz',
+      ]) {
+        final regex = triggerRegExp(pattern, caseSensitive: true);
+        if (regex == null) continue;
+        final found = check(pattern);
+        for (final line in lines) {
+          final took = Stopwatch()..start();
+          regex.firstMatch(found.bound(line));
+          // (Generous for a machine busy with other tests: they take a tenth of a
+          // second or so here, and took up to five before.)
+          expect(took.elapsed, lessThan(const Duration(seconds: 4)), reason: pattern);
+        }
+      }
+    });
+  });
+
   test('every odd thing a regular expression can hold is read without a fault, in good time', () {
     const tokens = <String>[
       'a', 'b', '.', r'\d', r'\D', r'\w', r'\W', r'\s', r'\S', '(', ')', '(?:', '(?=', '(?!', '(?<=', '(?<!', '(?<n>', '[ab]',
@@ -424,7 +514,7 @@ void main() {
       }
       read++;
       final check = checkTriggerPattern(pattern, ignoreCase: i.isEven);
-      expect(check.refused ? 0 : check.maxLine, anyOf(0, kTriggerMaxLineChars, kTriggerMaxOverlapLineChars), reason: pattern);
+      expect(check.refused ? 0 : check.maxLine, anyOf(0, inInclusiveRange(200, kTriggerMaxLineChars)), reason: pattern);
     }
     expect(read, greaterThan(1000));
   });
@@ -435,12 +525,24 @@ void main() {
       '(${'[ab]|' * 200}c)*d',
       '(${'.|' * 300}.)+x',
       '${'.*a' * 150}x',
-      '${'(a|b)' * 200}x',
+      '${'(a|a?)' * 160}x',
+      '${'[ab]?' * 200}x',
       '(((((a{1,64}){1,64}){1,64}){1,64}){1,64})',
     ]) {
       expect(pattern.length, lessThanOrEqualTo(kTriggerMaxPatternChars));
       expect(checkTriggerPattern(pattern, ignoreCase: false).refused, isTrue, reason: pattern);
     }
+    // Two hundred choices between two letters are one way through for any text,
+    // and many alternatives are as many places to go on to, each a set to look at.
+    for (final pattern in [
+      '${'(a|b)' * 200}x',
+      '(?:${List.generate(250, (i) => String.fromCharCode(0x4e00 + i)).join('|')})+x',
+      '${'.{0,64}a' * 5}.{0,64}',
+    ]) {
+      expect(pattern.length, lessThanOrEqualTo(kTriggerMaxPatternChars));
+      checkTriggerPattern(pattern, ignoreCase: true);
+    }
+    expect(checkTriggerPattern('${'(a|b)' * 200}x', ignoreCase: false).refused, isFalse);
     expect(took.elapsed, lessThan(const Duration(seconds: 10)));
   });
 

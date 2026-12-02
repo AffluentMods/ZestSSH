@@ -3,21 +3,28 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zest_native/screen.dart' show ScreenClosed;
 import 'package:zest_native/screen_testing.dart';
 // The messages a played server reads and says are not in the package's barrel.
 // ignore: implementation_imports
 import 'package:zest_ssh_core/src/message/msg_channel.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/networks/engine/connection_resolver.dart';
+import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/features/orchards/record/local_record.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
+import 'package:zestssh/features/screens/host/zest_host_connect.dart';
+import 'package:zestssh/features/screens/host/zest_host_waiting.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/session/screen_clipboard.dart' show screenClipboardOn;
 import 'package:zestssh/features/screens/session/screen_errors.dart';
@@ -59,7 +66,7 @@ void main() {
   late List<HostKeyVerification> asked;
   late bool pro;
 
-  Future<void> start({bool isPro = true, bool team = false}) async {
+  Future<void> start({bool isPro = true, bool team = false, FlutterSecureStorage? storage}) async {
     pro = isPro;
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues(const {});
@@ -71,6 +78,7 @@ void main() {
       isProProvider.overrideWith((ref) => _Pro(pro)),
       isAppLockedProvider.overrideWith((ref) => _Lock()),
       connectionResolverProvider.overrideWithValue(_AsSaved()),
+      if (storage != null) secureStorageProvider.overrideWithValue(storage),
     ]);
     container.read(databaseSessionProvider.notifier).seed(tree);
     container.read(autoReconnectEnabledProvider.notifier).state = true;
@@ -273,18 +281,177 @@ void main() {
     expect(stateOf(id)!.errorMessage, allOf(contains('localhost:5900 on gw'), contains('ZS-1801')));
   });
 
-  test('the VNC server refuses the saved password: ZS-1803 at once, never asked again by itself', () async {
+  /// The password saved with the key [keyId].
+  Future<String?> savedPassword(String keyId) =>
+      IdentityCrudNotifier(tree.identitiesDao, IdentitySecretStore.forDatabase(tree, const FlutterSecureStorage()),
+              tree.connectionsDao)
+          .getPassword(keyId);
+
+  /// Answers the question asked now with [answer], and returns the question.
+  Future<PasswordPromptRequest> answerNext(String what, PasswordPromptResult answer) async {
+    await until(() => container.read(passwordPromptProvider) != null, what);
+    final q = container.read(passwordPromptProvider)!;
+    container.read(passwordPromptProvider.notifier).state = null;
+    q.completer.complete(answer);
+    return q;
+  }
+
+  test('the VNC server refuses the saved password: asked again, "Save" ticked, and the saved one replaced only once '
+      'the server takes the new one', () async {
     await start();
     await carrierAndScreen();
-    engine.onOpen = (s) => s.closeWith('auth', 'authentication failed');
+    final keyId = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+    var tries = 0;
+    engine.onOpen = (s) {
+      tries++;
+      if (tries < 3) {
+        s.closeWith('auth', 'authentication failed');
+      } else {
+        s.connect(name: 'desk');
+      }
+    };
     final id = await open('s-desk');
     await server.letIn();
     await channelAsked();
-    await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
-    expect(stateOf(id)!.errorMessage, allOf(contains('refused the password'), contains('ZS-1803')));
-    expect(engine.sessions, hasLength(1));
-    expect(reconnectCannotHelp(const ScreenFailure(ScreenFailureKind.passwordRefused, 'x')), isTrue);
-    expect(container.read(passwordPromptProvider), isNull);
+    // The saved one refused: asked again, its save ticked (it replaces the saved one).
+    final first = await answerNext('the password to be asked for again',
+        const PasswordPromptResult(password: 'still-wrong', saveToIdentity: true));
+    expect((first.askUsername, first.offerSave, first.saveByDefault), (false, true, true));
+    expect(first.errorHint, en.screenPasswordAgain);
+    expect(engine.sessions.first.request['password'], 'vnc-pass');
+    await channelAsked();
+    // Refused too: the saved one is kept.
+    await until(() => container.read(passwordPromptProvider) != null, 'the password to be asked a third time');
+    expect(await savedPassword(keyId), 'vnc-pass', reason: 'a password the server refused is never saved');
+    await answerNext('the third question', const PasswordPromptResult(password: 'new-pass', saveToIdentity: true));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
+    expect(engine.sessions.last.request['password'], 'new-pass');
+    expect(await savedPassword(keyId), 'new-pass', reason: 'taken by the server, it replaces the saved one');
+    expect((await tree.connectionsDao.getById('s-desk'))!.identityId, keyId, reason: 'the same key, no new one');
+  });
+
+  // A key another host signs in with keeps its password: "Save" is not ticked by itself, and what the
+  // server takes is kept as a new key of this host alone. (It replaced the shared key's password, so one
+  // VNC server's refusal changed the password every other host of that key signs in with.)
+  test('a refused saved password of a key other hosts use: "Save" not ticked, and a new key of this host kept '
+      'while the shared one stays', () async {
+    await start();
+    await carrierAndScreen();
+    final keyId = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+    final at = DateTime(2026, 11, 26);
+    await tree.into(tree.connections).insert(ConnectionsCompanion.insert(
+          id: 'other-host',
+          label: 'other-host',
+          host: '192.168.10.40',
+          identityId: Value(keyId),
+          createdAt: at,
+          updatedAt: at,
+        ));
+    var tries = 0;
+    engine.onOpen = (s) => ++tries == 1 ? s.closeWith('auth', 'authentication failed') : s.connect(name: 'desk');
+    final id = await open('s-desk');
+    await server.letIn();
+    await channelAsked();
+    final q = await answerNext('the password to be asked for again',
+        const PasswordPromptResult(password: 'desk-only', saveToIdentity: true));
+    expect((q.offerSave, q.saveByDefault), (true, false));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
+    for (var i = 0; i < 100 && (await tree.connectionsDao.getById('s-desk'))!.identityId == keyId; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(await savedPassword(keyId), 'vnc-pass', reason: 'the shared key is unchanged');
+    final own = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+    expect(await savedPassword(own), 'desk-only');
+    expect((await tree.connectionsDao.getById('other-host'))!.identityId, keyId);
+  });
+
+  // Every other way another host can name the key keeps its password too: one of its other accounts
+  // ("Connect as"), its key on one network, its RD Gateway's sign-in, its proxy's sign-in (its own, or
+  // on one network), a logon action that types the key's password. (Only hosts whose default key it
+  // was and network rules were looked at, so the question came with "Save" ticked and the password
+  // typed for this screen replaced the one those other hosts sign in with.)
+  final namedElsewhere = <String, Future<void> Function(String keyId)>{
+    "another host's other account": (keyId) async {
+      await host('other-host', 'other-host', '192.168.10.40');
+      await tree.hostAccountsDao.setOtherAccounts('other-host', [keyId]);
+    },
+    "another host's key on one network": (keyId) async {
+      await host('other-host', 'other-host', '192.168.10.40');
+      await tree.into(tree.hostNetworkOverrides).insert(HostNetworkOverridesCompanion.insert(
+          id: 'r1', connectionId: 'other-host', networkId: 'office', identityId: Value(keyId), createdAt: at, updatedAt: at));
+    },
+    "another host's RD Gateway sign-in": (keyId) async {
+      await host('other-pc', 'other-pc', '192.168.10.41',
+          protocol: 'rdp',
+          port: 3389,
+          options: ScreenOptions.forNewHost
+              .copyWith(gateway: ScreenGateway(host: 'rdg.example.test', keyId: keyId))
+              .encode());
+    },
+    "another host's proxy sign-in": (keyId) async {
+      await host('other-host', 'other-host', '192.168.10.40');
+      await (tree.update(tree.connections)..where((c) => c.id.equals('other-host'))).write(ConnectionsCompanion(
+          proxy: Value(ProxySetting(kind: ProxyKind.socks5, host: '192.168.10.9', port: 1080, identityId: keyId).encode())));
+    },
+    "another host's proxy sign-in on one network": (keyId) async {
+      await host('other-host', 'other-host', '192.168.10.40');
+      await tree.into(tree.hostNetworkOverrides).insert(HostNetworkOverridesCompanion.insert(
+          id: 'r1',
+          connectionId: 'other-host',
+          networkId: 'office',
+          proxy: Value(ProxySetting(kind: ProxyKind.http, host: '192.168.10.9', port: 3128, identityId: keyId).encode()),
+          createdAt: at,
+          updatedAt: at));
+    },
+    "another host's logon action that types its password": (keyId) async {
+      await host('other-host', 'other-host', '192.168.10.40');
+      await (tree.update(tree.connections)..where((c) => c.id.equals('other-host'))).write(ConnectionsCompanion(
+          logonActions: Value(
+              const LogonActions(steps: [LogonStep.wait('Password:'), LogonStep.password('desk vnc')]).encode())));
+    },
+  };
+  for (final MapEntry(key: how, value: name) in namedElsewhere.entries) {
+    test('a refused saved password of a key that is $how: "Save" not ticked, and a new key of this host kept while '
+        'the shared one stays', () async {
+      await start();
+      await carrierAndScreen();
+      final keyId = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+      await name(keyId);
+      var tries = 0;
+      engine.onOpen = (s) => ++tries == 1 ? s.closeWith('auth', 'authentication failed') : s.connect(name: 'desk');
+      final id = await open('s-desk');
+      await server.letIn();
+      await channelAsked();
+      final q = await answerNext('the password to be asked for again',
+          const PasswordPromptResult(password: 'desk-only', saveToIdentity: true));
+      expect((q.offerSave, q.saveByDefault), (true, false), reason: how);
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
+      for (var i = 0; i < 100 && (await tree.connectionsDao.getById('s-desk'))!.identityId == keyId; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(await savedPassword(keyId), 'vnc-pass', reason: 'the shared key is unchanged');
+      final own = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+      expect(own, isNot(keyId));
+      expect(await savedPassword(own), 'desk-only');
+    });
+  }
+
+  test('a saved password refused and typed again without "Save": it signs in, and the saved one stays', () async {
+    await start();
+    await carrierAndScreen();
+    final keyId = (await tree.connectionsDao.getById('s-desk'))!.identityId!;
+    var tries = 0;
+    engine.onOpen = (s) => ++tries == 1 ? s.closeWith('auth', 'authentication failed') : s.connect(name: 'desk');
+    final id = await open('s-desk');
+    await server.letIn();
+    await channelAsked();
+    await answerNext('the password to be asked for again', const PasswordPromptResult(password: 'typed-once'));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
+    expect(await savedPassword(keyId), 'vnc-pass');
   });
 
   test('a VeNCrypt certificate on first use: asked as a screen\'s, through which SSH host, kept for the carrier\'s '
@@ -369,6 +536,46 @@ void main() {
         options: options,
         keyId: withKey ? await key('pc', username: keyUser, password: 'win-pass') : null);
   }
+
+  test('review: an RDP password change preserves another host’s alternate account', () async {
+    await start();
+    await carrierAndRdp();
+    final keyId = (await tree.connectionsDao.getById('r-pc'))!.identityId!;
+    await host('other-host', 'other host', 'other.example.test');
+    await tree.hostAccountsDao.setOtherAccounts('other-host', [keyId]);
+    expect(await tree.hostAccountsDao.otherAccountsOf('other-host'), [keyId]);
+    var tries = 0;
+    engine.onOpen = (s) => ++tries == 1 ? s.closeWith('auth', 'sign-in refused') : s.connect(name: 'pc');
+    final id = await open('r-pc');
+    await server.letIn();
+    await channelAsked();
+    final question = await answerNext('the password prompt',
+        const PasswordPromptResult(password: 'replacement', saveToIdentity: true));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'RDP sign-in');
+    expect((question.saveByDefault, await savedPassword(keyId)), (false, 'win-pass'),
+        reason: 'the other host still uses this identity as an alternate account');
+  });
+
+  test('review: a failed optional account save keeps an accepted RDP session open', () async {
+    await start();
+    await carrierAndRdp(withKey: false);
+    await tree.customStatement("CREATE TRIGGER review_write_failure BEFORE INSERT ON identities "
+        "BEGIN SELECT RAISE(ABORT, 'fixture refuses local writes'); END");
+    var accepted = false;
+    engine.onOpen = (s) {
+      accepted = true;
+      s.connect(name: 'office-pc');
+    };
+    final id = await open('r-pc');
+    await server.letIn();
+    await answerNext('the account prompt',
+        const PasswordPromptResult(password: 'fixture-password', username: 'demo', saveToIdentity: true));
+    await channelAsked();
+    await until(() => {SessionStatus.connected, SessionStatus.error}.contains(stateOf(id)?.status), 'RDP outcome');
+    expect(accepted, isTrue);
+    expect(stateOf(id)?.status, SessionStatus.connected, reason: 'the remote accepted the account');
+  });
 
   test('an RDP host that asks for three displays: the engine is told three, each the size a session starts at, '
       'side by side; a host with one tells none', () async {
@@ -693,7 +900,7 @@ void main() {
     await server.letIn();
     await until(() => container.read(passwordPromptProvider) != null, 'the account to be asked for');
     final first = container.read(passwordPromptProvider)!;
-    expect((first.askUsername, first.username, first.offerSave), (true, '', false));
+    expect((first.askUsername, first.username, first.offerSave, first.saveByDefault), (true, '', true, false));
     expect(first.errorHint, en.screenRdpAccountWhy);
     expect(engine.sessions, isEmpty, reason: 'nothing is sent before the account is known');
     container.read(passwordPromptProvider.notifier).state = null;
@@ -721,6 +928,85 @@ void main() {
     expect(log, contains('[remote screen: signed in as alex@corp.example]'));
     expect(log, isNot(contains('CORP')), reason: 'the account that was refused is not said');
     expect(log, isNot(anyOf(contains('right-one'), contains('wrong-one'))));
+  });
+
+  test('an RDP host with no key: "Save for this host" keeps the account typed as a new key of the host once the '
+      'server took it, and the next connect signs in with it without asking', () async {
+    await start();
+    await carrierAndRdp(withKey: false);
+    engine.onOpen = (s) => s.connect(name: 'office-pc');
+    final id = await open('r-pc');
+    await server.letIn();
+    await answerNext('the account to be asked for',
+        const PasswordPromptResult(password: 'right-one', username: r'CORP\alex', saveToIdentity: true));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'the RDP host to connect');
+    final keyId = (await tree.connectionsDao.getById('r-pc'))!.identityId;
+    expect(keyId, isNotNull, reason: 'the host has a key now');
+    final saved = (await tree.identitiesDao.getById(keyId!))!;
+    expect((saved.username, saved.authMethod), (r'CORP\alex', 'password'));
+    expect(await savedPassword(keyId), 'right-one');
+    await sessions().endSession(id);
+
+    server = PlayedServer();
+    final again = await open('r-pc');
+    await server.letIn();
+    await channelAsked();
+    await until(() => stateOf(again)?.status == SessionStatus.connected, 'the RDP host to connect again');
+    final request = engine.sessions.last.request;
+    expect((request['username'], request['domain'], request['password']), ('alex', 'CORP', 'right-one'));
+    expect(container.read(passwordPromptProvider), isNull, reason: 'nothing asked');
+  });
+
+  // The save comes after the server took the sign-in. (Where it threw, it left the connection's own
+  // try: the screen that had just connected was closed and the failure said as the connection's, and
+  // a key with no password and no host could stay behind.)
+  test("the sign-in the server took cannot be saved (this device's secure storage refuses the write): the screen "
+      'stays connected, it is said with its details, and no key with no password is left behind', () async {
+    final storage = _WritesMayFail();
+    await start(storage: storage);
+    await carrierAndRdp(withKey: false);
+    engine.onOpen = (s) => s.connect(name: 'office-pc');
+    final id = await open('r-pc');
+    await server.letIn();
+    storage.fail = true;
+    await answerNext('the account to be asked for',
+        const PasswordPromptResult(password: 'right-one', username: r'CORP\alex', saveToIdentity: true));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected || stateOf(id)?.status == SessionStatus.error,
+        'the RDP host to connect');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(stateOf(id)?.status, SessionStatus.connected, reason: 'the screen that connected is not closed');
+    expect(engine.sessions.last.closed, isFalse);
+    expect(storage.refused, greaterThan(0), reason: 'the write was tried and refused');
+    expect((await tree.connectionsDao.getById('r-pc'))!.identityId, isNull, reason: 'nothing half saved');
+    expect([for (final k in await tree.identitiesDao.getAll()) k.label], ['deploy'], reason: 'no key without its password');
+    final said = container.read(notificationCenterProvider).history;
+    expect(said, hasLength(1));
+    expect(said.single.title, en.screenSignInNotSavedTitle('office-pc'));
+    expect(said.single.body, en.screenSignInNotSavedBody);
+    expect(said.single.details, allOf(isNotNull, contains('PlatformException'), isNot(contains('right-one'))));
+  });
+
+  test("a team's RDP host in a vault where this account may not change hosts: the account is asked for with no "
+      'save offered', () async {
+    await start(team: true);
+    await _team(tree);
+    await carrierAndRdp(withKey: false);
+    const useOnlyCrate = '7b1e9c2d-0a4f-4e8b-9c3d-5f6a7b8c9d0e';
+    await tree.customStatement(
+        "INSERT INTO orchard_crates (crate_id, name, level, switches, key_generation) VALUES (?, 'Desks', 'use', ?, 1)",
+        [useOnlyCrate, jsonEncode(switchList({CrateSwitches.connect}))]);
+    await CratePlacement(tree).place('host', 'r-pc', useOnlyCrate);
+    engine.onOpen = (s) => s.connect(name: 'office-pc');
+    final id = await open('r-pc');
+    await server.letIn();
+    final q = await answerNext('the account to be asked for',
+        const PasswordPromptResult(password: 'right-one', username: 'alex', saveToIdentity: true));
+    expect((q.askUsername, q.offerSave), (true, false));
+    await channelAsked();
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'the RDP host to connect');
+    expect((await tree.connectionsDao.getById('r-pc'))!.identityId, isNull, reason: 'nothing kept');
   });
 
   test("an RDP host whose key has no saved password: the key's own question asks for it before anything is dialled, "
@@ -923,6 +1209,319 @@ void main() {
     expect(stateOf(id2)!.isReconnecting, isTrue);
     await sessions().endSession(id2);
   });
+
+  group("the ZestSSH Host's own screen server (the Host's version B)", () {
+    const sha = 'ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12';
+    const secret = 'cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34';
+    String connectFile({int port = 3390, String certificate = sha, String secret_ = secret, bool? attended, int? ask}) =>
+        '{"zestsshHostRdp": 1, "port": $port, "certificateSha256": "$certificate", "secret": "$secret_"'
+        '${attended == null ? '' : ', "attended": $attended'}${ask == null ? '' : ', "askSeconds": $ask'}}\r\n';
+    const adminGroups = r'BUILTIN\Administrators  Alias  S-1-5-32-544  Mandatory group, Enabled by default';
+    const userGroups = r'BUILTIN\Users  Alias  S-1-5-32-545  Mandatory group, Enabled by default';
+
+    /// The carrier is asked for the Host's connect file: the command it was asked, after which it
+    /// answers [answer] (null: the command fails, as `type` of a file that is not there does).
+    Future<String> fileAsked(String? answer) async {
+      final exec = await server.confirmChannel();
+      final ask = await exec.nextRequest();
+      expect(ask.requestType, 'exec');
+      server.send([
+        exec.success,
+        if (answer != null) exec.data(answer),
+        exec.exitStatus(answer == null ? 1 : 0),
+        exec.eof,
+        exec.close,
+      ]);
+      return ask.command!;
+    }
+
+    /// The Host's folder as the Host keeps it: Administrators' and SYSTEM's alone.
+    const hostsFolder = 'zestssh-host-folder O:BAG:SYD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)';
+
+    /// The connect file is read ([fileAsked] answering [file]), then its folder is asked about, answered
+    /// with [folder]: the command the file was read by.
+    Future<String> connectRead(String file, {String folder = hostsFolder}) async {
+      final command = await fileAsked(file);
+      expect(await fileAsked(folder), kZestHostFolderCheck, reason: 'its folder is asked about before the file is used');
+      return command;
+    }
+
+    test('a connect file in a folder another account made (the Host not installed): not used, said so (ZS-1978), and '
+        'the screen server it names is never dialled', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(port: 3391),
+          folder: 'zestssh-host-folder O:S-1-5-21-1111-2222-3333-1005G:S-1-5-21-1111-2222-3333-513'
+              'D:AI(A;OICIID;FA;;;S-1-5-21-1111-2222-3333-1005)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)');
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostFolderNotOwn('gw')), contains('ZS-1978')));
+      expect(engine.sessions, isEmpty, reason: 'nothing was sent to the screen server it names');
+    });
+
+    test('its connect file is read through the carrier, the channel goes to 127.0.0.1 and the port it names, and '
+        'the engine signs in as the Host\'s viewer with its secret, held to its certificate; nothing is asked and '
+        'the host\'s own key and port are not used', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      var accountAsked = false;
+      engine.onOpen = (s) {
+        s.connect(name: 'office-pc', width: 1024, height: 768);
+        s.emit(ScreenEventKind.frame, a: 1);
+      };
+      final id = await open('r-pc');
+      await server.letIn();
+      final command = await connectRead(connectFile(port: 3391));
+      expect(command, contains(r'type "C:\ProgramData\ZestSSH Host\rdp-connect.json"'));
+      final (open1, _) = await channelAsked();
+      expect(open1.channelType, 'direct-tcpip');
+      expect((open1.host, open1.port), ('127.0.0.1', 3391), reason: 'the port the file names, not the host\'s 3389');
+      await until(() => stateOf(id)?.status == SessionStatus.connected, 'the Host\'s screen to connect');
+      final request = engine.sessions.single.request;
+      expect(request['rdp_host_secret'], isTrue);
+      expect(request['rdp_nla'], isFalse, reason: 'TLS alone: no CredSSP');
+      expect(request['tls_pin'], sha);
+      expect((request['username'], request['password'], request['domain']), ('zestssh', secret, null));
+      expect(request['server_name'], '127.0.0.1');
+      expect((request['rdp_graphics'], request['rdp_h264']), ('remotefx', 'off'));
+      expect(accountAsked, isFalse);
+      final log = stateOf(id)!.connectionLog.join('\n');
+      expect(log, contains("Connected (RDP, the ZestSSH Host's own server)"));
+      expect(log, isNot(contains(secret)), reason: 'the secret is never logged');
+      expect(asked.where((v) => v.certificate), isEmpty, reason: 'no certificate question: the connect file names it');
+      final shell = stateOf(id)!.session!.shell as ScreenShellService;
+      expect(shell.handshakeTimeout, kZestHostHandshakeTimeout, reason: 'it may wait for the person at the computer');
+      await sessions().endSession(id);
+    });
+
+    test('a refusal before the connection is through (the sign-in refused at once): the Host\'s refusal too, and no '
+        'password is asked for', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode(), withKey: false);
+      engine.onOpen = (s) => s.closeWith('auth', 'the server refused the sign-in');
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(attended: false));
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostSecretRefused), contains('ZS-1832')));
+      expect(engine.sessions, hasLength(1), reason: 'not asked again with another password');
+    });
+
+    test('a connect file that cannot be read by an administrator: said as the Host\'s server not running there '
+        '(ZS-1829), and the engine is never started', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      final id = await open('r-pc');
+      await server.letIn();
+      await fileAsked(null);
+      expect(await fileAsked(adminGroups), 'whoami /groups', reason: 'whether the account is an administrator');
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostNotRunning('gw')), contains('ZS-1829')));
+      expect(engine.sessions, isEmpty);
+      for (final bad in [
+        connectFile(certificate: 'ab12'),
+        connectFile(port: 70000),
+        '{"zestsshHost": 1, "port": 3390}',
+        'Access is denied.',
+      ]) {
+        expect(ZestHostRdpConnect.parse(bad), isNull, reason: bad);
+      }
+    });
+
+    test('an account that is not an administrator there: said so, naming the SSH host, with what to do (ZS-1830); '
+        'nothing is dialled', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      final id = await open('r-pc');
+      await server.letIn();
+      await fileAsked(null);
+      await fileAsked(userGroups);
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostNotAdmin('gw')), contains('ZS-1830')));
+      expect(engine.sessions, isEmpty);
+    });
+
+    test('unattended, the server ends the connection before a picture: its one-time secret was refused (ZS-1832), '
+        'nothing asked, and not tried again by itself', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) {
+        s.connect(name: 'office-pc');
+        s.closeWith('protocol', 'session: [decode error] decode error');
+      };
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(attended: false));
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostSecretRefused), contains('ZS-1832')));
+      expect(reconnectCannotHelp(const ScreenFailure(ScreenFailureKind.zestHost, 'x', hint: 'secret')), isTrue);
+      expect(engine.sessions, hasLength(1), reason: 'one try');
+      expect(container.read(zestHostWaitingProvider), isEmpty, reason: 'nobody is asked: nothing said of waiting');
+    });
+
+    test('a server that does not say whether it asks (one from before it did): its end before a picture is its '
+        'refusal, in words that cover both', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) {
+        s.connect(name: 'office-pc');
+        s.closeWith('protocol', 'session: [decode error] decode error');
+      };
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile());
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostRefused), contains('ZS-1832')));
+    });
+
+    test('attended: once signed in the tab says it waits for the person at the screen, for as long as they have, '
+        'and their Yes is the first picture', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) => s.connect(name: 'office-pc', width: 1024, height: 768);
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(attended: true, ask: 45));
+      await channelAsked();
+      await until(() => container.read(zestHostWaitingProvider)['r-pc'] == 45, 'the tab to say it waits for the person');
+      expect(stateOf(id)!.status, SessionStatus.connecting, reason: 'no picture yet: not connected');
+      // The person says Yes: the server sends the whole screen.
+      engine.sessions.single.emit(ScreenEventKind.frame, a: 1);
+      await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
+      expect(container.read(zestHostWaitingProvider), isEmpty, reason: 'nothing waits any more');
+      expect(stateOf(id)!.connectionLog.join('\n'), contains('waiting for the person at the screen (45 s)'));
+      await sessions().endSession(id);
+    });
+
+    test('attended: the person said No, or did not answer: said as theirs (ZS-1833), the waiting said no more, not '
+        'tried again by itself', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) => s.connect(name: 'office-pc');
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(attended: true, ask: 60));
+      await channelAsked();
+      await until(() => container.read(zestHostWaitingProvider).isNotEmpty, 'the tab to say it waits');
+      engine.sessions.single.closeWith('protocol', 'session: [decode error] decode error');
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostSaidNo), contains('ZS-1833')));
+      expect(container.read(zestHostWaitingProvider), isEmpty);
+      expect(engine.sessions, hasLength(1), reason: 'one try');
+    });
+
+    test('attended: a server that neither lets the screen in nor refuses it within the time the person has, and a '
+        'margin: given up on, said as such (ZS-1834)', () async {
+      await start();
+      ScreenShellService.debugZestHostAnswerMargin = const Duration(milliseconds: 200);
+      addTearDown(() => ScreenShellService.debugZestHostAnswerMargin = null);
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) => s.connect(name: 'office-pc');
+      final id = await open('r-pc');
+      await server.letIn();
+      // (The shortest the Host allows; the test's margin is short.)
+      await connectRead(connectFile(attended: true, ask: 5));
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to give up');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostTimedOut(5)), contains('ZS-1834')));
+      expect(container.read(zestHostWaitingProvider), isEmpty);
+    });
+
+    test('a certificate other than the one its file names is never asked about, and is said as the Host\'s '
+        '(ZS-1831)', () async {
+      await start();
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode());
+      engine.onOpen = (s) => s.closeWith('certificate', 'certificate not trusted', extra: {
+            'sha256': '00' * 32,
+            'der': base64.encode([1, 2, 3]),
+            'subject': 'CN=zestssh-host',
+          });
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile());
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.error, 'the screen to fail');
+      expect(asked.where((v) => v.certificate), isEmpty, reason: 'no question');
+      expect(engine.sessions, hasLength(1), reason: 'no second try with it');
+      expect(stateOf(id)!.errorMessage, allOf(contains(en.zestHostCertificateMismatch), contains('ZS-1831')));
+    });
+
+    test('the connect file is read anew for every connection, and its secret is kept nowhere: not in the host, a '
+        'key, secure storage, the settings, the log or the shell once it is through', () async {
+      await start();
+      const second = 'ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56ef56';
+      await carrierAndRdp(options: const ScreenOptions(zestHost: true).encode(), withKey: false);
+      final identitiesBefore = (await tree.select(tree.identities).get()).length;
+      engine.onOpen = (s) {
+        s.connect(name: 'office-pc');
+        s.emit(ScreenEventKind.frame, a: 1);
+      };
+      final id = await open('r-pc');
+      await server.letIn();
+      await connectRead(connectFile(attended: false));
+      await channelAsked();
+      await until(() => stateOf(id)?.status == SessionStatus.connected, 'the first screen to connect');
+      expect(engine.sessions.single.request['password'], secret);
+
+      // Kept nowhere.
+      final shell = stateOf(id)!.session!.shell as ScreenShellService;
+      expect(shell.password, isNull, reason: 'the shell holds the host\'s own password only (none here)');
+      final rows = await tree.select(tree.connections).get();
+      expect(rows.map((r) => '${r.screenOptions} ${r.host} ${r.identityId}').join('\n'), isNot(contains(secret)));
+      expect((await tree.select(tree.identities).get()).length, identitiesBefore, reason: 'no key was made for it');
+      final stored = await const FlutterSecureStorage().readAll();
+      expect(stored.values.join('\n'), isNot(contains(secret)), reason: 'nothing in secure storage');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().map((k) => '${prefs.get(k)}').join('\n'), isNot(contains(secret)));
+      expect(stateOf(id)!.connectionLog.join('\n'), isNot(contains(secret)));
+      await sessions().endSession(id);
+
+      // The next connection reads the file again (a secret is good once) and uses its new secret.
+      server = PlayedServer();
+      final id2 = await open('r-pc');
+      await server.letIn();
+      expect(await connectRead(connectFile(attended: false, secret_: second)), contains('rdp-connect.json'));
+      await channelAsked();
+      await until(() => stateOf(id2)?.status == SessionStatus.connected, 'the second screen to connect');
+      expect(engine.sessions.last.request['password'], second);
+      await sessions().endSession(id2);
+    });
+
+    test('words: each kind of the Host\'s failure says what to do, with its code; each needs a person before '
+        'another try', () {
+      String said(String hint, {String? carrier}) =>
+          screenFailureText(en, ScreenFailure(ScreenFailureKind.zestHost, 'x', carrier: carrier, hint: hint));
+      expect(said('not_running', carrier: 'pc-7'), '${en.zestHostNotRunning('pc-7')} (ZS-1829)');
+      expect(said('not_admin', carrier: 'pc-7'), '${en.zestHostNotAdmin('pc-7')} (ZS-1830)');
+      expect(said('certificate'), '${en.zestHostCertificateMismatch} (ZS-1831)');
+      expect(said('secret'), '${en.zestHostSecretRefused} (ZS-1832)');
+      expect(said('refused'), '${en.zestHostRefused} (ZS-1832)');
+      expect(said('said_no'), '${en.zestHostSaidNo} (ZS-1833)');
+      expect(
+          screenFailureText(en, const ScreenFailure(ScreenFailureKind.zestHost, 'x', hint: 'timed_out', seconds: 45)),
+          '${en.zestHostTimedOut(45)} (ZS-1834)');
+      expect(said('no_carrier'), '${en.zestHostNoCarrier} (ZS-1835)');
+      for (final hint in ['not_running', 'not_admin', 'certificate', 'secret', 'refused', 'said_no', 'timed_out', 'no_carrier']) {
+        expect(reconnectCannotHelp(ScreenFailure(ScreenFailureKind.zestHost, 'x', hint: hint)), isTrue, reason: hint);
+      }
+      // How the server's end of a try is said: its own end before a picture is its refusal, as the person's
+      // where the file said they are asked; a certificate other than the file's is the Host's too.
+      ScreenClosed closed(String reason) => ScreenClosed.fromJson({'reason': reason, 'message': 'm'});
+      for (final r in ['auth', 'protocol', 'server_closed']) {
+        expect(zestHostFailure(closed(r), attended: null).hint, 'refused', reason: r);
+        expect(zestHostFailure(closed(r), attended: false).hint, 'secret', reason: r);
+        expect(zestHostFailure(closed(r), attended: true).hint, 'said_no', reason: r);
+      }
+      expect(zestHostFailure(closed('certificate'), attended: false).hint, 'certificate');
+      expect(zestHostFailure(closed('network'), attended: true).kind, isNot(ScreenFailureKind.zestHost));
+      // Its handshake may wait for the person at the computer.
+      expect(kZestHostHandshakeTimeout, greaterThan(const Duration(seconds: 135)));
+    });
+  });
 }
 
 /// The team's rules as this device keeps them once it read the record
@@ -988,6 +1587,32 @@ Future<void> _team(AppDatabase db, {String? watchedHost}) async {
       "INSERT INTO orchard_crates (crate_id, name, level, switches, key_generation) VALUES (?, 'Production', 'manage', ?, 1)",
       [crate, jsonEncode(switchList(CrateSwitches.all))]);
   if (watchedHost != null) await CratePlacement(db).place('host', watchedHost, crate);
+}
+
+/// This device's secure storage (the test's own), whose writes can be made to fail.
+class _WritesMayFail implements FlutterSecureStorage {
+  bool fail = false;
+  int refused = 0;
+
+  static const _real = FlutterSecureStorage();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final key = invocation.namedArguments[#key] as String?;
+    switch (invocation.memberName) {
+      case #read:
+        return _real.read(key: key!);
+      case #write:
+        if (fail) {
+          refused++;
+          return Future<void>.error(PlatformException(code: 'write', message: 'the keychain is not available'));
+        }
+        return _real.write(key: key!, value: invocation.namedArguments[#value] as String?);
+      case #delete:
+        return _real.delete(key: key!);
+    }
+    return super.noSuchMethod(invocation);
+  }
 }
 
 class _Pro extends StateNotifier<bool> implements ProStatusNotifier {

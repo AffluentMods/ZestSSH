@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/models/host_network_override.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/rules/crate_offline.dart';
@@ -182,12 +183,84 @@ Future<Set<String>?> itemSwitchesIn(AppDatabase db, String kind, String key) asy
 /// Whether the host [connectionId] may use [what] (SFTP, port forwarding,
 /// agent forwarding) in [db], the database its sessions work in: always for
 /// a quick connect (no saved host) and in your Tree; never when the
-/// Orchard's database has closed (null [db] for a saved host).
+/// Orchard's database has closed (null [db] for a saved host). In an
+/// Orchard, the host's Crate must allow it, and so must the Crate of every
+/// key that signs in on the way to it away from its own Crate
+/// ([keyVaultsOnRouteIn]): a Crate's key carries its Crate's rules wherever
+/// it is used.
 Future<bool> hostAllowsIn(AppDatabase? db, String? connectionId, String what) async {
   if (connectionId == null) return true;
   if (db == null) return false;
   final s = await itemSwitchesIn(db, 'host', connectionId);
-  return s == null || s.contains(what);
+  if (s == null) return true;
+  if (!s.contains(what)) return false;
+  for (final crateId in await keyVaultsOnRouteIn(db, connectionId)) {
+    if (!(await crateSwitchesIn(db, crateId)).contains(what)) return false;
+  }
+  return true;
+}
+
+/// What this account may do in the Crate [crateId] of the Orchard database
+/// [db]: none while the Crate is closed on this device by its own offline
+/// limit.
+Future<Set<String>> crateSwitchesIn(AppDatabase db, String crateId) async {
+  if ((await closedCratesIn(db)).containsKey(crateId)) return const {};
+  return CratePlacement(db).switchesOf(crateId);
+}
+
+/// The saved keys the host [hostId] of [db] may sign in with: its default
+/// key, the keys of its other accounts, and its key on any network. More
+/// than one session uses, never fewer.
+Future<Set<String>> signInKeysOfIn(AppDatabase db, String hostId) async {
+  final rows = await db.customSelect(
+    'SELECT identity_id AS k FROM connections WHERE id = ?1 AND identity_id IS NOT NULL '
+    'UNION SELECT identity_id AS k FROM host_accounts WHERE connection_id = ?1 AND identity_id IS NOT NULL '
+    'UNION SELECT identity_id AS k FROM host_network_overrides WHERE connection_id = ?1 AND identity_id IS NOT NULL',
+    variables: [Variable<String>(hostId)],
+  ).get();
+  return {for (final r in rows) r.read<String>('k')};
+}
+
+/// The Crate of the key [identityId] of [db] where that is not the Crate of
+/// the host [hostId] it signs in to, else null (and in your Tree, and for a
+/// key that is not there). Signing in there, the key is away from its own
+/// Crate's hosts, and its Crate's rules go with it.
+Future<String?> keyVaultAwayIn(AppDatabase db, String identityId, String hostId) async {
+  if (!db.isOrchard) return null;
+  final exists = await db.customSelect('SELECT 1 FROM identities WHERE id = ?',
+      variables: [Variable<String>(identityId)]).getSingleOrNull();
+  if (exists == null) return null;
+  final placement = CratePlacement(db);
+  final keyCrate = await placement.crateOf('key', identityId);
+  if (keyCrate == null || keyCrate == await placement.crateOf('host', hostId)) return null;
+  return keyCrate;
+}
+
+/// The Crates, other than the host's own, whose rules a session to the host
+/// [connectionId] of [db] follows as well: for every host on the way to it
+/// ([routeOfIn], with a screen's [carrierId]: the host itself, its jump
+/// hosts, a screen's carrier, a network's Reach via), the Crate of each key
+/// that host may sign in with ([signInKeysOfIn]) where that is another
+/// Crate than the host's ([keyVaultAwayIn]). A Crate's key carries its
+/// Crate's rules wherever it is used: session logs, SFTP, port forwarding
+/// and agent forwarding are the stricter of the host's Crate and these. A
+/// key on a host of its own Crate brings nothing more (a shared jump host
+/// signed in to with its own Crate's key is judged by that Crate as it
+/// always was). Empty in your Tree. One that cannot be read counts as
+/// none found on that host.
+Future<Set<String>> keyVaultsOnRouteIn(AppDatabase db, String connectionId, {String? carrierId}) async {
+  if (!db.isOrchard) return const {};
+  final out = <String>{};
+  for (final hostId in await routeOfIn(db, connectionId, carrierId: carrierId)) {
+    try {
+      for (final keyId in await signInKeysOfIn(db, hostId)) {
+        if (await keyVaultAwayIn(db, keyId, hostId) case final crate?) out.add(crate);
+      }
+    } catch (_) {
+      // What was found stands.
+    }
+  }
+  return out;
 }
 
 /// A session was about to hand an Orchard's secret, or a use of it, beyond
@@ -231,7 +304,7 @@ String get keyFileRefusal => gl10n.orchardKeyFileNeedsReveal;
 Future<void> requirePasswordHostIn(AppDatabase db, String identityId, String connectionId, {String? carrierId}) async {
   final key = await itemSwitchesIn(db, 'key', identityId);
   if (key == null || key.contains(CrateSwitches.reveal)) return;
-  for (final id in [connectionId, ?carrierId]) {
+  for (final id in await routeOfIn(db, connectionId, carrierId: carrierId)) {
     final host = await itemSwitchesIn(db, 'host', id);
     if (host != null && (host.contains(CrateSwitches.add) || host.contains(CrateSwitches.edit))) {
       throw OrchardAccessRefused(gl10n.orchardPasswordWrongHost);
@@ -270,11 +343,70 @@ Future<bool> revealAsksAgainIn(AppDatabase db, String identityId) async {
 /// host does ([requirePasswordHostIn]).
 Future<bool> passwordAsksAgainIn(AppDatabase db, String identityId, String connectionId, {String? carrierId}) async {
   if (!await revealAsksAgainIn(db, identityId)) return false;
-  for (final id in [connectionId, ?carrierId]) {
+  for (final id in await routeOfIn(db, connectionId, carrierId: carrierId)) {
     final host = await itemSwitchesIn(db, 'host', id);
     if (host == null || host.contains(CrateSwitches.add) || host.contains(CrateSwitches.edit)) return true;
   }
   return false;
+}
+
+/// At most this many hosts are followed on the way to a host ([routeOfIn]).
+const kMaxRouteHosts = 16;
+
+/// The host [connectionId] of [db] and every host a session to it may go
+/// through, each once: a remote screen's [carrierId], its Connect via
+/// followed as each hop's own is (a screen's carrier among them), the jump
+/// hosts its rules for any network name, and, where it has no Connect via,
+/// the Reach via hosts of the networks in its vault. Whoever may change any
+/// of them chooses where a session goes as surely as whoever may change the
+/// host: the address of a jump host is the route a host's key is looked for
+/// under, and a jump host of theirs answers for the host. More than a
+/// connection may use on one network, never fewer. At most
+/// [kMaxRouteHosts]; one that cannot be read is followed no further.
+Future<List<String>> routeOfIn(AppDatabase db, String connectionId, {String? carrierId}) async {
+  // The host and a screen's carrier count as they always did, there or not;
+  // a hop found on the way counts where it is there (a connection through
+  // one that is gone goes nowhere through it).
+  final out = <String>[connectionId, ?carrierId];
+  if (!db.isOrchard) return out;
+  final todo = [...out];
+  final seen = {...out};
+  while (todo.isNotEmpty && out.length < kMaxRouteHosts) {
+    final id = todo.removeAt(0);
+    try {
+      final host = await db.connectionsDao.getById(id);
+      if (host == null) continue;
+      if (seen.add(id)) out.add(id);
+      void follow(String next) {
+        if (!seen.contains(next) && !todo.contains(next)) todo.add(next);
+      }
+
+      if (host.connectViaId case final via?) follow(via);
+      final rules = await db.customSelect(
+        'SELECT jump_host_id, jump_chain_json FROM host_network_overrides WHERE connection_id = ?',
+        variables: [Variable<String>(id)],
+      ).get();
+      for (final r in rules) {
+        if (r.data['jump_host_id'] case final String jump) follow(jump);
+        (HostNetworkOverride.parseJumpHostChainJson(r.data['jump_chain_json'] as String?) ?? const []).forEach(follow);
+      }
+      if (id == connectionId && host.connectViaId == null) {
+        final vault = await CratePlacement(db).placedIn('host', id);
+        final networks = await db.customSelect(
+          'SELECT id, bring_up_vpn FROM networks WHERE bring_up_vpn IS NOT NULL',
+        ).get();
+        for (final n in networks) {
+          final via = n.data['bring_up_vpn'] as String;
+          if (vault != null && await CratePlacement(db).placedIn('network', n.data['id'] as String) == vault) {
+            follow(via);
+          }
+        }
+      }
+    } catch (_) {
+      // Followed no further: what was found stands.
+    }
+  }
+  return out;
 }
 
 /// Whether this account may change the item [key] of [kind] in [db]: a

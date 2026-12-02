@@ -3,15 +3,19 @@
 ///
 /// A trigger is a user-defined regular expression that ZestSSH watches for in a
 /// session's output. When a line matches, the trigger can fire a NOTIFICATION
-/// (an alert in the notification center, optionally with a sound) and/or
-/// HIGHLIGHT the matching text in the terminal.
+/// (an alert in the notification center, optionally with a sound), HIGHLIGHT
+/// the matching text in the terminal (a colour behind it, and from 5.0 a text
+/// colour, bold, underline or reverse: [HighlightLook]), and ACT (5.0: type a
+/// reply, run a snippet, a script or a workflow: [TriggerAct]).
 ///
-/// This file deliberately has no Flutter, Drift, or Riverpod imports so it can
-/// be unit-tested in isolation. The database row -> [CompiledTrigger] mapping,
+/// This file deliberately has no Drift or Riverpod imports so it can be
+/// unit-tested in isolation. The database row -> [CompiledTrigger] mapping,
 /// the notification firing, and the terminal highlighting all live in the
 /// service/provider layer that wraps this engine.
 library;
 
+import 'package:zestssh/features/highlights/highlight_style.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_pattern_check.dart';
 
 /// Default highlight colour (ARGB) used when a highlight rule sets none: the
@@ -49,6 +53,17 @@ class CompiledTrigger {
   /// How much of a line it is matched against ([triggerLine]).
   final int maxLine;
 
+  /// How its highlight draws what it matches; null for the colour alone
+  /// ([highlightColor], or the default), as before 5.0.
+  final HighlightLook? look;
+
+  /// What it does when it matches (5.0); null for nothing.
+  final TriggerAct? act;
+
+  /// What its action was agreed to run under on a device
+  /// ([TriggerAct.fingerprint]); null without an action.
+  final String? actFingerprint;
+
   const CompiledTrigger({
     required this.id,
     required this.name,
@@ -59,7 +74,16 @@ class CompiledTrigger {
     required this.playSound,
     required this.connectionId,
     this.maxLine = kTriggerMaxLineChars,
+    this.look,
+    this.act,
+    this.actFingerprint,
   });
+
+  /// Whether it acts when it matches.
+  bool get acts => act?.action != null;
+
+  /// How its highlight draws what it matches.
+  HighlightLook get drawnLook => look ?? HighlightLook(background: highlightColor ?? kTriggerDefaultHighlightArgb);
 
   /// [line], cut to what this rule is matched against: a pattern runs on the
   /// isolate the screen and every session share, and nothing can stop it once
@@ -83,9 +107,12 @@ class CompiledTrigger {
     required int? highlightColor,
     required bool playSound,
     required String? connectionId,
+    HighlightLook? look,
+    TriggerAct? act,
   }) {
     final regex = triggerRegExp(pattern, caseSensitive: caseSensitive);
     if (regex == null) return null;
+    final acting = act == null || act.isNone ? null : act;
     return CompiledTrigger(
       id: id,
       name: name,
@@ -96,6 +123,9 @@ class CompiledTrigger {
       playSound: playSound,
       connectionId: connectionId,
       maxLine: triggerPatternCheck(pattern, caseSensitive: caseSensitive).maxLine,
+      look: look,
+      act: acting,
+      actFingerprint: acting?.fingerprint(pattern: pattern, caseSensitive: caseSensitive, connectionId: connectionId),
     );
   }
 }
@@ -252,6 +282,10 @@ class TriggerLineScanner {
     return lines;
   }
 
+  /// The line output is on now, its end not come yet (a prompt that waits:
+  /// "--More--", "Press any key"), as [addChunk] keeps it.
+  String get pending => _carry.toString();
+
   /// Drop any buffered partial line (e.g. when a session closes).
   void reset() => _carry.clear();
 }
@@ -271,7 +305,7 @@ class TriggerCoalescer {
   /// [now], given the coalescing [window]. Records the time when it returns
   /// true.
   bool shouldNotify(String triggerId, String line, DateTime now) {
-    final key = '$triggerId $line';
+    final key = '$triggerId\u0000$line';
     final last = _lastFired[key];
     if (last != null && now.difference(last) < window) {
       return false;
@@ -304,7 +338,8 @@ class TriggerCoalescer {
 /// line; a rule over its share, or every rule once the burst's or pass's
 /// whole share is used, misses the rest of that burst or pass only, and runs
 /// again on the next. A match already running is not cut short: a burst costs
-/// at most [total] and one line's match more.
+/// at most [total] and one line's match more, and a pattern whose one match
+/// takes far too long is not run again at all ([TriggerSlowPatterns]).
 class TriggerWorkBudget {
   TriggerWorkBudget({
     this.perRule = const Duration(milliseconds: 25),
@@ -331,20 +366,114 @@ class TriggerWorkBudget {
   static int _clock() => _watch.elapsedMicroseconds;
 
   /// Whether [t] may still run in this burst or pass.
-  bool allows(CompiledTrigger t) => !spent && !overBudget.contains(t.id);
+  bool allows(CompiledTrigger t) => !spent && !overBudget.contains(t.id) && !TriggerSlowPatterns.isOff(t);
 
-  /// Runs [work] for [t], its time counted against [t]'s share and the whole.
+  /// Runs [work], one match of [t], its time counted against [t]'s share and
+  /// the whole, and against its pattern where it was slow ([TriggerSlowPatterns]).
   R run<R>(CompiledTrigger t, R Function() work) {
     final start = _now();
     try {
       return work();
     } finally {
-      final took = _now() - start;
+      final end = _now();
+      final took = end - start;
       final spent = (_spent[t.id] ?? 0) + took;
       _spent[t.id] = spent;
       _spentAll += took;
       if (spent > perRule.inMicroseconds) overBudget.add(t.id);
+      TriggerSlowPatterns.took(t, took, end);
     }
+  }
+}
+
+/// The patterns switched off for the rest of the app's run because matching
+/// them took too long.
+///
+/// A pattern's shape is read before it is used ([triggerPatternCheck]), but no
+/// reading of a backtracking engine is known to be complete, and a match cannot
+/// be stopped once it runs. So what a pattern really costs is measured, around
+/// every match made under a [TriggerWorkBudget] (alerts, highlights, pinned
+/// highlights, a logon action's wait): one match over [limit], or slow matches
+/// (over [slow] each) that add up to more than [allowance] with a tenth of the
+/// time between them taken off, and the pattern is not matched again, by any
+/// rule, until the app starts again. The rule is told to its person once
+/// ([onSwitchedOff]); a pattern that is changed is another pattern. One that
+/// arrived by sync, a backup or a team is measured like one typed here.
+///
+/// What this cannot do is end a match that never comes back: that is the
+/// reading's to refuse.
+class TriggerSlowPatterns {
+  TriggerSlowPatterns._();
+
+  /// One match that takes longer switches its pattern off at once: more than
+  /// the slowest shapes the checks let through take on the longest line they
+  /// are matched against, with room for a busy device.
+  static const Duration limit = Duration(milliseconds: 500);
+
+  /// A match that takes longer counts against its pattern.
+  static const Duration slow = Duration(milliseconds: 25);
+
+  /// How much slow matching a pattern may owe before it is switched off.
+  static const Duration allowance = Duration(seconds: 1);
+
+  static final Set<String> _off = {};
+
+  /// Forgets every pattern switched off, owed or not yet told: they are the
+  /// person's patterns, and the next profile's are judged afresh.
+  static void forget() {
+    _off.clear();
+    _owed.clear();
+    _untold.clear();
+  }
+  static final Map<String, ({int owed, int at})> _owed = {};
+  static final List<CompiledTrigger> _untold = [];
+  static void Function(CompiledTrigger rule)? _tell;
+
+  static String _keyOf(RegExp r) =>
+      '${r.isCaseSensitive ? 'c' : 'i'}${r.isMultiLine ? 'm' : ''}${r.isDotAll ? 's' : ''}${r.isUnicode ? 'u' : ''}/${r.pattern}';
+
+  /// Whether [t]'s pattern was switched off: it is not matched.
+  static bool isOff(CompiledTrigger t) => _off.isNotEmpty && _off.contains(_keyOf(t.regex));
+
+  /// Notes that one match of [t] took [micros], ended at [nowMicros] of the
+  /// clock it was measured by.
+  static void took(CompiledTrigger t, int micros, int nowMicros) {
+    if (micros <= slow.inMicroseconds) return;
+    final key = _keyOf(t.regex);
+    if (micros <= limit.inMicroseconds) {
+      final before = _owed[key];
+      final since = before == null || nowMicros < before.at ? 0 : nowMicros - before.at;
+      final left = before == null || before.owed <= since ~/ 10 ? 0 : before.owed - since ~/ 10;
+      if (left + micros <= allowance.inMicroseconds) {
+        if (_owed.length >= 256) _owed.clear();
+        _owed[key] = (owed: left + micros, at: nowMicros);
+        return;
+      }
+    }
+    _owed.remove(key);
+    if (!_off.add(key)) return;
+    final tell = _tell;
+    tell == null ? _untold.add(t) : tell(t);
+  }
+
+  /// Called once for each rule whose pattern is switched off, with the rule
+  /// that was being matched; those switched off before anything listened are
+  /// told as it is set.
+  static set onSwitchedOff(void Function(CompiledTrigger rule)? tell) {
+    _tell = tell;
+    if (tell == null) return;
+    final untold = [..._untold];
+    _untold.clear();
+    untold.forEach(tell);
+  }
+
+  static void Function(CompiledTrigger rule)? get onSwitchedOff => _tell;
+
+  /// Forgets everything, for tests.
+  static void debugReset() {
+    _off.clear();
+    _owed.clear();
+    _untold.clear();
   }
 }
 
@@ -367,9 +496,9 @@ List<TriggerHit> matchLine(
   if (line.isEmpty) return const [];
   final hits = <TriggerHit>[];
   for (final t in triggers) {
-    if (!t.notify && !t.highlight) continue;
+    if (!t.notify && !t.highlight && !t.acts) continue;
     if (!t.appliesTo(sessionConnectionId)) continue;
-    if (budget != null && !budget.allows(t)) continue;
+    if (budget == null ? TriggerSlowPatterns.isOff(t) : !budget.allows(t)) continue;
     final text = t.triggerLine(line);
     final m = budget == null ? t.regex.firstMatch(text) : budget.run(t, () => t.regex.firstMatch(text));
     if (m != null) {
@@ -377,4 +506,17 @@ List<TriggerHit> matchLine(
     }
   }
   return hits;
+}
+
+/// The highlight rules a session draws: those of the highlight set on its
+/// host or group where there is one ([setRules], non-null), with the
+/// highlights of the alerts that watch this one host; else every alert's
+/// highlight that applies to it ([triggerRules]: host beats group beats the
+/// rules for every host).
+List<CompiledTrigger> effectiveHighlightRules({
+  required List<CompiledTrigger> triggerRules,
+  required List<CompiledTrigger>? setRules,
+}) {
+  if (setRules == null) return triggerRules;
+  return [...setRules, for (final t in triggerRules) if (t.connectionId != null) t];
 }

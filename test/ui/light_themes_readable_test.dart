@@ -19,7 +19,6 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/monitoring/prometheus_config_sheet.dart';
 import 'package:zestssh/ui/screens/security/security_lock_screen.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_soft_keyboard.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/ui/widgets/paste_question.dart';
@@ -250,13 +249,6 @@ void main() {
         final t = shown(tester).firstWhere((t) => t.text == label);
         expect(t.ratio, greaterThanOrEqualTo(4.5), reason: '$t');
       }
-    });
-
-    testWidgets("$id: a phone's SFTP upload button while a transfer runs", (tester) async {
-      await show(tester, id, const SizedBox());
-      final dimmed = sftpUploadButtonColors(transferring: true, page: page(tester));
-      final pair = PaintedText(text: 'upload', ink: dimmed.ink, ground: dimmed.fill, groundBy: 'the button');
-      expect(pair.ratio, greaterThanOrEqualTo(3.0), reason: '$pair');
     });
   }
 

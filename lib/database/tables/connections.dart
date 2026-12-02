@@ -165,6 +165,37 @@ class Connections extends Table {
   /// and additive.
   TextColumn get sharedPins => text().nullable()();
 
+  /// How the host is reached through a proxy (5.0, v59): JSON read by
+  /// `ProxySetting` (lib/features/hosts/proxy_setting.dart): an HTTP or a
+  /// SOCKS5 proxy (its address, port and the saved key that signs in to it,
+  /// whose password stays with the key), or a program on a computer. NULL on
+  /// every host that never had one, and then left out of what syncs and of a
+  /// team's record, so every host travels exactly as it did before the
+  /// column; `{"type":"none"}` once one is taken away, so that the change
+  /// travels. Nullable and additive.
+  TextColumn get proxy => text().nullable()();
+
+  /// What the host's session does as it connects (5.0, v60): JSON read by
+  /// `LogonActions` (lib/features/logon_actions/logon_actions.dart), its
+  /// ordered steps (wait for a text or a pattern, type a text, type a saved
+  /// password by its name, press Enter). A saved password is named, never
+  /// held. NULL on every host that never had any, and then left out of what
+  /// syncs and of a team's record, so every host travels exactly as it did
+  /// before the column; an empty list once they were taken away, so that the
+  /// change travels. Nullable and additive.
+  TextColumn get logonActions => text().nullable()();
+
+  /// The host's own session log (5.0, v63): JSON read by `HostLogSetting`
+  /// (lib/features/session_logs/host_log_setting.dart), whether its sessions
+  /// write a log, its file names, plain or raw, daily files, and texts on
+  /// connect and disconnect. Never a folder (each device keeps its own).
+  /// NULL on every host that never had one, and then left out of what syncs,
+  /// so every host travels exactly as it did before the column; an inherit
+  /// value once it was taken away, so that the change travels. Stays on the
+  /// device in a team's record (a member's own choice). Nullable and
+  /// additive.
+  TextColumn get sessionLog => text().nullable()();
+
   DateTimeColumn get lastConnected => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();

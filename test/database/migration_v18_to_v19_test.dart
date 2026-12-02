@@ -241,7 +241,8 @@ void main() {
     );
     expect(await dao.getNetworkOverridesForRule('r1'), hasLength(2));
 
-    // Back to inherit - deletes the row rather than storing a no-op.
+    // Back to inherit - the pair's row says so (a row that was deleted said
+    // nothing to the person's other devices, which sent theirs back).
     await dao.setNetworkOverrideState(
       ruleId: 'r1',
       networkId: 'n1',
@@ -251,6 +252,17 @@ void main() {
       await dao.effectiveStateForNetwork('r1', 'n1'),
       PortForwardNetworkState.inherit,
     );
-    expect(await dao.getNetworkOverridesForRule('r1'), hasLength(1));
+    expect(
+      {for (final o in await dao.getNetworkOverridesForRule('r1')) o.networkId: o.state},
+      {'n1': 'inherit', 'n2': 'off'},
+    );
+
+    // Inherit for a pair that never had a row makes none.
+    await dao.setNetworkOverrideState(
+      ruleId: 'r1',
+      networkId: 'n3',
+      state: PortForwardNetworkState.inherit,
+    );
+    expect(await dao.getNetworkOverridesForRule('r1'), hasLength(2));
   });
 }

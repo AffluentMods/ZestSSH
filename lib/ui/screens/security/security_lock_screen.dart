@@ -499,20 +499,26 @@ class _SecurityLockScreenState extends ConsumerState<SecurityLockScreen> with Ti
       }
       return;
     }
+    final service = ref.read(securityLockServiceProvider);
     try {
       final vault = ref.read(vaultSlotServiceProvider);
-      final vaultKey = await vault.unlockVaultKey(pin: previous);
+      // On the same count as every other PIN: refused during a wait, a wrong one counted toward it.
+      final vaultKey = await service.countedPinUse(() => vault.unlockVaultKey(pin: previous));
       // Wrap the slot again to the PIN the hash now expects, then unlock with it.
       await vault.changePin(vaultKey, newPin);
       await ref.read(isAppLockedProvider.notifier).unlockVault(pin: newPin);
       if (mounted) _unlocked();
     } on VaultLockedException {
-      if (mounted) {
-        setState(() {
-          _line = _Line(l10n.securityLockPreviousPinIncorrect, _Tone.error);
-          _pin.clear();
-        });
+      if (!mounted) return;
+      if (service.isLockedOut) {
+        setState(() => _pin.clear());
+        _startWait(say: true);
+        return;
       }
+      setState(() {
+        _line = _Line(l10n.securityLockPreviousPinIncorrect, _Tone.error);
+        _pin.clear();
+      });
     } catch (e, stack) {
       if (mounted) {
         setState(() {

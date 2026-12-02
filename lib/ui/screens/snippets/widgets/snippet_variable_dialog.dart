@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
-import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart';
+import 'package:zestssh/features/session_logs/session_log_secrets.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
@@ -55,12 +55,12 @@ Future<Map<String, String>?> showVariableInputDialog({
     given: given,
     note: note,
   );
-  // A masked variable's value (`${VAR:secret}`) never reaches a team
-  // session log, wherever the session echoes it.
+  // A masked variable's value (`${VAR:secret}`) never reaches a session
+  // log, a team's or the person's own file, wherever the session echoes it.
   if (values != null && command != null) {
     for (final v in parseVariablesWithOptions(command)) {
       final value = v.secret ? values[v.key] : null;
-      if (value != null) filledForms(value).forEach(TeamSessionLogs.addSecret);
+      if (value != null) filledForms(value).forEach(keepOutOfSessionLogs);
     }
   }
   return values;

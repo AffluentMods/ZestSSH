@@ -6,6 +6,10 @@ LICENSE-EXCEPTION.txt text eol=lf
 # Windows line endings: keep them as they are on every checkout.
 *.sh text eol=lf
 
+# The ZestSSH Host for Linux: its script has no .sh name, and its settings and desktop entry go
+# onto Linux as they are.
+host/linux/** text eol=lf
+
 # Flutter reads a package NOTICES file split by lines of 80 hyphens with LF line ends
 # (flutter_tools license_collector.dart): the Rust crates' licences (tool/rust_notices.dart).
 packages/zest_native/NOTICES text eol=lf

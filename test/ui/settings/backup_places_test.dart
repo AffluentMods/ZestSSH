@@ -9,6 +9,7 @@ import 'package:zestssh/providers/backup_destination_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/services/backup/backup_destination.dart';
 import 'package:zestssh/services/backup/google_drive_destination.dart';
+import 'package:zestssh/services/google_desktop_oauth.dart';
 import 'package:zestssh/ui/screens/settings/settings_screen.dart' show BackupPlaces, showBackupPlacesDialog;
 
 /// The places automatic backups are copied to (found in a review): a
@@ -83,6 +84,25 @@ void main() {
     expect([for (final BackupDestination d in places) d.name], ['google_drive']);
     expect(find.text('Google Drive'), findsOneWidget, reason: 'listed');
     expect(add, findsNothing, reason: 'one Google Drive place');
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('why Google did not connect is said with it, in words for backups', (tester) async {
+    final container = await pump(
+      tester,
+      BackupPlaces(
+        offerGoogleDrive: true,
+        connectGoogleDrive: () async =>
+            throw const GoogleAuthException(GoogleAuthProblem.permissionNotGranted, forBackups: true),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('backup-add-google-drive')));
+    await tester.pumpAndSettle();
+    final notice = container.read(notificationCenterProvider).history.first;
+    // (A long message is shown as a title and the rest below it.)
+    expect('${notice.title} ${notice.body ?? ''}'.trim(),
+        '${en.backupGoogleDriveNotAdded} ${en.googleDriveBackupPermissionNotGranted}');
     await tester.pump(const Duration(seconds: 11));
     await tester.pumpAndSettle();
   });

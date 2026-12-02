@@ -3,12 +3,16 @@
 /// output may still contain sensitive information this does not recognize.
 ///
 /// It recognizes:
-///   * values this device knows are secret in the session: the value of
-///     every masked snippet variable (`${VAR:secret}`, `${VAR:password}`)
-///     typed into it, wherever they appear (four characters or longer). The
-///     password or passphrase the session signed in with is not kept for
-///     this: the app wipes it from memory once signed in, and servers do not
-///     show it;
+///   * values this device knows are secret in the session, wherever they
+///     appear (four characters or longer): the value of every masked snippet
+///     variable (`${VAR:secret}`, `${VAR:password}`) typed into it, a saved
+///     password the app typed for its person (Type a saved password, a
+///     host's logon actions), the password and the key's passphrase the
+///     session signed in with, and a sudo password typed for the files or
+///     the editor. A host shows none of them at a prompt that hides what is
+///     typed; at one that does not (a shell's own prompt, where sudo did not
+///     ask this time) it prints them back, and that is output. They are kept
+///     for this only while a log is open, and forgotten with the last;
 ///   * private key blocks (`-----BEGIN ... PRIVATE KEY-----` to the matching
 ///     END line), whole;
 ///   * passwords inside URLs (`scheme://user:password@host`);
@@ -92,6 +96,11 @@ class SessionLogRedactor {
     if (value.length >= kMinSecretLength) _secrets.add(value);
   }
 
+  /// How much of the end of [text] may be the start of a value this
+  /// redactor looks for, the rest of which has not come yet: text cut there
+  /// keeps a value whole for the next look.
+  int startedAtEnd(String text) => secretStartedAtEnd(text, _secrets);
+
   /// [text] with everything this redactor recognizes replaced.
   String redact(String text) {
     var out = _withoutPrivateKeys(text);
@@ -139,6 +148,108 @@ class SessionLogRedactor {
       e++;
     }
     out.write(text.substring(from));
+    return out.toString();
+  }
+}
+
+/// How many characters at the end of [text] are the start of one of
+/// [secrets] and not all of it (the longest such start): what may become a
+/// secret with what comes next.
+int secretStartedAtEnd(String text, Iterable<String> secrets) {
+  var most = 0;
+  for (final s in secrets) {
+    final longest = s.length - 1 < text.length ? s.length - 1 : text.length;
+    for (var n = longest; n > most; n--) {
+      if (text.startsWith(s.substring(0, n), text.length - n)) {
+        most = n;
+        break;
+      }
+    }
+  }
+  return most;
+}
+
+/// Leaves known values out of text that comes in pieces, as a session's
+/// output does: a value cut in two by the pieces is still left out whole.
+/// The end of a piece that may be the start of a value is held back until
+/// what follows shows whether it is one ([finish] gives it up where nothing
+/// follows).
+class SecretStreamFilter {
+  String _held = '';
+
+  /// Whether the end of what came is held back.
+  bool get holds => _held.isNotEmpty;
+
+  /// [text], after what was held back, with every one of [secrets] in it
+  /// replaced by [kRedacted] (the first to start; of two that start at one
+  /// place, the first in [secrets], which lists the longest first). What may
+  /// be the start of one is held back.
+  String feed(String text, List<String> secrets) {
+    final all = _held.isEmpty ? text : '$_held$text';
+    _held = '';
+    if (secrets.isEmpty || all.isEmpty) return all;
+    final out = StringBuffer();
+    var from = 0;
+    while (true) {
+      final (at, length) = _firstSecret(all, from, secrets);
+      if (at < 0) break;
+      // A longer value may have started here or before here, its rest not
+      // come yet (a shorter one found here may be the start of it): what is
+      // left waits for it.
+      final started = secretStartedAtEnd(all.substring(from), secrets);
+      final startedAt = all.length - started;
+      if (started > 0 && startedAt <= at) {
+        out.write(all.substring(from, startedAt));
+        _held = all.substring(startedAt);
+        return out.toString();
+      }
+      out
+        ..write(all.substring(from, at))
+        ..write(kRedacted);
+      from = at + length;
+    }
+    final rest = all.substring(from);
+    final keep = secretStartedAtEnd(rest, secrets);
+    out.write(rest.substring(0, rest.length - keep));
+    _held = rest.substring(rest.length - keep);
+    return out.toString();
+  }
+
+  /// Where the first of [secrets] in [text] from [from] starts, and its
+  /// length (of two that start at one place, the first in [secrets]); -1
+  /// where none is there.
+  static (int, int) _firstSecret(String text, int from, List<String> secrets) {
+    var at = -1;
+    var length = 0;
+    for (final s in secrets) {
+      final i = text.indexOf(s, from);
+      if (i >= 0 && (at < 0 || i < at)) {
+        at = i;
+        length = s.length;
+      }
+    }
+    return (at, length);
+  }
+
+  /// What was held back, with every one of [secrets] that is whole in it
+  /// replaced: nothing follows it that could make it a longer one. (What was
+  /// held as the start of a longer value can itself be a shorter value, or
+  /// hold one: given up as it was, it wrote that value into the log.)
+  String finish(List<String> secrets) {
+    final held = _held;
+    _held = '';
+    if (held.isEmpty || secrets.isEmpty) return held;
+    final out = StringBuffer();
+    var from = 0;
+    while (true) {
+      final (at, length) = _firstSecret(held, from, secrets);
+      if (at < 0) break;
+      out
+        ..write(held.substring(from, at))
+        ..write(kRedacted);
+      from = at + length;
+    }
+    out.write(held.substring(from));
     return out.toString();
   }
 }

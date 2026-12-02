@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:zestssh/services/backup/backup_destination.dart';
+import 'package:zestssh/services/google_desktop_oauth.dart';
 import 'package:zestssh/utils/logger.dart';
 
 /// Backup destination for Google Drive using the REST API v3.
@@ -33,7 +34,7 @@ class GoogleDriveBackupDestination extends BackupDestination {
   String? _backupFolderId;
 
   /// The Drive scope that limits access to app-created files only.
-  static const _driveFileScope = 'https://www.googleapis.com/auth/drive.file';
+  static const _driveFileScope = GoogleDesktopOAuth.driveFileScope;
 
   /// Base URL for Drive API v3 metadata operations.
   static const _driveApiBase = 'https://www.googleapis.com/drive/v3';
@@ -48,8 +49,17 @@ class GoogleDriveBackupDestination extends BackupDestination {
   /// MIME type for Google Drive folders.
   static const _folderMimeType = 'application/vnd.google-apps.folder';
 
-  GoogleDriveBackupDestination({String? label})
-      : label = label ?? 'Google Drive';
+  GoogleDriveBackupDestination({String? label, GoogleDesktopOAuth? desktopOAuth, bool? useDesktopFlow})
+      : label = label ?? 'Google Drive',
+        _oauth = desktopOAuth ?? GoogleDesktopOAuth.backups,
+        _desktop = useDesktopFlow ?? GoogleDesktopOAuth.usedOnThisPlatform;
+
+  /// A computer: the browser sign-in ([GoogleDesktopOAuth.backups]), asked for this place's own
+  /// permission (the files it makes) and kept apart from Drive sync's, so an account signed in here
+  /// leaves sync's alone; the Google plugin has no sign-in on a computer. [desktopOAuth] and
+  /// [useDesktopFlow] are for tests.
+  final GoogleDesktopOAuth _oauth;
+  final bool _desktop;
 
   @override
   String get id => 'google_drive';
@@ -75,6 +85,10 @@ class GoogleDriveBackupDestination extends BackupDestination {
   ///
   /// Returns `null` if the user is not signed in.
   Future<String?> _getAccessToken() async {
+    if (_desktop) {
+      if (!await _oauth.isConnected(const [_driveFileScope])) return null;
+      return _oauth.accessToken(const [_driveFileScope]);
+    }
     // Try silent sign-in first (restores previous session).
     _account ??= await _signIn.signInSilently();
     if (_account == null) return null;
@@ -111,6 +125,12 @@ class GoogleDriveBackupDestination extends BackupDestination {
   @override
   Future<void> authenticate() async {
     try {
+      if (_desktop) {
+        // The browser, for this permission; one the account gave Drive sync is kept with it.
+        await _oauth.signIn(const [_driveFileScope]);
+        AppLogger.info('Google Drive connected on this computer for backups');
+        return;
+      }
       _account = await _signIn.signIn();
       if (_account == null) {
         throw StateError('Google Sign-In was cancelled by the user.');
@@ -205,9 +225,10 @@ class GoogleDriveBackupDestination extends BackupDestination {
     final headers = await _authHeaders();
     final bytes = await file.readAsBytes();
 
-    // Check if a file with the same name already exists in the folder
-    // and delete it so we don't accumulate duplicates.
-    await _deleteExistingFile(filename, folderId, headers);
+    // A file of the same name already there (a backup made again) is
+    // replaced only once the new one is uploaded: deleted first, a failed
+    // upload left no backup of that name at all.
+    final replaced = await _existingFileIds(filename, folderId, headers);
 
     // Use multipart upload: metadata part + media part.
     final boundary = 'zestssh_backup_${DateTime.now().millisecondsSinceEpoch}';
@@ -246,8 +267,20 @@ class GoogleDriveBackupDestination extends BackupDestination {
         'Drive upload failed: ${response.statusCode} ${response.body}',
       );
     }
+    final uploadedId = _idIn(response.body);
+    await _deleteFiles(replaced.where((id) => id != uploadedId), headers);
 
     AppLogger.info('Google Drive backup uploaded: $filename');
+  }
+
+  /// The id Drive gave an upload, when its answer says one.
+  static String? _idIn(String body) {
+    try {
+      final data = jsonDecode(body);
+      return data is Map && data['id'] is String ? data['id'] as String : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -293,7 +326,7 @@ class GoogleDriveBackupDestination extends BackupDestination {
 
         allFiles.add(BackupFileInfo(
           filename: name,
-          createdAt: DateTime.parse(file['createdTime'] as String),
+          createdAt: DateTime.tryParse('${file['createdTime'] ?? ''}'),
           sizeBytes: int.tryParse('${file['size'] ?? '0'}') ?? 0,
           destinationId: id,
         ));
@@ -303,7 +336,7 @@ class GoogleDriveBackupDestination extends BackupDestination {
     } while (pageToken != null);
 
     // Sort newest first (API already returns this order, but be safe).
-    allFiles.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    allFiles.sort(BackupFileInfo.newestFirst);
     return allFiles;
   }
 
@@ -386,11 +419,9 @@ class GoogleDriveBackupDestination extends BackupDestination {
     return (files.first as Map<String, dynamic>)['id'] as String;
   }
 
-  /// Delete an existing file with [filename] in [folderId] if one exists.
-  ///
-  /// This prevents duplicate files when re-uploading a backup with the
-  /// same name (e.g. overwriting today's scheduled backup).
-  Future<void> _deleteExistingFile(
+  /// The ids of the files named [filename] in [folderId]. None when Drive
+  /// cannot say: the upload goes ahead, and at worst leaves two of a name.
+  Future<List<String>> _existingFileIds(
     String filename,
     String folderId,
     Map<String, String> headers,
@@ -407,24 +438,35 @@ class GoogleDriveBackupDestination extends BackupDestination {
 
     try {
       final response = await http.get(uri, headers: headers).timeout(driveAnswerTime());
-      if (response.statusCode != 200) return;
-
+      if (response.statusCode != 200) return const [];
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final files = data['files'] as List<dynamic>;
+      return [
+        for (final raw in files)
+          if (raw is Map && raw['id'] is String) raw['id'] as String,
+      ];
+    } catch (e) {
+      AppLogger.debug('Failed to look up an existing backup: $e');
+      return const [];
+    }
+  }
 
-      for (final raw in files) {
-        final fileId = (raw as Map<String, dynamic>)['id'] as String;
+  /// Deletes the replaced copies of a backup once its new copy is in Drive.
+  /// A copy that cannot be deleted stays: two of a name, never none.
+  Future<void> _deleteFiles(
+    Iterable<String> fileIds,
+    Map<String, String> headers,
+  ) async {
+    for (final fileId in fileIds) {
+      try {
         await http.delete(
           Uri.parse('$_driveApiBase/files/$fileId'),
           headers: headers,
         ).timeout(driveAnswerTime());
-        AppLogger.debug(
-          'Deleted existing Drive backup before re-upload: $filename',
-        );
+        AppLogger.debug('Deleted the replaced copy of a Drive backup');
+      } catch (e) {
+        AppLogger.debug('Failed to delete a replaced backup: $e');
       }
-    } catch (e) {
-      // Non-fatal - the upload will still succeed, just with a duplicate.
-      AppLogger.debug('Failed to delete existing backup: $e');
     }
   }
 

@@ -221,4 +221,9 @@ abstract class EscapeHandler {
   void setIconName(String name);
 
   void unknownOSC(String code, List<String> args);
+
+  /// OSC 8: what is written from now on is a link to [uri], until a call
+  /// with null ends it. [id] is the link's `id=` parameter, where it has
+  /// one (parts of one link written apart share it).
+  void setHyperlink(String? uri, {String? id});
 }

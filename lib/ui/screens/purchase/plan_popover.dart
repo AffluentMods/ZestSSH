@@ -25,8 +25,10 @@ import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform, isTou
 // About) and a phone's Account and About, the space menu, and the tag a
 // feature needs its plan by.
 
-/// What each plan is called: the fruit names are names, the same in every
-/// language; a team's seat is said in plain words.
+/// What each plan is called: its full name, the words saying what it is and
+/// then the brand (Personal Pro - Squeezed). The brand is the same in every
+/// language, the words before it are translated; a team's seat is said in
+/// plain words.
 extension AccountPlanName on AccountPlan {
   String nameIn(AppLocalizations l10n) => switch (this) {
         AccountPlan.free => l10n.narrowSidebarTierFree,
@@ -60,7 +62,14 @@ final planPurchaseOpenerProvider = Provider<void Function(BuildContext context)>
 /// Custom theme, on a locked page, Juiced beside ZestSSH Cloud), each
 /// explaining itself the same way.
 class PlanChip extends ConsumerWidget {
-  const PlanChip({super.key, this.anchorOf, this.plan});
+  const PlanChip({super.key, this.anchorOf, this.plan, this.fitWords = false});
+
+  /// Draws the name a little smaller where one of its words is longer than
+  /// the chip's whole room (a computer's rail and the space menu, at a large
+  /// text size, in a language with a long word for sync), rather than
+  /// breaking the word in two. Off inside a line of text, which measures the
+  /// chip before laying it out.
+  final bool fitWords;
 
   /// What the popover stands beside, from the chip's own rectangle: the
   /// chip itself where null (the rail gives its own edge, so the popover
@@ -87,28 +96,29 @@ class PlanChip extends ConsumerWidget {
     final ink = ZestTokens.brandInk;
     void open() => unawaited(openPlanPopover(context, anchorOf: anchorOf));
     final touch = isTouchLayout;
-    final pill = Container(
-      padding: const EdgeInsets.fromLTRB(8, 2, 6, 2),
-      decoration: BoxDecoration(
-        color: ZestTokens.brandBadge,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: ink, height: 1.3),
-            ),
+    final words = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: ink, height: 1.3);
+    Widget pillWith(TextStyle style) => Container(
+          padding: const EdgeInsets.fromLTRB(8, 2, 6, 2),
+          decoration: BoxDecoration(
+            color: ZestTokens.brandBadge,
+            borderRadius: BorderRadius.circular(999),
           ),
-          const SizedBox(width: 4),
-          Icon(LucideIcons.info, size: 12, color: ink),
-        ],
-      ),
-    );
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // A plan's full name wraps where its place is narrow, never cut.
+              Flexible(child: Text(name, style: style)),
+              const SizedBox(width: 4),
+              Icon(LucideIcons.info, size: 12, color: ink),
+            ],
+          ),
+        );
+    // Where [fitWords]: a word longer than the whole room is drawn a little
+    // smaller. (A LayoutBuilder, so only where nothing measures the chip
+    // before laying it out, as a line of text with the chip in it does.)
+    final pill = fitWords
+        ? LayoutBuilder(builder: (context, box) => pillWith(planWordsFit(context, name, words, box.maxWidth - _pillChrome)))
+        : pillWith(words);
     // A button of its own to a screen reader, apart from what it sits in
     // (the rail's account row, which opens the account).
     return Semantics(
@@ -139,6 +149,34 @@ class PlanChip extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// What the chip's pill takes besides its words: its padding (8 and 6), the
+/// gap (4) and the info mark (12), and a pixel for rounding.
+const double _pillChrome = 31;
+
+/// [style], or a smaller size of it where the widest word of [text] would not
+/// fit in [room]: a plan's full name wraps between its words, and a word as
+/// long as "Sincronizzazione" in a narrow place (a computer's rail, a large
+/// text size) is drawn smaller rather than broken in two.
+TextStyle planWordsFit(BuildContext context, String text, TextStyle style, double room) {
+  if (!room.isFinite || room <= 0) return style;
+  final full = DefaultTextStyle.of(context).style.merge(style);
+  var widest = 0.0;
+  for (final word in text.split(' ')) {
+    final painter = TextPainter(
+      text: TextSpan(text: word, style: full),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
+      maxLines: 1,
+    )..layout();
+    widest = math.max(widest, painter.width);
+    painter.dispose();
+  }
+  if (widest <= room) return style;
+  // A little under the exact ratio: glyph widths do not shrink quite in
+  // step with the size, and a word a hair too wide would still break.
+  return style.copyWith(fontSize: style.fontSize! * room / widest * 0.95);
 }
 
 /// [showPlanPopover] beside the widget [context] draws, or beside what

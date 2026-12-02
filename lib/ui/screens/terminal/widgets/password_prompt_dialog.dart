@@ -48,7 +48,9 @@ class _PasswordPromptDialogState extends State<PasswordPromptDialog> {
   /// Drawn as bullets while the screen is recorded: an account's name is
   /// masked wherever the app shows one, and this is where it is typed.
   final _username = RecordingMaskedController();
-  bool _saveToIdentity = false;
+
+  /// Ticked as it opens where a saved password was refused (it replaces it).
+  late bool _saveToIdentity = widget.request.offerSave && widget.request.saveByDefault;
 
   /// Answered once: Enter in the field and the button both submit.
   bool _answered = false;
@@ -175,7 +177,8 @@ class _PasswordPromptDialogState extends State<PasswordPromptDialog> {
             const SizedBox(height: 10),
             PromptCheckRow(
               value: _saveToIdentity,
-              label: l10n.passwordPromptSaveToIdentity,
+              // The account's name is kept with the password where both are asked.
+              label: req.askUsername ? l10n.passwordPromptSaveForHost : l10n.passwordPromptSaveToIdentity,
               onChanged: (v) => setState(() => _saveToIdentity = v),
             ),
           ],

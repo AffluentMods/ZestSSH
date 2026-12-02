@@ -259,4 +259,146 @@ void main() {
     expect(McpCaller.fromInfo({'name': 'x' * 100}).shownName!.length, 63);
     expect(McpCaller.fromInfo(null).shownName, isNull);
   });
+
+  group('a token per app (5.0)', () {
+    Future<McpResponse> from(String token, String label, Map<String, Object?> body,
+            [Map<String, String> headers = const {}]) =>
+        protocol.handle('POST', headers, jsonEncode({'jsonrpc': '2.0', ...body}),
+            newSessionId: () => 'sess-1', tokenId: token, tokenLabel: label);
+
+    Map<String, Object?> echo(String text) => {
+          'method': 'tools/call',
+          'params': {
+            'name': 'echo',
+            'arguments': {'text': text},
+          },
+        };
+
+    test('the caller is the token its request came with, shown by the person\'s name for it, with what it calls '
+        'itself after', () async {
+      McpCaller? seen;
+      final asking = McpProtocol(
+        serverName: 'ZestSSH',
+        serverVersion: '5.0.0',
+        instructions: '',
+        tools: () => [
+          McpTool(
+            name: 'echo',
+            title: 'Echo',
+            description: '',
+            inputSchema: const {'type': 'object'},
+            run: (args, caller) async {
+              seen = caller;
+              return const McpToolResult('ok');
+            },
+          ),
+        ],
+      );
+      await asking.handle(
+        'POST',
+        {'mcp-protocol-version': kMcpStatelessVersion, 'mcp-method': 'tools/call', 'mcp-name': 'echo'},
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'tools/call',
+          'params': {'name': 'echo', 'arguments': <String, Object?>{}, '_meta': meta()},
+        }),
+        newSessionId: () => 's',
+        tokenId: '0123456789abcdef',
+        tokenLabel: 'Claude Desktop on this PC',
+      );
+      expect((seen!.tokenId, seen!.label, seen!.givenName), ('0123456789abcdef', 'Claude Desktop on this PC', 'Claude Code'));
+      expect(seen!.shownName, 'Claude Desktop on this PC (Claude Code)');
+      // Carried through what a call is made of.
+      final during = seen!.during(null, arrivedAt: DateTime(2026));
+      expect((during.tokenId, during.label, during.name, during.inApp), ('0123456789abcdef', seen!.label, seen!.name, false));
+    });
+
+    test('what a session\'s app called itself is shown only with the token that started the session', () async {
+      final init = await from('aaaaaaaaaaaaaaaa', 'Mine', {
+        'id': 1,
+        'method': 'initialize',
+        'params': {
+          'protocolVersion': '2025-06-18',
+          'capabilities': <String, Object?>{},
+          'clientInfo': {'name': 'cursor'},
+        },
+      });
+      expect(init.headers['mcp-session-id'], 'sess-1');
+      const session = {'mcp-protocol-version': '2025-06-18', 'mcp-session-id': 'sess-1'};
+      await from('aaaaaaaaaaaaaaaa', 'Mine', {'id': 2, ...echo('one')}, session);
+      // Another app that learnt the session's id: itself, under its own label, with no name.
+      await from('bbbbbbbbbbbbbbbb', 'Theirs', {'id': 3, ...echo('two')}, session);
+      // The label is the one the token has now (the person may have another app under it by then).
+      await from('aaaaaaaaaaaaaaaa', 'Renamed', {'id': 4, ...echo('three')}, session);
+      expect(calls, ['Mine (cursor):one', 'Theirs:two', 'Renamed (cursor):three']);
+    });
+
+    test('an app ends its own calls only; a removed app\'s calls end and the others go on', () async {
+      final ended = <String>[];
+      final holding = McpProtocol(
+        serverName: 'ZestSSH',
+        serverVersion: '5.0.0',
+        instructions: '',
+        tools: () => [
+          McpTool(
+            name: 'hold',
+            title: 'Hold',
+            description: '',
+            inputSchema: const {'type': 'object'},
+            run: (args, caller) async {
+              await caller.cancelled;
+              ended.add('${caller.tokenId}:${args['n']}');
+              return const McpToolResult('ended');
+            },
+          ),
+        ],
+      );
+      Future<McpResponse> send(String token, Map<String, Object?> body) =>
+          holding.handle('POST', const {}, jsonEncode({'jsonrpc': '2.0', ...body}), newSessionId: () => 's', tokenId: token);
+      Map<String, Object?> hold(int id, String n) => {
+            'id': id,
+            'method': 'tools/call',
+            'params': {
+              'name': 'hold',
+              'arguments': {'n': n},
+            },
+          };
+      Map<String, Object?> cancel(int id) => {
+            'method': 'notifications/cancelled',
+            'params': {'requestId': id},
+          };
+      // Two apps that both number their calls from 1, neither with a session id.
+      final a1 = send('aaaaaaaaaaaaaaaa', hold(1, 'a1'));
+      final b1 = send('bbbbbbbbbbbbbbbb', hold(1, 'b1'));
+      await pumpEventQueue();
+      expect((await send('bbbbbbbbbbbbbbbb', cancel(1))).status, 202);
+      await b1;
+      await pumpEventQueue();
+      expect(ended, ['bbbbbbbbbbbbbbbb:b1'], reason: 'its own call 1, not the other app\'s');
+
+      final b2 = send('bbbbbbbbbbbbbbbb', hold(2, 'b2'));
+      final a2 = send('aaaaaaaaaaaaaaaa', hold(2, 'a2'));
+      await pumpEventQueue();
+      holding.cancelToken('aaaaaaaaaaaaaaaa');
+      await Future.wait([a1, a2]);
+      expect(ended, ['bbbbbbbbbbbbbbbb:b1', 'aaaaaaaaaaaaaaaa:a1', 'aaaaaaaaaaaaaaaa:a2']);
+      holding.cancelToken('cccccccccccccccc');
+      await pumpEventQueue();
+      expect(ended, hasLength(3), reason: 'the other app\'s call goes on');
+      holding.cancelAll();
+      await b2;
+      expect(ended.last, 'bbbbbbbbbbbbbbbb:b2');
+    });
+
+    test('shown names: the label alone where the app says nothing; never one that reads as the in-app AI', () {
+      expect(const McpCaller(label: 'Cursor', tokenId: 'aaaaaaaaaaaaaaaa').shownName, 'Cursor');
+      expect(const McpCaller(label: '  ', name: 'cursor', tokenId: 'aaaaaaaaaaaaaaaa').shownName, 'cursor');
+      expect(const McpCaller(label: 'Cursor', name: '\x07', tokenId: 'aaaaaaaaaaaaaaaa').shownName, 'Cursor',
+          reason: 'a name of control characters is no name');
+      expect(const McpCaller(label: kInAppAiName, tokenId: 'aaaaaaaaaaaaaaaa').shownName, '$kInAppAiName (another app)');
+      expect(const McpCaller.inApp().shownName, kInAppAiName);
+      expect(const McpCaller(tokenId: 'aaaaaaaaaaaaaaaa').shownName, isNull);
+    });
+  });
 }

@@ -12,9 +12,15 @@ import 'package:zestssh/utils/shell_fill.dart';
 /// "${P}"` with `$(touch x)` left the $(...) live: a review's proof.
 /// Values reach this from links and another app's intents.)
 
-/// A POSIX shell with the two programs the proofs need, or null with why not.
+/// A POSIX shell with the two programs the proofs need, or null with why not. Bash where there is
+/// one (the shell a server's account most often has, and the one that reads `$'...'` and `$"..."`,
+/// places the proofs fill): Debian's and Ubuntu's sh is dash, which reads neither. On Windows, Git's
+/// sh, which is bash.
 (String? shell, String? why) _shellHere() {
-  for (final candidate in ['sh', r'C:\Program Files\Git\usr\bin\sh.exe', '/bin/sh']) {
+  final candidates = Platform.isWindows
+      ? ['sh', r'C:\Program Files\Git\usr\bin\sh.exe']
+      : ['bash', '/bin/bash', 'sh', '/bin/sh'];
+  for (final candidate in candidates) {
     try {
       final r = Process.runSync(candidate, ['-c', 'cd "\${TMPDIR:-.}" && printf ok | cat']);
       if (r.exitCode == 0 && '${r.stdout}' == 'ok') return (candidate, null);

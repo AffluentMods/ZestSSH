@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:io' show File, Platform;
+import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, Platform;
+import 'dart:math' show Random;
 
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -362,4 +363,243 @@ void verifyTransferSize({
 /// next try.
 Future<void> publishDownload(File staged, File destination) async {
   await staged.rename(destination.path);
+}
+
+/// A staging file beside [target] that this copy made itself and no other:
+/// created empty, only where nothing has its name (an exclusive create, so
+/// a file, folder or link already there is never opened, truncated or
+/// removed for it). `<target>.zestpart` where that is free, else
+/// `<target>.<random>.zestpart`, tried again under another random name
+/// while the name is taken.
+///
+/// A copy staged under the one name `<target>.zestpart`, opened with
+/// truncation, emptied whatever was there under it, and removed it after
+/// a copy that failed (found in a review). Whoever calls this removes only
+/// the file it returns.
+///
+/// Throws the [FileSystemException] of the create where the name was not
+/// what was in the way (no such folder, no permission), and after
+/// [attempts] names that were all taken.
+Future<File> createStagingFile(String target, {int attempts = 16, Random? random}) async {
+  final r = random ?? Random.secure();
+  final cut = target.lastIndexOf(RegExp(r'[/\\]'));
+  final name = target.substring(cut + 1);
+  String candidate(int i) {
+    if (i == 0) return '$target.zestpart';
+    final tag = [for (var b = 0; b < 4; b++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+    // A name the 18 characters added would take past the 255 bytes a name
+    // may have: a hidden file of this copy's own in the same folder instead.
+    if (utf8.encode(name).length + '..zestpart'.length + tag.length > 255) {
+      return '${target.substring(0, cut + 1)}.$tag.zestpart';
+    }
+    return '$target.$tag.zestpart';
+  }
+
+  for (var i = 0;; i++) {
+    final file = File(candidate(i));
+    try {
+      await file.create(exclusive: true);
+      return file;
+    } on FileSystemException {
+      final taken = await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.notFound;
+      if (!taken || i + 1 >= attempts) rethrow;
+    }
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// One staging file per download
+// ══════════════════════════════════════════════════════════════════
+
+/// The staging files that a download of this run of the app is writing to,
+/// so that no second one opens the same file ([claimDownloadPart]).
+final _stagingInUse = <String>{};
+
+/// [path] as one name is told from another on this system's disks.
+String _stagingKey(String path) => Platform.isWindows || Platform.isMacOS ? path.toLowerCase() : path;
+
+/// Eight hex digits that nobody can tell beforehand.
+String _randomTag(Random r) => [for (var b = 0; b < 4; b++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+
+/// A staging name beside [target] with [tag] in it: `<target>.<tag>.zestpart`,
+/// or, where that and the `.meta` after it would pass the 255 bytes a name
+/// may have, a hidden file of that tag in the same folder.
+String _taggedStagingName(String target, String tag) {
+  final cut = target.lastIndexOf(RegExp(r'[/\\]'));
+  final name = target.substring(cut + 1);
+  if (utf8.encode(name).length + '.$tag.zestpart.meta'.length > 255) {
+    return '${target.substring(0, cut + 1)}.$tag.zestpart';
+  }
+  return '$target.$tag.zestpart';
+}
+
+/// Whether the file at [metaPath] is the note a download writes beside its
+/// staging file ([SftpPartialMeta]): what is under the name before it is
+/// then a download's, and no file of the person's.
+Future<bool> _isDownloadNote(String metaPath) async {
+  try {
+    return SftpPartialMeta.decode(await File(metaPath).readAsString()) != null;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The staging file of one download to a file of this device, which no other
+/// download of this run of the app writes to until it is [release]d.
+class DownloadPart {
+  DownloadPart._(this.file, this.resume, {required this.kept});
+
+  /// What the download writes to, and puts in place when it is whole.
+  final File file;
+
+  /// Where the download starts: at what [file] holds of it already, or anew.
+  final ResumeDecision resume;
+
+  /// Whether [file] stays where the download breaks off, for the next
+  /// download of the same file to go on from. One under a name that the next
+  /// download would not look under does not, and is removed ([remove]).
+  final bool kept;
+
+  /// The note beside [file] of what it belongs to.
+  File get meta => File('${file.path}.meta');
+
+  /// Lets go of [file]: called once, when the download is over, however it ended.
+  void release() => _stagingInUse.remove(_stagingKey(file.path));
+
+  /// Removes [file] and its note, where they are there. Never throws.
+  Future<void> remove() async {
+    for (final gone in [file, meta]) {
+      try {
+        if (await gone.exists()) await gone.delete();
+      } catch (_) {}
+    }
+  }
+}
+
+/// The staging file for a download of [remotePath] (on the server [source],
+/// [remoteSize] bytes, changed at [remoteMtime]) to [target] on this device:
+/// one of this download's own, with the note of what it belongs to written
+/// beside it.
+///
+/// Every download to a place wrote the one file `<target>.zestpart`, which
+/// two downloads to one place at the same time then both wrote: the second
+/// could not remove the first one's open file on Windows, cut it to nothing
+/// and wrote from the start while the first wrote on at its own place, and
+/// the first was put in place as whole (found in a review).
+///
+/// What an earlier download of this same file left is gone on from where
+/// [decideResume] allows, as before. It is looked for under two names: the
+/// plain `<target>.zestpart`, and one with a tag made of the server and the
+/// path, which a download takes while the plain name is another one's. Else
+/// a new file is made, only where nothing has its name (an exclusive create):
+/// under the plain name, under the tagged one, or under one with a random
+/// tag, which no later download finds and so is not [DownloadPart.kept].
+/// What is under a name is cleared away first (as before) only where the
+/// note beside it says it is what a download to this file left, which
+/// cannot be gone on from; a file of the person's own that happens to have
+/// the name, or a `.meta` beside the name that is no such note, is left as
+/// it is and another name taken.
+///
+/// Throws the [FileSystemException] of the create where the name was not
+/// what was in the way (no such folder, no permission).
+Future<DownloadPart> claimDownloadPart({
+  required String target,
+  required bool allowResume,
+  required String remotePath,
+  required int remoteSize,
+  int? remoteMtime,
+  required String? source,
+  Random? random,
+}) async {
+  final note = SftpPartialMeta(remotePath: remotePath, remoteSize: remoteSize, remoteMtime: remoteMtime, source: source);
+  final ownTag = sha256.convert(utf8.encode('${source ?? ''}\n$remotePath')).toString().substring(0, 8);
+  final names = ['$target.zestpart', _taggedStagingName(target, ownTag)];
+
+  Future<DownloadPart> taken(File file, ResumeDecision resume, {required bool kept}) async {
+    final part = DownloadPart._(file, resume, kept: kept);
+    // What it belongs to is noted before a byte moves, so that a part the
+    // app leaves when it is ended in the middle can be gone on from too. A
+    // note that cannot be written only costs the going on.
+    try {
+      await part.meta.writeAsString(note.encode());
+    } catch (_) {}
+    return part;
+  }
+
+  // What an earlier download of this file left: gone on from.
+  for (final name in names) {
+    if (!_stagingInUse.add(_stagingKey(name))) continue;
+    var mine = false;
+    try {
+      if (await FileSystemEntity.type(name, followLinks: false) != FileSystemEntityType.file) continue;
+      SftpPartialMeta? meta;
+      try {
+        meta = SftpPartialMeta.decode(await File('$name.meta').readAsString());
+      } catch (_) {
+        // No note, or one that does not read: not gone on from.
+      }
+      final resume = decideResume(
+        allowResume: allowResume,
+        partialExists: true,
+        partialLength: await File(name).length(),
+        meta: meta,
+        remotePath: remotePath,
+        remoteSize: remoteSize,
+        remoteMtime: remoteMtime,
+        source: source,
+      );
+      if (resume.discardPartial) continue;
+      mine = true;
+      return await taken(File(name), resume, kept: true);
+    } finally {
+      if (!mine) _stagingInUse.remove(_stagingKey(name));
+    }
+  }
+
+  // A new one.
+  final r = random ?? Random.secure();
+  const randomNames = 16;
+  for (var i = 0; i < names.length + randomNames; i++) {
+    final findable = i < names.length;
+    final name = findable ? names[i] : _taggedStagingName(target, _randomTag(r));
+    if (!_stagingInUse.add(_stagingKey(name))) continue;
+    var mine = false;
+    try {
+      // The note beside the name: a download's (one to this file that is
+      // over) is written over; anything else there is the person's, and the
+      // name is not taken.
+      // (A link under the note's name is no note: it would be written through.)
+      final noteType = await FileSystemEntity.type('$name.meta', followLinks: false);
+      final noteThere = noteType != FileSystemEntityType.notFound;
+      final ownNote = noteType == FileSystemEntityType.file && await _isDownloadNote('$name.meta');
+      if (noteThere && !ownNote) {
+        if (i + 1 >= names.length + randomNames) break;
+        continue;
+      }
+      if (ownNote) {
+        // What a download to this file that is over left under the name.
+        // (One that another run of the app is writing to stays where
+        // the system holds it open, and the name counts as taken below.) A
+        // file without such a note, or a link, is never removed.
+        try {
+          if (await FileSystemEntity.type(name, followLinks: false) == FileSystemEntityType.file) {
+            await File(name).delete();
+          }
+        } catch (_) {}
+      }
+      final file = File(name);
+      try {
+        await file.create(exclusive: true);
+      } on FileSystemException {
+        final nameTaken = await FileSystemEntity.type(name, followLinks: false) != FileSystemEntityType.notFound;
+        if (!nameTaken || i + 1 >= names.length + randomNames) rethrow;
+        continue;
+      }
+      mine = true;
+      return await taken(file, ResumeDecision.fresh('a new part'), kept: findable);
+    } finally {
+      if (!mine) _stagingInUse.remove(_stagingKey(name));
+    }
+  }
+  throw FileSystemException('No staging name is free beside the file', target);
 }

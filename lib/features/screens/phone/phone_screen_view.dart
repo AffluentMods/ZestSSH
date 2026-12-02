@@ -9,10 +9,12 @@
 // types; the keyboard is asked for again once the app has the focus back).
 // The picture fits inside the safe area and the system's gesture edges (the
 // Dynamic Island, the home indicator, Android's back gesture), and goes under
-// them only when zoomed. A floating bar hides itself; a tab at the top brings
-// it back. The soft keyboard and a row of extra keys cover the bottom: the
-// picture keeps its size and slides up so the pointer or the last tap stays
-// above them, never shrunk to a strip.
+// them only when zoomed. A floating bar hides itself; on a phone a small round
+// button on an edge brings it back (held, it opens the keyboard;
+// screen_bar_button.dart), on a tablet a tab at the top. The soft keyboard
+// and a row of extra keys cover the bottom: the picture keeps its size and
+// slides up so the pointer or the last tap stays above them, never shrunk to
+// a strip.
 //
 // Not connected (connecting, dropped and reconnecting, failed), the page shows
 // what the terminal shows then ([stateBody]), edge to edge again.
@@ -37,6 +39,7 @@ import 'package:zestssh/features/screens/menu/screen_text_size.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/hints/screen_hint.dart';
+import 'package:zestssh/features/screens/phone/screen_bar_button.dart';
 import 'package:zestssh/features/screens/phone/screen_bar_kept.dart';
 import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart';
 import 'package:zestssh/features/screens/phone/screen_key_bar.dart';
@@ -55,6 +58,8 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/config/official_identity.dart' show kZestDocsOrigin;
+import 'package:zestssh/ui/widgets/guide_help_button.dart' show openGuide;
 import 'package:zestssh/ui/widgets/hit_area.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart' show RedactableDisplay;
 
@@ -170,6 +175,11 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
   bool _toolbarShown = true;
   Timer? _hideToolbar;
 
+  /// Something the bar opened is over the picture (the panel, the touch
+  /// question, the display picker): the bar stays shown meanwhile, so it is
+  /// there once that has gone, for its usual time.
+  bool _sheetOpen = false;
+
   /// Just after the bar hid itself ([PhoneScreenView.lateTapGrace]): a
   /// finger on the picture then reaches nobody.
   bool _justHidden = false;
@@ -210,6 +220,22 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
   /// The session id the controller was made for.
   String? _cSessionId;
 
+  /// What the session offers now, for an open session panel: kept by the
+  /// page, which outlives the bar that opened the panel, so the panel follows
+  /// the session whatever becomes of the bar meanwhile.
+  final _menuNotifier = ValueNotifier<ScreenMenuState>(const ScreenMenuState(offered: {}));
+
+  /// Whether the picture was zoomed as the page last drew its bar (which
+  /// offers the whole screen again while it is).
+  bool _zoomedDrawn = false;
+
+  /// The controller moved on (a pinch, a double tap, a frame): the bar and
+  /// the panel are drawn again where the zoom changed.
+  void _onController() {
+    final zoomed = _c?.viewport.isZoomed ?? false;
+    if (zoomed != _zoomedDrawn && mounted) setState(() {});
+  }
+
   bool get _connected => widget.session != null && widget.stateBody == null;
 
   @override
@@ -236,6 +262,11 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
       _setImmersive(false);
       return;
     }
+    // Whether this device draws a screen as one texture: its setting, as a view starts.
+    screenDrawingAtStart(ref);
+    // (Asked before the controller is made: a session paused by the page
+    // that left it sends again as its new controller is made.)
+    final wasPaused = session.isPaused;
     final c = ScreenController(session, decodeTile: widget.decodeTile)
       ..measureRoundTrip = widget.measureRoundTrip
       ..soundWanted = _soundWanted;
@@ -249,6 +280,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     c.touchMode = _savedMode();
     final kept = _kept;
     if (kept != null && _keptFor == widget.sessionId) c.restore(kept);
+    c.addListener(_onController);
     _c = c;
     _cSessionId = widget.sessionId;
     _clip = ScreenClipboardLink(
@@ -271,11 +303,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     // The whole picture again for a page opened on a session that ran
     // meanwhile (a new controller holds no tile): back from the pause the
     // page left it in, or a full update.
-    if (session.isPaused) {
-      session.resume();
-    } else {
-      session.fullRefresh();
-    }
+    if (!wasPaused) session.fullRefresh();
     _setImmersive(true);
     _showToolbar();
     _covered = false;
@@ -298,6 +326,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     _c = null;
     _pausedAway = false;
     if (c != null) {
+      c.removeListener(_onController);
       if (c.viewport.hasRemote) {
         _kept = c.kept();
         _keptFor = _cSessionId;
@@ -314,6 +343,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     _drop();
     _setImmersive(false);
     _focus.dispose();
+    _menuNotifier.dispose();
     super.dispose();
   }
 
@@ -404,16 +434,24 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     if (!_toolbarShown && mounted) setState(() => _toolbarShown = true);
     _toolbarShown = true;
     // It stays while the soft keyboard is up: its button is how it goes. And
-    // while Keep the bar shown is on.
-    if (_keysShown || ref.read(screenBarKeptProvider)) return;
+    // while Keep the bar shown is on, and while what it opened is open.
+    if (_keysShown || _sheetOpen || ref.read(screenBarKeptProvider)) return;
     _hideToolbar = Timer(PhoneScreenView.toolbarStays, _hideByItself);
+  }
+
+  /// The bar opened something over the picture ([open]), or it has gone:
+  /// the bar is shown throughout, and for its usual time after.
+  void _onSheet(bool open) {
+    if (!mounted) return;
+    _sheetOpen = open;
+    _showToolbar();
   }
 
   /// The bar's own time ran out: it hides, and a finger landing on the
   /// picture in the next moment, a slow tap meant for the bar, clicks
   /// nothing on the remote.
   void _hideByItself() {
-    if (!mounted || _keysShown || ref.read(screenBarKeptProvider)) return;
+    if (!mounted || _keysShown || _sheetOpen || ref.read(screenBarKeptProvider)) return;
     _justHiddenEnds?.cancel();
     setState(() {
       _toolbarShown = false;
@@ -450,12 +488,17 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     _showToolbar();
   }
 
+  /// Whether the page is a phone's (its shorter side under a tablet's): the
+  /// round button brings the bar back there, a tablet keeps the pull tab.
+  static bool _isPhone(BuildContext context) => MediaQuery.sizeOf(context).shortestSide < 600;
+
   void _menu(ScreenPhoneMenu item) => _act(item.action);
 
   /// What this session offers now, for whatever draws its menu.
   ScreenMenuState _menuState(ScreenController c) => ScreenMenuState.of(
         phone: true,
         fit: c.fit,
+        zoomed: c.viewport.isZoomed,
         viewOnly: c.viewOnly,
         clipboardTogglable: _clipboardTogglable,
         clipboardOn: _clip?.on.value ?? false,
@@ -696,7 +739,7 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
                     key: const ValueKey('screen-phone-back'),
                     tooltip: l10n.screenPhoneBack,
                     onPressed: widget.onBack,
-                    icon: const Icon(LucideIcons.chevronLeft),
+                    icon: const Icon(LucideIcons.arrowLeft),
                   ),
                   Expanded(
                     child: Text(
@@ -730,6 +773,15 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
     final pad = media.padding;
     final keyboardInset = media.viewInsets.bottom;
     final landscape = media.orientation == Orientation.landscape;
+    final size = media.size;
+    final fit = _fitInsets(context);
+    final phone = _isPhone(context);
+    // Logged for its team (one chip, under the bar or in its corner).
+    final logged = TeamLoggedChip(
+      sessionId: widget.sessionId,
+      screen: widget.rdp ? LoggedScreen.rdp : LoggedScreen.vnc,
+      overPicture: true,
+    );
     final keySize = ref.watch(softKeyboardKeySizeProvider);
     final barHeight = ScreenKeyBar.heightFor(keySize, landscape: landscape);
     final showBar = _keysShown && !_covered;
@@ -769,11 +821,14 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
       });
     }
 
+    // The open panel follows the session (it redraws after this frame).
+    _zoomedDrawn = c.viewport.isZoomed;
+    _menuNotifier.value = _menuState(c);
     Widget toolbar = ScreenPhoneToolbar(
       label: widget.label,
       touchMode: c.touchMode,
       fit: c.fit,
-      zoomed: c.viewport.isZoomed,
+      zoomed: _zoomedDrawn,
       viewOnly: c.viewOnly,
       keyboardShown: _keysShown,
       onBack: widget.onBack,
@@ -789,10 +844,17 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
       clipboardOn: _clip?.on.value ?? false,
       clipboardTogglable: _clipboardTogglable,
       menu: _menuState(c),
+      menuState: _menuNotifier,
       onAction: _act,
       // The remote's displays (4.0): the bar's button, the panel's group.
       displays: c.displays,
       onDisplay: c.showDisplay,
+      onSheet: _onSheet,
+      // A short phone's picture moves up with Screen options' sheet, so its
+      // bottom is not under it, and back as it goes.
+      onPanelCover: (covered) {
+        if (mounted) _c?.setLiftedBottom(covered);
+      },
     );
     final wrap = widget.wrapToolbar;
     if (wrap != null) toolbar = wrap(toolbar);
@@ -819,18 +881,47 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
             ),
           ),
           if (_covered) Positioned.fill(child: _cover(l10n)),
-          // The first time: three fingers for the displays, a hold for a
-          // right click (4.0), under the bar.
-          if (!_covered)
-            Positioned(
-              top: pad.top + 64,
-              left: pad.left,
-              right: pad.right,
-              child: ScreenHintOverlay(offer: [
-                if (c.displays.value.several) ScreenHintKind.threeFingers,
-                if (c.touchMode == ScreenTouchMode.touch && !c.viewOnly) ScreenHintKind.holdForRightClick,
-              ]),
+          // Under the bar while it is shown: the Logged chip, then the first
+          // time's hint (three fingers for the displays, a hold for a right
+          // click, the round button; one each time a screen opens), one under
+          // the other so that neither lies over the other. While the bar is
+          // hidden the chip has its corner, and the hint stays where it was.
+          Positioned(
+            top: pad.top + 62,
+            left: pad.left,
+            right: pad.right,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_toolbarShown)
+                  Padding(
+                    key: const ValueKey('screen-phone-logged-under-bar'),
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Align(alignment: AlignmentDirectional.centerStart, heightFactor: 1, child: logged),
+                  ),
+                if (!_covered)
+                  Padding(
+                    // Made anew for each screen session (a reconnect brings another).
+                    key: ObjectKey(widget.session),
+                    padding: const EdgeInsets.only(top: 2),
+                    child: ScreenHintOverlay(
+                      offer: [
+                        // Windows Remote Desktop takes the computer from whoever is
+                        // at it (not the ZestSSH Host's own screen, which shows theirs).
+                        if (widget.rdp && !widget.options.zestHost) ScreenHintKind.rdpTakesOver,
+                        if (c.displays.value.several) ScreenHintKind.threeFingers,
+                        if (c.touchMode == ScreenTouchMode.touch && !c.viewOnly) ScreenHintKind.holdForRightClick,
+                        if (phone) ScreenHintKind.barButton,
+                      ],
+                      onLearnMore: kZestDocsOrigin == '' ? null : () => openGuide(context, ref, 'remote-screens'),
+                      // One each time a screen opens: the next waits for the next time.
+                      maxShown: 1,
+                    ),
+                  ),
+              ],
             ),
+          ),
           // The app switcher's snapshot: the picture covered as the app leaves.
           const ScreenPrivacyCover(),
           // A late tap meant for the bar that just hid: it reaches nobody
@@ -867,6 +958,9 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
               duration: const Duration(milliseconds: 160),
               child: _toolbarShown
                   ? KeyedSubtree(key: const ValueKey('bar-shown'), child: toolbar)
+                  // A phone's way back is the round button (below).
+                  : phone
+                  ? const SizedBox.shrink(key: ValueKey('bar-hidden'))
                   : Align(
                       key: const ValueKey('bar-hidden'),
                       alignment: Alignment.topCenter,
@@ -905,25 +999,35 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
             ),
           ),
           // Logged for its team: said for as long as it is, as on a terminal's
-          // page. In the corner beside the tab while the bar is hidden, under
-          // the bar while it is shown; what the log holds is a tap away. Never
-          // wider than the room left of the tab (72 wide, in the middle), which
-          // is the one thing that brings the bar back: a chip over it would
-          // take its taps.
-          Positioned(
-            top: pad.top + (_toolbarShown ? 62 : 6),
-            left: pad.left + 8,
-            width: math.max(0, (MediaQuery.sizeOf(context).width - 72) / 2 - pad.left - 16),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              heightFactor: 1,
-              child: TeamLoggedChip(
-                sessionId: widget.sessionId,
-                screen: widget.rdp ? LoggedScreen.rdp : LoggedScreen.vnc,
-                overPicture: true,
+          // page. In the corner while the bar is hidden (beside a tablet's
+          // tab), under the bar while it is shown (in the column above, over
+          // the hint); what the log holds is a tap away. Never wider than the room left
+          // of the tab (72 wide, in the middle), which is the one thing that
+          // brings the bar back: a chip over it would take its taps.
+          if (!_toolbarShown)
+            Positioned(
+              top: pad.top + 6,
+              left: pad.left + 8,
+              width: math.max(0, (MediaQuery.sizeOf(context).width - 72) / 2 - pad.left - 16),
+              child: Align(alignment: AlignmentDirectional.centerStart, heightFactor: 1, child: logged),
+            ),
+          // A phone's way back to the hidden bar: the round button on an edge,
+          // above the late tap's guard (it is never late for it), clear of
+          // the corner the chip has, of the system's edges and of the keys.
+          if (phone && !_toolbarShown)
+            Positioned.fill(
+              child: ScreenBarButton(
+                room: Rect.fromLTRB(
+                  fit.left + 8,
+                  pad.top + 44,
+                  size.width - fit.right - 8,
+                  size.height - math.max(fit.bottom, obscured) - 8,
+                ),
+                keyboardShown: _keysShown,
+                onTap: _showToolbar,
+                onHold: _toggleKeyboard,
               ),
             ),
-          ),
           if (showBar)
             Positioned(
               left: 0,

@@ -1080,7 +1080,9 @@ void main() {
       final lead = await joined(SetupWorld.ada, leads);
       await joined(SetupWorld.sam, o.members);
       await joined(SetupWorld.lin, o.members);
-      final until = (await owner.snapshot(o.id)).now + 3600;
+      // Ahead by this device's clock as well as the setup's: an end date that
+      // has passed ends access at once, which the lead (no remove) may not set.
+      final until = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
       await lead.service.refresh();
       await lead.service.setMemberEndsAt(o.id, SetupWorld.sam, until);
       await owner.service.refresh();

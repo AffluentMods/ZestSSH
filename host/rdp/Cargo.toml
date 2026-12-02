@@ -1,0 +1,82 @@
+# The ZestSSH Host's own screen server (version B): an RDP server that ZestSSH reaches through SSH alone
+# (docs/host/zestssh-host-design.md, docs/host/zestssh-host-own-screen.md).
+#
+# A program of its own for the managed computer, installed by the Host's MSI and never part of the app:
+# the app's native library has IronRDP's client, whose releases pin another picky than ironrdp-server
+# 0.13's acceptor does, so the two cannot share one build anyway. `cargo audit` from this folder reads
+# .cargo/audit.toml.
+[package]
+name = "zestssh-host-rdp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+publish = false
+description = "The ZestSSH Host's own screen server: an RDP server that ZestSSH reaches through SSH"
+
+# A workspace of its own: no other Cargo workspace of the repository takes it in.
+[workspace]
+
+# ironrdp-async 0.10.0 with 0.12.0's guard against a zero-length unmatched PDU (the fuzz find), as
+# ironrdp-server 0.13.0 depends on 0.10.0: vendor/ironrdp-async/NOTICE-ZESTSSH.
+[patch.crates-io]
+ironrdp-async = { path = "vendor/ironrdp-async" }
+
+[dependencies]
+# IronRDP's server skeleton (MIT OR Apache-2.0): the protocol; the screen and the input are ours. Its
+# default rayon, QOI and zstd off.
+ironrdp-server = { version = "=0.13.0", default-features = false }
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "time"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs", "pem"] }
+rustls = "0.23"
+tokio-rustls = "0.26"
+sha2 = "0.11"
+# The one-time secret: compared in constant time, and wiped from memory once it is used up (credential.rs).
+# Both were in the build already, through rustls and IronRDP.
+subtle = "2.6"
+zeroize = "1.9"
+
+# Windows first: the screen through DXGI Desktop Duplication, input through SendInput.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", default-features = false, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  # Where the captured screen lies on the desktop (an output's description names its monitor).
+  "Win32_Graphics_Gdi",
+  # Who is at the other end of a connection to the port (peer.rs): the TCP table with each end's process.
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+  # Version B's split: the pipes between the service and the helper, and the helper started in the
+  # person's session (windows_pipes.rs).
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  # The test VM's probe of what COM gives the helper (windows_pipes.rs, com_probe).
+  "Win32_System_Com",
+  "Win32_System_Environment",
+  "Win32_System_IO",
+  # Libraries loaded while the program runs come from its own folder and System32 alone (windows_pipes.rs).
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_RemoteDesktop",
+  # The Host's RDP server as a Windows service of its own (windows_service.rs).
+  "Win32_System_Services",
+  # Whether the desktop that takes input can be opened at all, asked before the capture is made again
+  # (windows_capture.rs).
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+ironrdp-async = "=0.10.0"
+ironrdp-connector = "=0.10.0"
+ironrdp-core = "0.2"
+ironrdp-pdu = "=0.9.0"
+ironrdp-tokio = "=0.10.0"

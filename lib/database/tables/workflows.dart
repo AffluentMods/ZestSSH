@@ -26,6 +26,9 @@ class Workflows extends Table {
   BoolColumn get notifyOnSuccess =>
       boolean().withDefault(const Constant(false))();
 
+  /// The events that start it (5.0, step 5.5: WorkflowEventTrigger's JSON, a list); null: none.
+  TextColumn get eventsJson => text().nullable()();
+
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get lastRunAt => dateTime().nullable()();
 

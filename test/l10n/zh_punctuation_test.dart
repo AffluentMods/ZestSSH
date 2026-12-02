@@ -29,16 +29,19 @@ void main() {
   final chinese = letters + range(0x3000, 0x303F) + range(0xFF00, 0xFFEF);
   final chineseOrQuote = chinese + range(0x2018, 0x201D);
 
-  /// Strings whose ASCII mark is part of how something is written, and stays.
+  /// Strings whose ASCII mark is part of how something is written, and stays: each with what it
+  /// holds for it.
   const kept = {
     // "IP:port", as an address with its port is written.
-    'sessionInfoIpPortCopied',
-    'sessionInfoCopyIpPort',
+    'sessionInfoIpPortCopied': 'IP:',
+    'sessionInfoCopyIpPort': 'IP:',
+    // The command palette's sign for the scripts alone (5.0): the key the person types.
+    'zestPaletteHintScripts': '!',
   };
 
   Map<String, String> where(RegExp found) => {
         for (final MapEntry(:key, :value) in strings.entries)
-          if (!kept.contains(key) && found.hasMatch(value)) key: found.firstMatch(value)!.group(0)!,
+          if (!kept.containsKey(key) && found.hasMatch(value)) key: found.firstMatch(value)!.group(0)!,
       };
 
   test('no ASCII comma, colon, semicolon, question mark or exclamation mark stands after a Chinese character', () {
@@ -57,8 +60,8 @@ void main() {
   });
 
   test('the strings that keep an ASCII mark are there, and are what they are kept for', () {
-    for (final key in kept) {
-      expect(strings[key], contains('IP:'), reason: key);
+    for (final MapEntry(:key, value: mark) in kept.entries) {
+      expect(strings[key], contains(mark), reason: key);
     }
   });
 

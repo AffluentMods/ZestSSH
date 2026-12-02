@@ -29,6 +29,7 @@ import 'package:zestssh/features/screens/menu/screen_text_size.dart';
 import 'package:zestssh/features/screens/model/screen_action.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
+import 'package:zestssh/features/screens/view/screen_texture.dart' show EngineScreenTexture;
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
@@ -271,6 +272,7 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
   ScreenMenuState _menuState() => ScreenMenuState.of(
         phone: false,
         fit: _c.fit,
+        zoomed: _c.viewport.isZoomed,
         viewOnly: _c.viewOnly,
         fullScreen: _fullScreen,
         // Every key is the remote's here: there is no keyboard to give back.
@@ -284,8 +286,19 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
         inOwnWindow: true,
       );
 
+  /// Whether the picture was zoomed in as the window last drew its bar (which
+  /// offers the whole screen again while it is).
+  bool _zoomedDrawn = false;
+
   void _onController() {
     if (_menuOpen) _menu.value = _menuState();
+    if (_c.viewport.isZoomed != _zoomedDrawn && mounted) setState(() {});
+  }
+
+  /// The whole screen again: the zoom goes, the scaling stays.
+  void _wholeScreen() {
+    _c.resetZoom();
+    setState(() {});
   }
 
   Future<void> _openMenu() async {
@@ -299,6 +312,8 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
       menuKey: _menuKey,
       displays: _c.displays,
       onDisplay: _c.showDisplay,
+      // The frame's pull tab, on the open panel's edge (it closes it).
+      pullTab: true,
     );
     _menuOpen = false;
   }
@@ -321,6 +336,10 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
             ..followViewSize = true;
         case ScreenAction.viewOnly:
           _c.viewOnly = !_c.viewOnly;
+          // The session's, for every view of it: the main window is told.
+          unawaited(widget.backend
+              .invoke(kMainWindowId, kScreenWindowViewOnlyMethod, _c.viewOnly)
+              .catchError((Object _) => null));
           // The bar has Ctrl+Alt+Del only while keys are sent.
           if (mounted) setState(() {});
         case ScreenAction.fullScreen:
@@ -349,7 +368,13 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
     super.initState();
     final p = widget.payload;
     _menuKey = ScreenMenuKey.values.where((k) => k.name == p.menuKey).firstOrNull ?? ScreenMenuKey.f8;
-    _session = ScreenSession.reader(p.handle, protocol: p.protocol, info: p.info, native: widget.native);
+    // Its view is this window's by number: the main window closes it where this window's
+    // engine ends without running dispose below (a window of the plugin's).
+    _session = ScreenSession.reader(p.handle,
+        protocol: p.protocol, info: p.info, native: widget.native, viewOwner: widget.windowId);
+    // A window of the plugin's has an engine of its own, which knows neither this device's
+    // setting nor what a texture of the main window did.
+    if (!p.engineTexture) EngineScreenTexture.userOff = true;
     _c = ScreenController(_session, decodeTile: widget.decodeTile)
       ..fit = ScreenFit.values.where((f) => f.name == p.fit).firstOrNull ?? ScreenFit.fit
       ..displayCount = p.displayCount
@@ -431,6 +456,9 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // Zoomed in (a trackpad's pinch): the bar, and full screen's, offer the
+    // whole screen again, as a tab's do.
+    final zoomed = _zoomedDrawn = _c.viewport.isZoomed;
     return Scaffold(
         backgroundColor: AppColors.screenLetterbox,
         body: Column(
@@ -448,6 +476,8 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
                   : () => _c.keyboard.sendChord(ScreenAction.sendCtrlAltDel.keysWith(_menuKey)),
               backLabel: l10n.screenBringBack,
               ctrlAltDelLabel: l10n.screenSendCtrlAltDel,
+              onWholeScreen: zoomed ? _wholeScreen : null,
+              wholeScreenLabel: l10n.screenViewWholeScreen,
             ),
             Expanded(
               // The keyboard's way in full screen: the frame's handle and bar
@@ -465,6 +495,7 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
                       focusNode: _focus,
                       onMenuKey: () => unawaited(_openMenu()),
                       menuKey: _menuKey.logical,
+                      catchText: true,
                     ),
                   ),
                   if (_fullScreenHint)
@@ -490,6 +521,8 @@ class _ScreenWindowHomeState extends State<ScreenWindowHome> with WidgetsBinding
                           menuLabel: l10n.screenMenuTooltipKey(_menuKey.label),
                           onBack: _back,
                           backLabel: l10n.screenBringBack,
+                          onWholeScreen: zoomed ? _wholeScreen : null,
+                          wholeScreenLabel: l10n.screenViewWholeScreen,
                         ),
                         child: const SizedBox.expand(),
                       ),
@@ -517,8 +550,14 @@ class _ScreenWindowBar extends StatelessWidget {
     required this.ctrlAltDelLabel,
     required this.fullScreenLabel,
     required this.menuLabel,
+    required this.wholeScreenLabel,
+    this.onWholeScreen,
   });
 
+  /// The picture is zoomed in: shows the whole screen again (null while it
+  /// is not, and no button then).
+  final VoidCallback? onWholeScreen;
+  final String wholeScreenLabel;
   final VoidCallback onBack;
   final VoidCallback? onCtrlAltDel;
   final VoidCallback onFullScreen;
@@ -573,6 +612,8 @@ class _ScreenWindowBar extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          if (onWholeScreen != null)
+            icon('screen-window-whole', LucideIcons.minimize2, wholeScreenLabel, onWholeScreen),
           if (onCtrlAltDel != null)
             icon('screen-window-ctrl-alt-del', ScreenAction.sendCtrlAltDel.icon, ctrlAltDelLabel, onCtrlAltDel),
           icon('screen-window-full-screen', LucideIcons.expand, fullScreenLabel, onFullScreen),

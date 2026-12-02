@@ -512,7 +512,8 @@ void main() {
       expect(sent, isEmpty, reason: 'none of them reached the shell');
 
       await chord(tester, LogicalKeyboardKey.keyW, ctrl: true, shift: true);
-      expect(find.text(en.terminalDisconnectConfirm), findsOneWidget);
+      // It names the session that ends (with two panes up, which one).
+      expect(find.text(en.mobileSessionTabsDisconnectConfirm('Web s1')), findsOneWidget);
       await tester.tap(find.text(en.cancel));
       await tester.pumpAndSettle();
       expect(find.byType(TerminalScreen), findsOneWidget);

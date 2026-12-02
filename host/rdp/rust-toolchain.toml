@@ -1,0 +1,6 @@
+# The app's own Rust (packages/zest_native/rust/rust-toolchain.toml): raised with it. Windows first, then
+# Linux (6.x of version B).
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]

@@ -71,13 +71,17 @@ void main(List<String> args) async {
       throw StateError('cargo built $_crate for $triple, but ${library.toFilePath()} is not there');
     }
     output.assets.code.add(CodeAsset(package: input.packageName, name: _assetName, linkMode: linkMode, file: library));
-    // Built again when the crate, its lock file, its toolchain or any of its sources change.
+    // Built again when the crate, its lock file, its toolchain or any of its sources change, the
+    // crates vendored in rust/vendor included (5.0: QuickJS-ng's fixes in vendor/rquickjs-sys
+    // reached no build that had one from before, a release machine's included).
     output.dependencies.addAll([
       crate.resolve('Cargo.toml'),
       crate.resolve('Cargo.lock'),
       crate.resolve('rust-toolchain.toml'),
-      for (final f in Directory.fromUri(crate.resolve('src/')).listSync(recursive: true))
-        if (f is File) f.uri,
+      for (final dir in ['src/', 'vendor/'])
+        if (Directory.fromUri(crate.resolve(dir)).existsSync())
+          for (final f in Directory.fromUri(crate.resolve(dir)).listSync(recursive: true))
+            if (f is File) f.uri,
     ]);
   });
 }
@@ -85,10 +89,10 @@ void main(List<String> args) async {
 /// Cargo features of the build (4.0): `hooks: user_defines: zest_native: cargo_features: [vnc]`
 /// in the pubspec of the app being built (only the root package's pubspec counts). The app turns
 /// on `vnc` and `rdp` (remote screens), `sound` (an RDP session's sound, 4.0) and `mosh`
-/// (the built-in Mosh client); `probes` is for the developer example only (a test in the app
-/// checks its library has no probe symbol). Only the features listed here; anything else stops
-/// the build.
-const _features = {'vnc', 'rdp', 'sound', 'mosh', 'probes'};
+/// (the built-in Mosh client); `script` (5.0) the JavaScript engine of scripting; `probes` is for
+/// the developer example only (a test in the app checks its library has no probe symbol). Only the
+/// features listed here; anything else stops the build.
+const _features = {'vnc', 'rdp', 'sound', 'mosh', 'script', 'probes'};
 
 List<String> _cargoFeatures(Object? value) {
   if (value == null) return const [];

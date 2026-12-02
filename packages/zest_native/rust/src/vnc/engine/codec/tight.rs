@@ -1,6 +1,5 @@
 use crate::vnc::engine::{PixelFormat, Rect, VncError, VncEvent};
 use std::future::Future;
-use std::io::Read;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::{initialized_vec, zlib::ZlibReader};

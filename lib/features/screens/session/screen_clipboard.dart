@@ -123,14 +123,22 @@ class ScreenClipboardLink {
         onRemoteTooLarge?.call();
       }
     });
-    // The engine is told too (RDP's clipboard channel asks for the remote's
-    // text and offers this device's only while shared; VNC has nothing to do).
+    // The engine is told too: it keeps this device's text for the remote's
+    // requests only while shared (RDP's clipboard channel also asks for the
+    // remote's text only then).
     session.shareClipboard(on: on);
     this.on.addListener(_share);
   }
 
   void _share() {
-    if (!_disposed) session.shareClipboard(on: on.value);
+    if (_disposed) return;
+    // Turned off, the engine wipes the text this device offered and tells
+    // the server there is none (a VNC server that asks for it afterwards gets
+    // no text): the text that last went is forgotten here too, so the next
+    // paste once it is on again offers it again rather than being taken as
+    // unchanged.
+    if (!on.value) _last = null;
+    session.shareClipboard(on: on.value);
   }
 
   final ScreenSession session;

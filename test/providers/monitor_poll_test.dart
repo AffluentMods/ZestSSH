@@ -30,6 +30,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/providers/monitor_poll_providers.dart';
 import 'package:zestssh/providers/monitoring_providers.dart';
+import 'package:zestssh/providers/network_providers.dart' show manualNetworkOverrideProvider;
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/jump_host_failure.dart';
@@ -115,6 +116,44 @@ class _NoFigures implements SshService {
 
   @override
   Future<void> disconnect() async => disconnected = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A connection of Server Monitor's own to a host that answers every check.
+class _Healthy implements SshService {
+  var disconnected = false;
+
+  @override
+  final _HealthyClient client = _HealthyClient();
+
+  @override
+  Future<void> disconnect() async => disconnected = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _HealthyClient implements SSHClient {
+  /// How many checks asked for the disk; one waits for [holdDisk] where it is set.
+  var diskAsked = 0;
+  Completer<void>? holdDisk;
+
+  @override
+  Future<void> ping() async {}
+
+  @override
+  Future<Uint8List> runCapped(String command, {required int maxBytes, required Duration timeout}) async {
+    var reply = '';
+    if (command == 'uname -s') reply = 'Linux';
+    if (command.startsWith('df -h /')) {
+      diskAsked++;
+      await holdDisk?.future;
+      reply = '55%';
+    }
+    return Uint8List.fromList(reply.codeUnits);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -655,4 +694,82 @@ void main() {
     await m.hosts([web]);
     expect(m.dials('web'), 2, reason: 'held again');
   }));
+
+  testWidgets('a dial under way when the app comes back after a long time away is not made twice, and no '
+      'connection is left that nothing closes', (tester) => withMonitor(tester, (m) async {
+    final made = <_Healthy>[];
+    m.sessions.answers['web'] = () => MonitorExecResult.ok(made.add2(_Healthy()));
+    final gate = Completer<void>();
+    m.sessions.waits['web'] = gate.future;
+    await m.hosts([web]);
+    expect(m.dials('web'), 1);
+    // Away for longer than the pool is kept, and back, while the dial still runs.
+    m.poller.pause();
+    await tester.pump(const Duration(seconds: 61));
+    m.poller.resume();
+    await m.settle();
+    gate.complete();
+    await m.settle();
+    expect(m.dials('web'), 1, reason: 'it was dialled a second time beside the first');
+    expect(made.where((s) => !s.disconnected), hasLength(1));
+    expect(m.shown('web'), MonitorHostState.ok);
+  }));
+
+  testWidgets('a check that is still under way is not started again beside it by the next round',
+      (tester) => withMonitor(tester, (m) async {
+    final service = _Healthy();
+    final gate = service.client.holdDisk = Completer<void>();
+    m.sessions.answers['web'] = () => MonitorExecResult.ok(service);
+    await m.hosts([web]);
+    expect(service.client.diskAsked, 1);
+    // Rounds come, and the first check has not ended.
+    await tester.pump(const Duration(minutes: 5));
+    expect(service.client.diskAsked, 1);
+    gate.complete();
+    service.client.holdDisk = null;
+    await m.settle();
+    await tester.pump(const Duration(minutes: 5));
+    expect(service.client.diskAsked, greaterThan(1), reason: 'checked again once it ended');
+  }));
+
+  testWidgets('choosing another network connects again the way that holds there, a held host too',
+      (tester) => withMonitor(tester, (m) async {
+    final first = _Healthy();
+    m.sessions.answers['web'] = () => MonitorExecResult.ok(first);
+    m.sessions.answers['db'] = () => MonitorExecResult.needsHostKeyReview(changed: false);
+    await m.hosts([web, db]);
+    expect((m.dials('web'), m.dials('db')), (1, 1));
+    final second = _Healthy();
+    m.sessions.answers['web'] = () => MonitorExecResult.ok(second);
+    m.container.read(manualNetworkOverrideProvider).value = 'n-office';
+    await m.settle();
+    expect(first.disconnected, isTrue, reason: 'made the way that held on the network before');
+    expect((m.dials('web'), m.dials('db')), (2, 2));
+    expect(m.shown('web'), MonitorHostState.ok);
+  }));
+
+  testWidgets('a dial under way when the network changes is let go as it ends, and made again',
+      (tester) => withMonitor(tester, (m) async {
+    final made = <_Healthy>[];
+    m.sessions.answers['web'] = () => MonitorExecResult.ok(made.add2(_Healthy()));
+    final gate = Completer<void>();
+    m.sessions.waits['web'] = gate.future;
+    await m.hosts([web]);
+    m.container.read(manualNetworkOverrideProvider).value = 'n-office';
+    await m.settle();
+    m.sessions.waits.remove('web');
+    gate.complete();
+    await m.settle();
+    expect(m.dials('web'), 2);
+    expect(made.first.disconnected, isTrue);
+    expect(made.where((s) => !s.disconnected), hasLength(1));
+  }));
 }
+
+extension on List<_Healthy> {
+  _Healthy add2(_Healthy s) {
+    add(s);
+    return s;
+  }
+}
+

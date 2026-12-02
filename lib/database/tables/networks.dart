@@ -104,6 +104,11 @@ class HostNetworkOverrides extends Table {
   /// from this network show a friendly error instead of trying.
   BoolColumn get skipHost => boolean().nullable()();
 
+  /// The proxy on this network (5.0, v59), as the host's own `proxy` column
+  /// keeps it: null or `{"type":"inherit"}` = the host's own; `{"type":
+  /// "none"}` = none here. Left out of what syncs while null.
+  TextColumn get proxy => text().nullable()();
+
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 

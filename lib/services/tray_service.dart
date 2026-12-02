@@ -56,6 +56,9 @@ class TrayService with TrayListener {
   int _warningCount = 0;
   List<TrayHostEntry> _hosts = const [];
 
+  /// The app is locked ([setLocked]): the menu names no host.
+  bool _locked = false;
+
   TrayService._();
 
   static Future<void> init() async {
@@ -134,6 +137,17 @@ class TrayService with TrayListener {
     _updateMenu();
   }
 
+  /// The app locked or was unlocked. While it is locked the menu's "Connect
+  /// to" list is left out: it named every monitored host, with its health, to
+  /// whoever was at the computer, and the screen that fills it (and answers a
+  /// click on one) is gone while the app is locked. The counts stay, and the
+  /// list is back, as it was last pushed, once the app is unlocked.
+  void setLocked(bool locked) {
+    if (_locked == locked) return;
+    _locked = locked;
+    _updateMenu();
+  }
+
   /// Swap the tray icon to the alert-badged variant while any host is critical,
   /// back to the normal icon otherwise. Path-only API (no runtime recolor), so
   /// we ship two static assets. Best-effort: a missing asset never throws out.
@@ -205,7 +219,7 @@ class TrayService with TrayListener {
       // Per-host quick-connect: each leaf connects a specific host directly.
       // The per-item onClick fires even for submenu leaves (tray_manager
       // dispatches onClick alongside the listener), so no key-switch change.
-      if (_hosts.isNotEmpty)
+      if (_hosts.isNotEmpty && !_locked)
         MenuItem.submenu(
           label: gl10n.trayConnectTo,
           submenu: Menu(

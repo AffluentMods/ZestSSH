@@ -10,7 +10,7 @@ with a comment that says what they are for; follow the paths below and read thos
 | App | Flutter (version in `.fvmrc`), one `lib/` tree for Android, iOS, Windows, macOS and Linux |
 | State | Riverpod (`flutter_riverpod`), providers in `lib/providers/` and beside each feature |
 | Navigation | GoRouter (`lib/router/`) |
-| Local data | Drift over SQLCipher (`lib/database/`), schema 56 |
+| Local data | Drift over SQLCipher (`lib/database/`), schema 65 |
 | Secrets | the system's keystore, through `flutter_secure_storage` |
 | SSH | `packages/zest_ssh_core`, in Dart |
 | Terminal | `packages/xterm` |
@@ -97,10 +97,10 @@ Five IronRDP crates are vendored with changes under `rust/vendor/` (ironrdp-conn
 `lib/database/database.dart` defines `AppDatabase` (Drift). The file is encrypted with SQLCipher and its key is
 kept in the system's keystore. A debug build keeps its database unencrypted.
 
-- The schema version is `AppDatabase.currentSchemaVersion`, 56 on `master`. There are 36 tables
+- The schema version is `AppDatabase.currentSchemaVersion`, 65 on `master`. There are 43 tables
   (`lib/database/tables/`): hosts (`connections`), sign-in details (`identities`), groups, tags, known host keys,
   snippets, port forwards, networks, workflows and schedules, monitoring samples, command history, the tombstones
-  sync uses, local state, the support tickets, and the tables a team's database uses.
+  sync uses, local state, the support tickets, scripts, the activity log, button bars, highlight sets, host certificate authorities, network rules per host, and the tables a team's database uses.
 - Migrations are the `if (from < N)` steps of `onUpgrade`, in order, never renumbered. Before migrating, the app
   copies the database file and counts each table's rows; after, it compares the counts. `test/database/` has a test
   for the steps (`migration_v*_test.dart`).
@@ -168,7 +168,7 @@ Every setting is a compile-time define with a default; `.env.example` lists them
 | The app | `flutter test --no-pub --dart-define=ZEST_ORCHARDS=true` (`test/`, laid out like `lib/`) |
 | The repository's guards | `test/docs/`: licences and notices, the Rust advisories, the error codes, demo names and addresses in tests, the open source tree, platform build files |
 | The SSH library | `dart test -x integration` in `packages/zest_ssh_core` |
-| The native library | `cargo test --features vnc,rdp,mosh` in `packages/zest_native/rust` |
+| The native library | `cargo test --features vnc,rdp,mosh,sound,script` in `packages/zest_native/rust` |
 | On a device | `integration_test/` |
 
 Tests that need a server skip themselves when it is not there; `tool/` has the scripts that start the local SSH,

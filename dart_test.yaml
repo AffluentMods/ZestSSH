@@ -3,3 +3,8 @@ tags:
   # macOS / Linux). The tests skip themselves where none is reachable.
   real-tmux:
     timeout: 2x
+  # Installs throwaway stand-in builds for real (the updater's update at quit,
+  # test/services/update_at_quit_*_e2e_test.dart). Skipped unless
+  # ZEST_UPDATER_E2E=1.
+  e2e:
+    timeout: 4x

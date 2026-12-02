@@ -136,7 +136,7 @@ class ScreenOptions {
     this.auth = ScreenAuth.auto,
     this.clipboard,
     this.clipboardLocked = false,
-    this.clipboardOnPaste = false,
+    bool? clipboardOnPaste,
     this.scaling = ScreenScaling.fit,
     this.quality = ScreenQuality.auto,
     this.viewOnly = false,
@@ -149,8 +149,16 @@ class ScreenOptions {
     this.frameLimit = 0,
     this.sound,
     this.gateway,
+    this.zestHost = false,
     this.unknown = const {},
-  });
+  }) : _clipboardOnPaste = clipboardOnPaste;
+
+  /// RDP: the screen is the ZestSSH Host's own server on its carrier's computer (the Host's version
+  /// B): before every connection its connect file is read through the carrier, and the session goes to
+  /// 127.0.0.1 and the port it names, holds the server to the certificate it names (no question) and
+  /// signs in with its one-time secret. Nothing else of the host's own (its key, its port) is used. Set
+  /// by "Find its screen"; a host with no carrier is never connected to so.
+  final bool zestHost;
 
   /// The format this version writes.
   static const version = 1;
@@ -171,17 +179,14 @@ class ScreenOptions {
 
   /// The options column [raw] of a host that is being made, with what a new
   /// host says and [raw] does not: where it does not say when the clipboard
-  /// is sent, it is on a paste. What it does say is kept as it is (a host
-  /// copied from one that sends on taking the keyboard stays so).
+  /// is sent ([saysWhenClipboardIsSent]), it is on a paste. What it does say
+  /// is kept as it is (a host copied from one that sends on taking the
+  /// keyboard stays so). Options that cannot be read are the defaults, as
+  /// everywhere.
   static String withNewHostDefaults(String? raw) {
     if (raw == null || raw.isEmpty) return forNewHost.encode();
-    try {
-      final json = jsonDecode(raw);
-      if (json is Map && json.containsKey('clipboard_send')) return raw;
-    } catch (_) {
-      // Not options at all: read as the defaults, as everywhere.
-    }
-    return decode(raw).copyWith(clipboardOnPaste: true).encode();
+    final read = decode(raw);
+    return read.saysWhenClipboardIsSent ? raw : read.copyWith(clipboardOnPaste: true).encode();
   }
 
   final ScreenTargetKind target;
@@ -209,7 +214,18 @@ class ScreenOptions {
   /// stays as it was, on taking the keyboard; a host made since is made
   /// with "paste" ([forNewHost], [withNewHostDefaults]). A phone sends its
   /// clipboard only when asked, whatever this says.
-  final bool clipboardOnPaste;
+  bool get clipboardOnPaste => _clipboardOnPaste ?? false;
+
+  /// [clipboardOnPaste] as these options say it, or null where they say
+  /// nothing: options made here with no word about it (whatever builds them
+  /// for a new host), and a column from before it was asked. Only what is
+  /// said is written ([toJson]), so options nobody chose "on taking the
+  /// keyboard" for never say so, and a host made from them is made with
+  /// "paste" ([withNewHostDefaults]).
+  final bool? _clipboardOnPaste;
+
+  /// Whether these options say when this device's clipboard is sent.
+  bool get saysWhenClipboardIsSent => _clipboardOnPaste != null;
 
   final ScreenScaling scaling;
   final ScreenQuality quality;
@@ -326,6 +342,7 @@ class ScreenOptions {
     'frame_limit',
     'sound',
     'gateway',
+    'zest_host',
   };
 
   static const _scalingNames = {
@@ -385,7 +402,9 @@ class ScreenOptions {
       auth: pick(ScreenAuth.values, json['auth'], ScreenAuth.auto),
       clipboard: clipboard,
       clipboardLocked: flag(json['clipboard_locked'], false),
-      clipboardOnPaste: json['clipboard_send'] == 'paste',
+      // Not named: nothing said. Named: "paste", and anything else is on
+      // taking the keyboard, as it was read before.
+      clipboardOnPaste: json['clipboard_send'] == null ? null : json['clipboard_send'] == 'paste',
       scaling: pick(ScreenScaling.values, json['scaling'], ScreenScaling.fit, (s) => _scalingNames[s]!),
       quality: pick(ScreenQuality.values, json['quality'], ScreenQuality.auto),
       viewOnly: flag(json['view_only'], false),
@@ -411,6 +430,7 @@ class ScreenOptions {
         _ => null,
       },
       gateway: gateway,
+      zestHost: flag(json['zest_host'], false),
       unknown: {
         for (final e in json.entries)
           if (!_known.contains(e.key)) e.key: e.value,
@@ -438,7 +458,7 @@ class ScreenOptions {
         'auth': auth.name,
         if (clipboard != null) 'clipboard': clipboard! ? 'on' : 'off',
         'clipboard_locked': clipboardLocked,
-        'clipboard_send': clipboardOnPaste ? 'paste' : 'focus',
+        if (_clipboardOnPaste case final onPaste?) 'clipboard_send': onPaste ? 'paste' : 'focus',
         'scaling': _scalingNames[scaling],
         'quality': quality.name,
         'view_only': viewOnly,
@@ -452,6 +472,7 @@ class ScreenOptions {
         if (frameLimit != 0 && frameLimits.contains(frameLimit)) 'frame_limit': frameLimit,
         if (sound != null) 'sound': sound! ? 'on' : 'off',
         if (gateway != null && gateway!.readable) 'gateway': gateway!.toJson(),
+        if (zestHost) 'zest_host': true,
       };
 
   /// The column's text: within [maxChars], dropping the kept keys if they
@@ -486,6 +507,7 @@ class ScreenOptions {
     bool clearSound = false,
     ScreenGateway? gateway,
     bool clearGateway = false,
+    bool? zestHost,
     Map<String, Object?>? unknown,
   }) =>
       ScreenOptions(
@@ -494,7 +516,7 @@ class ScreenOptions {
         auth: auth ?? this.auth,
         clipboard: clearClipboard ? null : clipboard ?? this.clipboard,
         clipboardLocked: clipboardLocked ?? this.clipboardLocked,
-        clipboardOnPaste: clipboardOnPaste ?? this.clipboardOnPaste,
+        clipboardOnPaste: clipboardOnPaste ?? _clipboardOnPaste,
         scaling: scaling ?? this.scaling,
         quality: quality ?? this.quality,
         viewOnly: viewOnly ?? this.viewOnly,
@@ -507,6 +529,7 @@ class ScreenOptions {
         frameLimit: frameLimit ?? this.frameLimit,
         sound: clearSound ? null : sound ?? this.sound,
         gateway: clearGateway ? null : gateway ?? this.gateway,
+        zestHost: zestHost ?? this.zestHost,
         // A gateway set or taken away here replaces one kept unread.
         unknown: (gateway != null || clearGateway) && (unknown ?? this.unknown).containsKey('gateway')
             ? (Map.of(unknown ?? this.unknown)..remove('gateway'))

@@ -166,6 +166,63 @@ const CLIPBOARD_EVERY: Duration = Duration::from_millis(100);
 const CURSOR_EVERY: Duration = Duration::from_millis(50);
 const RESIZE_EVERY: Duration = Duration::from_millis(100);
 
+/// How many updates in [REQUEST_WINDOW] are each answered with the request for the next (where
+/// the server has no continuous updates). A server sends an update when it was asked for one, so
+/// an honest one is asked again at once, however fast it is: eight in 16 ms is five hundred a
+/// second, several times what a display shows. One that sends updates nobody asked for (an
+/// empty one is 4 bytes, its answer 10) is asked once more when the window is over: requests do
+/// not add up, each asks for what changed since the last update.
+const REQUESTS_A_WINDOW: u32 = 8;
+const REQUEST_WINDOW: Duration = Duration::from_millis(16);
+
+/// The requests for the next update: [REQUESTS_A_WINDOW] at once, then one owed until the
+/// window is over.
+#[derive(Default)]
+struct Requests {
+    since: Option<Instant>,
+    sent: u32,
+    owed: bool,
+}
+
+impl Requests {
+    /// An update ended and the next is wanted: true to ask now, false when it is owed
+    /// ([Requests::due]).
+    fn ask(&mut self, now: Instant) -> bool {
+        match self.since {
+            Some(since) if now < since + REQUEST_WINDOW => {
+                if self.sent < REQUESTS_A_WINDOW {
+                    self.sent += 1;
+                    return true;
+                }
+                self.owed = true;
+                false
+            }
+            _ => {
+                self.since = Some(now);
+                self.sent = 1;
+                self.owed = false;
+                true
+            }
+        }
+    }
+
+    /// When the owed request may go.
+    fn due(&self) -> Option<Instant> {
+        self.since.filter(|_| self.owed).map(|since| since + REQUEST_WINDOW)
+    }
+
+    /// Whether the owed request goes now (a new window starts with it).
+    fn take_due(&mut self, now: Instant) -> bool {
+        if self.due().is_some_and(|due| now >= due) {
+            self.since = Some(now);
+            self.sent = 1;
+            self.owed = false;
+            return true;
+        }
+        false
+    }
+}
+
 /// One kind of event at most once per [Paced::every], the latest kept meanwhile.
 struct Paced<T> {
     every: Duration,
@@ -288,26 +345,32 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
     );
 
     let mut pacing = Pacing::new();
+    let mut requests = Requests::default();
     let result = loop {
         // The engine takes input and gives events independently (receiving holds no lock input
         // needs), so a plain select is enough: whichever comes first; the other is cancel safe.
-        let due = pacing.due();
+        let due = [pacing.due(), requests.due()].into_iter().flatten().min();
         let step = tokio::select! {
             c = session.commands.recv() => Step::Command(c),
             e = client.recv_event() => Step::Event(e),
             () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => Step::Due,
         };
         match step {
-            Step::Due => pacing.send_due(notifier, Instant::now()),
+            Step::Due => {
+                let now = Instant::now();
+                pacing.send_due(notifier, now);
+                // The request owed for updates that came faster than they are asked for.
+                if requests.take_due(now) && client.wants_requests() {
+                    if let Err(e) = client.input(X11Event::Refresh).await {
+                        break Err(closed_from(e, &session.pipe));
+                    }
+                }
+            }
             Step::Command(Command::Close) => break Ok(()),
             // A VNC desktop keeps its size for now (ExtendedDesktopSize's SetDesktopSize later).
             // Nor is a VNC server told movement (QEMU's own extension apart, which is not used).
             Step::Command(
-                Command::Resize { .. }
-                | Command::Layout(_)
-                | Command::ClipboardShare(_)
-                | Command::PointerRelative { .. }
-                | Command::Sound(_),
+                Command::Resize { .. } | Command::Layout(_) | Command::PointerRelative { .. } | Command::Sound(_),
             ) => {}
             Step::Command(c) => {
                 let input = match c {
@@ -319,13 +382,14 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
                     }
                     Command::Key { keysym, scancode, down } => X11Event::ScancodeKey { keysym, scancode, down },
                     Command::Clipboard(text) => X11Event::CopyText(text),
+                    // Off: the engine wipes this device's text and gives the server none of it.
+                    Command::ClipboardShare(on) => X11Event::ShareClipboard(on),
                     Command::FullRefresh => X11Event::FullRefresh,
                     Command::Pause => X11Event::Pause,
                     Command::Resume => X11Event::Resume,
                     Command::Close
                     | Command::Resize { .. }
                     | Command::Layout(_)
-                    | Command::ClipboardShare(_)
                     | Command::PointerRelative { .. }
                     | Command::Sound(_) => {
                         unreachable!()
@@ -370,8 +434,9 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
                         }
                         // Without continuous updates (and when not paused): the next update,
                         // asked for at once, so the server sends changes as they come (frames
-                        // Dart has not taken yet are merged, never queued).
-                        if client.wants_requests() {
+                        // Dart has not taken yet are merged, never queued). At once for a server
+                        // that sends what it was asked for; see [REQUESTS_A_WINDOW].
+                        if client.wants_requests() && requests.ask(at) {
                             if let Err(e) = client.input(X11Event::Refresh).await {
                                 break Err(closed_from(e, &session.pipe));
                             }
@@ -410,4 +475,36 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
     let result = if session.stopped() { Ok(()) } else { result };
     let _ = client.close().await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_update_is_asked_for_eight_times_a_window_and_once_more_when_it_is_over() {
+        let mut requests = Requests::default();
+        let start = Instant::now();
+        assert_eq!(requests.due(), None);
+        for i in 0..REQUESTS_A_WINDOW {
+            assert!(requests.ask(start + Duration::from_millis(u64::from(i))), "request {i}");
+        }
+        assert_eq!(requests.due(), None, "nothing is owed while each update was asked for");
+        // More updates in the same window: one request is owed for all of them.
+        assert!(!requests.ask(start + Duration::from_millis(9)));
+        assert!(!requests.ask(start + Duration::from_millis(10)));
+        assert_eq!(requests.due(), Some(start + REQUEST_WINDOW));
+        assert!(!requests.take_due(start + Duration::from_millis(15)));
+        assert!(requests.take_due(start + REQUEST_WINDOW));
+        assert_eq!(requests.due(), None);
+        assert!(!requests.take_due(start + 2 * REQUEST_WINDOW));
+        // The owed request started a window of its own.
+        for _ in 1..REQUESTS_A_WINDOW {
+            assert!(requests.ask(start + REQUEST_WINDOW));
+        }
+        assert!(!requests.ask(start + REQUEST_WINDOW));
+        // A window that is over starts the count again, and nothing is owed from it.
+        assert!(requests.ask(start + 3 * REQUEST_WINDOW));
+        assert_eq!(requests.due(), None);
+    }
 }

@@ -150,4 +150,16 @@ void main() {
     }
     expect(activity, contains('extraText(intent, "parallel")?.toBooleanStrictOrNull()'));
   });
+
+  // A result goes back only to a caller that launched the activity for one,
+  // with an automation: checked against the intent first started with, so a
+  // deep link's automation that came later was answered to that caller.
+  test('the result of an automation is checked against the intent that came last', () {
+    final text = activity.replaceAll('\r\n', '\n');
+    final body = text.substring(text.indexOf('override fun onNewIntent(intent: Intent)'));
+    final handler = body.substring(0, body.indexOf('\n    }\n'));
+    expect(handler, contains('if (launchAnswered) setIntent(intent)'),
+        reason: 'and only once the first intent was asked for, so it is never lost or run twice');
+    expect(activity, contains('val boundToAutomation = intent?.action in AUTOMATION_ACTIONS'));
+  });
 }

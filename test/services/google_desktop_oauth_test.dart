@@ -57,7 +57,10 @@ class _Google {
     this.grantedScope = '$_drive openid https://www.googleapis.com/auth/userinfo.email',
     this.refreshToken = 'refresh-1',
     this.browserAnswers,
-  });
+    this.email = 'alex@example.com',
+    this.otherUses = const [],
+    _Memory? store,
+  }) : store = store ?? _Memory();
 
   final String grantedScope;
   final String? refreshToken;
@@ -66,7 +69,13 @@ class _Google {
   /// person signs in and Google redirects with a code.
   final Future<void> Function(Uri authUrl)? browserAnswers;
 
-  final store = _Memory();
+  final _Memory store;
+
+  /// The account Google signs in.
+  final String email;
+
+  /// The sign-ins the other uses of Drive on this computer keep.
+  final List<GoogleTokenStore> otherUses;
   final tokenRequests = <Map<String, String>>[];
   final revoked = <String>[];
   Uri? authUrl;
@@ -93,6 +102,7 @@ class _Google {
     tokenEndpoint: Uri.parse('https://oauth.example/token'),
     revocationEndpoint: Uri.parse('https://oauth.example/revoke'),
     signInTimeout: const Duration(seconds: 5),
+    otherUses: otherUses,
   );
 
   Future<bool> _open(Uri url) async {
@@ -141,7 +151,7 @@ class _Google {
           'expires_in': 3600,
           if (refreshToken != null) 'refresh_token': refreshToken,
           'scope': grantedScope,
-          'id_token': _idToken('alex@example.com'),
+          'id_token': _idToken(email),
         }),
         200);
   }
@@ -589,5 +599,130 @@ void main() {
     expect(RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(a.verifier), isTrue);
     expect(a.verifier, isNot(b.verifier));
     expect(a.challenge, isNot(a.verifier));
+  });
+
+  // Drive sync and Drive backups on a computer each keep their own sign-in. They shared one slot:
+  // an account signed in for backups replaced sync's, and a permission unticked at one sign-in, or
+  // a disconnect of sync, revoked at Google the grant the other was using (Google revokes the whole
+  // of an account's grant to the app, every permission).
+  group('two uses of Drive on one computer', () {
+    const fileScope = GoogleDesktopOAuth.driveFileScope;
+    const fileGranted = '$fileScope openid https://www.googleapis.com/auth/userinfo.email';
+
+    ({_Google sync, _Google backups}) both({String backupsEmail = 'alex@example.com', String? backupsScope}) {
+      final syncStore = _Memory();
+      final backupsStore = _Memory();
+      return (
+        sync: _Google(store: syncStore, otherUses: [backupsStore]),
+        backups: _Google(
+            store: backupsStore,
+            otherUses: [syncStore],
+            email: backupsEmail,
+            grantedScope: backupsScope ?? fileGranted,
+            refreshToken: 'refresh-backups'),
+      );
+    }
+
+    test('another account signed in for backups leaves sync\'s sign-in alone', () async {
+      final g = both(backupsEmail: 'demo@example.com');
+      await g.sync.oauth.signIn(const [_drive]);
+      await g.backups.oauth.signIn(const [fileScope]);
+      expect(await g.sync.oauth.isConnected(const [_drive]), isTrue);
+      expect(await g.sync.oauth.email(), 'alex@example.com');
+      expect(await g.backups.oauth.isConnected(const [fileScope]), isTrue);
+      expect(await g.backups.oauth.email(), 'demo@example.com');
+    });
+
+    test('the backups permission unticked does not revoke the grant sync uses', () async {
+      final g = both(backupsScope: '$_drive openid email');
+      await g.sync.oauth.signIn(const [_drive]);
+      await expectLater(g.backups.oauth.signIn(const [fileScope]),
+          throwsA(_problem(GoogleAuthProblem.permissionNotGranted)));
+      expect(g.backups.revoked, isEmpty, reason: 'revoking would end sync\'s sign-in of the same account');
+      expect(await g.sync.oauth.isConnected(const [_drive]), isTrue);
+    });
+
+    test('unticked by another account than the other use holds, it is handed back', () async {
+      final g = both(backupsEmail: 'demo@example.com', backupsScope: 'openid email');
+      await g.sync.oauth.signIn(const [_drive]);
+      await expectLater(g.backups.oauth.signIn(const [fileScope]),
+          throwsA(_problem(GoogleAuthProblem.permissionNotGranted)));
+      expect(g.backups.revoked, ['refresh-backups']);
+    });
+
+    test('a permission unticked is said in words for what it was for: backups, or sync', () async {
+      Future<String> said(Future<Object?> signIn) async {
+        try {
+          await signIn;
+        } on GoogleAuthException catch (e) {
+          expect(e.problem, GoogleAuthProblem.permissionNotGranted);
+          return e.message;
+        }
+        fail('the sign-in was not refused');
+      }
+
+      final en = lookupAppLocalizations(const Locale('en'));
+      final forBackups = await said(both(backupsScope: 'openid email').backups.oauth.signIn(const [fileScope]));
+      final forSync = await said(_Google(grantedScope: 'openid email').oauth.signIn(const [_drive]));
+      expect(forSync, en.googleDrivePermissionNotGranted);
+      expect(forBackups, isNot(forSync), reason: 'it said "sync file" when backups were being set up');
+      expect(forBackups, contains('backups'));
+    });
+
+    test('disconnecting sync leaves backups of the same account connected, and of another revokes', () async {
+      final same = both();
+      await same.sync.oauth.signIn(const [_drive]);
+      await same.backups.oauth.signIn(const [fileScope]);
+      await same.sync.oauth.signOut();
+      expect(same.sync.revoked, isEmpty);
+      expect(same.sync.store.value, isNull, reason: 'forgotten here all the same');
+      expect(await same.backups.oauth.isConnected(const [fileScope]), isTrue);
+
+      final other = both(backupsEmail: 'demo@example.com');
+      await other.sync.oauth.signIn(const [_drive]);
+      await other.backups.oauth.signIn(const [fileScope]);
+      await other.sync.oauth.signOut();
+      expect(other.sync.revoked, ['refresh-1']);
+    });
+  });
+
+  group('backups\' slot, from a computer signed in before it had one', () {
+    String grant(List<String> scopes, {String token = 'refresh-1'}) =>
+        jsonEncode({'v': 1, 'refresh_token': token, 'scopes': scopes, 'email': 'alex@example.com'});
+
+    test('a sign-in in sync\'s slot with backups\' permission is copied over once', () async {
+      final shared = _Memory()..value = grant([_drive, GoogleDesktopOAuth.driveFileScope]);
+      final own = _Memory();
+      final store = KeychainGoogleBackupTokenStore(own: own, shared: shared);
+      expect(await store.read(), shared.value);
+      expect(own.value, shared.value);
+
+      // Sync then signs another account in: backups keep theirs.
+      shared.value = grant([_drive], token: 'refresh-2');
+      expect(await store.read(), contains('refresh-1'));
+    });
+
+    test('one without backups\' permission is not taken, and an ended one is not taken again', () async {
+      final shared = _Memory()..value = grant([_drive]);
+      final own = _Memory();
+      final store = KeychainGoogleBackupTokenStore(own: own, shared: shared);
+      expect(await store.read(), isNull);
+      expect(own.value, isNull);
+
+      shared.value = grant([_drive, GoogleDesktopOAuth.driveFileScope]);
+      final oauth = GoogleDesktopOAuth(
+          clientId: 'client-id.apps.example', store: store, httpClient: MockClient((_) async => http.Response('{}', 200)));
+      expect(await oauth.isConnected(const [GoogleDesktopOAuth.driveFileScope]), isTrue);
+      await oauth.signOut();
+      expect(await oauth.isConnected(const [GoogleDesktopOAuth.driveFileScope]), isFalse,
+          reason: 'not copied again from sync\'s slot');
+    });
+
+    test('each slot of the app is a slot of its own, sealed like the other', () {
+      expect(KeychainGoogleTokenStore.backupsKey, isNot(KeychainGoogleTokenStore.syncKey));
+      expect(const KeychainGoogleTokenStore().key, KeychainGoogleTokenStore.syncKey);
+      expect(const KeychainGoogleBackupTokenStore().own, isA<KeychainGoogleTokenStore>()
+          .having((s) => s.key, 'key', KeychainGoogleTokenStore.backupsKey));
+    });
   });
 }

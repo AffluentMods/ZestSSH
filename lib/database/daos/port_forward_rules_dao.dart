@@ -135,8 +135,10 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
   /// not delete) leaves the rule's per-network overrides and no tombstone.
   Future<void> deleteRule(String id) => transaction(() async {
         // Delete-propagation tombstone so the rule is removed on other
-        // devices; the merge cascades its per-network overrides on the other
-        // side.
+        // devices. Its per-network states go with marks of their own
+        // (deleteNetworkOverridesForRule); a device whose rows carry no such
+        // mark sweeps them once the rule is gone (SyncDataService, after
+        // applying deletions).
         await attachedDatabase.tombstonesDao.mark('port_forward_rules', id);
         await deleteNetworkOverridesForRule(id);
         await (delete(portForwardRules)..where((t) => t.id.equals(id))).go();
@@ -162,9 +164,10 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
   // A rule's own row carries only its base semantics (`autoStart` + the
   // optional single `networkId` pin). These methods layer a per-network
   // enable/disable state on top via [PortForwardNetworkOverrides]. Absence
-  // of a row = inherit (the rule's base semantics are used unchanged), which
-  // is why setting a pair back to `inherit` DELETES its row rather than
-  // storing a no-op.
+  // of a row = inherit (the rule's base semantics are used unchanged), and
+  // so is a row whose state is `inherit`: a pair that was set and is put
+  // back keeps its row with that state, so that the change travels to the
+  // person's other devices (a row that is simply gone says nothing to them).
 
   /// All per-network state override rows for a single rule.
   Future<List<PortForwardNetworkOverrideRow>> getNetworkOverridesForRule(
@@ -229,24 +232,27 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
     return PortForwardNetworkState.fromDb(row?.state);
   }
 
-  /// Single write path for a `(rule, network)` state. Setting
-  /// [PortForwardNetworkState.inherit] DELETES the override row (absence ==
-  /// inherit) so no-op rows never accumulate; `on`/`off` upserts in place by
+  /// Single write path for a `(rule, network)` state: upserts in place by
   /// the `(ruleId, networkId)` pair, reusing the existing row's id so the
   /// unique key is respected and `createdAt` stays stable.
+  ///
+  /// [PortForwardNetworkState.inherit] is written to the pair's row like the
+  /// other two (and makes none where the pair has no row: absence is inherit
+  /// already). The row was deleted instead, with nothing to say so to the
+  /// person's other devices: they kept theirs and sent it back at the next
+  /// sync, so a forward put back to follow its rule was On for that network
+  /// again, and started by itself there. A changed row travels to every
+  /// device, whatever its version.
   Future<void> setNetworkOverrideState({
     required String ruleId,
     required String networkId,
     required PortForwardNetworkState state,
   }) async {
-    if (state == PortForwardNetworkState.inherit) {
-      await deleteNetworkOverride(ruleId: ruleId, networkId: networkId);
-      return;
-    }
     final existing = await (select(portForwardNetworkOverrides)
           ..where((t) =>
               t.ruleId.equals(ruleId) & t.networkId.equals(networkId)))
         .getSingleOrNull();
+    if (state == PortForwardNetworkState.inherit && existing == null) return;
     final now = DateTime.now();
     if (existing == null) {
       await into(portForwardNetworkOverrides).insert(
@@ -274,26 +280,36 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
   Future<void> deleteNetworkOverride({
     required String ruleId,
     required String networkId,
-  }) {
-    return (delete(portForwardNetworkOverrides)
-          ..where((t) =>
-              t.ruleId.equals(ruleId) & t.networkId.equals(networkId)))
-        .go();
-  }
+  }) =>
+      _deleteNetworkOverridesWhere(
+          (t) => t.ruleId.equals(ruleId) & t.networkId.equals(networkId));
 
   /// Delete every per-network override for a rule (used when the rule itself
   /// is deleted).
-  Future<void> deleteNetworkOverridesForRule(String ruleId) {
-    return (delete(portForwardNetworkOverrides)
-          ..where((t) => t.ruleId.equals(ruleId)))
-        .go();
-  }
+  Future<void> deleteNetworkOverridesForRule(String ruleId) =>
+      _deleteNetworkOverridesWhere((t) => t.ruleId.equals(ruleId));
 
   /// Delete every rule's per-network override for [networkId] (used when the
   /// network itself is deleted: every rule falls back to its own semantics).
-  Future<void> deleteNetworkOverridesForNetwork(String networkId) {
-    return (delete(portForwardNetworkOverrides)
-          ..where((t) => t.networkId.equals(networkId)))
-        .go();
-  }
+  Future<void> deleteNetworkOverridesForNetwork(String networkId) =>
+      _deleteNetworkOverridesWhere((t) => t.networkId.equals(networkId));
+
+  /// Deletes the per-network states [filter] picks, each with the mark that
+  /// removes it on the person's other devices too. A row deleted with no
+  /// mark stayed on those devices and came back from their next push: a
+  /// forward put back to "follow the rule" was On for that network again,
+  /// and started by itself there. In one transaction, so a delete a team
+  /// vault refuses leaves no mark. A state set again for the same forward
+  /// and network is a new row with an id of its own, which the old mark does
+  /// not hold back.
+  Future<void> _deleteNetworkOverridesWhere(
+    Expression<bool> Function($PortForwardNetworkOverridesTable t) filter,
+  ) =>
+      transaction(() async {
+        final rows = await (select(portForwardNetworkOverrides)..where(filter)).get();
+        for (final row in rows) {
+          await attachedDatabase.tombstonesDao.mark('port_forward_network_overrides', row.id);
+        }
+        await (delete(portForwardNetworkOverrides)..where(filter)).go();
+      });
 }

@@ -217,6 +217,19 @@ void main() {
     },
   );
 
+  testWidgets('Save pressed twice on a new workflow keeps one', (tester) async {
+    final (container, _) = await open(tester);
+    await typeNew(tester);
+    // Two presses inside one write: each made a new id until the first had saved.
+    final first = pane(tester).onSave();
+    final second = pane(tester).onSave();
+    await settle(tester);
+    expect((await first, await second), (true, true));
+    final rows = await tester.runAsync(() => db.workflowsDao.getAll());
+    expect(rows!.where((r) => r.name == 'Rotate logs weekly'), hasLength(1), reason: 'two workflows were added');
+    await finish(tester, container);
+  });
+
   testWidgets('a change of profile forgets the edits, kept or on screen', (
     tester,
   ) async {

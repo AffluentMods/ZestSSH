@@ -65,6 +65,8 @@ extension WorkflowStepTypeName on WorkflowStepType {
         WorkflowStepType.snippet => l10n.wfEditOptSnippetLabel,
         WorkflowStepType.delay => l10n.wfEditOptDelayLabel,
         WorkflowStepType.notify => l10n.wfEditOptNotifyLabel,
+        WorkflowStepType.script => l10n.wfStepTypeScript,
+        WorkflowStepType.newer => l10n.wfStepTypeNewer,
       };
 }
 

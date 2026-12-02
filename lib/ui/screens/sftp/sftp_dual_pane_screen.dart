@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -89,6 +90,7 @@ import 'package:zestssh/features/sftp/remembered_path_resolver.dart';
 import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/utils/type_name.dart';
 import 'package:zestssh/ui/screens/sftp/transfer_pool.dart';
+import 'package:zestssh/ui/widgets/photo_or_file_sheet.dart';
 
 const _uuid = Uuid();
 
@@ -345,6 +347,13 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         state == AppLifecycleState.hidden) {
       _flushPathWriters();
     }
+    // A phone's or a tablet's app in the background may be ended by the system at any time: the
+    // deletes still held for their Undo time are made now, as leaving the files makes them. A hold
+    // is a delay, never a cancellation: lost with the app, its rows were gone from the list, the
+    // files still on the host, and nothing said so. Not while the app is only inactive or hidden
+    // (a system dialog over it, the app switcher), and never on a computer, where a window out of
+    // sight or without the keyboard keeps the hold and its Undo.
+    if (state == AppLifecycleState.paused && _phoneOrTablet) _holdManager.commitSession(null);
   }
 
   @override
@@ -737,8 +746,8 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   /// Reuses an existing SSH session for the picked connection if one is
   /// already running (no `allowDuplicate` - the user expects "Connect
   /// to host" to swap THIS pane to that host, not to spawn a duplicate
-  /// connection). Calls [WorkTabsNotifier.expectSplitSession] before
-  /// `startSession` so any newly-created session goes into THIS pane
+  /// connection). Runs `startSession` in [WorkTabsNotifier.startWithoutTab]
+  /// so any newly-created session goes into THIS pane
   /// rather than spawning a fresh terminal tab - without that hint the
   /// activeSessionsProvider listener auto-tabs the new session, which
   /// is exactly the "loaded as a whole new tab" symptom users hit.
@@ -783,8 +792,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     if (!mounted) return;
     // Suppress auto-tabbing of the next added session: the SFTP pane
     // adopts it directly, no new terminal tab.
-    ref.read(workTabsProvider.notifier).expectSplitSession();
-    final sid = notifier.startSession(picked.connection);
+    final sid = ref.read(workTabsProvider.notifier).startWithoutTab(() => notifier.startSession(picked.connection));
     if (sid == null) {
       showTopSnackBar(
         context,
@@ -1180,6 +1188,21 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   /// Rail collapsed to a thin strip; the picker then
   /// returns to each path bar as a compact pill. Session-scoped.
   bool _railCollapsed = false;
+
+  /// Whether the rail's first state was set from the width (folded on a phone).
+  bool _railSet = false;
+
+  /// A phone's width: the panes one above the other, the rail folded at first.
+  bool get _narrow => MediaQuery.sizeOf(context).width < 600;
+
+  /// The app runs on a phone or a tablet (Android, iOS or iPadOS), whatever the size of its screen
+  /// and wherever the files are shown (the SFTP dock of a tablet's large screen too).
+  bool get _phoneOrTablet =>
+      defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// A phone or a tablet: its pane of a host uploads by the system's picker too (Photos on an
+  /// iPhone or iPad), where a computer drags from its own files.
+  bool get _phone => !widget.docked && _phoneOrTablet;
 
   /// Which pane side a hovered rail group drives - outlines that pane (A1).
   int? _hoveredRailSide;
@@ -2461,6 +2484,14 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     final dst = _sideOf(destSide);
     final l10n = AppLocalizations.of(context)!;
 
+    // A delete that is held or still running where these land is made first
+    // ([SftpDeleteHoldManager.settle]): its rows are gone from the pane, and
+    // what is dropped onto their names would be removed with them when it
+    // ran. Before anything is compared with the destination, so the
+    // questions below are about what will be there.
+    await _holdManager.settle(dst.fs, [for (final e in payload.entries) dst.fs.join(destPath, _safeChild(e.name))]);
+    if (!mounted) return;
+
     // ── PRE-TRANSFER CONFIRMATION ─────────────────────────────────
     //
     // Show a single "Transfer N items to X?" dialog before any byte
@@ -3394,6 +3425,10 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     TransferItem item,
     TransferCancelToken cancelToken,
   ) async {
+    // Every transfer comes through here, a retry too: a delete that is held
+    // or running at its destination is made first, so it cannot remove what
+    // this is about to put there. (Nothing to wait for where none is.)
+    await _holdManager.settle(dst, [destPath]);
     // Throttle the UI-facing rebuilds. Several service transfer paths fire
     // onProgress per chunk (every 16-128 KB), and each touch() rebuilds the
     // WHOLE Activity queue on the UI isolate - so per-chunk touches saturate
@@ -3962,7 +3997,8 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
 
   void _retryTransfer(String id) {
     final item = _transfersNotifier.findById(id);
-    if (item == null) return;
+    // (A ZMODEM transfer is run again on the host, not here.)
+    if (item == null || !item.retryable) return;
     // Resolve the ORIGINAL source/destination panes by the sides recorded at
     // enqueue time. Guessing from direction (the old behaviour) sent
     // local→local and remote→remote retries to the wrong pane - in the worst
@@ -4096,7 +4132,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       onTransferSelection: (entries) =>
           onePane ? _downloadPicked(entries) : _transferSelectionToOther(side, entries),
       docked: onePane,
-      onUploadHere: onePane ? _uploadPicked : null,
+      onUploadHere: onePane || (_phone && desc is! LocalPaneSource) ? _uploadPicked : null,
       // The dock's More turns its two panes on and off, from the one pane or
       // from the right one of the two.
       twoPanes: widget.docked && side == 1 ? widget.twoPanes : null,
@@ -4231,13 +4267,22 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         backgroundColor: AppColors.surfaceDark,
       ),
       backgroundColor: AppColors.background,
-      body: body,
+      // A page of its own (a phone's files, a tablet's): Activity and the lower pane's rows kept above
+      // the system's navigation bar. The AppBar keeps the top clear; embedded, the screen around it does.
+      body: SafeArea(top: false, child: body),
     );
   }
 
-  /// The two panes side by side, with the rail of places beside them.
+  /// The two panes side by side, with the rail of places beside them; at a phone's width one above
+  /// the other (side by side, each was too narrow for a name), the rail folded at first.
   Widget _buildRailAndPanes({String? leftOtherId, String? rightOtherId}) {
+    final narrow = _narrow;
+    if (!_railSet) {
+      _railSet = true;
+      if (narrow) _railCollapsed = true;
+    }
     final panes = SplitPane(
+      axis: narrow ? Axis.vertical : Axis.horizontal,
       initialRatio: 0.5,
       first: _buildPane(
         side: 0,
@@ -4295,8 +4340,17 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   /// on it would (the same questions about files already there, the same
   /// transfers in Activity).
   Future<void> _uploadPicked(String folder) async {
+    // An iPhone or iPad: a photo or a file, as the terminal's Send to the server asks (its picker
+    // shows Files alone).
+    var type = FileType.any;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final asked = await askPhotoOrFile(context, title: AppLocalizations.of(context)!.sftpUploadFile);
+      if (asked == null || !mounted) return;
+      type = asked;
+    }
     final picked = await FilePicker.platform.pickFiles(
       dialogTitle: AppLocalizations.of(context)!.sftpUpload,
+      type: type,
       allowMultiple: true,
       lockParentWindow: true,
     );

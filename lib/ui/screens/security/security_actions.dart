@@ -216,7 +216,7 @@ class SecurityActions {
       confirmLabel: l10n.commonClearAll,
     );
     if (confirmed != true) return false;
-    await ref.read(knownHostsDaoProvider).deleteAll();
+    await ref.read(knownHostsDaoProvider).forgetAll();
     _toast(l10n.secSetTrustedKeysCleared);
     return true;
   }

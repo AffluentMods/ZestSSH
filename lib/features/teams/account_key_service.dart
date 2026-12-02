@@ -124,6 +124,28 @@ class AccountKeysReplaceConflict implements Exception, HasTypeName {
   String get typeName => 'AccountKeysReplaceConflict';
 }
 
+/// ZestSSH Cloud took no more replacements of this account's keys today
+/// (429 `rate-limited`): each one writes into every team's record the account
+/// is in. Nothing was replaced. [retryAfter]: how long until it takes one
+/// again, where the server said.
+class AccountKeysReplacedTooOften implements Exception, HasTypeName {
+  const AccountKeysReplacedTooOften({this.retryAfter});
+
+  final Duration? retryAfter;
+
+  /// The server's Retry-After, in seconds; null where it is missing or not a number.
+  static Duration? retryAfterOf(Map<String, String> headers) {
+    final seconds = int.tryParse(headers['retry-after']?.trim() ?? '');
+    return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
+  }
+
+  @override
+  String toString() => 'AccountKeysReplacedTooOften(retry after ${retryAfter?.inSeconds ?? '?'} s)';
+
+  @override
+  String get typeName => 'AccountKeysReplacedTooOften';
+}
+
 /// ZestSSH Cloud's account-keys endpoints (ZestSSH Cloud's routes/keys.js),
 /// always on the hosted server whatever sync backend is in use, with the
 /// account's own sign-in (never a custom sync server's token).
@@ -255,6 +277,9 @@ class AccountKeysApi {
     if (response.statusCode == 403 && code == 'recent-sign-in-required') {
       throw const AccountKeysNeedRecentSignIn();
     }
+    if (response.statusCode == 429 && code == 'rate-limited') {
+      throw AccountKeysReplacedTooOften(retryAfter: AccountKeysReplacedTooOften.retryAfterOf(response.headers));
+    }
     if (response.statusCode == 409 && code == 'records-changed') {
       final heads = <String, RecordHeadJson>{};
       final listed = answer['heads'];
@@ -306,6 +331,9 @@ class AccountKeysApi {
     if (response.statusCode == 403 && code == 'recent-sign-in-required') {
       throw const AccountKeysNeedRecentSignIn();
     }
+    if (response.statusCode == 429 && code == 'rate-limited') {
+      throw AccountKeysReplacedTooOften(retryAfter: AccountKeysReplacedTooOften.retryAfterOf(response.headers));
+    }
     if (response.statusCode == 409 && code == 'version-conflict') {
       throw const AccountKeysReplaceConflict('version-conflict');
     }
@@ -348,6 +376,9 @@ class StoredAccountKeys {
   final Map<String, dynamic> secret;
 
   int get version => secret['version'] is int ? secret['version'] as int : 0;
+
+  /// Whether the server once showed these as the account's keys.
+  bool get onceConfirmed => state == StoredKeyState.confirmed || state == StoredKeyState.superseded;
 
   Map<String, dynamic> toJson() => {'state': state.name, 'secret': secret};
 
@@ -577,6 +608,15 @@ class AccountKeyService {
     // are this account's own, from this device or through its encrypted
     // sync), or new ones.
     var keys = await _parse(local);
+    // Keys of a later version exist only after first keys were published,
+    // and published keys go only with the account itself: a server that
+    // shows none to a device holding them is not one to publish over. They
+    // stay where they are, as they are, and nothing is made or sent.
+    if (local != null && (keys == null ? local.onceConfirmed : keys.version != 1)) {
+      AppLogger.warning('Account keys: the server shows none, and this device holds '
+          'version ${local.version}: kept, nothing published');
+      return AccountKeyStatus.unavailable;
+    }
     if (keys == null || keys.version != 1) {
       keys = await AccountKeys.generate();
       await store.write(

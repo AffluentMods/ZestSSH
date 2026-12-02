@@ -124,6 +124,10 @@ void main() {
     final owner = await account('owner');
     final newcomer = await account('new');
     final o = device(owner);
+    // The app reads the list of teams before anyone makes one, and with it the level of the
+    // record's rules the server holds records to: the create entry names that level, so no
+    // rules.set raises it afterwards.
+    await o.service.server.orchards();
     final orchardId = await o.service.createOrchard('Invites', firstCrateName: 'Production', memberRoleName: 'Member');
     final staging = await o.service.createCrate(orchardId, 'Staging');
     // A second generation of every key, so "every generation" means two.

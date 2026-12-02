@@ -17,8 +17,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_server.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
 
 const _token = 'zmcp_interop-test-token';
+
+/// The one AI app the harness's server knows: what is kept of [_token].
+final _app = McpAppToken(
+    id: '00000000000000aa', label: 'Interop', hash: mcpTokenHash(_token), createdAt: DateTime.utc(2026, 11, 25));
 const _dir = 'tool/mcp_interop';
 
 /// What reached the server: one line per HTTP request.
@@ -49,8 +54,9 @@ class _RecordingProtocol extends McpProtocol {
 
   @override
   Future<McpResponse> handle(String method, Map<String, String> headers, String body,
-      {required String Function() newSessionId, DateTime? arrivedAt}) async {
-    final answer = await super.handle(method, headers, body, newSessionId: newSessionId, arrivedAt: arrivedAt);
+      {required String Function() newSessionId, DateTime? arrivedAt, String? tokenId, String? tokenLabel}) async {
+    final answer = await super.handle(method, headers, body,
+        newSessionId: newSessionId, arrivedAt: arrivedAt, tokenId: tokenId, tokenLabel: tokenLabel);
     String? rpcMethod;
     String? metaVersion;
     try {
@@ -147,7 +153,7 @@ void main() {
     test(name, () async {
       final held = <String>[];
       final protocol = _RecordingProtocol(tools: () => _tools(held));
-      final server = McpServer(protocol: protocol, token: _token, port: 0);
+      final server = McpServer(protocol: protocol, tokens: () => [_app], port: 0);
       await server.start();
       try {
         final url = 'http://127.0.0.1:${server.boundPort}$kMcpPath';

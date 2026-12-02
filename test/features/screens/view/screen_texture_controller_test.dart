@@ -61,6 +61,12 @@ class _Texture implements ScreenTextureTarget {
   @override
   void frameReady() => ready++;
 
+  /// What the view asked to be told with when the texture shows nothing.
+  void Function(String reason)? failed;
+
+  @override
+  set onFailed(void Function(String reason)? then) => failed = then;
+
   @override
   void dispose() => disposed = true;
 }
@@ -174,6 +180,78 @@ void main() {
     expect((texture.width, texture.height), (20, 10));
     expect((c.width, c.height), (20, 10));
     expect(texture.at(19, 9), isColor(_green));
+  });
+
+  testWidgets('a texture that shows nothing goes, and the picture is the tiles\' images from all of it, said in the log',
+      (tester) async {
+    final texture = _Texture(7);
+    final c = await connect(tester, () => Future.value(texture));
+    final log = <String>[];
+    session.onLog = log.add;
+    await pumpView(tester, c, size: const Size(64, 32));
+    frame(c, [tile(0, 0, 64, 32, _red)]);
+    await settleFrames(tester);
+    frame(c, [tile(8, 8, 4, 4, _green)]);
+    await settleFrames(tester);
+    expect(c.pictureTexture, 7);
+    expect(find.byKey(const ValueKey('screen-texture')), findsOneWidget);
+    expect(engine.shown, isEmpty);
+
+    // Nothing of it reached the screen: the texture says so.
+    expect(texture.failed, isNotNull, reason: 'the view listens');
+    texture.failed!('no buffer could be made for the picture');
+    expect(texture.disposed, isTrue);
+    expect(c.pictureTexture, isNull);
+    expect(c.hasPicture, isFalse, reason: 'no picture until the tiles come');
+    expect(log, ['screen: drawing fell back to images: no buffer could be made for the picture']);
+    // The engine is asked for the part shown again, which starts with all of it: the server is not.
+    expect(engine.shown, [(0, 0, 0, 0)]);
+    expect(engine.fullRefreshes, 0);
+
+    // All of it comes, and is drawn as images; later frames too, and the texture is asked nothing more.
+    final readyBefore = texture.ready;
+    seq++;
+    engine.frames.add(ScreenFrame(seq: seq, width: 64, height: 32, updates: 1, tiles: [tile(0, 0, 64, 32, _red)]));
+    await settleFrames(tester);
+    expect(c.tiles, hasLength(1));
+    expect(decoded, 1);
+    expect(find.byKey(const ValueKey('screen-texture')), findsNothing);
+    frame(c, [tile(8, 8, 4, 4, _green)]);
+    await settleFrames(tester);
+    expect(c.tiles, hasLength(2));
+    expect(texture.ready, readyBefore);
+    expect((c.width, c.height), (64, 32));
+
+    // Said twice by a texture: once is all it does.
+    texture.failed!('again');
+    expect(log, hasLength(1));
+    expect(engine.shown, hasLength(1));
+  });
+
+  testWidgets('with one display shown, the tiles\' images start from that display again', (tester) async {
+    final texture = _Texture(7);
+    final c = await connect(tester, () => Future.value(texture), width: 128, height: 32);
+    engine.displays([
+      [0, 0, 64, 32],
+      [64, 0, 64, 32],
+    ]);
+    await tester.pump();
+    c.showDisplay(1);
+    await settleFrames(tester);
+    expect(engine.shown.last, (64, 0, 64, 32));
+    engine.frames.add(ScreenFrame(seq: ++seq, width: 64, height: 32, updates: 1, tiles: [tile(0, 0, 64, 32, _green)]));
+    engine.emit(ScreenEventKind.frame, a: seq);
+    await settleFrames(tester);
+    expect(c.pictureTexture, 7);
+    final shownBefore = engine.shown.length;
+
+    texture.failed!('nothing reached the surface');
+    expect(engine.shown.length, shownBefore + 1);
+    expect(engine.shown.last, (64, 0, 64, 32), reason: 'the same display, from all of it');
+    engine.frames.add(ScreenFrame(seq: ++seq, width: 64, height: 32, updates: 1, tiles: [tile(0, 0, 64, 32, _green)]));
+    await settleFrames(tester);
+    expect(c.tiles, hasLength(1));
+    expect(c.displays.value.shown, 1);
   });
 
   testWidgets('the texture goes with the view, and one that comes after the view went goes at once', (tester) async {

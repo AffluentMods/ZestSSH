@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/orchards/activity/activity_notes.dart' show noteActivityIn;
 import 'package:zestssh/features/orchards/hostkeys/host_key_notices.dart';
+import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind, OrchardService;
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
+import 'package:zestssh/features/screens/session/screen_round_trip.dart' show isLoopbackHost;
 import 'package:zestssh/providers/changed_host_keys_provider.dart' show normalizeKnownHost;
 import 'package:zestssh/services/known_hosts_service.dart' show KnownHostsService;
 import 'package:zestssh/services/ssh_service.dart' show SSHHostKey;
@@ -161,9 +165,14 @@ class TeamPinPrompt {
 
 /// The pins of an Orchard's database [db].
 class TeamHostKeys {
-  TeamHostKeys(this.db);
+  TeamHostKeys(this.db, {this.activity});
 
   final AppDatabase db;
+
+  /// Where a pin made here is noted in the team's activity, where the team
+  /// records activity ([ActivityKind.pinned]): owners see who pinned which
+  /// key, new or in place of another. Without it nothing is noted.
+  final OrchardService? activity;
 
   /// The pin for [host]:[port] through [viaScope] that counts for the hosts
   /// of the Crate [crateId] (the host's, [crateOfHost]), or null: a pin of
@@ -181,6 +190,22 @@ class TeamHostKeys {
       if (pin.countsIn(crateId)) return pin;
     }
     return null;
+  }
+
+  /// The pin a connection to [host]:[port] through [viaScope] is held to
+  /// for the hosts of the Crate [crateId]: the one for that route
+  /// ([pinFor]), else one of that Crate for the same address and port
+  /// through another route (the one for direct connections first). The
+  /// route is the address of a jump host, a field of another item that
+  /// someone else may change: a host the team pinned is held to its key
+  /// whichever way it is reached, never met as a new host. Not for an
+  /// address of the computer itself (localhost), which names whatever the
+  /// jump host is, so differs by route.
+  Future<TeamHostKeyPin?> pinForAnyRoute(String host, int port, {String? viaScope, required String? crateId}) async {
+    final exact = await pinFor(host, port, viaScope: viaScope, crateId: crateId);
+    if (exact != null || isLoopbackHost(host)) return exact;
+    final others = await pinsOf(host, port, crateId: crateId);
+    return others.isEmpty ? null : others.first;
   }
 
   /// Every pin for [host]:[port] that counts for the hosts of the Crate
@@ -264,10 +289,28 @@ class TeamHostKeys {
   /// Crate [crateId] (the host's), in place of the pin that counts for them
   /// there ([pinFor]); a pin of another Crate is left as it is. The write
   /// guard refuses it without edit in [crateId].
-  Future<void> pin(String host, int port, SSHHostKey key, {String? viaScope, required String crateId}) async {
+  ///
+  /// [replacing]: the pin the person was shown and chose to replace, found
+  /// through another route ([pinForAnyRoute]). Its key is the one replaced,
+  /// on its own route, so that the host keeps one pin and every route is
+  /// held to the new key; a second pin beside it would leave the old key
+  /// held for the other routes. Where it is gone by then, the pin for
+  /// [viaScope] is written as without it.
+  Future<void> pin(String host, int port, SSHHostKey key,
+      {String? viaScope, required String crateId, TeamHostKeyPin? replacing}) async {
     var id = teamHostKeyId(host, port, viaScope, crateId: crateId);
+    var route = viaScope ?? '';
     final keys = jsonEncode([hostKeyLine(key)]);
     await db.transaction(() async {
+      if (replacing != null && replacing.countsIn(crateId)) {
+        final changed = await db.customUpdate('UPDATE team_host_keys SET host_keys = ? WHERE id = ?',
+            variables: [Variable<String>(keys), Variable<String>(replacing.id)], updates: {db.teamHostKeys});
+        if (changed > 0) {
+          id = replacing.id;
+          route = replacing.viaScope;
+          return;
+        }
+      }
       final existing = await pinFor(host, port, viaScope: viaScope, crateId: crateId);
       if (existing != null) {
         id = existing.id;
@@ -283,6 +326,15 @@ class TeamHostKeys {
     // This device's person made the change: not told of it again.
     await markHostKeySeen(db, id);
     db.notifyOrchardItemsChanged();
+    final service = activity;
+    if (service != null) {
+      final at = hostWithPort(host, port);
+      unawaited(noteActivityIn(service, db, ActivityKind.pinned,
+          itemKind: kHostKeyKind,
+          itemKey: id,
+          name: route.isEmpty ? at : '$route → $at',
+          crateId: crateId));
+    }
   }
 
   /// Removes the pin [id]: each device decides on its own again for that

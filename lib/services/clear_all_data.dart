@@ -1,5 +1,9 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/ai/ai_settings.dart' show kAiSecretNames;
+import 'package:zestssh/features/command_window/command_window.dart' show CommandWindowHistoryNotifier;
+import 'package:zestssh/features/mcp/mcp_tokens.dart' show kMcpLegacyTokenKey, kMcpTokensKey;
 import 'package:zestssh/services/identity_secret_store.dart';
 
 /// Settings > Data > Clear all data, once "DELETE" was typed: this device's
@@ -17,12 +21,23 @@ import 'package:zestssh/services/identity_secret_store.dart';
 /// their Crates), and your Tree's hosts, keys with what the system's secure
 /// storage holds of them (private keys, passwords, passphrases, certificates:
 /// they stayed there, though the dialog says they are deleted for good),
-/// snippets and known hosts.
+/// snippets and known hosts; and the scripts (5.0) with the records of their runs (which hold what was
+/// typed, the questions and their answers), the drafts AI apps proposed, the button bars (5.0) and the
+/// activity log (a security review: they stayed). Deleted here only, with no tombstone: sync is
+/// off on this device by then. And the keys pasted for the in-app AI (5.0), which only this device's
+/// keychain holds; the AI apps' tokens (an app would otherwise go on reaching ZestSSH, and one let
+/// use all hosts would reach every host added afterwards) and the automation history, which holds
+/// every command an AI app ran; and what was sent from the command window (5.0), which can hold
+/// what was typed at a prompt ([preferences], the store the app reads its settings through).
+/// [forgetAiApps] has the running app forget those tokens and the hosts chosen for each AI app
+/// and for the in-app AI ([McpTokensNotifier.removeAll]).
 Future<void> clearAllDataOnThisDevice({
   required AppDatabase tree,
   required FlutterSecureStorage secureStorage,
+  required SharedPreferences preferences,
   required Future<void> Function() forgetOrchards,
   Future<void> Function()? turnSyncOff,
+  Future<void> Function()? forgetAiApps,
 }) async {
   if (turnSyncOff != null) await turnSyncOff();
   await forgetOrchards();
@@ -34,4 +49,22 @@ Future<void> clearAllDataOnThisDevice({
   await tree.identitiesDao.deleteAll();
   await tree.snippetsDao.deleteAll();
   await tree.knownHostsDao.deleteAll();
+  await tree.delete(tree.scriptRecords).go();
+  await tree.delete(tree.scripts).go();
+  await tree.delete(tree.scriptDrafts).go();
+  // The button bars (5.0): a text a button types can hold anything.
+  await tree.delete(tree.buttonBars).go();
+  // The highlight sets (5.0).
+  await tree.delete(tree.highlightSets).go();
+  // The trusted host certificate authorities (5.0).
+  await tree.delete(tree.hostCas).go();
+  await tree.activityLogDao.deleteAll();
+  await tree.automationHistoryDao.deleteAll();
+  for (final name in kAiSecretNames) {
+    await secureStorage.delete(key: name);
+  }
+  await secureStorage.delete(key: kMcpTokensKey);
+  await secureStorage.delete(key: kMcpLegacyTokenKey);
+  if (forgetAiApps != null) await forgetAiApps();
+  await preferences.remove(CommandWindowHistoryNotifier.kHistoryKey);
 }

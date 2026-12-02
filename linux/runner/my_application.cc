@@ -40,8 +40,13 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-static gboolean is_zestssh_link(const gchar* text) {
-  return text != nullptr && g_ascii_strncasecmp(text, "zestssh://", 10) == 0;
+// A link ZestSSH takes: its own, or ssh:// (5.0: a host named on a wiki or
+// a web page, typed into Quick connect, never connected to by itself). The
+// scheme only, in any case; Dart reads the rest as strictly as any opened
+// link (lib/services/deep_link_service.dart).
+static gboolean is_app_link(const gchar* text) {
+  return text != nullptr && (g_ascii_strncasecmp(text, "zestssh://", 10) == 0 ||
+                             g_ascii_strncasecmp(text, "ssh://", 6) == 0);
 }
 
 // The link to Dart now, or kept until it listens.
@@ -173,9 +178,9 @@ static void my_application_open(GApplication* application, GFile** files,
   my_application_activate(application);
   for (gint i = 0; i < n_files; i++) {
     g_autofree gchar* uri = g_file_get_uri(files[i]);
-    // Only a zestssh:// link goes on (to Dart, which reads it as strictly
-    // as any opened link).
-    if (is_zestssh_link(uri)) {
+    // Only a zestssh:// or ssh:// link goes on (to Dart, which reads it as
+    // strictly as any opened link).
+    if (is_app_link(uri)) {
       hand_link_to_dart(self, uri);
     }
   }
@@ -210,7 +215,7 @@ static gboolean my_application_local_command_line(GApplication* application,
   if (g_application_get_is_remote(application)) {
     const gchar* link = nullptr;
     for (gchar** a = args; *a != nullptr; a++) {
-      if (is_zestssh_link(*a)) {
+      if (is_app_link(*a)) {
         link = *a;
         break;
       }

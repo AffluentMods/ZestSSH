@@ -1,0 +1,41 @@
+# Fuzz targets for the ZestSSH Host's RDP server (version B, the spike): what the server parses from a
+# client, from the start, as the design asks. Its own workspace and lock file, as the app's native fuzz
+# workspace (packages/zest_native/rust/fuzz), whose libFuzzer setup it shares (run.sh says how).
+[package]
+name = "zestssh_host_rdp_fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+# The server's own patched ironrdp-async (../Cargo.toml says why): fuzzed as it is built.
+[patch.crates-io]
+ironrdp-async = { path = "../vendor/ironrdp-async" }
+
+[dependencies]
+zestssh-host-rdp = { path = ".." }
+libfuzzer-sys = "0.4"
+anyhow = "1"
+# Windows: the coverage sections' bounds (the native fuzz workspace's helper, as it is).
+sancov_bounds = { path = "../../../packages/zest_native/rust/fuzz/sancov_bounds" }
+# A paused clock: a run that waits (a timeout in the server) jumps ahead instead of waiting.
+tokio = { version = "1", features = ["rt", "io-util", "time", "macros", "test-util"] }
+
+[[bin]]
+name = "server_connection"
+path = "fuzz_targets/server_connection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_link"
+path = "fuzz_targets/helper_link.rs"
+test = false
+doc = false
+bench = false

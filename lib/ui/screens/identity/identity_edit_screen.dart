@@ -36,7 +36,6 @@ import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
 import 'package:zestssh/ui/widgets/fido_make_key_dialog.dart';
 import 'package:zestssh/ui/widgets/file_saved_dialog.dart';
 import 'package:zestssh/services/connection_share_service.dart';
-import 'package:zestssh/services/fido/fido_key_pair.dart' show speaksToSecurityKeys;
 import 'package:zestssh/services/fido/fido_signer.dart';
 import 'package:zestssh/services/fido/fido_words.dart';
 import 'package:zestssh/services/key_import_service.dart';
@@ -65,6 +64,7 @@ import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/utils/kept_from_sync.dart';
 import 'package:zestssh/utils/after_next_frame.dart';
+import 'package:zestssh/providers/fido_providers.dart';
 
 /// The app monospace family (matches the connection editor / key/code text).
 const String _kMono = 'JetBrainsMono';
@@ -135,12 +135,17 @@ class IdentityEditScreen extends ConsumerStatefulWidget {
   /// See [InitialImportedKey]. Only meaningful for NEW identities.
   final InitialImportedKey? initialImportedKey;
 
+  /// A new key made on a security key: the form opens with its question
+  /// (the large screen's + menu, Make a key on a security key).
+  final bool startOnSecurityKey;
+
   const IdentityEditScreen({
     super.key,
     this.identityId,
     this.embedded = false,
     this.onClose,
     this.initialImportedKey,
+    this.startOnSecurityKey = false,
   });
 
   /// Show as a dialog on desktop or push a route on mobile.
@@ -150,7 +155,8 @@ class IdentityEditScreen extends ConsumerStatefulWidget {
   /// Show as a dialog on desktop or push a route on mobile.
   ///
   /// Returns the newly created identity ID (or null if editing/cancelled).
-  static Future<String?> showAdaptive(BuildContext context, {String? identityId, InitialImportedKey? key}) {
+  static Future<String?> showAdaptive(BuildContext context,
+      {String? identityId, InitialImportedKey? key, bool onSecurityKey = false}) {
     final size = MediaQuery.of(context).size;
     final isWide = size.width > 600;
     if (isWide) {
@@ -169,7 +175,8 @@ class IdentityEditScreen extends ConsumerStatefulWidget {
             child: SizedBox(
               width: dialogWidth,
               height: dialogHeight,
-              child: IdentityEditScreen(identityId: identityId, initialImportedKey: key),
+              child: IdentityEditScreen(
+                  identityId: identityId, initialImportedKey: key, startOnSecurityKey: onSecurityKey),
             ),
           ),
         ),
@@ -280,6 +287,12 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
       _publicKeyData = k.publicKeyData;
       _keyPassphrase = k.passphrase;
       if (k.label != null) _labelController.text = k.label!;
+    } else if (widget.startOnSecurityKey) {
+      // Asked for from the + menu: a key, made on a security key at once.
+      _authMethod = AuthMethod.publicKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _makeOnSecurityKey();
+      });
     }
   }
 
@@ -693,7 +706,9 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
                   // A phone or a tablet speaks to a FIDO2 security key itself
                   // (4.0): the key is made on it, by NFC or USB. (A security
                   // key's key file made elsewhere comes in by the two above.)
-                  if (speaksToSecurityKeys) ...[
+                  // Where there is a way to reach one: an iPad has none
+                  // (platform parity audit, November 2026).
+                  if (ref.watch(makesKeysOnSecurityKeysProvider).valueOrNull ?? false) ...[
                     const SizedBox(height: 8),
                     _KeyOptionCard(
                       key: const ValueKey('key-option-security-key'),

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/features/session_logs/host_log_setting.dart' show SessionLogFolders;
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
@@ -58,8 +59,18 @@ class SettingsService {
     'auto_execute_snippets', 'auto_reconnect', 'auto_restore_workspace', 'automation_enabled', 'bell_enabled',
     'close_confirmation', 'command_history_enabled', 'command_history_include_sensitive',
     'command_history_suggestions', 'compact_keyboard', 'connection_timeout', 'copy_on_select',
-    // AI apps through MCP (4.1): the switch and the port it listens on.
-    'mcp_enabled', 'mcp_port',
+    // The command window's wait between the lines it sends (5.0).
+    'command_window_line_delay',
+    // Whether a computer shows the button bar under a session's header (5.0), and the keys that send.
+    'button_bar_shown', 'key_mappings',
+    // Whether "Type a saved password" presses Enter after the password (5.0).
+    'type_password_press_enter',
+    // AI apps through MCP (4.1): the switch and the port it listens on; the hosts chosen for each AI app
+    // and for the in-app AI (5.0), which are none again after a reset.
+    'mcp_enabled', 'mcp_port', 'mcp_host_scopes',
+    // The in-app AI (5.0): its provider and a compatible service's address (the models: 'ai_model_').
+    // Its key is in the keychain, not here.
+    'ai_provider', 'ai_base_url',
     'cursor_blink', 'cursor_style', 'cursor_visibility', 'custom_accent_color', 'dangerous_command_protection',
     'default_auth_method', 'default_identity_id', 'default_port', 'default_snippet_category', 'default_username',
     'desktop_confirm_close_sessions', 'desktop_host_panel_collapsed_groups', 'desktop_host_panel_visible',
@@ -85,12 +96,20 @@ class SettingsService {
     // strip of a remote's displays is open (4.0: a layout), and whether a phone's bar over a remote
     // screen stays shown, whether a Mac's Command key goes to a remote screen as Ctrl, and which groups of a
     // remote screen's session panel are folded.
+    // Where a phone keeps the round button that brings a remote screen's bar back (a layout).
+    'screen_bar_button_at',
     'screen_bar_kept', 'screen_mouse_bar', 'screen_mouse_bar_at', 'screen_scroll_strip_at', 'screen_cmd_as_ctrl', 'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling', 'screen_default_touch',
     'screen_display_strip', 'screen_panel_folded',
     'screen_menu_key', 'screen_recording', 'screen_smooth_scaling',
+    // Whether this device draws a remote screen as one texture of the graphics card (5.0).
+    'screen_engine_texture',
     'session_log_dir', 'session_log_enabled',
+    // The folder this device chose for a host's or a group's session logs (5.0), by host or group.
+    'session_log_folders',
     'session_log_timestamps', 'sftp_delete_hold_seconds', 'sftp_dock_follow_terminal', 'sftp_dock_height',
     'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width',
+    // Where each kind of terminal window of its own was last: a layout.
+    'terminal_window_frames',
     // What this device agreed to run for its local hosts (4.2): reset, each asks again.
     'local_program_agreed',
     'sftp_hidden_level', 'sftp_rail_split', 'sftp_time_format', 'shortcut_overrides', 'show_extra_keyboard',
@@ -100,14 +119,18 @@ class SettingsService {
     'tab_source_group', 'tab_source_mode', 'tab_source_vault',
     'terminal_font',
     'terminal_font_size', 'terminal_ligatures', 'terminal_margin', 'terminal_read_aloud', 'terminal_theme', 'tmux_auto_detect',
+    // Whether sz and rz run on a host offer their files (ZMODEM, 5.0).
+    'zmodem_detect',
     'ui_density', 'update_auto_install', 'update_check_enabled', 'volume_keys_enabled', 'workflow_run_panel_fraction',
+    // Whether a new version is downloaded in the background and installed as the app quits.
+    'update_background_download',
   };
 
   /// Beginnings of keys made for one thing each that are settings as well:
   /// where a screen's two halves are divided, each list of hosts' Active
   /// first, a remote screen's Touch or Mouse pointer on a phone and whether
   /// this device shares its clipboard with a host's screen (4.0).
-  static const List<String> resetPrefixes = ['zest_split_', 'active_first_', 'screen_touch.', 'screen_clipboard.'];
+  static const List<String> resetPrefixes = ['zest_split_', 'active_first_', 'screen_touch.', 'screen_clipboard.', 'ai_model_'];
 
   /// What the store holds that "Reset all settings" leaves as it is.
   static const Set<String> keptKeys = {
@@ -148,6 +171,9 @@ class SettingsService {
     'recovery_proof_ask_dismissed',
     // What the app keeps for its own work: a host key that changed and waits for its person, reports that wait to be
     // sent, what was bought, when things last ran, what was measured, how far a replacement of team keys has come.
+    // The texts sent from the command window (5.0): the person's on this device, never synced, never in a
+    // backup, and no setting; the window's own Clear history clears them, and every wipe of their data.
+    'command_window_history',
     'cached_server_stats', 'changed_host_keys', 'desktop_entitlement_checked_at',
     'desktop_entitlement_cloud_sync', 'desktop_entitlement_pro', 'feedback_last_sent_at', 'feedback_queue_v1',
     'team_premium_member', 'team_premium_uid',
@@ -213,6 +239,8 @@ class SettingsService {
     'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_minimize_to_tray',
     'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes',
     'sftp_dock_width', 'sftp_dock_whole', 'sftp_rail_split',
+    // Where each kind of terminal window of its own was last (its size, its place on this computer's screens).
+    'terminal_window_frames',
     // Whether the SFTP dock follows its terminal's folder (4.0): with the dock's other choices.
     'sftp_dock_follow_terminal', 'settings_last_section', 'workflow_run_panel_fraction',
     // Whether this computer shows the app's notices as its own notifications too (4.0): a phone's
@@ -225,6 +253,12 @@ class SettingsService {
     'volume_keys_enabled',
     // Whether a screen reader on this device hears a terminal's new lines (4.0).
     'terminal_read_aloud',
+    // The command window's wait between lines (5.0).
+    'command_window_line_delay',
+    // Whether "Type a saved password" presses Enter after it (5.0), as the command window's delay is.
+    'type_password_press_enter',
+    // Whether this computer shows the button bar under a session's header (5.0): the window's layout.
+    'button_bar_shown',
     // Whether Mosh hosts open with the mosh program installed on this computer (a Mac or Linux) instead of
     // the built-in client (4.0): it is this computer that has the program or not.
     'mosh_system_client',
@@ -237,16 +271,20 @@ class SettingsService {
     // Whether this phone's bar over a remote screen stays shown, and which of the one-time hints over a
     // remote screen were shown on this device (4.0).
     'screen_bar_kept', 'screen_mouse_bar', 'screen_hints_seen',
-    // Where this phone keeps a remote screen's mouse buttons and scroll strip (4.2.1).
-    'screen_mouse_bar_at', 'screen_scroll_strip_at',
+    // Where this phone keeps a remote screen's mouse buttons and scroll strip (4.2.1), and the round button
+    // that brings its bar back.
+    'screen_mouse_bar_at', 'screen_scroll_strip_at', 'screen_bar_button_at',
     // Whether this Mac's Command key goes to a remote screen as Ctrl, and whether a remote screen's
     // picture is smoothed on this device's screen (4.0).
     'screen_cmd_as_ctrl', 'screen_smooth_scaling',
+    // Whether this device's graphics card draws a remote screen as one texture (5.0).
+    'screen_engine_texture',
     // Which groups of a remote screen's session panel are folded on this device (4.0).
     'screen_panel_folded',
     // Updates.
     'notify_update_available', 'update_check_enabled', 'update_dismissed_version', 'update_last_check_ms',
     'update_pending_v1', 'mac_keychain_told_build', 'update_auto_install', 'update_pill_hidden_on', 'update_auto_failed',
+    'update_background_download',
     // One ZestSSH per Windows PC: the Store copy's try at removing the zestssh.com copy; an older Store copy told of.
     'store_handover_remove_tried', 'store_handover_older_told',
     // Asked or shown once on this device.
@@ -267,6 +305,8 @@ class SettingsService {
   static const Set<String> profileKeys = {
     // Their settings.
     'mcp_enabled',
+    // The hosts they chose for each of their AI apps and for the in-app AI: never the next person's.
+    'mcp_host_scopes',
     'agentless_monitor_enabled', 'app_locale', 'app_theme_id', 'ask_before_trusting_keys', 'auto_backup_interval',
     'auto_execute_snippets', 'auto_reconnect', 'auto_restore_workspace', 'automation_enabled', 'bell_enabled',
     'close_confirmation', 'command_history_enabled', 'command_history_include_sensitive',
@@ -285,11 +325,13 @@ class SettingsService {
     // The scaling their new remote screens are saved with, and whether their own hosts' screens share the
     // clipboard by default (4.0).
     'screen_default_clipboard', 'screen_system_keys', 'screen_default_scaling',
-    'session_log_dir',
+    'session_log_dir', 'session_log_folders',
     'session_log_enabled', 'session_log_timestamps', 'sftp_delete_hold_seconds', 'sftp_hidden_level',
     'sftp_time_format', 'shortcut_overrides', 'snippet_destructive_confirm', 'sync_interval_minutes',
     'sync_off_notice_hidden', 'tab_source_group', 'tab_source_mode', 'tab_source_vault', 'terminal_font',
     'terminal_font_size', 'terminal_ligatures', 'terminal_margin', 'terminal_theme', 'tmux_auto_detect',
+    // Whether sz and rz run on a host offer their files (ZMODEM, 5.0): their setting, as tmux's is.
+    'zmodem_detect',
     // What sync knows of the last state it shared with their store.
     'last_sync_time', 'sync_content_hash', 'sync_dirty', 'sync_dirty_since', 'sync_mode', 'sync_paused_until',
     'sync_recovery_key_set', 'sync_server_version', 'sync_store_updated_at', 'themes_synced',
@@ -313,10 +355,20 @@ class SettingsService {
     'monitor_capabilities_v1', 'orchard_key_replacement_v1', 'sftp_delete_failures', 'sftp_only_turned_back',
     // FTPS uploads to this person's hosts that broke off: another profile never goes on with them.
     'ftps_partial_uploads',
+    // The in-app AI's provider and address: the person's, as its key in the profile's keychain is.
+    'ai_provider', 'ai_base_url',
+    // Their keys that send (5.0): as the shortcuts' keys are, theirs; never synced (a text can hold anything).
+    'key_mappings',
+    // What they sent from the command window (5.0): it can hold what was typed at a prompt, so it is kept
+    // with the person's data (a profile's encrypted local store, which is never synced and never in a
+    // backup) and never where the next person on this computer reads it.
+    'command_window_history',
   };
 
   /// Beginnings of keys that follow the person: a host's own, a network's own.
   static const List<String> profilePrefixes = [
+    // The in-app AI's model, one per provider.
+    'ai_model_',
     'active_first_',
     'os_kind_',
     'terminal_theme_',
@@ -344,11 +396,72 @@ class SettingsService {
   /// encrypted database live elsewhere and are untouched. Settings are read
   /// live through providers, so the caller should prompt a restart for the
   /// reset to take effect across the running UI.
-  Future<void> resetAllToDefaults() async {
+  ///
+  /// A setting that syncs and had a value is written at its default instead
+  /// of removed, and the default travels: a setting this device holds no
+  /// value for takes the one the store holds, so the next pull put back what
+  /// another device still had (the security switches too) and the reset
+  /// never reached the other devices. Whether one was written is returned:
+  /// the caller nudges sync.
+  Future<bool> resetAllToDefaults() async {
+    final hadValue = [
+      for (final key in _syncedSettingKeysSorted)
+        if (isResetKey(key) && _prefs.containsKey(key)) key,
+    ];
     for (final key in _prefs.getKeys().toList()) {
       if (isResetKey(key)) await _prefs.remove(key);
     }
+    for (final key in hadValue) {
+      switch (_syncedDefaultHere(key)) {
+        case final bool v:
+          await _prefs.setBool(key, v);
+        case final int v:
+          await _prefs.setInt(key, v);
+        case final double v:
+          await _prefs.setDouble(key, v);
+        case final String v:
+          await _prefs.setString(key, v);
+      }
+    }
+    return hadValue.isNotEmpty;
   }
+
+  /// The default of the synced setting [key] on this device, as its getter
+  /// reads it while the key is unset.
+  Object _syncedDefaultHere(String key) => switch (key) {
+        'ask_before_trusting_keys' => askBeforeTrustingNewKeys,
+        'auto_reconnect' => autoReconnectEnabled,
+        'bell_enabled' => bellEnabled,
+        'close_confirmation' => closeConfirmation,
+        'copy_on_select' => copyOnSelect,
+        'cursor_blink' => cursorBlink,
+        'dangerous_command_protection' => dangerousCommandProtection,
+        'haptic_feedback' => hapticFeedback,
+        'keep_screen_awake' => keepScreenAwake,
+        'monitor_alerts_enabled' => monitorAlertsEnabled,
+        'notify_connection_lost' => notifyConnectionLost,
+        'notify_security_alerts' => notifySecurityAlerts,
+        'notify_transfer_complete' => notifyTransferComplete,
+        'notify_transfer_failed' => notifyTransferFailed,
+        'osc52_clipboard' => osc52Clipboard,
+        'snippet_destructive_confirm' => snippetDestructiveConfirmation,
+        'tmux_auto_detect' => tmuxAutoDetect,
+        'terminal_ligatures' => terminalLigatures,
+        'connection_timeout' => connectionTimeout,
+        'default_port' => defaultPort,
+        'keepalive_interval' => keepaliveIntervalSeconds,
+        'scrollback_lines' => scrollbackLines,
+        'terminal_font_size' => terminalFontSize,
+        'terminal_margin' => terminalMargin,
+        'cursor_style' => cursorStyle.key,
+        'default_auth_method' => defaultAuthMethod,
+        'default_username' => defaultUsername,
+        // No rebinds (as the shortcut settings read an empty map).
+        'shortcut_overrides' => '{}',
+        'terminal_font' => terminalFontFamily.name,
+        'terminal_theme' => terminalThemeId,
+        _ => throw ArgumentError.value(key, 'key', 'not a synced setting'),
+      };
 
   // ── Terminal settings ────────────────────────────────────────────
 
@@ -422,6 +535,12 @@ class SettingsService {
   int? get stepUpAt => _prefs.getInt('step_up_at');
   Future<void> setStepUpAt(int? seconds) =>
       seconds == null ? _prefs.remove('step_up_at') : _prefs.setInt('step_up_at', seconds);
+
+  /// Where this phone keeps the round button that brings a remote screen's
+  /// bar back: "edge,thousandths" (screen_bar_button.dart), or null where it
+  /// was never moved.
+  String? get screenBarButtonAt => _prefs.getString('screen_bar_button_at');
+  Future<void> setScreenBarButtonAt(String at) => _prefs.setString('screen_bar_button_at', at);
 
   bool get syncOffNoticeHidden => _prefs.getBool('sync_off_notice_hidden') ?? false;
   Future<void> setSyncOffNoticeHidden(bool hidden) => _prefs.setBool('sync_off_notice_hidden', hidden);
@@ -812,6 +931,11 @@ class SettingsService {
   Future<void> setTmuxAutoDetect(bool enabled) =>
       _prefs.setBool('tmux_auto_detect', enabled);
 
+  /// Offer the files when a program on the host runs sz or rz in a terminal
+  /// (ZMODEM, 5.0). On by default; off, its output shows as text.
+  bool get zmodemDetect => _prefs.getBool('zmodem_detect') ?? true;
+  Future<void> setZmodemDetect(bool on) => _prefs.setBool('zmodem_detect', on);
+
   /// Mosh hosts open with the mosh program installed on this computer instead
   /// of the app's own client (4.0; a Mac and Linux only, where Settings offers
   /// it: a phone, a tablet and Windows always use the app's own). Off by
@@ -847,6 +971,23 @@ class SettingsService {
       _prefs.getBool('session_log_timestamps') ?? false;
   Future<void> setSessionLogTimestamps(bool enabled) =>
       _prefs.setBool('session_log_timestamps', enabled);
+
+  /// The folders this device chose for hosts' and groups' own session logs
+  /// (5.0), by `host:<id>` or `group:<id>` ([SessionLogFolders]). A path on
+  /// this device, so never synced; where none is chosen the app-wide folder
+  /// is used.
+  Map<String, String> get sessionLogFolders => SessionLogFolders.decode(_prefs.getString('session_log_folders'));
+
+  /// Sets [scope]'s folder, or takes it away where [path] is empty.
+  Future<void> setSessionLogFolder(String scope, String path) {
+    final next = {...sessionLogFolders};
+    if (path.trim().isEmpty) {
+      if (next.remove(scope) == null) return Future.value();
+    } else {
+      next[scope] = path.trim();
+    }
+    return next.isEmpty ? _prefs.remove('session_log_folders') : _prefs.setString('session_log_folders', SessionLogFolders.encode(next));
+  }
 
   /// Whether the terminal asks the on-screen keyboard not to learn from what
   /// is typed there (Android). On until its person turns it off: commands,

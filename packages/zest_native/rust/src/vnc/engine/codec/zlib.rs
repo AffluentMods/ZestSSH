@@ -23,8 +23,13 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 */
 
-use std::io::{Read, Result};
+use crate::vnc::engine::VncError;
 
+/// Reads a rectangle's zlib stream, whose compressed bytes were all taken from the connection
+/// before. Ours: whatever is wrong with the stream (not zlib, ended, too short for the
+/// rectangle, bytes left over) is [VncError::InvalidImageData], the server's picture, and never
+/// an I/O error. vnc-rs gave `std::io::Error`, which the session reads as the connection
+/// failing, so a server's bad pixels were told to the person as a network fault.
 pub struct ZlibReader<'a> {
     decompressor: flate2::Decompress,
     input: &'a [u8],
@@ -38,26 +43,34 @@ impl<'a> ZlibReader<'a> {
         }
     }
 
-    pub fn into_inner(self) -> Result<flate2::Decompress> {
+    pub fn into_inner(self) -> Result<flate2::Decompress, VncError> {
         if self.input.is_empty() {
             Ok(self.decompressor)
         } else {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "leftover zlib byte data",
-            ))
+            // Bytes of the stream the rectangle did not need.
+            Err(VncError::InvalidImageData)
         }
     }
 
-    pub fn read_u8(&mut self) -> std::io::Result<u8> {
+    pub fn read_u8(&mut self) -> Result<u8, VncError> {
         let mut buf = [0; 1];
         self.read_exact(&mut buf)?;
         Ok(buf[0])
     }
-}
 
-impl Read for ZlibReader<'_> {
-    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+    /// Fills [output] from the stream; a stream that gives less is refused.
+    pub fn read_exact(&mut self, mut output: &mut [u8]) -> Result<(), VncError> {
+        while !output.is_empty() {
+            let produced = self.read(output)?;
+            if produced == 0 {
+                return Err(VncError::InvalidImageData);
+            }
+            output = &mut output[produced..];
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, output: &mut [u8]) -> Result<usize, VncError> {
         let in_before = self.decompressor.total_in();
         let out_before = self.decompressor.total_out();
         let result =
@@ -70,11 +83,8 @@ impl Read for ZlibReader<'_> {
         match result {
             Ok(flate2::Status::Ok) => Ok(produced),
             Ok(flate2::Status::BufError) => Ok(0),
-            Err(error) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
-            Ok(flate2::Status::StreamEnd) => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "zlib stream end",
-            )),
+            // Not a zlib stream, or one that ended: sessions keep theirs open.
+            Err(_) | Ok(flate2::Status::StreamEnd) => Err(VncError::InvalidImageData),
         }
     }
 }

@@ -1,0 +1,6 @@
+# The Host's RDP server runs on computers that may have no Visual C++ runtime: Windows Server 2025 as
+# installed has no vcruntime140.dll, and a program that links it does not start there (found on the test
+# VM, 24 November 2026). The C runtime is linked into the program (tests/no_vc_runtime.rs holds it).
+# (fuzz/run.sh sets RUSTFLAGS, which takes the place of this for the fuzz builds, run on this computer.)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

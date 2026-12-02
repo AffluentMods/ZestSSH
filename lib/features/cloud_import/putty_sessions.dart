@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
+import 'package:zestssh/features/hosts/proxy_import.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/onboarding/data/display_text_sanitizer.dart';
 import 'package:zestssh/providers/connection_providers.dart' show ConnectionCrudNotifier;
 import 'package:zestssh/providers/identity_providers.dart' show IdentityCrudNotifier;
@@ -41,7 +43,18 @@ class PuttySession {
     this.keyFile,
     this.signIn = PuttySignIn.password,
     this.oldServer = false,
+    this.proxy,
+    this.proxyNote,
   });
+
+  /// Its proxy (5.0, `ProxyMethod` and its fields): SOCKS5, HTTP or a local
+  /// command, for an SSH session ([proxyFromPutty]). Its sign-in is never
+  /// taken.
+  final ProxySetting? proxy;
+
+  /// A proxy the app does not take (SOCKS4, Telnet, through SSH, or any for a
+  /// Telnet session), kept as a line of the host's note.
+  final String? proxyNote;
 
   final String name;
   final String host;
@@ -79,6 +92,9 @@ class PuttySession {
         keyFile: keyFile,
         signIn: value,
         oldServer: oldServer,
+        // Its proxy goes with it, and the note of one not taken.
+        proxy: proxy,
+        proxyNote: proxyNote,
       );
 }
 
@@ -152,7 +168,13 @@ PuttySession? puttySessionFromValues(String name, Map<String, String> values) {
   if (!puttyTakesHost(host)) return null;
   final port = _number(values['PortNumber']);
   final key = (values['PublicKeyFile'] ?? '').trim();
+  final proxied = proxyFromPutty(values);
+  // A Telnet session's proxy is not one the app dials through: kept in the note.
+  final telnetProxy = protocol == 'telnet' && proxied.proxy != null;
+  final proxyNote = telnetProxy ? 'PuTTY proxy: ${proxied.proxy!.kind.name}' : proxied.noteLine;
   return PuttySession(
+    proxy: telnetProxy ? null : proxied.proxy,
+    proxyNote: proxyNote == null ? null : sanitizeDisplayText(proxyNote, maxLen: 512),
     name: sanitizeDisplayText(name, maxLen: 255),
     host: host,
     port: port == null || port < 1 || port > 65535 ? (protocol == 'telnet' ? 23 : 22) : port,
@@ -297,9 +319,11 @@ Future<({int added, List<({String name, String error})> failures})> importPuttyS
           privateKeyPem: pem,
         );
       }
-      final note = session.keyFile != null && (pem == null || identityId == null)
-          ? 'PuTTY key file: ${sanitizeDisplayText(session.keyFile!, maxLen: 512)}'
-          : null;
+      final noteLines = [
+        if (session.keyFile != null && (pem == null || identityId == null))
+          'PuTTY key file: ${sanitizeDisplayText(session.keyFile!, maxLen: 512)}',
+        if (session.proxyNote != null) session.proxyNote!,
+      ];
       await connections.create(
         label: session.name,
         host: session.host,
@@ -308,7 +332,9 @@ Future<({int added, List<({String name, String error})> failures})> importPuttyS
         identityId: identityId,
         groupId: groupId,
         compatibilityMode: compatibility,
-        note: note,
+        note: noteLines.isEmpty ? null : noteLines.join('\n'),
+        // Its proxy (5.0); a sign-in for it is chosen in the app.
+        proxy: session.proxy?.encode(),
       );
       added++;
     } catch (e) {

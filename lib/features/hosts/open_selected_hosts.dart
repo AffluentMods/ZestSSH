@@ -161,8 +161,7 @@ Future<void> openHostSplitting(BuildContext context, WidgetRef ref, Connection h
   final leaves = withoutSftp(front.paneTree)?.allLeaves ?? front.paneTree.allLeaves;
   final target = leaves.where((l) => l.id == focused).firstOrNull ?? leaves.first;
   final tabs = ref.read(workTabsProvider.notifier);
-  tabs.expectSplitSession();
-  final id = sessions.startSession(host, allowDuplicate: true);
+  final id = tabs.startWithoutTab(() => sessions.startSession(host, allowDuplicate: true));
   if (id == null) return;
   final split = PaneSplit(first: target, second: PaneLeaf.single(sessionId: id), axis: axis);
   tabs.replaceTabTree(front.id, rebalancePaneTree(replacePaneLeaf(front.paneTree, target.id, split), since: front.paneTree));

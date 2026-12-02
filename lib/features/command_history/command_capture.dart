@@ -135,6 +135,12 @@ class CommandCapture {
     return cmd;
   }
 
+  /// Something was typed into the line that is never to be kept: a saved
+  /// password typed for its person (5.0). Nothing of it is followed, and the
+  /// line it is in is no command: its Enter records nothing, whatever the
+  /// screen shows then.
+  void passOver() => _untrusted = true;
+
   /// The line typed since the last Enter, as far as it can be followed.
   String get line => _line.toString();
 

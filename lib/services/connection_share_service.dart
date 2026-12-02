@@ -276,7 +276,7 @@ class ConnectionShareService {
   /// Deletes what shares left in the app's folder of temporary files
   /// [tempPath]: the folders made for them that a crash left, and what
   /// earlier versions left there: the `.zest` files of shared hosts, written
-  /// straight into it, and the folders `zest_share_...` a file shared from a
+  /// straight into it (only a file that holds one: [_isShareFileAt]), and the folders `zest_share_...` a file shared from a
   /// host's file pane was fetched into. On a phone, where that folder is the
   /// app's own, also the files earlier versions handed to the share sheet
   /// straight from it and never deleted ([_handedOverBefore]: an exported
@@ -303,7 +303,7 @@ class ConnectionShareService {
             await entity.delete(recursive: true);
           } else if (entity is Directory && name == 'share_plus' && onAndroid) {
             await _removeHandedCopies(entity, (now ?? DateTime.now()).subtract(const Duration(hours: 1)));
-          } else if (entity is File && name.toLowerCase().endsWith('.zest')) {
+          } else if (entity is File && name.toLowerCase().endsWith('.zest') && await _isShareFileAt(entity)) {
             await entity.delete();
           } else if (entity is File && onPhone && _handedOverBefore.hasMatch(name)) {
             await entity.delete();
@@ -316,6 +316,14 @@ class ConnectionShareService {
       AppLogger.warning('The folder of temporary files was not read (${errorKind(e)})');
     }
     if (left > 0) AppLogger.warning('$left files that shares left were not deleted');
+  }
+
+  /// Whether [file] holds a shared host as the app writes one: only such a
+  /// `.zest` file in the temporary folder is a leftover. On a computer that
+  /// folder is every program's, and a backup is a `.zest` file too.
+  static Future<bool> _isShareFileAt(File file) async {
+    if (await file.length() > maxFileBytes) return false;
+    return isShareFile(await file.readAsBytes());
   }
 
   /// The files versions before 3.0 handed to a phone's share sheet straight

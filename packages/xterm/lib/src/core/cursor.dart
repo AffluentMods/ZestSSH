@@ -7,6 +7,12 @@ class CursorStyle {
 
   int attrs;
 
+  /// The link what is written now is part of (OSC 8), as the bits a cell
+  /// keeps it in ([CellLink]); 0 while none is open. Not a style: resetting
+  /// the styles (SGR 0) leaves a link open, and what is erased takes no
+  /// link.
+  int link = 0;
+
   CursorStyle({this.foreground = 0, this.background = 0, this.attrs = 0});
 
   static final empty = CursorStyle();

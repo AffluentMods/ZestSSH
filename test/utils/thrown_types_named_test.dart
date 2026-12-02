@@ -63,7 +63,7 @@ void main() {
     expect(
         ours.map((c) => c.name), containsAll(['OrchardServerException', 'StaleCrateKey', 'SyncKeysMismatchException']));
     // (And the two that are made from the SSH core's errors are told from them.)
-    expect(classes.where(ofTheCore).map((c) => c.name), unorderedEquals(['HostKeyNotAccepted', 'AgentSignInAborted', 'FidoSignInAborted']));
+    expect(classes.where(ofTheCore).map((c) => c.name), unorderedEquals(['HostKeyNotAccepted', 'AgentSignInAborted', 'FidoSignInAborted', 'WorkerCarriedError']));
   });
 
   test('each spells out what its type is called, by its own name', () {
@@ -186,6 +186,8 @@ void main() {
         // (What an invitation offered, kept on the device that made it.)
         r"AppLogger.warning('Orchards: what an invitation offers was not kept here (${errorKind(e)})');": 1,
         r"AppLogger.info('Orchards: what an invitation offered was not dropped here (${errorKind(e)})');": 1,
+        // (An owner's device raising a team record to the newest level of its rules.)
+        r'''AppLogger.warning("Orchards: could not raise a team record's rules (${errorKind(e)})");''': 1,
       },
       'lib/features/orchards/sync/crate_sync_engine.dart': {
         // (One version that throws is held back, and every other item syncs.)
@@ -243,7 +245,7 @@ void main() {
       // And nothing else there names an error's kind.
       expect('errorKind('.allMatches(text).length, wanted.values.reduce((a, b) => a + b), reason: file);
     }
-    expect(all, 46);
+    expect(all, 47);
   });
 }
 

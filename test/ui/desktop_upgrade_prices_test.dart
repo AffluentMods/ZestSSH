@@ -78,7 +78,7 @@ void main() {
     expect(text, isNot(contains(r'$29.99')));
     expect(text.toLowerCase(), isNot(contains('credit')));
     expect(struckThrough(tester), isFalse);
-    expect(find.text(l10n.deskUpgAddonAllYouNeed('Juiced')), findsOneWidget);
+    expect(find.text(l10n.deskUpgAddonAllYouNeed(l10n.narrowSidebarTierJuiced)), findsOneWidget);
     expect(find.text(l10n.deskUpgAddonNotTheBundle('Squeezed', 'Juiced')), findsOneWidget);
     expect(l10n.deskUpgAddonNotTheBundle('Squeezed', 'Juiced'),
         allOf(contains('Juiced alone is all you need'), contains('charge you for Squeezed again')));
@@ -95,7 +95,7 @@ void main() {
     expect(text, isNot(contains(r'$29.99')));
     expect(text.toLowerCase(), isNot(contains('credit')));
     expect(struckThrough(tester), isFalse);
-    expect(find.text(l10n.deskUpgAddonAllYouNeed('Squeezed')), findsOneWidget);
+    expect(find.text(l10n.deskUpgAddonAllYouNeed(l10n.narrowSidebarTierSqueezed)), findsOneWidget);
     expect(find.text(l10n.deskUpgAddonNotTheBundle('Juiced', 'Squeezed')), findsOneWidget);
     await done(tester);
   });

@@ -298,9 +298,16 @@ extension OrchardTrashAndHistory on OrchardService {
         crateId: crateId,
         crateKey: crateKey,
         idKey: await crateItemIdKey(first, orchardId: orchardId, crateId: crateId),
-        signers: (uid, version) async => uid == me.uid && version == me.keys.version
-            ? me.keys.signingPublicKey
-            : members.signingKey(uid, version),
+        // As the sync engine opens a version: with the keys this device
+        // trusts now, or, for what an author signed before replacing their
+        // keys, the keys of that time as the record holds them
+        // ([checkVersionAnchor] holds such a version to that time).
+        signers: withEarlierKeys(
+          (uid, version) async => uid == me.uid && version == me.keys.version
+              ? me.keys.signingPublicKey
+              : members.signingKey(uid, version),
+          record.latest,
+        ),
       );
       return await checkVersionAnchor(record, rec, crateId) == VersionStanding.allowed ? rec : null;
     } on ItemRejected {

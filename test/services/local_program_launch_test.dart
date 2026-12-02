@@ -17,6 +17,29 @@ import 'package:zestssh/services/local_shell_service.dart';
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
 
+  group('the shell of a local terminal on macOS and Linux', () {
+    final files = {'/bin/sh', '/bin/bash', '/bin/zsh', '/usr/bin/fish'};
+    String shell(Map<String, String> env, {bool macos = false, Set<String>? has}) =>
+        unixLoginShell(env, macos: macos, exists: (has ?? files).contains);
+
+    test('is the one SHELL names, where that is a file', () {
+      expect(shell({'SHELL': '/usr/bin/fish'}), '/usr/bin/fish');
+      expect(shell({'SHELL': '/bin/zsh'}, macos: true), '/bin/zsh');
+    });
+
+    test('is the usual one of the system where SHELL names a shell that is gone, or nothing', () {
+      expect(shell({'SHELL': '/usr/local/bin/xonsh'}), '/bin/bash');
+      expect(shell({'SHELL': '/usr/local/bin/xonsh'}, macos: true), '/bin/zsh');
+      expect(shell({'SHELL': ''}), '/bin/bash');
+      expect(shell(const {}), '/bin/bash');
+    });
+
+    test('is /bin/sh where the usual one is not there either', () {
+      expect(shell({'SHELL': '/bin/bash'}, has: {'/bin/sh'}), '/bin/sh');
+      expect(shell(const {}, has: {'/bin/sh', '/bin/ash'}), '/bin/sh');
+    });
+  });
+
   group('where a program is', () {
     const env = {
       'Path': r'C:\Windows\System32;.;;relative\bin;C:\Tools\;D:\Python312',
@@ -203,6 +226,19 @@ void main() {
         File('build${Platform.pathSeparator}windows${Platform.pathSeparator}x64${Platform.pathSeparator}runner'
             '${Platform.pathSeparator}$mode${Platform.pathSeparator}flutter_pty.dll'),
     ].where((f) => Platform.isWindows && f.existsSync()).firstOrNull;
+    // A build older than the plugin's own code tests the plugin as it was, not as it is: nothing
+    // rebuilds the library when packages/flutter_pty changes, and a test run builds no native code.
+    // (A copy built on 20 Nov, before the Windows argument quoting of 22 Nov, failed here for that
+    // alone.) Such a build is not used, and the skip says why.
+    final pluginChanged = [
+      for (final dir in ['src', 'windows'])
+        if (Directory('packages${Platform.pathSeparator}flutter_pty${Platform.pathSeparator}$dir').existsSync())
+          for (final f in Directory('packages${Platform.pathSeparator}flutter_pty${Platform.pathSeparator}$dir')
+              .listSync(recursive: true)
+              .whereType<File>())
+            f.lastModifiedSync(),
+    ].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
+    final stale = built != null && pluginChanged != null && built.lastModifiedSync().isBefore(pluginChanged);
     // Dart itself, from the SDK the test runs with: its main reads its
     // arguments as every Windows program does (CommandLineToArgvW). The test
     // runs in bin\cache\artifacts\engine\windows-x64\flutter_tester.exe.
@@ -259,7 +295,11 @@ void main() {
         final got = [for (final a in jsonDecode(found!.group(1)!) as List) String.fromCharCodes((a as List).cast<int>())];
         expect(got, wanted);
       }
-    }, skip: built == null ? 'no flutter_pty.dll built yet (flutter build windows --debug), or not Windows' : false,
+    }, skip: built == null
+        ? 'no flutter_pty.dll built yet (flutter build windows --debug), or not Windows'
+        : stale
+            ? '${built.path} is older than packages/flutter_pty: build it again (flutter build windows --debug)'
+            : false,
         timeout: const Timeout(Duration(minutes: 3)));
   });
 

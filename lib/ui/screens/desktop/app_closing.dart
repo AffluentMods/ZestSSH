@@ -5,13 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
+import 'package:zestssh/database/database.dart' show Connection;
 import 'package:zestssh/features/sftp/sftp_pane_paths.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart' show TerminalWindows;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
+import 'package:zestssh/models/work_tab.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
+import 'package:zestssh/providers/saved_tab_groups_provider.dart' show sessionLaunchOf;
 import 'package:zestssh/providers/sftp_delete_hold_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
+import 'package:zestssh/providers/update_providers.dart' show QuitUpdate;
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/providers/workspace_providers.dart';
 import 'package:zestssh/services/local_state_store.dart';
@@ -60,7 +66,17 @@ Future<void> runClosingSteps(ValueNotifier<String?> step, List<ClosingStep> step
 
 /// The open tabs saved for the next start, after the question (it was
 /// before it: a close answered no saved them for nothing).
-Future<void> saveOpenTabs(WidgetRef ref, Map<String, SessionState> sessions) async {
+///
+/// The tabs shown in terminal windows of their own ([inWindows], the app's
+/// by default) are kept too, after the main window's, each with its
+/// window's number: they are in no tab strip of the main window, and were
+/// lost at every close (their sessions ended with the app and no tab of
+/// them came back).
+Future<void> saveOpenTabs(
+  WidgetRef ref,
+  Map<String, SessionState> sessions, {
+  List<({int number, WorkTab tab})>? inWindows,
+}) async {
   // Save sessions for restoration. Two persistence layers:
   //  1) Group-aware: walk WorkTabs and snapshot each tab's pane tree
   //     (with connection ids in place of session ids). This preserves
@@ -83,7 +99,14 @@ Future<void> saveOpenTabs(WidgetRef ref, Map<String, SessionState> sessions) asy
   final workTabsState = ref.read(workTabsProvider);
   final panePaths = ref.read(sftpPanePathsProvider);
   final tabSnapshots = <TabSnapshot>[];
-  for (final tab in workTabsState.tabs) {
+  // The tab in front, by its place among the tabs kept: a tab that is not
+  // kept moves the ones after it up.
+  int? activeTabIndex;
+  final windowTabs = inWindows ?? TerminalWindows.instance.tabsInWindows;
+  for (final (tab, window) in [
+    for (final tab in workTabsState.tabs) (tab, null),
+    for (final (:number, :tab) in windowTabs) (tab, number),
+  ]) {
     final snapTree = mapPaneTreeIds(tab.paneTree, (sid) {
       final s = sessions[sid];
       if (s == null || s.connectionId == null || xProgram(sid)) return null;
@@ -93,6 +116,7 @@ Future<void> saveOpenTabs(WidgetRef ref, Map<String, SessionState> sessions) asy
       return s.connectionId;
     }, keepIds: true);
     if (snapTree == null) continue;
+    if (window == null && tab.id == workTabsState.activeTabId) activeTabIndex = tabSnapshots.length;
     tabSnapshots.add(TabSnapshot(
       customName: tab.customName,
       colorIndex: tab.colorIndex,
@@ -100,17 +124,13 @@ Future<void> saveOpenTabs(WidgetRef ref, Map<String, SessionState> sessions) asy
       // Where every SFTP pane was (remember-last-folder spec): this is
       // what makes "reopen SFTP panes exactly as you left them" true.
       panePaths: collectPanePaths(tab.paneTree, (sid) => panePaths[sid]),
+      window: window,
+      // Each session signed in as it was (another of its host's accounts),
+      // or its files only, as a workspace keeps them.
+      launches: collectLaunches(tab.paneTree, (sid) => sessionLaunchOf(notifier, sessions[sid]?.connectionId, sid)),
     ));
   }
-  final activeTabIndex = workTabsState.activeTabId == null
-      ? null
-      : workTabsState.indexOf(workTabsState.activeTabId!);
-  await persistence.saveTabSnapshots(
-    tabSnapshots,
-    activeTabIndex: (activeTabIndex != null && activeTabIndex >= 0)
-        ? activeTabIndex
-        : null,
-  );
+  await persistence.saveTabSnapshots(tabSnapshots, activeTabIndex: activeTabIndex);
 
   // (2) Legacy flat list - still useful for users without WorkTab data.
   final toSave = sessions.entries
@@ -127,6 +147,74 @@ Future<void> saveOpenTabs(WidgetRef ref, Map<String, SessionState> sessions) asy
           ))
       .toList();
   await persistence.saveOpenSessions(toSave);
+}
+
+/// The open tabs kept at the last close ([saveOpenTabs]) opened again: each
+/// tab's pane tree with a new session for every host in it (two panes on one
+/// host are two sessions), started by [start] as the tab's
+/// [TabSnapshot.launches] say it was opened (null: as its host opens), and
+/// each SFTP pane's folders handed to [seedPaths] under its new session.
+///
+/// A host that is gone ([hostOf] null) leaves its pane, the split it was in
+/// giving its room to the other side; an empty place stays one; a tab left
+/// with no session is not among [tabs], and the tabs after it still open.
+/// Each tab comes with its [index] in [snapshots]. Where [start] gives no
+/// session (the plan's session limit) nothing more is started, what opened
+/// stays, and [limitReached] says so.
+Future<({List<({int index, PaneNode tree})> tabs, bool limitReached})> openKeptTabs(
+  List<TabSnapshot> snapshots, {
+  required Future<Connection?> Function(String connectionId) hostOf,
+  required String? Function(Connection host, SessionLaunch? launch) start,
+  void Function(String sessionId, SftpPanePaths paths)? seedPaths,
+}) async {
+  var limitReached = false;
+
+  Future<PaneNode?> walk(PaneNode node, TabSnapshot snap) async {
+    if (node is PaneLeaf) {
+      if (node.isPlaceholder) return PaneLeaf.placeholder(type: node.type);
+      if (limitReached) return null;
+      final launches = [...?snap.launches[node.id]];
+      SessionLaunch? launchFor(String cid) {
+        final at = launches.indexWhere((l) => l.host == cid);
+        if (at < 0) return null;
+        final launch = launches.removeAt(at);
+        return launch.isDefault ? null : launch;
+      }
+
+      final sids = <String>[];
+      for (final cid in node.sessionIds) {
+        final launch = launchFor(cid);
+        final conn = await hostOf(cid);
+        if (conn == null) continue;
+        final sid = start(conn, launch);
+        if (sid == null) {
+          limitReached = true;
+          break;
+        }
+        sids.add(sid);
+      }
+      if (sids.isEmpty) return null;
+      final paths = snap.panePaths[node.id];
+      if (node.type == 'sftp' && paths != null) seedPaths?.call(sids.first, paths);
+      return PaneLeaf(sessionIds: sids, activeIndex: node.activeIndex.clamp(0, sids.length - 1), type: node.type);
+    }
+    if (node is PaneSplit) {
+      final first = await walk(node.first, snap);
+      final second = await walk(node.second, snap);
+      if (first == null) return second;
+      if (second == null) return first;
+      return PaneSplit(first: first, second: second, axis: node.axis, ratio: node.ratio);
+    }
+    return null;
+  }
+
+  final out = <({int index, PaneNode tree})>[];
+  for (var i = 0; i < snapshots.length && !limitReached; i++) {
+    final tree = await walk(snapshots[i].paneTreeOfConnIds, snapshots[i]);
+    if (tree == null || tree.allLeaves.every((l) => l.isPlaceholder)) continue;
+    out.add((index: i, tree: tree));
+  }
+  return (tabs: out, limitReached: limitReached);
 }
 
 /// Held remote deletes made as the app quits, with a hard 5s limit so a stalled
@@ -163,6 +251,7 @@ Future<void> closeWithoutShell(
   Future<void> Function() hide = _hideWindow,
   Future<void> Function() destroy = destroyAppWindow,
   Future<bool> Function(BuildContext context, int count) ask = confirmCloseWithSessions,
+  Future<void> Function() applyUpdate = QuitUpdate.run,
 }) async {
   try {
     if (!quit && ref.read(desktopMinimizeToTrayProvider)) {
@@ -195,6 +284,8 @@ Future<void> closeWithoutShell(
   } catch (e) {
     AppLogger.warning('Closing without the shell: $e');
   }
+  // An update made ready in the background goes in once the app is gone.
+  await applyUpdate();
   await destroy();
 }
 

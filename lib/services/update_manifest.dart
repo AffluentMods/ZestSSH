@@ -74,7 +74,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:zestssh/config/official_identity.dart';
 
 /// The release public keys (raw Ed25519, base64): a manifest signed by any

@@ -20,3 +20,15 @@
 "Connect via SSH" = "SSH で接続";
 "Opens ZestSSH and connects to a saved host." = "ZestSSH を開いて、保存したホストに接続します。";
 "Run Snippet" = "スニペットを実行";
+"Run Workflow" = "ワークフローを実行";
+"Runs a saved workflow in ZestSSH." = "ZestSSH に保存したワークフローを実行します。";
+"Workflow Name" = "ワークフロー名";
+"The name of a saved workflow" = "保存したワークフローの名前";
+"Workflow sent to ZestSSH" = "ワークフローを ZestSSH に送信しました";
+"Run Command on Several Hosts" = "複数のホストでコマンドを実行";
+"Runs one command on several saved hosts in ZestSSH." = "ZestSSH に保存した複数のホストで 1 つのコマンドを実行します。";
+"Hosts" = "ホスト";
+"The names of saved hosts, or their ids, separated by commas" = "保存したホストの名前または ID（カンマ区切り）";
+"All at Once" = "すべて同時に";
+"Run on every host at the same time, or one after another" = "すべてのホストで同時に実行するか、1 台ずつ実行するか";
+"Run on Several Hosts" = "複数のホストで実行";

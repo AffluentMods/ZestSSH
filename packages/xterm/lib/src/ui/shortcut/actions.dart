@@ -26,7 +26,9 @@ class TerminalActions extends StatelessWidget {
           onInvoke: (intent) async {
             final data = await Clipboard.getData(Clipboard.kTextPlain);
             final text = data?.text;
-            if (text != null) {
+            // Nothing on the clipboard (or nothing the system let the app
+            // read) pastes nothing: no key goes in its place.
+            if (text != null && Terminal.pasteable(text).isNotEmpty) {
               terminal.paste(text);
               controller.clearSelection();
             }

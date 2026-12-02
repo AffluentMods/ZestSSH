@@ -241,6 +241,9 @@ class OrchardService {
       body: {
         // Owners and admins only after comparing codes, in the record itself.
         'format': kRecordFormat,
+        // The rules of the newest level both this app and the server hold
+        // records to (none against a server from before levels).
+        if (recordRulesToName > 0) 'record_rules': recordRulesToName,
         'owner': {...recordKeysBody(await me.keys.publish(me.uid)), 'uid': me.uid},
         'key_commit':
             base64Encode(await keyCommitment(orchardKey, orchardId: orchardId, generation: 1)),
@@ -385,12 +388,13 @@ class OrchardService {
           final entries = <RecordEntry>[];
           var after = record.latest;
           for (final c in changes) {
+            _checkEndNow(after, me.uid, c);
             final entry = await signRecordEntry(me.keys,
                 orchardId: orchardId,
                 seq: after.seq + 1,
                 prev: after.head,
                 type: c.type,
-                body: c.body,
+                body: _withRecordRules(after, c),
                 by: me.uid);
             after = await _probeOn(after, entry);
             entries.add(entry);
@@ -501,6 +505,7 @@ class OrchardService {
       _standing[orchard.id] = orchard.status;
       if (await _serial(orchard.id, () => _refreshOne(orchard, me))) active.add(orchard.id);
     }
+    await _raiseRecordRules(active, me);
     // What this run read from the server decides what leaves the device.
     final listedNow = {for (final o in remote) o.id};
     for (final id in await databases.onDevice()) {
@@ -1687,6 +1692,66 @@ class OrchardService {
   /// The record after [entry], checked here first. Throws
   /// [OrchardRecordRefused] when the rules refuse it.
   static Future<OrchardRecord> _probe(LocalRecord record, RecordEntry entry) => _probeOn(record.latest, entry);
+
+  /// The level of the record's rules an owner's device names now: the
+  /// newest this app holds records to ([kRecordRules]), and no higher than
+  /// ZestSSH Cloud does ([serverRecordRules]); 0 against a server from
+  /// before levels, which then names none.
+  static int get recordRulesToName => math.min(kRecordRules, serverRecordRules.value);
+
+  /// [c]'s body, with the level of the record's rules ([recordRulesToName])
+  /// where it is a rules.set and the record in [state] is below that level.
+  /// Every rules.set an owner sends so raises it; nothing else changes.
+  static Map<String, Object?> _withRecordRules(OrchardRecord state, RecordChange c) {
+    final level = recordRulesToName;
+    if (c.type != RecordTypes.rulesSet || state.recordRules >= level) return c.body;
+    return {...c.body, 'record_rules': level};
+  }
+
+  /// An end date set to now or within minutes ends the member's access at
+  /// once: only someone who may also remove sets one ([memberEndsNow]). The
+  /// server refuses it too; refused here before anything is sent. One for a
+  /// member whose access has already ended changes nothing of the kind.
+  static void _checkEndNow(OrchardRecord state, String me, RecordChange c) {
+    if (c.type != RecordTypes.memberSet) return;
+    final endsAt = c.body['ends_at'];
+    if (endsAt is! int) return;
+    final now = _nowSeconds();
+    if (!memberEndsNow(endsAt, now)) return;
+    final was = state.members[c.body['uid']]?.endsAt;
+    if (was != null && was <= now) return;
+    if (!state.can(me, RoleCan.remove)) throw const OrchardRecordRefused('ending access now needs remove');
+  }
+
+  /// The Orchards this run already tried to raise to [recordRulesToName].
+  final _recordRulesTried = <String>{};
+
+  /// Raises the record's rules of each active Orchard in [orchardIds] where
+  /// this account is an owner and the record is below [recordRulesToName]:
+  /// a rules.set with the rules as they stand, the level named
+  /// ([_withRecordRules]). Once per Orchard and run; one that does not go
+  /// through is tried again at the next start, and changes nothing else.
+  Future<void> _raiseRecordRules(Iterable<String> orchardIds, CrateAuthor me) async {
+    final level = recordRulesToName;
+    if (level == 0) return;
+    for (final orchardId in orchardIds) {
+      if (!_recordRulesTried.add(orchardId)) continue;
+      try {
+        final local = await LocalRecord.load(await databases.open(orchardId), orchardId);
+        final state = local.latest;
+        if (local.seq == 0 || state.recordRules >= level || !state.isOwner(me.uid) || state.deleting != null) {
+          continue;
+        }
+        await _changeWith(orchardId, (latest) async {
+          if (latest.recordRules >= level || !latest.isOwner(me.uid) || latest.deleting != null) return const [];
+          return [(type: RecordTypes.rulesSet, body: latest.rules.toSetBody())];
+        });
+        AppLogger.info("Orchards: a team's record now holds to the rules of level $level");
+      } catch (e) {
+        AppLogger.warning("Orchards: could not raise a team record's rules (${errorKind(e)})");
+      }
+    }
+  }
 
   static Future<OrchardRecord> _probeOn(OrchardRecord state, RecordEntry entry) async {
     final after = state.copy();

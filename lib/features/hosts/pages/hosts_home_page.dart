@@ -10,6 +10,7 @@ import 'package:zestssh/features/hosts/connect_as.dart';
 import 'package:zestssh/features/hosts/delete_host.dart';
 import 'package:zestssh/features/hosts/quick_target.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/features/screens/host/zest_host_open.dart';
 import 'package:zestssh/features/orchards/move/item_transfer.dart' show TransferKinds, TransferMode;
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart';
 import 'package:zestssh/features/onboarding/widgets/get_connected_options.dart';
@@ -70,7 +71,11 @@ import '../widgets/host_panel_sections.dart' show sshCommandFor;
 import 'dart:async' show unawaited;
 import 'package:zestssh/features/monitoring/monitor_host_alerts.dart';
 import 'package:zestssh/providers/monitor_poll_providers.dart' show canAddMonitoredHostProvider;
-import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit;
+import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit, isProProvider;
+import 'package:zestssh/features/ai/ai_settings.dart' show aiScopeWithHost, aiScopeWithoutHost;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
+import 'package:zestssh/features/mcp/mcp_scopes.dart' show mcpScopesProvider;
+import 'package:zestssh/features/scripting/host_scope.dart' show HostScope, HostScopeKind;
 import 'package:zestssh/ui/screens/monitoring/monitor_thresholds_dialog.dart' show showMonitorThresholds;
 import 'package:zestssh/ui/screens/purchase/pricing_modal.dart';
 import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
@@ -1986,6 +1991,9 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         )),
       );
 
+  /// The hosts the in-app AI may use (its "ZestSSH AI" scope).
+  HostScope _aiScope() => ref.read(mcpScopesProvider.notifier).of(kInAppAiName);
+
   /// The menu of one host.
   List<Widget> _hostMenuOf(
     AppLocalizations l10n,
@@ -2038,6 +2046,17 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                 '${hostScreenKind(s)} · ${Redactable.host(hostScreenName(s)).displayIn(ref)}',
                 () => pick('screen:${s.connection.id}')),
         ]),
+      // The in-app AI (5.0): a host of the person's own list it may use, or no longer use.
+      if (ref.read(isProProvider) && ref.read(activeSpaceProvider) is TreeSpace && (ssh || conn.protocol == 'mosh' || conn.protocol == 'et'))
+        if (_aiScope().allows(connId, conn.groupId))
+          ...[
+            if (_aiScope().kind == HostScopeKind.hosts)
+              _menuItem('ai_stop', LucideIcons.sparkles, l10n.aiStopUsingHost, () => pick('ai_stop'),
+                  key: const ValueKey('host-menu-ai-stop')),
+          ]
+        else
+          _menuItem('ai_use', LucideIcons.sparkles, l10n.aiLetUseHost, () => pick('ai_use'),
+              key: const ValueKey('host-menu-ai-use')),
       const Divider(height: 9),
       _menuItem('edit', LucideIcons.pencil, l10n.edit, () => pick('edit'),
           shortcut: const SingleActivator(LogicalKeyboardKey.keyE)),
@@ -2089,6 +2108,9 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         // A Proxmox guest's console (4.0): for a host imported as one.
         if (widget.onOpenConsole != null && proxmoxGuestOf(conn) != null)
           _menuItem('console', LucideIcons.monitorPlay, l10n.hostMenuOpenConsole, () => pick('console')),
+        // The ZestSSH Host's screen (5.0): looked for through SSH when asked, on the person's own hosts.
+        if (ssh && ref.read(activeSpaceProvider) is! OrchardSpace)
+          _menuItem('zest_host', LucideIcons.monitor, l10n.zestHostFind, () => pick('zest_host')),
         if (ssh)
           watched
               ? _submenu('health', LucideIcons.activity, l10n.hostPanelHealth, [
@@ -2188,6 +2210,8 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         widget.onConnectTo(entry.connectionWithDetails);
       case 'wake':
         await wakeHost(context, ref, entry.connectionWithDetails.connection);
+      case 'zest_host':
+        await findZestHostScreen(context, ref, conn, widget.onConnectTo);
       case 'tmux':
         widget.onOpenTmux?.call(entry.connectionWithDetails);
       case 'disconnect':
@@ -2263,6 +2287,16 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
           showTopSnackBar(context, l10n.monitorAgentlessLimitReached(freeMonitorLimit),
               isWarning: true, actionLabel: l10n.upgrade, onAction: () => PricingModal.show(context));
         }
+      case 'ai_use':
+        final hosts = await ref.read(treeDatabaseProvider).connectionsDao.getAll();
+        await ref.read(mcpScopesProvider.notifier).set(kInAppAiName,
+            aiScopeWithHost(_aiScope(), connId, conn.groupId, {for (final h in hosts) h.id: h.groupId}));
+        if (mounted) {
+          showTopSnackBar(context, l10n.aiHostAdded(Redactable.host(entry.data.name).displayIn(ref)), isSuccess: true);
+        }
+      case 'ai_stop':
+        await ref.read(mcpScopesProvider.notifier).set(kInAppAiName, aiScopeWithoutHost(_aiScope(), connId));
+        if (mounted) showTopSnackBar(context, l10n.aiHostRemoved(Redactable.host(entry.data.name).displayIn(ref)));
       case 'pin':
         // Single source of truth: the provider writes the synced
         // Connections.pinned column (B4).

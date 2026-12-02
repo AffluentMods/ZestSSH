@@ -58,6 +58,16 @@ class BufferLine with IndexedItem {
   /// Whether this row is compacted (see [compact]).
   bool _compact = false;
 
+  /// The characters of no width that follow a cell's own, by cell (see
+  /// [getMarks]), or null when no cell of the row has any. Most rows have
+  /// none.
+  Map<int, String>? _marks;
+
+  /// The most UTF-16 code units of marks one cell keeps. A family emoji is
+  /// about a dozen; past this, more are dropped, so a host that sends a
+  /// stream of accents to one cell cannot grow it without end.
+  static const maxMarkLength = 32;
+
   /// The storage of the row's cells, four words a cell. Gives a compacted
   /// row its full storage back first.
   Uint32List get data {
@@ -219,12 +229,63 @@ class BufferLine with IndexedItem {
   }
 
   /// Writes the character of a cell (with its width), and notes the change
-  /// when it is one.
+  /// when it is one. A character written to a cell is a new one: the marks
+  /// the cell had go (see [getMarks]).
   void _setContentAt(int at, int content) {
     if (_compact) _expand();
+    final marks = _marks;
+    if (marks != null && marks.remove(at ~/ _cellSize) != null) {
+      if (marks.isEmpty) _marks = null;
+      _data[at] = content;
+      _textStamp = ++_textClock;
+      return;
+    }
     if (_data[at] == content) return;
     _data[at] = content;
     _textStamp = ++_textClock;
+  }
+
+  /// The characters of no width written after the character of the cell at
+  /// [index] and drawn with it, or null when there are none: a combining
+  /// accent (`e` and U+0301 for é), a variation selector (U+FE0F after ✔
+  /// for the emoji), and the rest of a sequence joined with U+200D (a family
+  /// emoji is its first person here, and the rest of it these marks).
+  ///
+  /// A terminal that gave each of them a cell of its own (as this one did)
+  /// put everything after them on the line one or more cells right of where
+  /// the program, or tmux, has it, and what tmux then wrote in place landed
+  /// on other characters: text on screen, and copied, was garbled.
+  String? getMarks(int index) => _marks?[index];
+
+  /// Adds [codePoint] to the marks of the cell at [index] (see [getMarks]).
+  /// Past [maxMarkLength] it is dropped.
+  void addMark(int index, int codePoint) {
+    final marks = _marks ??= <int, String>{};
+    final had = marks[index] ?? '';
+    final mark = String.fromCharCode(codePoint);
+    if (had.length + mark.length > maxMarkLength) return;
+    marks[index] = had + mark;
+    _textStamp = ++_textClock;
+  }
+
+  /// The marks moved with their cells when the cells from [start] on move
+  /// by [shift] (an insertion of cells, or a deletion where [shift] is
+  /// negative): the marks of cells a deletion takes go, and those that
+  /// land past the row's end.
+  void _moveMarks(int start, int shift) {
+    final marks = _marks;
+    if (marks == null || shift == 0) return;
+    final moved = <int, String>{};
+    marks.forEach((cell, mark) {
+      if (cell < start) {
+        moved[cell] = mark;
+        return;
+      }
+      if (shift < 0 && cell < start - shift) return;
+      final to = cell + shift;
+      if (to < _length) moved[to] = mark;
+    });
+    _marks = moved.isEmpty ? null : moved;
   }
 
   int getForeground(int index) {
@@ -252,6 +313,7 @@ class BufferLine with IndexedItem {
   }
 
   void getCellData(int index, CellData cellData) {
+    cellData.marks = _marks?[index];
     if (_compact) {
       cellData.foreground = _compactWord(index, _cellForeground);
       cellData.background = _compactWord(index, _cellBackground);
@@ -272,7 +334,7 @@ class BufferLine with IndexedItem {
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = cellData.foreground;
     _data[offset + _cellBackground] = cellData.background;
-    _data[offset + _cellAttributes] = cellData.flags;
+    _setAttributesAt(offset + _cellAttributes, cellData.flags);
     _setContentAt(offset + _cellContent, cellData.content);
     return cellData;
   }
@@ -289,7 +351,7 @@ class BufferLine with IndexedItem {
 
   void setAttributes(int index, int value) {
     if (_compact) _expand();
-    _data[index * _cellSize + _cellAttributes] = value;
+    _setAttributesAt(index * _cellSize + _cellAttributes, value);
   }
 
   void setContent(int index, int value) {
@@ -306,16 +368,39 @@ class BufferLine with IndexedItem {
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = style.foreground;
     _data[offset + _cellBackground] = style.background;
-    _data[offset + _cellAttributes] = style.attrs;
+    // Its styles, and the link that is open (OSC 8) where one is.
+    final attributes = (style.attrs & ~CellLink.mask) | style.link;
+    _setAttributesAt(offset + _cellAttributes, attributes);
     _setContentAt(offset + _cellContent, char | (witdh << CellContent.widthShift));
   }
+
+  /// Sets the attribute word at [at] to [attributes]; where the link the cell
+  /// is part of changes (OSC 8), the links' clock moves on ([linkClock]).
+  /// Every write of a cell's attributes goes through here: an empty cell
+  /// (the second half of a wide character) can be in a link, and erasing it
+  /// changes no text, so only this clock says its link went.
+  void _setAttributesAt(int at, int attributes) {
+    if (((_data[at] ^ attributes) & CellLink.mask) != 0) _linkClock++;
+    _data[at] = attributes;
+  }
+
+  /// The clock every line's links share: it moves on whenever a cell is
+  /// written into another link than it was in (or into none, or out of
+  /// none). The same text can become a link, or another one, with no change
+  /// of text ([textClock]).
+  static int get linkClock => _linkClock;
+  static int _linkClock = 0;
+
+  /// The number of the link the cell at [index] is part of ([CellLink]); 0
+  /// for none.
+  int getLinkId(int index) => CellLink.idOf(getAttributes(index));
 
   void setCellData(int index, CellData cellData) {
     if (_compact) _expand();
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = cellData.foreground;
     _data[offset + _cellBackground] = cellData.background;
-    _data[offset + _cellAttributes] = cellData.flags;
+    _setAttributesAt(offset + _cellAttributes, cellData.flags);
     _setContentAt(offset + _cellContent, cellData.content);
   }
 
@@ -324,7 +409,8 @@ class BufferLine with IndexedItem {
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = style.foreground;
     _data[offset + _cellBackground] = style.background;
-    _data[offset + _cellAttributes] = style.attrs;
+    // What is erased is in no link.
+    _setAttributesAt(offset + _cellAttributes, style.attrs & ~CellLink.mask);
     _setContentAt(offset + _cellContent, 0);
   }
 
@@ -342,7 +428,7 @@ class BufferLine with IndexedItem {
     final offset = index * _cellSize;
     _data[offset + _cellForeground] = 0;
     _data[offset + _cellBackground] = 0;
-    _data[offset + _cellAttributes] = 0;
+    _setAttributesAt(offset + _cellAttributes, 0);
     _setContentAt(offset + _cellContent, 0);
   }
 
@@ -358,9 +444,11 @@ class BufferLine with IndexedItem {
       eraseCell(start - 1, style);
     }
 
-    // reset cell one to the right if end is second cell of a wide char
+    // Reset the cell one to the right where end is the second cell of a
+    // wide char: its first cell is erased below, and the second, left alone,
+    // kept the link and colours of a character no longer there.
     if (end < _length && getWidth(end - 1) == 2) {
-      eraseCell(end - 1, style);
+      eraseCell(end, style);
     }
 
     end = min(end, _length);
@@ -390,6 +478,7 @@ class BufferLine with IndexedItem {
         _data[i] = _data[i + moveOffset];
       }
     }
+    _moveMarks(start, -count);
 
     for (var i = _length - count; i < _length; i++) {
       eraseCell(i, style);
@@ -434,6 +523,7 @@ class BufferLine with IndexedItem {
         _data[i + moveOffset] = _data[i];
       }
     }
+    _moveMarks(start, count);
 
     final end = min(start + count, _length);
     for (var i = start; i < end; i++) {
@@ -488,6 +578,13 @@ class BufferLine with IndexedItem {
     }
 
     _length = length;
+
+    // The marks of cells cut off go with them.
+    final marks = _marks;
+    if (marks != null) {
+      marks.removeWhere((cell, _) => cell >= length);
+      if (marks.isEmpty) _marks = null;
+    }
 
     final anchors = this.anchors;
     for (var i = 0; i < anchors.length; i++) {
@@ -549,6 +646,20 @@ class BufferLine with IndexedItem {
         _data[dstOffset++] = src._compactWord(at, _cellContent);
       }
     }
+    // The marks of the cells copied, in place of those the cells had.
+    final own = _marks;
+    if (own != null) {
+      own.removeWhere((cell, _) => cell >= dstCol && cell < dstCol + len);
+      if (own.isEmpty) _marks = null;
+    }
+    final theirs = src._marks;
+    if (theirs != null) {
+      theirs.forEach((cell, mark) {
+        if (cell >= srcCol && cell < srcCol + len) {
+          (_marks ??= <int, String>{})[cell - srcCol + dstCol] = mark;
+        }
+      });
+    }
     if (len > 0) touch();
   }
 
@@ -609,10 +720,46 @@ class BufferLine with IndexedItem {
       }
       if (i + getWidth(i) <= to) {
         builder.writeCharCode(codePoint);
+        final marks = _marks?[i];
+        if (marks != null) builder.write(marks);
       }
     }
 
     return builder.toString();
+  }
+
+  /// The text of the whole line, as [getText] has it, and for each UTF-16
+  /// code unit of it the cell it is in. A wide character is two cells and
+  /// one code unit (two, past U+FFFF), a mark ([getMarks]) a code unit and no
+  /// cell: a position in the text is no column on any line that holds one.
+  ({String text, List<int> cells}) getTextWithCells() {
+    var written = _length;
+    while (written > 0 && getCodePoint(written - 1) == 0) {
+      written--;
+    }
+    final builder = StringBuffer();
+    final cells = <int>[];
+    for (var i = 0; i < written; i++) {
+      final codePoint = getCodePoint(i);
+      if (codePoint == 0) {
+        if (i > 0 && getWidth(i - 1) == 2) continue;
+        builder.writeCharCode(0x20);
+        cells.add(i);
+        continue;
+      }
+      if (i + getWidth(i) > _length) continue;
+      builder.writeCharCode(codePoint);
+      cells.add(i);
+      if (codePoint > 0xFFFF) cells.add(i);
+      final marks = _marks?[i];
+      if (marks != null) {
+        builder.write(marks);
+        for (var k = 0; k < marks.length; k++) {
+          cells.add(i);
+        }
+      }
+    }
+    return (text: builder.toString(), cells: cells);
   }
 
   CellAnchor createAnchor(int offset) {

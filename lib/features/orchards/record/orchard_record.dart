@@ -117,6 +117,21 @@ bool makesOwnerOrAdmin(String from, String to) =>
 /// set by its create entry; Orchards made before format 2 stay at 1.
 const int kRecordFormat = 2;
 
+/// The newest level of the record's rules this app holds a record to. A
+/// record starts at level 0, the rules every record had before there were
+/// levels, and is raised by a create entry or an owner's rules.set that
+/// names a higher one ('record_rules'): from the entry after it, every
+/// device and the server decide by that level. A level only ever refuses
+/// more than the one below it, so an app that knows fewer levels accepts
+/// every entry a newer one accepts, and a record made before a level
+/// replays as it always did.
+///
+/// Level 1: what a member.set or a member.limit hands out is judged as if
+/// the member were not suspended, and a member.resume hands out, by the
+/// same rule, whatever the member comes back with beyond what they held
+/// when they were suspended.
+const int kRecordRules = 1;
+
 abstract final class RecordTypes {
   static const create = 'create';
   static const crateAdd = 'crate.add';
@@ -841,6 +856,7 @@ class RecordMember {
     this.endsAt,
     this.endsFromOwner = false,
     this.status = MemberStatus.active,
+    this.heldBefore,
   })  : grants = grants ?? {},
         timed = timed ?? {},
         limits = limits ?? {},
@@ -883,6 +899,12 @@ class RecordMember {
   bool endsFromOwner;
   MemberStatus status;
 
+  /// While they are suspended: what they held for good in each Crate when
+  /// they were suspended. Whoever resumes them hands that back; anything
+  /// they would come back with beyond it is handed out by the resumer
+  /// ([kRecordRules], level 1). Null for anyone not suspended.
+  Map<String, Set<String>>? heldBefore;
+
   RecordKeys get currentKeys => keys[keys.keys.reduce((a, b) => a > b ? a : b)]!;
 
   RecordMember copy() => RecordMember(
@@ -897,6 +919,7 @@ class RecordMember {
         endsAt: endsAt,
         endsFromOwner: endsFromOwner,
         status: status,
+        heldBefore: heldBefore == null ? null : {for (final e in heldBefore!.entries) e.key: {...e.value}},
       );
 }
 
@@ -1179,6 +1202,12 @@ class OrchardRecord {
   /// The record's format, from its create entry (see [kRecordFormat]).
   int format = 1;
 
+  /// The level of the record's rules in force for the next entry (see
+  /// [kRecordRules]): 0 until a create entry or an owner's rules.set names
+  /// a higher one. It never goes down. One above [kRecordRules] is kept as
+  /// it is said: this app holds the record to the levels it knows.
+  int recordRules = 0;
+
   /// Whether two owners together may give a member their access back under
   /// new keys. Off until an owner turns it on, which needs two owners.
   bool teamRecovery = false;
@@ -1224,6 +1253,7 @@ class OrchardRecord {
       ..orchardGeneration = orchardGeneration
       ..rules = rules
       ..format = format
+      ..recordRules = recordRules
       ..teamRecovery = teamRecovery
       ..tracking = tracking
       ..eventExport = eventExport
@@ -1304,10 +1334,24 @@ class OrchardRecord {
   /// allows. Access given until a set time is not counted: every rule
   /// of the record asks this, and a record has no clock. What someone may
   /// do with the Crate's items at a given moment is [switchesAt].
-  Set<String> switchesOf(String uid, String crateId) {
+  Set<String> switchesOf(String uid, String crateId) =>
+      members[uid]?.status == MemberStatus.active ? _switchesWere(uid, crateId) : {};
+
+  /// What a change to [uid]'s role or access is judged by in the Crate
+  /// [crateId], as the record judges a member.set or a member.limit: from
+  /// level 1 of the record's rules, what they would hold whatever their
+  /// standing (a suspended member as if active); below it, [switchesOf].
+  /// A screen that offers such a change asks this, so that what it shows
+  /// as allowed is what the record takes.
+  Set<String> switchesForChange(String uid, String crateId) =>
+      recordRules >= 1 ? _switchesWere(uid, crateId) : switchesOf(uid, crateId);
+
+  /// [switchesOf] for a member whatever their standing: what a suspended
+  /// member would hold if they were not. Nothing for someone removed.
+  Set<String> _switchesWere(String uid, String crateId) {
     final m = members[uid];
     final crate = crates[crateId];
-    if (m == null || crate == null || m.status != MemberStatus.active) return {};
+    if (m == null || crate == null || m.status == MemberStatus.removed) return {};
     final s = <String>{
       ...roleSwitches(m.role, crateId),
       if (!crate.ownersOnly || m.role == FixedRoles.owner) ...?m.grants[crateId],
@@ -1509,6 +1553,7 @@ class OrchardRecord {
       ..addAll(next.generationSeq);
     rules = next.rules;
     format = next.format;
+    recordRules = next.recordRules;
     teamRecovery = next.teamRecovery;
     tracking = next.tracking;
     eventExport = next.eventExport;
@@ -1756,14 +1801,16 @@ class OrchardRecord {
     if (next == null ? was == null : was != null && _sameSet(was, next)) {
       throw RecordRejected(e.seq, 'nothing to change');
     }
-    final before = _switchesByCrate(uid);
+    // Judged as a member.set is, where the member is suspended.
+    final before = _switchesByCrate(uid, whateverStanding: recordRules >= 1);
     if (next == null) {
       target.limits.remove(id);
     } else {
       target.limits[id] = next;
       target.timed.remove(id);
     }
-    _handsOutOnlyOwn(e, uid, before);
+    _handsOutOnlyOwn(e, uid, before, whateverStanding: recordRules >= 1);
+    _heldBeforeChecked(uid);
   }
 
   static const _memberLimitFields = {'uid', 'crate', 'switches'};
@@ -1967,6 +2014,7 @@ class OrchardRecord {
       if (f < 1 || f > kRecordFormat) throw RecordRejected(e.seq, 'a record format this app cannot read');
       format = f;
     }
+    _raiseRecordRules(r);
     final crate = r.map('crate');
     final crateId = crate.id('id');
     crates[crateId] = RecordCrate(
@@ -2163,6 +2211,17 @@ class OrchardRecord {
       screensSshOnly: screensSshOnly,
       screensLockRedirections: screensLock,
     );
+    _raiseRecordRules(r);
+  }
+
+  /// The level of the record's rules a create or a rules.set names
+  /// ('record_rules'), taken where it is a whole number above the level in
+  /// force. Anything else is passed over and never refuses the entry: an
+  /// app or a server from before levels reads past the field whatever it
+  /// holds, and every reader must decide the entry the same way.
+  void _raiseRecordRules(_Body r) {
+    final level = r.map_['record_rules'];
+    if (level is int && level > recordRules) recordRules = level;
   }
 
   /// A new generation of the Orchard's key (owners and admins) or a
@@ -2320,7 +2379,11 @@ class OrchardRecord {
       throw RecordRejected(e.seq, 'owners and admins need no extra Crate');
     }
     if (format >= 2 && makesOwnerOrAdmin(target.role, newRole)) await _checkCompared(e, r, uid, target.currentKeys);
-    final before = _switchesByCrate(uid);
+    // From level 1 of the record's rules, a change to a suspended member is
+    // judged by what they would hold if they were not suspended. Below it a
+    // suspended member holds nothing before and after any change, so nothing
+    // counts as handed out, and resuming them brings all of it in.
+    final before = _switchesByCrate(uid, whateverStanding: recordRules >= 1);
     target
       ..role = newRole
       ..grants = grants;
@@ -2339,7 +2402,19 @@ class OrchardRecord {
     if (target.role == FixedRoles.owner && target.endsAt != null) {
       throw RecordRejected(e.seq, 'owners do not end');
     }
-    _handsOutOnlyOwn(e, uid, before);
+    _handsOutOnlyOwn(e, uid, before, whateverStanding: recordRules >= 1);
+    _heldBeforeChecked(uid);
+  }
+
+  /// From level 1 of the record's rules, a change to a suspended member was
+  /// just judged as if they were active ([_handsOutOnlyOwn]): what they
+  /// would come back with now was handed out by someone who holds it, so a
+  /// resume hands it back as it hands back what they held when suspended.
+  void _heldBeforeChecked(String uid) {
+    final target = members[uid]!;
+    if (recordRules >= 1 && target.status == MemberStatus.suspended) {
+      target.heldBefore = _switchesByCrate(uid, whateverStanding: true);
+    }
   }
 
   /// In a format-2 record, making [uid] an owner or admin carries the
@@ -2409,12 +2484,24 @@ class OrchardRecord {
     switch (e.type) {
       case RecordTypes.memberSuspend:
         if (target.status != MemberStatus.active) throw RecordRejected(e.seq, 'not active');
+        // What they hold now is what a resume hands back (kept at every
+        // level of the record's rules: a level raised while they are
+        // suspended finds it here).
+        target.heldBefore = _switchesByCrate(uid);
         target.status = MemberStatus.suspended;
       case RecordTypes.memberResume:
         if (target.status != MemberStatus.suspended) throw RecordRejected(e.seq, 'not suspended');
         target.status = MemberStatus.active;
+        // From level 1 of the record's rules, whoever resumes hands out
+        // only what they have themselves, of whatever the member comes
+        // back with beyond what they held when they were suspended (their
+        // role or extra Crates changed meanwhile under the rules before
+        // level 1, or a role or a Crate changed around them).
+        if (recordRules >= 1) _handsOutOnlyOwn(e, uid, target.heldBefore ?? const {});
+        target.heldBefore = null;
       default:
         target.status = MemberStatus.removed;
+        target.heldBefore = null;
         // Whoever comes back starts with no device approved.
         target.devices.clear();
     }
@@ -2444,14 +2531,19 @@ class OrchardRecord {
     if (ranks.toSet().length != ranks.length) throw RecordRejected(at, 'two roles share a rank');
   }
 
-  Map<String, Set<String>> _switchesByCrate(String uid) => {
-        for (final c in crates.keys) c: switchesOf(uid, c),
+  /// What [uid] may do for good in each Crate; with [whateverStanding],
+  /// what a suspended member would if they were not ([_switchesWere]).
+  Map<String, Set<String>> _switchesByCrate(String uid, {bool whateverStanding = false}) => {
+        for (final c in crates.keys) c: whateverStanding ? _switchesWere(uid, c) : switchesOf(uid, c),
       };
 
-  /// Whoever made the change hands out only switches they have themselves.
-  void _handsOutOnlyOwn(RecordEntry e, String uid, Map<String, Set<String>> before) {
+  /// Whoever made the change hands out only switches they have themselves:
+  /// what [uid] may do now and could not [before]. With [whateverStanding],
+  /// what a suspended [uid] would do counts ([_switchesWere]).
+  void _handsOutOnlyOwn(RecordEntry e, String uid, Map<String, Set<String>> before, {bool whateverStanding = false}) {
     for (final c in crates.keys) {
-      final gained = switchesOf(uid, c).difference(before[c] ?? const {});
+      final now = whateverStanding ? _switchesWere(uid, c) : switchesOf(uid, c);
+      final gained = now.difference(before[c] ?? const {});
       if (!switchesOf(e.by, c).containsAll(gained)) {
         throw RecordRejected(e.seq, 'hands out more than they have');
       }

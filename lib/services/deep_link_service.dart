@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:zestssh/features/hosts/ssh_link.dart';
 import 'package:zestssh/services/connection_share_url_service.dart';
 import 'package:zestssh/utils/logger.dart';
 
@@ -16,6 +17,9 @@ import 'package:zestssh/utils/logger.dart';
 /// - `zestssh://settings` → Settings screen
 /// - `zestssh://connect?host=X&user=Y&port=Z` → Quick connect, with it typed in
 ///   (answerQuickConnectLink, lib/features/hosts/connect_link.dart)
+/// - `ssh://[user@]host[:port]` → the same, read into that form as it comes
+///   (connectLinkOfSshLink, lib/features/hosts/ssh_link.dart); a password in
+///   it is dropped, and nothing but the host, user and port is used
 /// - `zestssh://execute?connection=X&command=Y` → Run command
 /// - `zestssh://snippet?connection=X&name=Y` → Run saved snippet
 /// - `zestssh://batch?connections=A,B,C&command=Y&timeout=Z&parallel=true`
@@ -114,7 +118,11 @@ class DeepLinkService {
       AppLogger.warning('Deep link rejected: oversize (${raw.length} bytes)');
       return null;
     }
-    final uri = Uri.tryParse(raw);
+    // An ssh:// link (5.0) is read as the app's own quick connect link, here
+    // and nowhere else (connectLinkOfSshLink), and checked as that link is
+    // below and where it is answered. It is never logged: it may hold a
+    // password, which is dropped.
+    final uri = connectLinkOfSshLink(raw) ?? Uri.tryParse(raw);
     if (uri == null) return null;
     if (uri.scheme != 'zestssh') return null;
     final share = (uri.host + uri.path) == 'share';
@@ -574,9 +582,24 @@ class DeepLinkService {
     }
   }
 
+  /// Whether [arg], one of the app's command-line arguments, is a link it
+  /// takes: `zestssh://` or `ssh://`, the scheme only, in any case (as the
+  /// Windows and Linux runners pick it out). Read as strictly as any link
+  /// once handed over ([injectLinkText]).
+  static bool isLinkArgument(String arg) {
+    final lower = arg.toLowerCase();
+    return lower.startsWith('zestssh://') || isSshLink(arg);
+  }
+
   /// Inject a deep link from an external source (e.g. command-line args).
-  static void injectLink(Uri uri) {
-    final validated = _safeParse(uri.toString());
+  static void injectLink(Uri uri) => injectLinkText(uri.toString());
+
+  /// [raw], a link as it came (the command line's), injected as
+  /// [injectLink] does: read here, so an ssh:// link Uri itself would not
+  /// parse (a port that is no number) is still answered, and said to name no
+  /// host.
+  static void injectLinkText(String raw) {
+    final validated = _safeParse(raw);
     if (validated != null) {
       _arrived(validated);
       AppLogger.info('Injected deep link: ${_named(validated)}');

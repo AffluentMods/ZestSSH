@@ -30,6 +30,7 @@ void _sameScreen(Terminal a, Terminal b) {
       expect(lb.getBackground(x), la.getBackground(x), reason: '$where bg');
       expect(lb.getAttributes(x), la.getAttributes(x), reason: '$where attrs');
       expect(lb.getWidth(x), la.getWidth(x), reason: '$where width');
+      expect(lb.getMarks(x), la.getMarks(x), reason: '$where marks');
     }
   }
   expect((bb.cursorX, bb.cursorY), (ba.cursorX, ba.cursorY), reason: 'cursor');
@@ -48,6 +49,33 @@ void main() {
     final b = _terminal();
     b.write(terminalSnapshot(a));
     _sameScreen(a, b);
+  });
+
+  test('accents, joined emoji and a character made two cells wide come through, and the text after them stays in its column',
+      () {
+    const acute = '\u{0301}';
+    const zwj = '\u{200D}';
+    const emoji = '\u{FE0F}';
+    const man = '\u{1F468}';
+    const woman = '\u{1F469}';
+    const girl = '\u{1F467}';
+    const heart = '\u{2764}';
+    final a = _terminal();
+    a.write('cafe$acute and re$acute sume$acute |\r\n');
+    a.write('family $man$zwj$woman$zwj$girl |\r\n');
+    a.write('heart $heart$emoji | $heart |\r\n');
+    a.write('\x1b[32mgreen e$acute\x1b[0m $heart$emoji$heart$emoji end');
+    final b = _terminal();
+    b.write(terminalSnapshot(a));
+    _sameScreen(a, b);
+    String row(Terminal t, int y) => t.buffer.lines[t.buffer.scrollBack + y].getText().trimRight();
+    for (var y = 0; y < 4; y++) {
+      expect(row(b, y), row(a, y), reason: 'row $y');
+    }
+    expect(row(b, 0), 'cafe$acute and re$acute sume$acute |');
+    expect(row(b, 1), 'family $man$zwj$woman$zwj$girl |');
+    // The bar after the widened heart is where the session has it.
+    expect(b.buffer.lines[b.buffer.scrollBack + 2].getCodePoint(9), 0x7c);
   });
 
   test('wrapped lines stay wrapped, and recent scrollback comes before the screen', () {
@@ -94,6 +122,64 @@ void main() {
     b.write(terminalSnapshot(a, scrollback: 50));
     expect(b.buffer.scrollBack, lessThanOrEqualTo(50));
     _sameScreen(a, b);
+  });
+
+  test('from a row on (a live view started then): nothing above it, the screen whole, what came after kept', () {
+    final a = _terminal(cols: 20, rows: 5);
+    a.write('secret-before\r\n');
+    for (var i = 0; i < 10; i++) {
+      a.write('old $i\r\n');
+    }
+    final since = snapshotStartOf(a);
+    for (var i = 0; i < 8; i++) {
+      a.write('new $i\r\n');
+    }
+    final text = terminalSnapshot(a, since: since);
+    expect(text, isNot(contains('secret-before')));
+    expect(text, isNot(contains('old 5')), reason: 'above the screen when it started');
+    expect(text, contains('old 6'), reason: 'the top row of the screen then');
+    expect(text, contains('new 0'));
+    final b = _terminal(cols: 20, rows: 5);
+    b.write(text);
+    _sameScreen(a, b);
+
+    // Nothing printed since: the screen alone, still whole.
+    final now = snapshotStartOf(a);
+    final c = _terminal(cols: 20, rows: 5);
+    c.write(terminalSnapshot(a, since: now));
+    expect(c.buffer.scrollBack, 0);
+    _sameScreen(a, c);
+  });
+
+  test('from a row that is gone (the scrollback cleared, or full past it): the screen alone', () {
+    final a = _terminal(cols: 20, rows: 5);
+    for (var i = 0; i < 12; i++) {
+      a.write('old $i\r\n');
+    }
+    final since = snapshotStartOf(a);
+    for (var i = 0; i < 10; i++) {
+      a.write('mid $i\r\n');
+    }
+    a.write('\x1b[3J'); // the scrollback cleared, the row it began at with it
+    for (var i = 0; i < 8; i++) {
+      a.write('new $i\r\n');
+    }
+    final b = _terminal(cols: 20, rows: 5);
+    b.write(terminalSnapshot(a, since: since));
+    expect(b.buffer.scrollBack, 0);
+    _sameScreen(a, b);
+
+    final small = Terminal(maxLines: 20)..resize(20, 5);
+    small.write('first\r\n');
+    final start = snapshotStartOf(small);
+    for (var i = 0; i < 60; i++) {
+      small.write('n$i\r\n');
+    }
+    final text = terminalSnapshot(small, since: start);
+    expect(text, isNot(contains('first')));
+    final d = _terminal(cols: 20, rows: 5);
+    d.write(text);
+    _sameScreen(small, d);
   });
 
   test('a full-screen program: its screen, the keys mode and the hidden cursor', () {

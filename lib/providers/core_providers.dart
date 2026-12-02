@@ -534,8 +534,15 @@ final identitySecretsProvider = Provider<IdentitySecretStore>((ref) =>
 /// Personal sync and backups: always the Tree's database, never the active
 /// space's, so an Orchard's data can never reach your own sync or a `.zest`
 /// file (3.0).
+///
+/// Its keychain is fixed to the profile whose database it is built for (the
+/// provider is built again with the next database): a restore or a gather
+/// still running when another profile was put on screen wrote the rest of
+/// the secrets under the next profile's names, or read none and sent keys as
+/// having no secret.
 final syncDataServiceProvider = Provider<SyncDataService>((ref) {
   final tree = ref.watch(treeDatabaseProvider);
+  final storage = ref.watch(secureStorageProvider);
   return SyncDataService(
     database: tree,
     connectionsDao: tree.connectionsDao,
@@ -547,7 +554,7 @@ final syncDataServiceProvider = Provider<SyncDataService>((ref) {
     portForwardRulesDao: tree.portForwardRulesDao,
     networksDao: tree.networksDao,
     connectionTagsDao: tree.connectionTagsDao,
-    secureStorage: ref.watch(secureStorageProvider),
+    secureStorage: storage is ProfileKeychain ? storage.boundFor(tree) : storage,
     settingsService: ref.watch(settingsServiceProvider),
     // Only the signed-in account's team keys travel (whitepaper re-check,
     // 18 October 2026); read when the payload is made.

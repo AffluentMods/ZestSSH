@@ -26,7 +26,7 @@ void main() {
       );
       expect(
         SudoFileOps.program(const SudoCopy('/srv/a', '/srv/b')),
-        "sh -c '${SudoFileOps.notALink}exec cp -p -- \"\$1\" \"\$2\"' sh '/srv/a' '/srv/b'",
+        "sh -c '${SudoFileOps.copyScript}' sh '/srv/a' '/srv/b'",
       );
       expect(
         SudoFileOps.program(const SudoCopy('/srv/site', '/var/www/site', folder: true)),
@@ -46,7 +46,7 @@ void main() {
     });
 
     test('the scripts stand in single quotes, and read their paths as arguments', () {
-      for (final script in [SudoFileOps.noClobber, SudoFileOps.uploadScript, SudoFileOps.notALink]) {
+      for (final script in [SudoFileOps.noClobber, SudoFileOps.uploadScript, SudoFileOps.copyScript, SudoFileOps.notALink]) {
         expect(script, isNot(contains("'")));
         expect(script, isNot(contains('!')), reason: 'history expansion in some shells');
       }
@@ -56,6 +56,7 @@ void main() {
     test('a write as root over a file is never made through a symbolic link, checked in the same command', () {
       expect(SudoFileOps.notALink, contains(r'[ -h "$2" ]'));
       expect(SudoFileOps.uploadScript, startsWith(SudoFileOps.notALink));
+      expect(SudoFileOps.copyScript, startsWith(SudoFileOps.notALink));
       expect(SudoFileOps.program(const SudoCopy('/srv/a', '/srv/b')), contains(SudoFileOps.notALink));
       expect(
         SftpService.rootWriteProgram('/tmp/.zestssh-edit-ab', '/etc/nginx/nginx.conf'),
@@ -234,6 +235,29 @@ void main() {
       );
       expect(dir.listSync(), isEmpty);
     });
+
+    // Staged under the one name `<file>.zestpart`, emptied on open: a file
+    // of the person's under that name was lost to every download, and
+    // removed after one that failed (found in a review of local copies).
+    test('a file already named like the staging file is left as it was, after a download and after a refusal',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('zestssh_sudo_dl_');
+      addTearDown(() => dir.delete(recursive: true));
+      final local = '${dir.path}${Platform.pathSeparator}shadow';
+      final sibling = File('$local.zestpart')..writeAsStringSync('belongs to user');
+
+      await _ops(_Host()..stdout = utf8.encode('root:x:0:0\n')).run(SudoDownload('/etc/shadow', local), password);
+      expect(File(local).readAsStringSync(), 'root:x:0:0\n');
+      expect(sibling.readAsStringSync(), 'belongs to user');
+
+      final refusing = _Host()..answer = (_) => (exitCode: 1, stderr: _b('sudo: 3 incorrect password attempts'));
+      await expectLater(
+        _ops(refusing).run(SudoDownload('/etc/shadow', local), password),
+        throwsA(isA<SudoPasswordException>()),
+      );
+      expect(sibling.readAsStringSync(), 'belongs to user');
+      expect(dir.listSync(), hasLength(2), reason: 'the file and the sibling, nothing of the downloads');
+    });
   });
 
   // The commands, run by a real sh where this computer has one (the host's
@@ -308,6 +332,8 @@ void main() {
       for (final program in [
         SudoFileOps.program(const SudoUpload('x', 'sshd_config'), temp: 'tmpfile'),
         SftpService.rootWriteProgram('tmpfile', 'sshd_config'),
+        // A copy within the host over a file the person agreed to replace.
+        SudoFileOps.program(const SudoCopy('tmpfile', 'sshd_config')),
       ]) {
         File('${dir.path}/sshd_config').writeAsStringSync('PermitRootLogin no');
         final r = await run(dir, 'PATH="\$PWD/bin:\$PATH"; export PATH; $program');
@@ -354,6 +380,75 @@ void main() {
         expect(FileSystemEntity.isLinkSync('${dir.path}/$written'), isFalse, reason: 'the file is a file, not the link');
         expect(File('${dir.path}/$written').readAsStringSync(), 'new text');
         await run(dir, 'command -p rm -f fresh conf.zestpart fresh.zestpart');
+      }
+    }, skip: sh == null ? 'no sh on this computer' : false);
+
+    test('a copy of a file: over one that is there, to a new name, never over a folder, nothing left beside', () async {
+      final dir = await Directory.systemTemp.createTemp('zestssh_sudo_sh_');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}/site a.conf').writeAsStringSync('new text');
+      File('${dir.path}/site.conf').writeAsStringSync('old');
+      Directory('${dir.path}/folder').createSync();
+      var r = await run(dir, SudoFileOps.program(const SudoCopy('site a.conf', 'site.conf')));
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(File('${dir.path}/site.conf').readAsStringSync(), 'new text');
+      // Whole paths too, as the shell writes them.
+      final whole = '${(await run(dir, 'pwd')).stdout}'.trim();
+      r = await run(dir, SudoFileOps.program(SudoCopy('$whole/site a.conf', '$whole/fresh.conf')));
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(File('${dir.path}/fresh.conf').readAsStringSync(), 'new text');
+      r = await run(dir, SudoFileOps.program(const SudoCopy('site a.conf', 'folder')));
+      expect(r.exitCode, isNot(0));
+      expect('${r.stderr}', contains('Is a directory'));
+      expect(Directory('${dir.path}/folder').listSync(), isEmpty);
+      expect(dir.listSync().map((e) => e.uri.pathSegments.lastWhere((s) => s.isNotEmpty)).where((n) => n.contains('.zestpart')), isEmpty);
+    }, skip: sh == null ? 'no sh on this computer' : false);
+
+    // The part was made beside the file and then opened again by its name,
+    // as root. Another account that may write that folder (a web root, a
+    // group's folder) could remove it and put a symbolic link there in
+    // between, and root then wrote wherever the link led. Played by a
+    // `mktemp` that, once it has made what it was asked for, puts a link in
+    // its place: to `victim` for a file, to a folder of links to `victim`
+    // for a folder.
+    test('what was made for the part, replaced by a link right after, is never written through', () async {
+      final dir = await Directory.systemTemp.createTemp('zestssh_sudo_sh_');
+      addTearDown(() => dir.delete(recursive: true));
+      await run(dir, 'ln -s victim link');
+      if ((await run(dir, '[ -h link ]')).exitCode != 0) {
+        markTestSkipped('this sh makes no symbolic links');
+        return;
+      }
+      final evil = Directory('${dir.path}/evil')..createSync();
+      for (final n in ['part', 'f']) {
+        await run(evil, 'ln -s ../victim $n');
+      }
+      final bin = Directory('${dir.path}/bin')..createSync();
+      File('${bin.path}/mktemp').writeAsStringSync(
+        '#!/bin/sh\n'
+        'made=\$(command -p mktemp "\$@") || exit 1\n'
+        'if [ -d "\$made" ]; then rmdir "\$made"; ln -s "\$EVIL" "\$made"; '
+        'else rm -f "\$made"; ln -s "\$VICTIM" "\$made"; fi\n'
+        'echo "\$made"\n',
+      );
+      await run(dir, 'chmod +x bin/mktemp');
+      File('${dir.path}/tmpfile').writeAsStringSync('new text');
+      for (final program in [
+        SudoFileOps.program(const SudoUpload('x', 'conf'), temp: 'tmpfile'),
+        SftpService.rootWriteProgram('tmpfile', 'conf'),
+        SudoFileOps.program(const SudoUpload('x', 'fresh'), temp: 'tmpfile'),
+        SudoFileOps.program(const SudoCopy('tmpfile', 'conf')),
+      ]) {
+        File('${dir.path}/victim').writeAsStringSync('not yours to write');
+        File('${dir.path}/conf').writeAsStringSync('old');
+        final r = await run(
+          dir,
+          'PATH="\$PWD/bin:\$PATH"; EVIL="\$PWD/evil"; VICTIM="\$PWD/victim"; export PATH EVIL VICTIM; $program',
+        );
+        expect(File('${dir.path}/victim').readAsStringSync(), 'not yours to write', reason: '$program\n${r.stderr}');
+        expect(File('${dir.path}/conf').readAsStringSync(), 'old', reason: 'nothing is put in place: $program');
+        expect(r.exitCode, isNot(0), reason: program);
+        await run(dir, 'for f in *.zestpart.*; do [ -h "\$f" ] && command -p rm -f -- "\$f"; done; command -p rm -f fresh');
       }
     }, skip: sh == null ? 'no sh on this computer' : false);
 

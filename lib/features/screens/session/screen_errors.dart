@@ -6,6 +6,7 @@
 import 'package:zest_native/screen.dart' show ScreenCloseReason, ScreenClosed, ScreenSession;
 import 'package:zest_ssh_core/dartssh2.dart' show SSHChannelOpenError;
 import 'package:zestssh/core/errors/error_codes.dart';
+import 'package:zestssh/features/screens/host/zest_host_connect.dart' show kZestHostAskSecondsMost;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/utils/type_name.dart';
 
@@ -20,6 +21,11 @@ const kVncHandshakeTimeout = Duration(minutes: 3);
 
 /// [kRdpHandshakeTimeout] or [kVncHandshakeTimeout].
 Duration screenHandshakeTimeout({required bool rdp}) => rdp ? kRdpHandshakeTimeout : kVncHandshakeTimeout;
+
+/// How long the ZestSSH Host's own screen server has to let a screen in: it may first ask the person at
+/// the computer (attended mode: up to 120 seconds by the Host's settings) after a connection that waits
+/// its turn (up to 15).
+const kZestHostHandshakeTimeout = Duration(seconds: 150);
 
 enum ScreenFailureKind {
   /// Nothing listens at the screen's address on the carrier (ZS-1801).
@@ -124,6 +130,23 @@ enum ScreenFailureKind {
   /// in time (ZS-1828): it said nothing more, or stopped half way.
   handshakeTimeout,
 
+  /// The ZestSSH Host's own screen server (the Host's version B) did not let
+  /// the screen in. [ScreenFailure.hint] is why, each with its code:
+  /// `not_running` (ZS-1829: its connect file was not there on the carrier),
+  /// `not_admin` (ZS-1830: the account signed in as there is not an
+  /// administrator, who alone read the file), `certificate` (ZS-1831: a
+  /// certificate other than the one the file names), `secret` (ZS-1832:
+  /// unattended, it ended the connection before a picture: its one-time
+  /// secret was refused), `refused` (ZS-1832 too: the same where the file did
+  /// not say whether the person is asked), `said_no` (ZS-1833: attended, the
+  /// person at the computer said no or did not answer), `timed_out` (ZS-1834:
+  /// attended, neither a picture nor a refusal in the time the person had,
+  /// [ScreenFailure.seconds]), `no_carrier` (ZS-1835: such a screen opens
+  /// only through an SSH host) or `not_own` (ZS-1978: the Host's folder on
+  /// the carrier is not Administrators' and SYSTEM's alone, so its file is
+  /// not used).
+  zestHost,
+
   /// Anything else ([ScreenCloseReason.internal]).
   stopped,
 }
@@ -132,7 +155,12 @@ enum ScreenFailureKind {
 /// of it in English ([detail], for the log and Copy details).
 class ScreenFailure implements Exception, HasTypeName {
   const ScreenFailure(this.kind, this.detail,
-      {this.carrier, this.address, this.hint, this.exitStatus, this.rdp = false});
+      {this.carrier, this.address, this.hint, this.exitStatus, this.seconds, this.rdp = false});
+
+  /// The ZestSSH Host's own server that did not answer in time
+  /// ([ScreenFailureKind.zestHost], `timed_out`): how many seconds the person
+  /// at the computer had to answer.
+  final int? seconds;
 
   final ScreenFailureKind kind;
   final String detail;
@@ -159,7 +187,8 @@ class ScreenFailure implements Exception, HasTypeName {
   /// This failure as an RDP host's.
   ScreenFailure asRdp() => rdp
       ? this
-      : ScreenFailure(kind, detail, carrier: carrier, address: address, hint: hint, exitStatus: exitStatus, rdp: true);
+      : ScreenFailure(kind, detail,
+          carrier: carrier, address: address, hint: hint, exitStatus: exitStatus, seconds: seconds, rdp: true);
 
   /// The code the person can look up, or null.
   ErrorCode? get code => switch (kind) {
@@ -192,6 +221,16 @@ class ScreenFailure implements Exception, HasTypeName {
         _ => ErrorCodes.screenGatewayRefused,
       },
     ScreenFailureKind.handshakeTimeout => ErrorCodes.screenHandshakeTimeout,
+    ScreenFailureKind.zestHost => switch (hint) {
+        'not_admin' => ErrorCodes.zestHostNotAdmin,
+        'certificate' => ErrorCodes.zestHostCertificate,
+        'secret' || 'refused' => ErrorCodes.zestHostSecretRefused,
+        'said_no' => ErrorCodes.zestHostSaidNo,
+        'timed_out' => ErrorCodes.zestHostTimedOut,
+        'no_carrier' => ErrorCodes.zestHostNoCarrier,
+        'not_own' => ErrorCodes.zestHostFolderNotOwn,
+        _ => ErrorCodes.zestHostNotRunning,
+      },
     _ => null,
   };
 
@@ -220,6 +259,9 @@ class ScreenFailure implements Exception, HasTypeName {
     ScreenFailureKind.teamSshOnly ||
     // A console's: its account, token, rights or guest need a person first.
     ScreenFailureKind.proxmoxConsole ||
+    // The Host's own server: never by itself (after a No the Host asks
+    // nothing for a while, and a try then is refused at once).
+    ScreenFailureKind.zestHost ||
     ScreenFailureKind.rdpEnded ||
     ScreenFailureKind.serverEnded => true,
     // A gateway's refusal needs its account, its policies or this version
@@ -357,6 +399,17 @@ String screenFailureText(AppLocalizations l10n, ScreenFailure e) {
       },
     ScreenFailureKind.handshakeTimeout =>
       l10n.screenHandshakeTimeout(screenHandshakeTimeout(rdp: e.rdp).inSeconds),
+    ScreenFailureKind.zestHost => switch (e.hint) {
+        'not_admin' => l10n.zestHostNotAdmin(carrier),
+        'certificate' => l10n.zestHostCertificateMismatch,
+        'secret' => l10n.zestHostSecretRefused,
+        'refused' => l10n.zestHostRefused,
+        'said_no' => l10n.zestHostSaidNo,
+        'timed_out' => l10n.zestHostTimedOut(e.seconds ?? kZestHostAskSecondsMost),
+        'no_carrier' => l10n.zestHostNoCarrier,
+        'not_own' => l10n.zestHostFolderNotOwn(carrier),
+        _ => l10n.zestHostNotRunning(carrier),
+      },
     ScreenFailureKind.stopped => l10n.screenStopped(e.detail),
   };
   final code = e.code;

@@ -11,9 +11,11 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/services/backup_service.dart';
+import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/sync_data_service.dart';
 import 'package:zestssh/services/sync_service.dart';
 import 'package:zestssh/ui/screens/backup/backup_actions.dart';
+import 'package:zestssh/ui/widgets/copy_details_button.dart';
 
 /// A backup that could not be written, read or restored says why in the
 /// app's language, with what was thrown to copy, and a wrong password asks
@@ -274,6 +276,94 @@ void main() {
       expect(notice.details, contains('UNIQUE constraint failed'));
       await tester.pump(const Duration(seconds: 12));
     });
+
+    // Found in a review: a restore that left a key without its password said
+    // "Backup restored".
+    BackupResult partial(Set<String> owed, List<String> names, {bool fileGone = false, String? detail}) => BackupResult(
+        success: false,
+        error: fileGone ? de.backupPartialFileGone : de.backupPartialTitle,
+        detail: detail,
+        recordCount: 3,
+        secretsOwed: owed,
+        secretsMissing: names,
+        fileGone: fileGone);
+
+    Future<void> tapAndSettle(WidgetTester tester, Key key) async {
+      await tester.tap(find.byKey(key));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a restore that left keys without their password says which, never that it is done; '
+        'Retry writes them once secure storage takes them', (tester) async {
+      L10nGlobal.update(de);
+      final (container, backups) = await open(tester, [
+        partial({'identities/k1', 'identities/k2'}, ['Demo key', 'Staging key']),
+      ]);
+      backups.retries.addAll([
+        partial({'identities/k2'}, ['Staging key']),
+        const BackupResult(success: true),
+      ]);
+      await start(tester);
+      await answer(tester, 'right password');
+
+      expect(find.text(de.backupPartialTitle), findsOneWidget);
+      expect(find.text(de.backupPartialBody), findsOneWidget);
+      expect(find.byKey(const ValueKey('backup-partial-key-Demo key')), findsOneWidget);
+      expect(find.byKey(const ValueKey('backup-partial-key-Staging key')), findsOneWidget);
+      expect(find.text(de.backupPartialWarning), findsOneWidget);
+      expect(container.read(notificationCenterProvider).history, isEmpty, reason: 'nothing says it was restored');
+
+      // Secure storage still refuses one: it is named again, the other is not.
+      await tapAndSettle(tester, const ValueKey('backup-partial-retry'));
+      final (path, password, owed) = backups.retried.single;
+      expect((path, password), (file.path, 'right password'));
+      expect(owed, {'identities/k1', 'identities/k2'});
+      expect(find.text(de.backupPartialStillBody), findsOneWidget);
+      expect(find.byKey(const ValueKey('backup-partial-key-Demo key')), findsNothing);
+      expect(find.byKey(const ValueKey('backup-partial-key-Staging key')), findsOneWidget);
+
+      await tapAndSettle(tester, const ValueKey('backup-partial-retry'));
+      expect(backups.retried.last.$3, {'identities/k2'});
+      expect(find.text(de.backupPartialTitle), findsNothing);
+      expect(container.read(notificationCenterProvider).history.first.title, de.backupPartialFilled);
+      await tester.pump(const Duration(seconds: 12));
+    });
+
+    testWidgets('Not now keeps what came back and says what to do later', (tester) async {
+      L10nGlobal.update(de);
+      final (container, backups) = await open(tester, [
+        partial({'identities/k1'}, ['Demo key']),
+      ]);
+      await start(tester);
+      await answer(tester, 'right password');
+      await tapAndSettle(tester, const ValueKey('backup-partial-later'));
+      expect(backups.retried, isEmpty);
+      final later = container.read(notificationCenterProvider).history.first;
+      // (Its first sentence is the notice's title.)
+      expect('${later.title} ${later.body ?? ''}'.trim(), de.backupPartialLater);
+      await tester.pump(const Duration(seconds: 12));
+    });
+
+    testWidgets('a backup no longer where it was is picked again for Retry', (tester) async {
+      L10nGlobal.update(de);
+      final (container, backups) = await open(tester, [
+        partial({'identities/k1'}, ['Demo key']),
+      ]);
+      backups.retries.addAll([
+        partial({'identities/k1'}, ['Demo key'], fileGone: true),
+        const BackupResult(success: true),
+      ]);
+      await start(tester);
+      await answer(tester, 'right password');
+      final moved = '${dir.path}${Platform.pathSeparator}moved.zest';
+      FilePicker.platform = _Picker(moved);
+      await tapAndSettle(tester, const ValueKey('backup-partial-retry'));
+      expect(backups.retried.map((r) => r.$1), [file.path, moved]);
+      expect(container.read(notificationCenterProvider).history.first.title, de.backupPartialFilled);
+      await tester.pump(const Duration(seconds: 12));
+    });
   });
 
   group('exporting and reading', () {
@@ -321,6 +411,37 @@ void main() {
       expect(notice.title, en.settingsExportFailed(en.backupSvcCouldNotWrite));
       expect(notice.details, contains('database is locked'));
       await tester.pump(const Duration(seconds: 12));
+    });
+
+    testWidgets('an export that left a key\'s secret out (longer than a restore takes) says which, what to do, '
+        'with its code and Copy details', (tester) async {
+      await open(
+          tester,
+          _Backups(const [],
+              exportResult: BackupResult(
+                success: true,
+                filePath: '${dir.path}${Platform.pathSeparator}zestssh_backup_demo.zest',
+                recordCount: 3,
+                keySecretsLeftOut: const [
+                  KeySecretLeftOut(
+                      label: 'deploy key',
+                      identityId: 'k-1',
+                      secret: IdentitySecret.passphrase,
+                      length: kMaxIdentitySecretLength + 1),
+                ],
+              )));
+      await tester.tap(find.text('export'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('export-backup-password')), 'a long enough password');
+      await tester.enterText(find.byKey(const ValueKey('export-backup-password-again')), 'a long enough password');
+      await tester.tap(find.byKey(const ValueKey('export-backup-password-set')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.accountBackupExported), findsOneWidget, reason: 'the backup was made');
+      final note = find.byKey(const ValueKey('backup-secrets-left-out'));
+      expect(note, findsOneWidget);
+      expect(find.descendant(of: note, matching: find.text('${en.keySecretTooLongBackupBody('deploy key')} (ZS-1207)')),
+          findsOneWidget);
+      expect(find.descendant(of: note, matching: find.byType(CopyDetailsButton)), findsOneWidget);
     });
 
     testWidgets('a picked file that cannot be read says why, with what was thrown', (tester) async {
@@ -386,7 +507,7 @@ class _Data implements SyncDataService {
   final List<Map<String, dynamic>> restored = [];
 
   @override
-  Future<Map<String, dynamic>> gatherAll() async {
+  Future<Map<String, dynamic>> gatherAll({bool forSync = false}) async {
     if (gatherThrows != null) throw gatherThrows!;
     return const {};
   }
@@ -436,6 +557,18 @@ class _Backups implements BackupService {
     }
     restored = true;
     return results.removeAt(0);
+  }
+
+  /// What each Retry of the missing secrets answers, one after the other, and
+  /// what it was asked with.
+  final List<BackupResult> retries = [];
+  final List<(String, String, Set<String>)> retried = [];
+
+  @override
+  Future<BackupResult> restoreMissingSecrets(String filePath, String password, Set<String> owed,
+      {bool allowLegacyUnencrypted = false}) async {
+    retried.add((filePath, password, owed));
+    return retries.removeAt(0);
   }
 
   @override

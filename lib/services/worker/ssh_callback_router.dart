@@ -55,11 +55,15 @@ class SshCallbackRouter {
     required this.onHostKeyVerify,
     this.password,
     this.onLog,
-  }) : _answerer = KeyboardInteractiveAnswerer(password: password, onLog: onLog);
+    ServerQuestionAsker? ask,
+    Future<void>? withdrawn,
+  }) : _answerer = KeyboardInteractiveAnswerer(password: password, ask: ask, withdrawn: withdrawn, onLog: onLog);
 
-  /// The same answerer the in-isolate path uses, with nobody to ask: the
-  /// worker path does not show server questions yet, so anything other than
-  /// a real password prompt fails closed.
+  /// The same answerer the in-isolate path uses: the saved password only for
+  /// a real password prompt, every other question to the person ([ask], the
+  /// dialog the in-isolate sign-in shows), closed once [withdrawn] completes
+  /// (the sign-in is over); with nobody to ask, anything other than a real
+  /// password prompt fails closed.
   final KeyboardInteractiveAnswerer _answerer;
 
   /// Whether a password is configured. The worker asks this before advertising
@@ -76,7 +80,13 @@ class SshCallbackRouter {
   Future<bool> verifyHostKey(String type, Uint8List keyBlob) async {
     onLog?.call('ssh_hostkey: Verifying host key ($type)');
     final hostKey = SSHHostKey(type: type, bytes: keyBlob);
-    final accepted = await onHostKeyVerify(host, port, hostKey);
+    final bool accepted;
+    try {
+      accepted = await onHostKeyVerify(host, port, hostKey);
+    } on HostKeyNotAccepted catch (e) {
+      onLog?.call('ssh_hostkey: Host key REJECTED (${e.why.name})');
+      rethrow;
+    }
     onLog?.call(accepted
         ? 'ssh_hostkey: Host key accepted'
         : 'ssh_hostkey: Host key REJECTED');
@@ -103,4 +113,16 @@ class SshCallbackRouter {
       for (final p in prompts) (text: p.promptText, echo: p.echo),
     ]);
   }
+
+  /// Answer a worker keyboard-interactive request as the in-isolate sign-in
+  /// does ([KeyboardInteractiveAnswerer.answer]): the password by the same
+  /// fail-closed rule, and every other prompt (a 2FA code) put to the person
+  /// with the server's [name] and [instruction], or answered empty where
+  /// nobody can be asked. Throws [SshPromptCancelled] where the person
+  /// cancels, and what the question stopped with where it did (a run with
+  /// nobody there): the sign-in ends with that, as on the main isolate.
+  Future<List<String>> answer(String name, String instruction, List<WorkerAuthPrompt> prompts) =>
+      _answerer.answer(name, instruction, [
+        for (final p in prompts) (text: p.promptText, echo: p.echo),
+      ]);
 }

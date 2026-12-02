@@ -4,11 +4,13 @@ import 'package:xterm/src/base/observable.dart';
 import 'package:xterm/src/core/buffer/buffer.dart';
 import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/buffer/line.dart';
+import 'package:xterm/src/core/cell.dart' show CellLink;
 import 'package:xterm/src/core/cursor.dart';
 import 'package:xterm/src/core/escape/emitter.dart';
 import 'package:xterm/src/core/escape/handler.dart';
 import 'package:xterm/src/core/escape/parser.dart';
 import 'package:xterm/src/core/input/handler.dart';
+import 'package:xterm/src/core/links.dart';
 import 'package:xterm/src/core/input/keys.dart';
 import 'package:xterm/src/core/mouse/button.dart';
 import 'package:xterm/src/core/mouse/button_state.dart';
@@ -145,6 +147,17 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   late final _parser = EscapeParser(this);
 
+  /// Whether a code a program wrapped for tmux's passthrough (`ESC P tmux;`,
+  /// the code with its ESCs doubled, `ESC \`) is carried out as the program
+  /// meant it. For a pane of tmux's control mode: the program there is told
+  /// it runs in tmux (TMUX is set), so it wraps what it means for the
+  /// terminal tmux runs in, and in control mode that terminal is this one;
+  /// tmux hands the pane's output on as it is, wrapper and all. Off (the
+  /// default, and what a session's own terminal has), such a string is
+  /// dropped as any other.
+  bool get unwrapTmuxPassthrough => _parser.unwrapTmuxPassthrough;
+  set unwrapTmuxPassthrough(bool value) => _parser.unwrapTmuxPassthrough = value;
+
   final _emitter = const EscapeEmitter();
 
   late var _buffer = _mainBuffer;
@@ -176,6 +189,9 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   int _viewHeight = 24;
 
   final _cursorStyle = CursorStyle();
+
+  /// The addresses of the links a program wrote here (OSC 8).
+  final links = TerminalLinks();
 
   bool _insertMode = false;
 
@@ -400,6 +416,10 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     // What a paste may type ([pasteable]): no control character but a tab
     // and a line break.
     final clean = pasteable(text);
+    // Nothing to paste sends nothing: an empty bracketed paste is what some
+    // terminals send for an image on the clipboard, and a program can take
+    // it for an image paste (Claude Code does).
+    if (clean.isEmpty) return;
     // Normalize line endings to a single carriage return, the way
     // xterm.js / iTerm2 / gnome-terminal do. Pasting CRLF content
     // (anything copied from a Windows app) used to send each line break
@@ -454,7 +474,10 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
       platform: platform,
     ));
     if (output != null) {
-      _emit(output, TerminalOutputOrigin.mouse);
+      // (Empty: the program asked for the mouse in an encoding that cannot
+      // say this position. Nothing is sent, and the press is still the
+      // program's, not a selection.)
+      if (output.isNotEmpty) _emit(output, TerminalOutputOrigin.mouse);
       return true;
     }
     return false;
@@ -473,7 +496,8 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
       MouseMode.none || MouseMode.clickOnly || MouseMode.upDownScroll => false,
     };
     if (!reported) return false;
-    _emit(MouseReporter.reportMotion(button, position, _mouseReportMode), TerminalOutputOrigin.mouse);
+    final report = MouseReporter.reportMotion(button, position, _mouseReportMode);
+    if (report.isNotEmpty) _emit(report, TerminalOutputOrigin.mouse);
     return true;
   }
 
@@ -594,7 +618,9 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void setTapStop() {
-    _tabStops.isSetAt(_buffer.cursorX);
+    // (It only asked whether there was one, so ESC H set nothing: a program
+    // that cleared the stops and set its own had none.)
+    _tabStops.setAt(_buffer.cursorX);
   }
 
   @override
@@ -651,6 +677,8 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   void _resetModes() {
     _cursorStyle.reset();
+    // (A link left open by a program that ended goes with its modes.)
+    _cursorStyle.link = 0;
     _insertMode = false;
     _originMode = false;
     _autoWrapMode = true;
@@ -1102,6 +1130,14 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   @override
   void unknownOSC(String ps, List<String> pt) {
     onPrivateOSC?.call(ps, pt);
+  }
+
+  /// OSC 8: what is written next is a link to [uri], whatever it says,
+  /// until this is called with null. An address this terminal keeps none of
+  /// ([TerminalLinks.acceptable]) opens no link: its text is plain text.
+  @override
+  void setHyperlink(String? uri, {String? id}) {
+    _cursorStyle.link = uri == null ? 0 : links.idOf(uri) << CellLink.shift;
   }
 }
 

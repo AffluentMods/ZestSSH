@@ -649,14 +649,37 @@ class EditorWindows {
     return _deliver(bridge, snapshot, to: to, at: at, isNew: false);
   }
 
+  /// Whether the app is locked now (set by the app): a window's saves, reads,
+  /// drafts and moves wait for the unlock.
+  bool Function() locked = () => false;
+
   /// Answers a call from an editor window of its own ([from]); null for a
-  /// method that is not the editor's.
+  /// method that is not the editor's. Only a window this opened is answered,
+  /// and about a tab only the window that has it.
   Future<Object?> handle(String method, Object? arguments, int from) async {
+    if (!method.startsWith('editor')) return null;
+    if (!_numbers.containsKey(from)) return '';
+    final key = arguments is String ? arguments : '';
+    // The tab [editKey] where window [from] is the one that has it.
+    EditorBridge? own(String editKey) => _bridges[editKey]?.windowId == from ? _bridges[editKey] : null;
+    // While the app is locked a window is covered: nothing is saved, read,
+    // kept or moved for it. Its first tab (handed to it as it opened), how
+    // names are masked, and a tab it closed are still answered: they show
+    // nothing past the cover and change nothing elsewhere.
+    final whileLocked = {'editorInit', 'editorRecordingState', 'editorClosed'};
+    if (locked() && !whileLocked.contains(method)) {
+      return switch (method) {
+        'editorSave' || 'editorReload' => EditorReply.failed(gl10n.popOutLockedTitle, 'EW-LOCKED: the app is locked'),
+        'editorMove' || 'editorDraggedOut' => EditorMoveResult.refused.name,
+        'editorTargets' => '[]',
+        _ => '',
+      };
+    }
     switch (method) {
       case 'editorInit':
         // The window's first tab, with its text (too big for the window's
         // command line).
-        final bridge = _bridges[arguments as String? ?? ''];
+        final bridge = own(key);
         final pending = bridge?.pending;
         if (pending == null) return '';
         bridge!.pending = null;
@@ -665,27 +688,24 @@ class EditorWindows {
       case 'editorSave':
         // Fail loud: the window keeps the text and says why, in the app's
         // language with what was thrown for its report.
-        final Map<String, dynamic> data;
-        try {
-          data = jsonDecode(arguments as String) as Map<String, dynamic>;
-        } catch (e) {
-          return EditorReply.failed(gl10n.sftpErrOperationFailed, e);
-        }
-        return EditorReply.answerSave(_bridges[data['editKey'] as String? ?? ''], data['content'] as String? ?? '');
+        final data = _decode(arguments);
+        if (data == null) return EditorReply.failed(gl10n.sftpErrOperationFailed, 'EW-BAD-SAVE: not a save');
+        final editKey = data['editKey'], content = data['content'];
+        return EditorReply.answerSave(own(editKey is String ? editKey : ''), content is String ? content : '');
 
       case 'editorReload':
-        return EditorReply.answerReload(_bridges[arguments as String? ?? '']);
+        return EditorReply.answerReload(own(key));
 
       case 'editorVersion':
         try {
-          final v = await _bridges[arguments as String? ?? '']?.version();
+          final v = await own(key)?.version();
           return v == null ? '' : jsonEncode(versionToJson(v));
         } catch (_) {
           return '';
         }
 
       case 'editorClosed':
-        forget(arguments as String? ?? '');
+        if (own(key) != null) forget(key);
         return '';
 
       case 'editorDraft':
@@ -704,13 +724,13 @@ class EditorWindows {
       case 'editorMove':
         final data = _decode(arguments);
         final snapshot = EditorTabSnapshot.fromJson(data?['tab']);
-        if (snapshot == null) return EditorMoveResult.failed.name;
+        if (snapshot == null || own(snapshot.editKey) == null) return EditorMoveResult.failed.name;
         final to = data!['to'];
         return (await moveFromWindow(snapshot, from, to: to is int && to >= 0 ? to : null)).name;
 
       case 'editorDraggedOut':
         final snapshot = EditorTabSnapshot.fromJson(_decode(arguments)?['tab']);
-        if (snapshot == null) return EditorMoveResult.failed.name;
+        if (snapshot == null || own(snapshot.editKey) == null) return EditorMoveResult.failed.name;
         final drop = await dropTarget(from);
         if (drop.stay) return EditorMoveResult.stayed.name;
         return (await moveFromWindow(snapshot, from, to: drop.to, at: drop.at)).name;

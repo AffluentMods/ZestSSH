@@ -390,6 +390,10 @@ class SyncService {
   /// private keys; 64 MB is a generous ceiling far above any legitimate blob.
   static const _maxDecompressedBytes = 64 * 1024 * 1024;
 
+  /// The most a blob or a backup inflates to when it is read ([_maxDecompressedBytes]): what a backup
+  /// may hold, unpacked, for a restore to read it.
+  static const maxDecompressedBytes = _maxDecompressedBytes;
+
   /// Inflate [compressed], throwing [SyncDecryptionException] if the running
   /// output total exceeds [_maxDecompressedBytes] (decompression-bomb guard).
   static Uint8List _boundedInflate(List<int> compressed) {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cryptography/cryptography.dart';
 
 import 'package:zestssh/config/official_identity.dart';
+import 'package:zestssh/features/screens/view/screen_texture.dart' show EngineScreenTexture;
 import 'package:zestssh/features/terminal/send_to_server.dart' show readPastedImage;
 import 'package:zestssh/services/own_network_http.dart' show ownNetworkLookup;
 import 'package:zestssh/theme/ui_density.dart' show PointerInputTracker;
@@ -32,11 +33,17 @@ import 'helpers/test_cryptography.dart';
 ///
 /// No paste finds an image on the clipboard (lib/features/terminal/send_to_server.dart):
 /// a test of a pasted image gives one, and puts this back.
+///
+/// No remote screen's view asks the runner for a texture
+/// (lib/features/screens/view/screen_texture.dart): a test's default platform is Android, whose
+/// texture is asked for on a channel no test answers, and the picture is the tiles' images. A
+/// test of the texture gives one (ScreenController's texture), or turns this off and answers.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   Cryptography.instance = TestCryptography();
   PointerInputTracker.enabled = false;
   debugZestOfficial = true;
   ownNetworkLookup = (host) async => const [];
   readPastedImage = () async => null;
+  EngineScreenTexture.debugOff = true;
   await testMain();
 }

@@ -11,6 +11,10 @@
 // cannot be picked now is greyed, with the reason in place of its line.
 // Disconnect and full screen sit at the top, as buttons.
 //
+// On a phone it leaves the picture in view: a short sheet along the bottom
+// held upright, a narrow column on its side, over a faint scrim, with
+// Disconnect beside Close ([ScreenPanelLayout]).
+//
 // From the keyboard alone: the first option has the focus as it opens, Up
 // and Down move between options (Tab and Shift+Tab as well), Enter or Space
 // picks, Esc closes. A switch's row is one stop.
@@ -20,6 +24,7 @@
 // screen_panel_folded: a layout
 // of this device, put back by Reset all settings).
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -31,6 +36,7 @@ import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/features/screens/displays/screen_display_bars.dart';
 import 'package:zestssh/features/screens/model/screen_action.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
+import 'package:zestssh/features/screens/view/screen_pull_tab.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider;
@@ -79,9 +85,60 @@ bool screenPanelClosesOn(ScreenAction a) =>
 /// The width of the panel where the screen is [screenWidth] wide.
 double screenPanelWidthFor(double screenWidth) => (screenWidth * 0.88).clamp(280.0, 380.0);
 
+/// How the panel lies over the picture.
+enum ScreenPanelLayout {
+  /// A computer's or a large tablet's: a column at the end edge, the whole
+  /// height of the window.
+  side,
+
+  /// A phone held upright: a short sheet along the bottom, with the picture
+  /// above it, so a scaling picked is seen taking effect.
+  sheet,
+
+  /// A phone on its side: a narrow column at the end edge.
+  narrow,
+}
+
+/// The height of a phone's sheet where the screen is [screenHeight] high:
+/// about two fifths of it, so most of the picture stays in view.
+double screenPanelSheetHeightFor(double screenHeight) {
+  final most = screenHeight * 0.6;
+  return (screenHeight * 0.42).clamp(math.min(300.0, most), most);
+}
+
+/// The width of a phone's narrow column where the screen is [screenWidth]
+/// wide (on its side).
+double screenPanelNarrowWidthFor(double screenWidth) =>
+    (screenWidth * 0.38).clamp(math.min(280.0, screenWidth), math.min(340.0, screenWidth));
+
+/// The widest a phone's sheet is drawn (a small tablet in the phone layout).
+const kScreenPanelSheetMaxWidth = 600.0;
+
+/// How dark the scrim under a phone's panel is: faint, the picture seen.
+const kScreenPanelCompactScrim = 0.08;
+
+/// The layout of a phone's panel ([showScreenPanel]'s compact) on a screen
+/// of [size]: a sheet upright, a narrow column on its side.
+ScreenPanelLayout screenPanelCompactLayoutFor(Size size) =>
+    size.height >= size.width ? ScreenPanelLayout.sheet : ScreenPanelLayout.narrow;
+
 /// Opens the session panel over the screen, drawn from [state] as it changes.
 /// [onAction] gets each pick; the panel closes before an action done once is
 /// handed over.
+///
+/// With [pullTab] (a computer's screen, and a tablet's large screen) the
+/// panel has the pull tab on its start edge, its arrow pointing back out,
+/// which closes it (screen_pull_tab.dart); centred at [pullTabCentreY] (in
+/// the window, where the screen's own tab is centred), else on the window's
+/// middle.
+///
+/// [compact] (a phone): a short sheet along the bottom when it is held
+/// upright, a narrow column at the end edge on its side, over a faint scrim,
+/// so the picture stays in view and a scaling or a switch picked is seen
+/// taking effect behind it (a column of most of the width over a dark scrim
+/// hid the picture it changed). [onCover] is told how much of the bottom of
+/// the screen a phone's sheet covers as it slides in and out (0 once it has
+/// gone, and for the column on its side), so the picture can move up with it.
 Future<void> showScreenPanel(
   BuildContext context, {
   required ValueListenable<ScreenMenuState> state,
@@ -89,6 +146,10 @@ Future<void> showScreenPanel(
   ScreenMenuKey menuKey = ScreenMenuKey.f8,
   ValueListenable<ScreenDisplays>? displays,
   ValueChanged<int?>? onDisplay,
+  bool pullTab = false,
+  double? pullTabCentreY,
+  bool compact = false,
+  ValueChanged<double>? onCover,
 }) {
   final l10n = AppLocalizations.of(context)!;
   final still = MediaQuery.disableAnimationsOf(context);
@@ -97,11 +158,15 @@ Future<void> showScreenPanel(
     context: context,
     barrierDismissible: true,
     barrierLabel: l10n.screenPanelTitle,
-    barrierColor: Colors.black.withValues(alpha: 0.35),
+    // A phone's leaves the picture seen: a faint scrim, which still says that
+    // a tap there closes the panel.
+    barrierColor: Colors.black.withValues(alpha: compact ? kScreenPanelCompactScrim : 0.35),
     transitionDuration: still ? Duration.zero : const Duration(milliseconds: 200),
-    pageBuilder: (dialogContext, _, _) => Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: ScreenSessionPanel(
+    pageBuilder: (dialogContext, animation, _) {
+      final size = MediaQuery.sizeOf(dialogContext);
+      final layout = compact ? screenPanelCompactLayoutFor(size) : ScreenPanelLayout.side;
+      final panel = ScreenSessionPanel(
+        layout: layout,
         state: state,
         menuKey: menuKey,
         displays: displays,
@@ -113,15 +178,131 @@ Future<void> showScreenPanel(
           onAction(a);
         },
         onClose: () => Navigator.of(dialogContext).pop(),
-      ),
-    ),
-    transitionBuilder: (_, anim, _, child) => SlideTransition(
-      position: Tween<Offset>(begin: Offset(rtl ? -1 : 1, 0), end: Offset.zero).animate(
+      );
+      if (compact) {
+        // One shape of tree for both, so the panel keeps its state (where
+        // its list was scrolled) as the phone turns.
+        final sheet = layout == ScreenPanelLayout.sheet;
+        final placed = Align(
+          alignment: sheet ? Alignment.bottomCenter : AlignmentDirectional.centerEnd,
+          child: SizedBox(
+            width: sheet ? math.min(size.width, kScreenPanelSheetMaxWidth) : screenPanelNarrowWidthFor(size.width),
+            height: sheet ? screenPanelSheetHeightFor(size.height) : size.height,
+            child: panel,
+          ),
+        );
+        if (onCover == null) return placed;
+        return _CoverTold(
+          animation: animation,
+          cover: sheet ? screenPanelSheetHeightFor(size.height) : 0,
+          onCover: onCover,
+          child: placed,
+        );
+      }
+      if (!pullTab) return Align(alignment: AlignmentDirectional.centerEnd, child: panel);
+      // The tab hangs off the panel's start edge and slides in with it.
+      return LayoutBuilder(builder: (context, box) {
+        final touch = touchSizedAt(context);
+        final high = ScreenPullTab.heightAt(touch: touch);
+        final centre = pullTabCentreY ?? box.maxHeight / 2;
+        final top = (centre - high / 2).clamp(0.0, math.max(0.0, box.maxHeight - high)).floorToDouble();
+        return Stack(
+          children: [
+            PositionedDirectional(top: 0, bottom: 0, end: 0, child: panel),
+            PositionedDirectional(
+              top: top,
+              end: screenPanelWidthFor(MediaQuery.sizeOf(context).width),
+              width: ScreenPullTab.widthAt(touch: touch),
+              height: high,
+              child: ScreenPullTab(
+                key: const ValueKey('screen-panel-pull-tab'),
+                label: l10n.screenSessionMenuClose,
+                open: true,
+                grow: (touch ? ScreenPullTab.touchTarget : ScreenPullTab.pointerTarget) -
+                    ScreenPullTab.widthAt(touch: touch),
+                onTap: () => Navigator.of(dialogContext).pop(),
+              ),
+            ),
+          ],
+        );
+      });
+    },
+    // In from the edge it lies along: the bottom for a phone's sheet.
+    transitionBuilder: (context, anim, _, child) => SlideTransition(
+      position: Tween<Offset>(
+        begin: compact && screenPanelCompactLayoutFor(MediaQuery.sizeOf(context)) == ScreenPanelLayout.sheet
+            ? const Offset(0, 1)
+            : Offset(rtl ? -1 : 1, 0),
+        end: Offset.zero,
+      ).animate(
         CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic),
       ),
       child: child,
     ),
   );
+}
+
+/// Tells [onCover] how much of the screen's bottom the sheet covers as
+/// [animation] slides it (with the slide's own curves), and 0 once it is gone.
+class _CoverTold extends StatefulWidget {
+  const _CoverTold({required this.animation, required this.cover, required this.onCover, required this.child});
+
+  final Animation<double> animation;
+  final double cover;
+  final ValueChanged<double> onCover;
+  final Widget child;
+
+  @override
+  State<_CoverTold> createState() => _CoverToldState();
+}
+
+class _CoverToldState extends State<_CoverTold> {
+  late CurvedAnimation _curved = _curve(widget.animation);
+
+  static CurvedAnimation _curve(Animation<double> a) =>
+      CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+
+  void _tell() => widget.onCover(widget.cover * _curved.value);
+
+  @override
+  void initState() {
+    super.initState();
+    _curved.addListener(_tell);
+    // (Not during this build: what is told repaints the picture.)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tell();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_CoverTold old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation) {
+      _curved
+        ..removeListener(_tell)
+        ..dispose();
+      _curved = _curve(widget.animation)..addListener(_tell);
+    }
+    // The phone turned: a sheet's height changed, or it is a column now.
+    if (old.cover != widget.cover) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tell();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved
+      ..removeListener(_tell)
+      ..dispose();
+    final onCover = widget.onCover;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onCover(0));
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The panel itself, drawn from [state] as it changes.
@@ -134,9 +315,16 @@ class ScreenSessionPanel extends ConsumerStatefulWidget {
     this.menuKey = ScreenMenuKey.f8,
     this.displays,
     this.onDisplay,
+    this.layout = ScreenPanelLayout.side,
   });
 
   final ValueListenable<ScreenMenuState> state;
+
+  /// How it lies over the picture. A phone's sheet and narrow column take
+  /// the size they are given, and have Disconnect beside Close in place of
+  /// a row of wide buttons, which would leave a short sheet room for little
+  /// else.
+  final ScreenPanelLayout layout;
 
   /// The remote's displays, shown as choices in the Displays group when there
   /// are several; a pick goes to [onDisplay] (null: all of them) and keeps the
@@ -255,15 +443,25 @@ class _ScreenSessionPanelState extends ConsumerState<ScreenSessionPanel> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final width = screenPanelWidthFor(MediaQuery.sizeOf(context).width);
+    final layout = widget.layout;
+    final side = layout == ScreenPanelLayout.side;
+    final sheet = layout == ScreenPanelLayout.sheet;
+    final width = side ? screenPanelWidthFor(MediaQuery.sizeOf(context).width) : double.infinity;
     final touch = touchSizedAt(context);
+    final rtl = Directionality.of(context) == TextDirection.rtl;
     return Material(
       key: const ValueKey('screen-panel'),
       color: ZestColors.chromeElevated,
       elevation: 12,
+      // A sheet's top corners rounded, as the app's other sheets have them.
+      shape: sheet ? const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))) : null,
+      clipBehavior: sheet ? Clip.antiAlias : Clip.none,
       child: SafeArea(
-        left: false,
-        right: false,
+        // A sheet keeps clear of the home indicator under it; a narrow column
+        // of the notch or the island at its own (end) edge.
+        top: !sheet,
+        left: layout == ScreenPanelLayout.narrow && rtl,
+        right: layout == ScreenPanelLayout.narrow && !rtl,
         child: SizedBox(
           width: width,
           height: double.infinity,
@@ -281,8 +479,9 @@ class _ScreenSessionPanelState extends ConsumerState<ScreenSessionPanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _header(l10n),
-                  _topButtons(l10n, touch),
+                  if (sheet) _handle(),
+                  _header(l10n, compact: !side),
+                  if (side) _topButtons(l10n, touch),
                   Divider(height: 1, color: ZestColors.borderDefault),
                   Expanded(
                     child: ListView(
@@ -301,8 +500,32 @@ class _ScreenSessionPanelState extends ConsumerState<ScreenSessionPanel> {
     );
   }
 
-  Widget _header(AppLocalizations l10n) => Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 4, 4),
+  /// A sheet's handle, as the app's other sheets have it: a drag down on it
+  /// (or on the header) closes the sheet.
+  Widget _handle() => GestureDetector(
+        key: const ValueKey('screen-panel-handle'),
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragEnd: _dragEnd,
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.only(top: 8, bottom: 2),
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: ZestColors.borderStrong,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+      );
+
+  void _dragEnd(DragEndDetails d) {
+    if ((d.primaryVelocity ?? 0) > 300) widget.onClose();
+  }
+
+  Widget _header(AppLocalizations l10n, {bool compact = false}) {
+    final row = Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(16, compact ? 2 : 8, 4, compact ? 0 : 4),
         child: Row(
           children: [
             Expanded(
@@ -314,6 +537,15 @@ class _ScreenSessionPanelState extends ConsumerState<ScreenSessionPanel> {
                 ),
               ),
             ),
+            // A phone's: Disconnect beside Close, a finger's 48 as the rest.
+            if (compact && _state.offers(ScreenAction.disconnect))
+              IconButton(
+                key: const ValueKey('screen-panel-disconnect'),
+                tooltip: l10n.sessionInfoDisconnect,
+                onPressed: () => _pick(ScreenAction.disconnect),
+                constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                icon: Icon(LucideIcons.powerOff, size: 18, color: ZestColors.statusError),
+              ),
             IconButton(
               key: const ValueKey('screen-panel-close'),
               tooltip: l10n.close,
@@ -324,6 +556,9 @@ class _ScreenSessionPanelState extends ConsumerState<ScreenSessionPanel> {
           ],
         ),
       );
+    if (widget.layout != ScreenPanelLayout.sheet) return row;
+    return GestureDetector(behavior: HitTestBehavior.translucent, onVerticalDragEnd: _dragEnd, child: row);
+  }
 
   Widget _topButtons(AppLocalizations l10n, bool touch) {
     final buttons = [

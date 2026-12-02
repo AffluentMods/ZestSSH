@@ -146,7 +146,7 @@ void main() {
         expect(file.bytes, before, reason: 'read byte for byte');
         final edit = removeKeyLines(file.bytes, blobOfPublicLine(oldLine)!, keep: blobOfPublicLine(newLine));
         expect(edit.removed, [3]);
-        final wrote = latin1.decode((await link.run(writeAuthorizedKeysCommand(file.sum, path), input: edit.bytes)).out);
+        final wrote = latin1.decode((await link.run(writeAuthorizedKeysCommand(file.sum, edit.bytes, path), input: edit.bytes)).out);
         expect(wrote, contains('$kAkWritten ${posixCksum(edit.bytes)}'));
         final after = await get(link, path);
         expect(after, latin1.encode('# ops keys\r\nfrom="10.0.0.0/8",no-pty $other\r\n\n# caf\xe9 note\n$newLine'));
@@ -183,9 +183,87 @@ void main() {
         await sh(link, 'printf "%s\\n" "$other" >> $path');
         final changed = await get(link, path);
         final edit = removeKeyLines(file.bytes, blobOfPublicLine(oldLine)!, keep: blobOfPublicLine(newLine));
-        final wrote = latin1.decode((await link.run(writeAuthorizedKeysCommand(file.sum, path), input: edit.bytes)).out);
+        final wrote = latin1.decode((await link.run(writeAuthorizedKeysCommand(file.sum, edit.bytes, path), input: edit.bytes)).out);
         expect(wrote, contains(kAkChanged));
         expect(await get(link, path), changed);
+      } finally {
+        await link.close();
+      }
+    });
+
+    // A connection lost while the new file is on its way. To the command on
+    // the host that is its input ending, and `cat` ends well on that: what
+    // had arrived was moved into place, cut short or empty, the new key's
+    // line (the last) gone with the rest. The host now compares what arrived
+    // with what was sent before it moves anything.
+    for (final arrives in [0, 60]) {
+      test('a connection lost after $arrives bytes of the new file: the file stays as it was', () async {
+        if (!up) return markTestSkipped('no test sshd at $sshHost:$sshPort');
+        final link = await signIn();
+        try {
+          final path = '$work/cut$arrives';
+          final before = latin1.encode('# ops keys\n$other\n$oldLine\n$newLine\n');
+          await put(link, path, before, mode: '600');
+          final file = readAuthorizedKeysOutput((await link.run(readAuthorizedKeysCommand(path))).out)! as AuthorizedKeysFile;
+          final edit = removeKeyLines(file.bytes, blobOfPublicLine(oldLine)!, keep: blobOfPublicLine(newLine));
+          expect(edit.removed, [3]);
+          expect(edit.bytes.length, greaterThan(arrives));
+
+          // A connection of its own, which ends with the write under way and
+          // its input never closed.
+          final ssh = SshService(
+            host: sshHost,
+            port: sshPort,
+            username: user,
+            keyPairs: SSHKeyPair.fromPem(clientPem!),
+            onHostKeyVerify: (h, p, k) async => true,
+          );
+          await ssh.connectExec();
+          final session = await ssh.client.execute(writeAuthorizedKeysCommand(file.sum, edit.bytes, path));
+          if (arrives > 0) session.stdin.add(Uint8List.fromList(edit.bytes.sublist(0, arrives)));
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await ssh.disconnect();
+
+          // The command ends on the host by itself: until its own file is gone.
+          final clock = Stopwatch()..start();
+          while ((await sh(link, 'ls -a $work')).contains('cut$arrives.zestssh-')) {
+            if (clock.elapsed > const Duration(seconds: 15)) fail('the command did not end on the host');
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          expect(await get(link, path), before, reason: 'not one byte of it changed');
+          expect((await sh(link, 'stat -c %a $path')).trim(), '600');
+        } finally {
+          await link.close();
+        }
+      });
+    }
+
+    test('a new file whose input ends early is said as cut, and nothing is written', () async {
+      if (!up) return markTestSkipped('no test sshd at $sshHost:$sshPort');
+      final link = await signIn();
+      try {
+        final path = '$work/cut-eof';
+        final before = latin1.encode('$other\n$oldLine\n$newLine\n');
+        await put(link, path, before, mode: '600');
+        final file = readAuthorizedKeysOutput((await link.run(readAuthorizedKeysCommand(path))).out)! as AuthorizedKeysFile;
+        final edit = removeKeyLines(file.bytes, blobOfPublicLine(oldLine)!, keep: blobOfPublicLine(newLine));
+        final command = writeAuthorizedKeysCommand(file.sum, edit.bytes, path);
+        for (final part in [const <int>[], edit.bytes.sublist(0, edit.bytes.length - 1), [...edit.bytes, 10]]) {
+          final r = await link.run(command, input: part);
+          expect(latin1.decode(r.out), contains(kAkCut), reason: '${part.length} of ${edit.bytes.length} bytes');
+          expect(latin1.decode(r.out), isNot(contains(kAkWritten)));
+          expect(await get(link, path), before);
+        }
+        // Bytes of the right count and another content: the checksums say so.
+        final other2 = [...edit.bytes]..[5] = edit.bytes[5] ^ 1;
+        expect(latin1.decode((await link.run(command, input: other2)).out), contains(kAkCut));
+        expect(await get(link, path), before);
+        expect((await sh(link, 'ls -a $work')).contains('cut-eof.zestssh-'), isFalse, reason: 'no file of its own left');
+        // And the whole of it is written.
+        expect(latin1.decode((await link.run(command, input: edit.bytes)).out),
+            contains('$kAkWritten ${posixCksum(edit.bytes)}'));
+        expect(await get(link, path), edit.bytes);
       } finally {
         await link.close();
       }
@@ -200,7 +278,9 @@ void main() {
         await put(link, target, latin1.encode('$oldLine\n'));
         await sh(link, 'ln -s $target $path');
         expect(readAuthorizedKeysOutput((await link.run(readAuthorizedKeysCommand(path))).out), isA<AuthorizedKeysIsLink>());
-        final r = await link.run(writeAuthorizedKeysCommand(posixCksum(latin1.encode('$oldLine\n')), path), input: const []);
+        final r = await link.run(
+            writeAuthorizedKeysCommand(posixCksum(latin1.encode('$oldLine\n')), latin1.encode('$newLine\n'), path),
+            input: latin1.encode('$newLine\n'));
         expect(r.exitCode, 8);
         expect(await get(link, target), latin1.encode('$oldLine\n'));
         expect((await sh(link, 'test -L $path && echo link')).trim(), 'link');

@@ -44,6 +44,10 @@ void main() {
         'app_theme_id', 'terminal_font', 'cursor_style', 'auto_execute_snippets', 'ask_before_trusting_keys', 'sync_mode',
         // The scaling their new remote screens are saved with (4.0).
         'screen_default_scaling',
+        // The hosts they chose for each AI app and for the in-app AI.
+        'mcp_host_scopes',
+        // What they sent from the command window (5.0): it can hold what was typed at a prompt.
+        'command_window_history',
       ]) {
         expect(SettingsService.isProfileKey(key), isTrue, reason: key);
       }
@@ -92,14 +96,27 @@ void main() {
     });
 
     test('a window of its own reads no setting of a person: it is handed them', () {
-      final main = File('lib/main.dart').readAsStringSync();
-      final start = main.indexOf('class _StandaloneDetachedWindow');
+      // What starts a window in an engine of its own (main.dart), and the
+      // terminals' window: handed how it looks by the main window
+      // (TermWindowLook), which alone reads the settings.
+      final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      final start = main.indexOf('void _runSecondaryWindow(');
       expect(start, greaterThan(0));
-      final popOuts = main.substring(start);
-      expect(popOuts, isNot(contains('appPreferences')));
-      expect(popOuts, isNot(contains('systemPreferences')));
-      expect(popOuts, isNot(contains('getBool(')));
-      expect(popOuts, contains('widget.copyOnSelect'));
+      final end = main.indexOf('\n}\n', start);
+      expect(end, greaterThan(start));
+      final terminals = File('lib/features/terminal_windows/terminal_window_app.dart').readAsStringSync();
+      for (final popOuts in [main.substring(start, end), terminals]) {
+        expect(popOuts, isNot(contains('appPreferences')));
+        expect(popOuts, isNot(contains('systemPreferences')));
+        expect(popOuts, isNot(contains('SharedPreferences')));
+        expect(popOuts, isNot(contains('getBool(')));
+      }
+      expect(terminals, contains("TermWindowLook.fromJson(widget.payload['look'])"));
+      // (The tear-off's detached terminal, which this looked at until 5.0, is
+      // gone: nothing may bring back a window that types into a session by its id.)
+      expect(main, isNot(contains('_StandaloneDetachedWindow')));
+      expect(main, isNot(contains("'terminalInput'")));
+      expect(main, isNot(contains("'startTerminalBridge'")));
       final editor = File('lib/ui/screens/editor/text_editor_screen.dart').readAsStringSync();
       expect(editor, contains('widget.handedSettings'));
     });
@@ -192,6 +209,29 @@ void main() {
       expect(prefs.getString('terminal_theme'), 'dracula', reason: 'what the database holds stands');
     });
 
+    test('a key that was the computer\'s in an earlier build and is a person\'s now: what the computer\'s store '
+        'still holds of it is no profile\'s, so it is never read into one and goes at the next open', () async {
+      for (final key in ProfilePreferences.onceOfTheDevice) {
+        expect(SettingsService.isProfileKey(key), isTrue, reason: key);
+        expect(ProfilePreferences.layered, isNot(contains(key)), reason: key);
+      }
+      expect(ProfilePreferences.onceOfTheDevice, contains('mcp_host_scopes'));
+      await raw.setString('mcp_host_scopes', '{"ZestSSH AI":{"kind":"all"}}');
+      expect(prefs.getString('mcp_host_scopes'), isNull, reason: 'no profile is open');
+      await prefs.load(db);
+      expect(prefs.getString('mcp_host_scopes'), isNull, reason: 'whose it was is not known: nobody inherits it');
+      expect(raw.containsKey('mcp_host_scopes'), isFalse);
+      // What the person chooses from now on is their profile's.
+      await prefs.setString('mcp_host_scopes', '{"ZestSSH AI":{"kind":"hosts","ids":["h1"]}}');
+      expect(raw.containsKey('mcp_host_scopes'), isFalse);
+      final other = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(other.close);
+      await prefs.load(other);
+      expect(prefs.getString('mcp_host_scopes'), isNull, reason: 'another profile has none until its person chooses');
+      await prefs.load(db);
+      expect(prefs.getString('mcp_host_scopes'), '{"ZestSSH AI":{"kind":"hosts","ids":["h1"]}}');
+    });
+
     test('the app lock closes the database: what was read stays, what is written waits for the unlock', () async {
       await prefs.load(db);
       await prefs.setString('terminal_theme', 'one');
@@ -245,7 +285,9 @@ void main() {
       await prefs.setString('terminal_theme', 'one');
       await prefs.setString('desktop_saved_tab_groups', 'kept');
       await SettingsService(prefs).resetAllToDefaults();
-      expect(prefs.getString('terminal_theme'), isNull);
+      // A synced setting is written at its default, so that the reset travels.
+      expect(prefs.getString('terminal_theme'), 'zest_night');
+      expect((await ProfilePreferences.readStored(db))['terminal_theme'], isNotNull, reason: "in the person's store");
       expect(prefs.getString('desktop_saved_tab_groups'), 'kept');
       expect(prefs.getDouble('desktop_sidebar_width'), isNull, reason: 'a layout is a setting too');
     });

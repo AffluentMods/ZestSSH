@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zest_ssh_core/dartssh2.dart' show SSHHostCertificateProblem, SSHHostCertificateCheck;
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/services/multi_window_service.dart';
 
 export 'package:zestssh/providers/broadcast_provider.dart';
 
@@ -468,6 +468,28 @@ class HostKeyProvenanceEvent {
 final hostKeyProvenanceProvider =
     StateProvider<HostKeyProvenanceEvent?>((ref) => null);
 
+/// A host showed an OpenSSH host certificate (5.0) that did not count: the
+/// connection went on, or asked, by the host's key as any host's does. The
+/// UI tells the person why, once, without stopping anything.
+class HostCertificateNoticeEvent {
+  final String host;
+  final int port;
+  final SSHHostCertificateProblem problem;
+
+  /// What goes with [problem] ([SSHHostCertificateCheck.detail]).
+  final String? detail;
+
+  const HostCertificateNoticeEvent({required this.host, required this.port, required this.problem, this.detail});
+
+  /// The notice of [check], a certificate that did not count, shown by
+  /// [host] at [port].
+  HostCertificateNoticeEvent.of(this.host, this.port, SSHHostCertificateCheck check)
+      : problem = check.problem!,
+        detail = check.detail;
+}
+
+final hostCertificateNoticeProvider = StateProvider<HostCertificateNoticeEvent?>((ref) => null);
+
 // ── Desktop Layout Mode ─────────────────────────────────────────
 
 // ── V3 Layout Navigation ───────────────────────────────────────
@@ -654,48 +676,29 @@ final desktopSettingsUpdaterProvider = Provider<DesktopSettingsUpdater>((ref) {
   return DesktopSettingsUpdater(ref);
 });
 
-// ── Multi-Window / Tab Tear-off ──────────────────────────────────
+// ── Sessions shown in windows of their own ─────────────────────────
 
-/// Provides the singleton [MultiWindowService] for tab tear-off.
-final multiWindowServiceProvider = Provider<MultiWindowService>((ref) {
-  return MultiWindowService.instance;
-});
-
-/// Tracks which session IDs are currently detached to secondary windows.
-///
-/// This is a reactive wrapper around [MultiWindowService.detachedSessionIds]
-/// that updates when sessions are detached or reattached.
+/// The sessions a terminal window of its own shows now (TerminalWindows,
+/// lib/features/terminal_windows, marks and unmarks them): the main window
+/// leaves them out of its panes and its broadcast.
 final detachedSessionsProvider =
     StateNotifierProvider<DetachedSessionsNotifier, Set<String>>(
   (ref) => DetachedSessionsNotifier(ref),
 );
 
 class DetachedSessionsNotifier extends StateNotifier<Set<String>> {
-  DetachedSessionsNotifier(Ref ref) : super({}) {
-    // Listen for reattach events from the multi-window service
-    MultiWindowService.instance.addReattachListener(_onReattach);
-  }
+  DetachedSessionsNotifier(Ref ref) : super({});
 
-  /// Mark a session as detached (called when creating a secondary window).
+  /// The session is shown in a window of its own.
   void detach(String sessionId) {
     state = {...state, sessionId};
   }
 
-  /// Mark a session as reattached (called when secondary window closes).
+  /// The session is the main window's again.
   void reattach(String sessionId) {
     final updated = Set<String>.from(state);
     updated.remove(sessionId);
     state = updated;
-  }
-
-  void _onReattach(String sessionId) {
-    reattach(sessionId);
-  }
-
-  @override
-  void dispose() {
-    MultiWindowService.instance.removeReattachListener(_onReattach);
-    super.dispose();
   }
 }
 

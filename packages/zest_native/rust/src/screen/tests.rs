@@ -321,18 +321,20 @@ fn raw_screen(w: u16, h: u16, rgb: [u8; 3]) -> Vec<u8> {
     update(&[(0, 0, w, h, 0, body)])
 }
 
-/// Updates the session finished: it asks for the next one (an incremental request for the whole
-/// screen) after each, so they are counted in what it sent. Returns false when [n] did not come
-/// within the time limit.
-fn wait_requests(handle: u64, w: u16, h: u16, from: usize, n: usize) -> bool {
-    let mut pattern = vec![3u8, 1, 0, 0, 0, 0];
-    pattern.extend(w.to_be_bytes());
-    pattern.extend(h.to_be_bytes());
+/// A fence that asks for its answer, with [mark] as what it carries, and that answer. Fed
+/// behind other messages, its answer says the session has read them all.
+fn fence_marked(mark: [u8; 2]) -> (Vec<u8>, Vec<u8>) {
+    (vec![248, 0, 0, 0, 0x80, 0, 0, 0, 2, mark[0], mark[1]], vec![248, 0, 0, 0, 0, 0, 0, 0, 2, mark[0], mark[1]])
+}
+
+/// Feeds a marked fence and waits for its answer: everything fed before it was read. Returns
+/// false when that did not happen within the time limit.
+fn wait_read(handle: u64, s: &Session, from: usize, mark: [u8; 2]) -> bool {
+    let (fence, answer) = fence_marked(mark);
+    s.pipe.feed(&fence);
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
-        let out = sent(handle);
-        let got = out[from.min(out.len())..].windows(10).filter(|x| *x == pattern.as_slice()).count();
-        if got >= n {
+        if count_sent(handle, from, &answer) >= 1 {
             return true;
         }
         if std::time::Instant::now() > deadline {
@@ -368,13 +370,13 @@ fn whole_screen_updates_per_second() {
         for u in &updates[..5] {
             s.pipe.feed(u);
         }
-        assert!(wait_requests(handle, w, h, from, 5), "{name}: warm-up");
+        assert!(wait_read(handle, &s, from, [1, 1]), "{name}: warm-up");
         let from = sent(handle).len();
         let t = std::time::Instant::now();
         for u in &updates[5..] {
             s.pipe.feed(u);
         }
-        assert!(wait_requests(handle, w, h, from, n), "{name}: updates");
+        assert!(wait_read(handle, &s, from, [2, 2]), "{name}: updates");
         let per = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
         // The last update drawn: the whole screen in its colour (n + 5 updates, the last odd or
         // even), opaque.
@@ -1015,6 +1017,311 @@ fn a_cursor_over_256_pixels_on_a_side_is_hidden_and_its_bytes_skipped() {
     close(handle);
 }
 
+#[test]
+fn compressed_pixels_that_are_wrong_close_the_session_as_the_servers_fault_not_the_networks() {
+    // Each rectangle's compressed bytes are read whole from the connection first; what is wrong
+    // with them after that is the server's picture, and the person is told so (with the
+    // protocol's code), not that the connection dropped.
+    let not_zlib = [0xffu8; 8];
+    // A stream that is zlib and ends before the rectangle's pixels are there.
+    let mut short = Vec::with_capacity(64);
+    flate2::Compress::new(flate2::Compression::fast(), true)
+        .compress_vec(&[1, 9, 9], &mut short, flate2::FlushCompress::Sync)
+        .unwrap();
+    let length = |bytes: &[u8]| [&(bytes.len() as u32).to_be_bytes()[..], bytes].concat();
+    // Tight: basic compression on stream 0 (16 x 16 pixels, more than the 12 bytes sent plain),
+    // its length in Tight's compact form.
+    let tight = |bytes: &[u8]| [&[0x00u8, bytes.len() as u8][..], bytes].concat();
+    for (name, encoding, body) in [
+        ("Zlib, cut short", 6, length(&short)),
+        ("Zlib, not a stream", 6, length(&not_zlib)),
+        ("ZRLE, not a stream", 16, length(&not_zlib)),
+        ("ZRLE, cut short", 16, length(&short)),
+        ("Tight, not a stream", 7, tight(&not_zlib)),
+        ("Tight, cut short", 7, tight(&short)),
+    ] {
+        let handle = open(r#"{"kind":"vnc","encodings":["Tight","ZRLE","Zlib"]}"#, callback).unwrap();
+        let s = session(handle).unwrap();
+        s.pipe.feed(&server_handshake(16, 16));
+        wait_for(handle, event::CONNECTED, 0);
+        s.pipe.feed(&update(&[(0, 0, 16, 16, encoding, body)]));
+        let closed = closed_json(handle);
+        assert_eq!(closed["reason"], "protocol", "{name}: {closed}");
+        assert_eq!(closed["error"], "Image data cannot be decoded correctly", "{name}");
+        close(handle);
+    }
+}
+
+// What a server can make the session send: every write of an engine is a SEND to Dart, a
+// message on its UI isolate, and a server gets one for a few bytes as often as it likes.
+
+#[test]
+fn writes_beyond_the_burst_go_to_dart_gathered_in_order_and_a_writer_waits_for_what_is_held() {
+    use tokio::io::AsyncWriteExt as _;
+    let n = Notifier { handle: 999_002, callback };
+    let pipe = Arc::new(Pipe::new(n));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let writes = 200_000u32;
+    let mut expected = Vec::with_capacity(writes as usize * 10);
+    let t = std::time::Instant::now();
+    rt.block_on(async {
+        let mut stream = DartStream::new(pipe, n);
+        for i in 0..writes {
+            let mut message = [3u8, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+            message[6..].copy_from_slice(&i.to_be_bytes());
+            expected.extend_from_slice(&message);
+            stream.write_all(&message).await.unwrap();
+        }
+        // What is held goes with the next interval.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    });
+    let ms = t.elapsed().as_millis() as usize;
+    let sends = count_kind(999_002, event::SEND);
+    // 2 MB in 200000 writes: the burst at once, then at most one SEND each interval, and more
+    // than the mark is never held (the writer waited, eight times at least).
+    assert!(sends <= pipe::SEND_BURST as usize + ms + 2, "{sends} SENDs for {writes} writes in {ms} ms");
+    assert!(sends >= pipe::SEND_BURST as usize + writes as usize * 10 / pipe::SEND_HELD_MARK, "{sends}");
+    let largest = seen().0.lock().unwrap().events[&999_002].iter().map(|e| e.2.len()).max().unwrap();
+    assert!(largest <= pipe::SEND_HELD_MARK, "{largest} bytes in one SEND");
+    assert!(sent(999_002) == expected, "the bytes are the ones written, in order");
+}
+
+#[test]
+fn a_single_write_larger_than_the_mark_gets_through_while_writes_are_held() {
+    use tokio::io::AsyncWriteExt as _;
+    let n = Notifier { handle: 999_003, callback };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let large = vec![5u8; 3 * pipe::SEND_HELD_MARK];
+    rt.block_on(async {
+        let mut stream = DartStream::new(Arc::new(Pipe::new(n)), n);
+        for _ in 0..pipe::SEND_BURST + 3 {
+            stream.write_all(&[1]).await.unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(5), stream.write_all(&large)).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    });
+    let out = sent(999_003);
+    assert_eq!(out.len(), pipe::SEND_BURST as usize + 3 + large.len());
+    assert!(out[pipe::SEND_BURST as usize + 3..] == large[..]);
+}
+
+#[test]
+fn a_flood_of_messages_that_each_get_an_answer_reaches_dart_as_a_few_sends() {
+    let handle = open(r#"{"kind":"vnc"}"#, callback).unwrap();
+    let s = session(handle).unwrap();
+    s.pipe.feed(&server_handshake(8, 8));
+    wait_for(handle, event::CONNECTED, 0);
+    let from = sent(handle).len();
+    assert!(wait_read(handle, &s, from, [0, 1]));
+    let from = sent(handle).len();
+    let sends_before = count_kind(handle, event::SEND);
+    // 30000 times: an update of no rectangles (4 bytes, answered with the request for the next
+    // one), a fence that asks for its answer (10 bytes) and a clipboard peek (12 bytes).
+    let rounds = 30_000usize;
+    let mut flood = Vec::new();
+    for i in 0..rounds {
+        flood.extend([0u8, 0, 0, 0]);
+        flood.extend([248, 0, 0, 0, 0x80, 0, 0, 0, 1, (i % 200) as u8]);
+        flood.extend(server_clipboard(CLIP_PEEK, &[]));
+    }
+    let t = std::time::Instant::now();
+    for chunk in flood.chunks(65536) {
+        s.pipe.feed(chunk);
+    }
+    assert!(wait_read(handle, &s, from, [0, 2]), "the flood was not read");
+    let ms = t.elapsed().as_millis() as usize;
+    let sends = count_kind(handle, event::SEND) - sends_before;
+    assert!(sends <= pipe::SEND_BURST as usize + ms + 8, "{sends} SENDs for {} messages in {ms} ms", 3 * rounds);
+    // Nothing a server may count on is lost: every peek has its answer.
+    assert_eq!(client_clipboard(handle, from, CLIP_NOTIFY).len(), rounds);
+    // Updates nobody asked for are not each answered with a request: eight a window of 16 ms.
+    let requests = count_sent(handle, from, &[3, 1, 0, 0, 0, 0, 0, 8, 0, 8]);
+    assert!(requests >= 1 && requests <= 8 * (ms / 16 + 2), "{requests} requests for {rounds} updates in {ms} ms");
+    close(handle);
+}
+
+#[test]
+fn updates_that_come_one_for_each_request_are_each_asked_for_at_once() {
+    // A server that sends an update when it was asked for one: no request waits, however many
+    // follow each other (each is in what the session sent before the next update is fed).
+    let handle = open(r#"{"kind":"vnc"}"#, callback).unwrap();
+    let s = session(handle).unwrap();
+    s.pipe.feed(&server_handshake(8, 8));
+    wait_for(handle, event::CONNECTED, 0);
+    let incremental = [3u8, 1, 0, 0, 0, 0, 0, 8, 0, 8];
+    let from = sent(handle).len();
+    let t = std::time::Instant::now();
+    let updates = 40;
+    for i in 0..updates {
+        s.pipe.feed(&raw_update(0, 0, 1, 1, [i as u8, 2, 3, 0]));
+        wait_sent(handle, from, &incremental, i + 1);
+    }
+    // Well under the 16 ms a held request would wait, each.
+    let took = t.elapsed();
+    assert!(took < Duration::from_millis(16 * updates as u64 / 2), "{updates} updates took {took:?}");
+    close(handle);
+}
+
+// The extended clipboard (rfbproto): what the engine keeps of this device's text, and what a
+// server gets of it by asking.
+
+const CLIP_TEXT: u32 = 1;
+const CLIP_CAPS: u32 = 1 << 24;
+const CLIP_REQUEST: u32 = 1 << 25;
+const CLIP_PEEK: u32 = 1 << 26;
+const CLIP_NOTIFY: u32 = 1 << 27;
+const CLIP_PROVIDE: u32 = 1 << 28;
+
+/// ServerCutText in its extended form (a negative length), of these flags and what follows.
+fn server_clipboard(flags: u32, rest: &[u8]) -> Vec<u8> {
+    let mut b = vec![3u8, 0, 0, 0];
+    b.extend((-((4 + rest.len()) as i32)).to_be_bytes());
+    b.extend(flags.to_be_bytes());
+    b.extend(rest);
+    b
+}
+
+/// The extended clipboard messages of exactly these flags the session sent after [from] bytes:
+/// what follows the flags in each.
+fn client_clipboard(handle: u64, from: usize, flags: u32) -> Vec<Vec<u8>> {
+    let out = sent(handle);
+    let out = &out[from.min(out.len())..];
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + 12 <= out.len() {
+        let length = i32::from_be_bytes(out[at + 4..at + 8].try_into().unwrap());
+        let size = length.unsigned_abs() as usize;
+        if out[at..at + 4] == [6, 0, 0, 0] && length < 0 && size >= 4 && at + 8 + size <= out.len() {
+            if out[at + 8..at + 12] == flags.to_be_bytes() {
+                found.push(out[at + 12..at + 8 + size].to_vec());
+            }
+            at += 8 + size;
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+fn wait_client_clipboard(handle: u64, from: usize, flags: u32, n: usize) -> Vec<Vec<u8>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let found = client_clipboard(handle, from, flags);
+        if found.len() >= n {
+            return found;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} of {n} clipboard messages {flags:#x} sent", found.len());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A provide's text: the zlib stream's size and bytes, without the NUL that ends them.
+fn provided_text(compressed: &[u8]) -> String {
+    let mut plain = Vec::with_capacity(1 << 16);
+    flate2::Decompress::new(true).decompress_vec(compressed, &mut plain, flate2::FlushDecompress::Sync).unwrap();
+    let size = u32::from_be_bytes(plain[..4].try_into().unwrap()) as usize;
+    String::from_utf8(plain[4..4 + size - 1].to_vec()).unwrap()
+}
+
+/// A session whose server has the extended clipboard with notify: the caps exchanged.
+fn session_with_extended_clipboard() -> (u64, std::sync::Arc<Session>) {
+    let handle = open(r#"{"kind":"vnc"}"#, callback).unwrap();
+    let s = session(handle).unwrap();
+    s.pipe.feed(&server_handshake(8, 8));
+    wait_for(handle, event::CONNECTED, 0);
+    let all = CLIP_CAPS | CLIP_TEXT | CLIP_REQUEST | CLIP_PEEK | CLIP_NOTIFY | CLIP_PROVIDE;
+    s.pipe.feed(&server_clipboard(all, &(1u32 << 20).to_be_bytes()));
+    wait_client_clipboard(handle, 0, all, 1);
+    (handle, s)
+}
+
+/// Waits until the session has taken every command pushed so far: a pointer event behind them
+/// went out.
+fn commands_taken(handle: u64, s: &Session, mark: u8) {
+    let from = sent(handle).len();
+    s.commands.push(Command::Pointer { x: mark.into(), y: 1, buttons: 0 });
+    wait_sent(handle, from, &[5, 0, 0, mark, 0, 1], 1);
+}
+
+fn give_clipboard(handle: u64, text: &str) {
+    // SAFETY: the bytes are live for the call.
+    unsafe { crate::zest_screen_clipboard(handle, text.as_ptr(), text.len()) };
+}
+
+#[test]
+fn a_clipboard_turned_off_is_forgotten_and_a_servers_request_gets_no_text() {
+    let (handle, s) = session_with_extended_clipboard();
+    // This device's text is announced, not sent: the server asks when it wants it.
+    let from = sent(handle).len();
+    give_clipboard(handle, "demo-secret-4711");
+    wait_client_clipboard(handle, from, CLIP_NOTIFY | CLIP_TEXT, 1);
+    assert!(client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT).is_empty());
+
+    // The clipboard is turned off for this screen (or its view closed): the server is told
+    // there is no text any more.
+    let from = sent(handle).len();
+    crate::zest_screen_clipboard_share(handle, 0);
+    commands_taken(handle, &s, 3);
+    // From then on a request gets a provide with no format in it, and a peek "nothing".
+    s.pipe.feed(&server_clipboard(CLIP_REQUEST | CLIP_TEXT, &[]));
+    s.pipe.feed(&server_clipboard(CLIP_PEEK, &[]));
+    // (The fence after them is answered once both were.)
+    s.pipe.feed(&[248, 0, 0, 0, 0x80, 0, 0, 0, 1, 77]);
+    wait_sent(handle, from, &[248, 0, 0, 0, 0, 0, 0, 0, 1, 77], 1);
+    assert!(client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT).is_empty(), "the text went to the server");
+    assert!(client_clipboard(handle, from, CLIP_NOTIFY | CLIP_TEXT).is_empty(), "the server was told there is text");
+    assert_eq!(client_clipboard(handle, from, CLIP_PROVIDE).len(), 1);
+    assert_eq!(client_clipboard(handle, from, CLIP_NOTIFY).len(), 2, "once at the switch, once for the peek");
+
+    // Text given while it is off is not kept either.
+    give_clipboard(handle, "demo-secret-4712");
+    commands_taken(handle, &s, 2);
+    s.pipe.feed(&server_clipboard(CLIP_REQUEST | CLIP_TEXT, &[]));
+    wait_client_clipboard(handle, from, CLIP_PROVIDE, 2);
+    assert!(client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT).is_empty(), "the text went to the server");
+    assert!(client_clipboard(handle, from, CLIP_NOTIFY | CLIP_TEXT).is_empty());
+
+    // On again: the text given from then on is the server's for the asking.
+    let from = sent(handle).len();
+    crate::zest_screen_clipboard_share(handle, 1);
+    give_clipboard(handle, "shared again\nline two");
+    wait_client_clipboard(handle, from, CLIP_NOTIFY | CLIP_TEXT, 1);
+    s.pipe.feed(&server_clipboard(CLIP_REQUEST | CLIP_TEXT, &[]));
+    let provided = wait_client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT, 1);
+    assert_eq!(provided_text(&provided[0]), "shared again\r\nline two");
+    close(handle);
+}
+
+#[test]
+fn a_flood_of_clipboard_requests_gets_the_text_a_few_times_a_second() {
+    let (handle, s) = session_with_extended_clipboard();
+    let from = sent(handle).len();
+    // A text that does not compress to nothing, so each answer with it has a size.
+    let text: String = (0..20_000u32).map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 24) as u8 % 26)).collect();
+    give_clipboard(handle, &text);
+    wait_client_clipboard(handle, from, CLIP_NOTIFY | CLIP_TEXT, 1);
+    let t = std::time::Instant::now();
+    let requests = 500;
+    s.pipe.feed(&server_clipboard(CLIP_REQUEST | CLIP_TEXT, &[]).repeat(requests));
+    // Every request is answered, most of them with no text.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let answers = client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT).len() + client_clipboard(handle, from, CLIP_PROVIDE).len();
+        if answers >= requests {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{answers} of {requests} requests answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let with_text = client_clipboard(handle, from, CLIP_PROVIDE | CLIP_TEXT);
+    let seconds = t.elapsed().as_secs() as usize + 1;
+    assert!(!with_text.is_empty() && with_text.len() <= 4 * seconds, "{} answers with the text in {seconds} s", with_text.len());
+    assert_eq!(provided_text(&with_text[0]), text);
+    // The same bytes each time: the text is compressed once.
+    assert!(with_text.iter().all(|p| p == &with_text[0]));
+    close(handle);
+}
+
 /// A packet's tiles and pixels, copied, and the packet freed.
 fn unpack(packet: *mut FramePacket) -> ((u32, u32), Vec<FrameTile>, Vec<u8>) {
     // SAFETY: a packet just taken, read and freed once.
@@ -1212,6 +1519,61 @@ fn a_view_is_read_through_the_calls_and_ends_with_its_session() {
     assert!(crate::zest_screen_view_take_frame(handle, view).is_null());
     crate::zest_screen_view_close(handle, view);
     assert_eq!(crate::zest_screen_view_open(handle, 0, 0, 4, 4, 1), 0);
+}
+
+#[test]
+fn the_views_an_owner_opened_are_closed_by_its_number_and_nobody_elses_are() {
+    let mut f = numbered(8, 4);
+    let nobodys = f.view_open(0, 0, 4, 4, 1).unwrap();
+    let a1 = f.view_open_for(7, 0, 0, 4, 4, 1).unwrap();
+    let b = f.view_open_for(9, 0, 0, 4, 4, 1).unwrap();
+    let a2 = f.view_open_for(7, 4, 0, 4, 4, 2).unwrap();
+    assert_eq!(f.views_open(), 4);
+    assert_eq!(f.views_close_of(7), 2);
+    assert!(!f.view_is_open(a1) && !f.view_is_open(a2));
+    assert!(f.view_is_open(nobodys) && f.view_is_open(b));
+    assert_eq!(f.views_close_of(7), 0, "twice is once");
+    // The place of a view closed for its owner is another's now: the owner's own close of that
+    // number, come late, closes nothing.
+    let others = f.view_open_for(11, 0, 0, 4, 4, 1).unwrap();
+    assert_eq!(others, a1, "the place that was let go");
+    f.view_close_of(7, a1);
+    assert!(f.view_is_open(others));
+    f.view_close_of(11, others);
+    assert!(!f.view_is_open(others));
+    assert_eq!(f.views_close_of(0), 0, "a view nobody owns is closed by its number only");
+    assert!(f.view_is_open(nobodys));
+    assert_eq!(f.views_close_of(12_345), 0);
+    assert_eq!(f.views_open(), 2);
+}
+
+#[test]
+fn a_window_that_never_closed_its_views_leaves_none_once_its_owner_number_is_closed() {
+    let handle = open(r#"{"kind":"vnc","tile_size":4}"#, callback).unwrap();
+    // A window opened and gone, again and again, each leaving its view open: more often than a
+    // session has places for views.
+    for window in 1..=(MAX_VIEWS as u64 + 4) {
+        let view = crate::zest_screen_view_open_owned(handle, window, 0, 0, 4, 4, 1);
+        assert_ne!(view, 0, "window {window} got no view");
+        assert_eq!(crate::zest_screen_views_open(handle), 1);
+        assert_eq!(crate::zest_screen_views_close(handle, window), 1);
+        assert_eq!(crate::zest_screen_views_open(handle), 0);
+    }
+    // An owner closes a view of its own by its number, and nobody else's.
+    let own = crate::zest_screen_view_open_owned(handle, 5, 0, 0, 4, 4, 1);
+    crate::zest_screen_view_close_owned(handle, own, 6);
+    assert_eq!(crate::zest_screen_view_alive(handle, own), 1);
+    crate::zest_screen_view_close_owned(handle, own, 5);
+    assert_eq!(crate::zest_screen_view_alive(handle, own), 0);
+    // Not owners, not sessions.
+    let view = crate::zest_screen_view_open(handle, 0, 0, 4, 4, 1);
+    assert_eq!(crate::zest_screen_views_close(handle, 0), 0);
+    assert_eq!(crate::zest_screen_view_alive(handle, view), 1);
+    assert_eq!(crate::zest_screen_view_open_owned(handle + 12_345, 3, 0, 0, 4, 4, 1), 0);
+    assert_eq!(crate::zest_screen_views_close(handle + 12_345, 3), 0);
+    assert_eq!(crate::zest_screen_views_open(handle + 12_345), 0);
+    close(handle);
+    assert_eq!(crate::zest_screen_views_open(handle), 0);
 }
 
 #[test]

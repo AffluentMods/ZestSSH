@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../../core/theme/group_color.dart';
-import '../../../database/database.dart' show ConnectionGroup;
+import '../../../database/database.dart' show Connection, ConnectionGroup;
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/redactable.dart';
 import '../../../providers/connection_providers.dart';
@@ -47,19 +47,40 @@ String? manyTargetsWords(
 }
 
 /// Asks what a step runs on, starting from what it runs on now. Null when the
-/// person backs out.
-Future<StepTargets?> showStepTargets(BuildContext context, {required StepTargets current}) => showZestModal<StepTargets>(
+/// person backs out. Also asks which hosts an event that starts a workflow is
+/// for, with its own words ([title], [subtitle], [allHelp]) and the hosts that
+/// count for it ([unavailable]: by default those that cannot run a command).
+Future<StepTargets?> showStepTargets(
+  BuildContext context, {
+  required StepTargets current,
+  String? title,
+  String? subtitle,
+  String? allHelp,
+  String? Function(Connection host, AppLocalizations l10n) unavailable = noCommandReason,
+}) =>
+    showZestModal<StepTargets>(
       context: context,
       size: ZestModalSize.large,
-      child: _StepTargetsDialog(current: current),
+      child: _StepTargetsDialog(
+          current: current, title: title, subtitle: subtitle, allHelp: allHelp, unavailable: unavailable),
     );
 
 enum _TargetKind { hosts, group, all }
 
 class _StepTargetsDialog extends ConsumerStatefulWidget {
-  const _StepTargetsDialog({required this.current});
+  const _StepTargetsDialog({
+    required this.current,
+    required this.unavailable,
+    this.title,
+    this.subtitle,
+    this.allHelp,
+  });
 
   final StepTargets current;
+  final String? title;
+  final String? subtitle;
+  final String? allHelp;
+  final String? Function(Connection host, AppLocalizations l10n) unavailable;
 
   @override
   ConsumerState<_StepTargetsDialog> createState() => _StepTargetsDialogState();
@@ -83,7 +104,7 @@ class _StepTargetsDialogState extends ConsumerState<_StepTargetsDialog> {
     final byId = ref.watch(hostsByIdProvider);
     final hosts = [
       for (final id in _hosts)
-        if (byId[id] case final h? when noCommandReason(h.connection, l10n) == null) id,
+        if (byId[id] case final h? when widget.unavailable(h.connection, l10n) == null) id,
     ];
     final ready = switch (_kind) {
       _TargetKind.hosts => hosts.isNotEmpty,
@@ -94,8 +115,8 @@ class _StepTargetsDialogState extends ConsumerState<_StepTargetsDialog> {
       size: ZestModalSize.large,
       tone: ZestDialogTone.neutral,
       icon: LucideIcons.target,
-      title: l10n.wfTargetTitle,
-      subtitle: l10n.wfTargetHelp,
+      title: widget.title ?? l10n.wfTargetTitle,
+      subtitle: widget.title == null ? l10n.wfTargetHelp : widget.subtitle,
       bodyScrolls: false,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -123,7 +144,7 @@ class _StepTargetsDialogState extends ConsumerState<_StepTargetsDialog> {
                   keyPrefix: 'step-targets',
                   place: HostListPlace.workflowTarget,
                   quickPicks: true,
-                  unavailable: noCommandReason,
+                  unavailable: widget.unavailable,
                 ),
               _TargetKind.group => groups.isEmpty
                   ? Padding(
@@ -142,7 +163,7 @@ class _StepTargetsDialogState extends ConsumerState<_StepTargetsDialog> {
               _TargetKind.all => Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(
-                    l10n.wfTargetAllHelp,
+                    widget.allHelp ?? l10n.wfTargetAllHelp,
                     key: const ValueKey('step-targets-all-help'),
                     style: TextStyle(fontSize: 13, height: 1.45, color: ZestTokens.textSecondary),
                   ),

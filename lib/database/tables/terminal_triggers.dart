@@ -32,6 +32,19 @@ class TerminalTriggers extends Table {
   /// Play the alert sound with the notification (only meaningful with [notify]).
   BoolColumn get playSound => boolean().withDefault(const Constant(false))();
 
+  /// What the highlight draws beyond its colour (5.0, schema 62): a text
+  /// colour, bold, underline, reverse, no colour behind the text
+  /// (TriggerHighlightStyle, JSON). Null on a rule that never had one, so it
+  /// travels as it did before the column.
+  TextColumn get highlightStyle => text().nullable()();
+
+  /// What the rule does when it matches (5.0, schema 62): types a reply, runs
+  /// a snippet, a script or a workflow, with its cooldown and cap
+  /// (TriggerAct, JSON). Null on a rule that never had one. Stays on the
+  /// device in a team's record: a teammate's rule never types into another
+  /// member's sessions.
+  TextColumn get triggerAction => text().nullable()();
+
   /// The host this rule is scoped to, or NULL for "every host". Stored as a
   /// plain connection id (no FK): if the host is later deleted the rule simply
   /// stops matching, which is harmless.

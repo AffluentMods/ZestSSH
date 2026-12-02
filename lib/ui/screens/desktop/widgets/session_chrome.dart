@@ -11,13 +11,23 @@ import 'package:zestssh/ui/widgets/hit_area.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show ZestPressable;
 import 'package:zestssh/ui/widgets/session_status_mark.dart';
 import 'package:zestssh/features/broadcast/broadcast_controls.dart';
+import 'package:zestssh/features/command_window/command_window.dart'
+    show commandWindowFocusAskProvider, commandWindowOpenProvider;
+import 'package:zestssh/features/button_bar/button_bar_providers.dart';
+import 'package:zestssh/features/button_bar/button_bar_ui.dart' show showButtonBarEditor, toggleButtonBar;
+import 'package:zestssh/features/highlights/pinned_highlights_ui.dart' show showPinnedHighlights;
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
+import 'package:zestssh/features/type_password/type_password_picker.dart' show showTypeSavedPassword;
+import 'package:zestssh/features/script_recorder/script_recording_ui.dart' show scriptRecordingMenuLabel, toggleScriptRecording;
 import 'package:zestssh/features/terminal/terminal_dictation.dart';
 import 'package:zestssh/features/terminal/terminal_reader.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show kOrchardsEnabled;
 import 'package:zestssh/features/orchards/widgets/team_logged_indicator.dart';
 import 'package:zestssh/features/sharing/session_shares.dart';
+import 'package:zestssh/features/terminal_windows/move_to_window.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart' show tabMovableToWindow;
 import 'package:zestssh/features/tmux/tmux_session_host.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/list_names.dart';
 import 'package:zestssh/models/enums.dart';
@@ -33,6 +43,8 @@ import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/services/connection_health_service.dart';
+import 'package:zestssh/features/session_logs/session_log_indicator.dart';
+import 'package:zestssh/services/session_log_service.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/transcript_actions.dart';
@@ -238,6 +250,9 @@ class SessionHeaderBar extends ConsumerWidget {
                             ? LoggedScreen.rdp
                             : LoggedScreen.vnc,
                   ),
+                  // Its own log on this device (5.0), writing or paused; a
+                  // click pauses or resumes it.
+                  SessionLogChip(sessionId: sessionId),
                   // Shared with teammates (3.0): how, and with how many
                   // there now; a click opens who they are.
                   SessionShareChip(sessionId: sessionId),
@@ -597,6 +612,19 @@ Future<void> _showSessionMenu(
   // Orchards on. What it takes (a host in a Crate) is said when it opens.
   final canShare = kOrchardsEnabled && s.status == SessionStatus.connected && !filesOnly;
   final shared = SessionShares.of(sessionId) != null;
+  // Its tab to a window of its own, on a computer (terminals only).
+  final tabOfSession = ref.read(workTabsProvider.notifier).tabContaining(sessionId);
+  final canDetach = !isTouchLayout &&
+      tabOfSession != null &&
+      tabMovableToWindow(tabOfSession, ref.read(activeSessionsProvider),
+          filesOnly: ref.read(filesOnlySessionsProvider),
+          screens: ref.read(screenSessionsProvider),
+          tmux: tmuxSessionsOf(tabOfSession, ref.read(activeSessionsProvider.notifier)));
+  // The button bar (5.0): shown or not, as it is now.
+  final barShown = buttonBarShows(ref.read(buttonBarShownProvider),
+      hasButtons: ref.read(sessionButtonBarProvider(sessionId)).buttons.isNotEmpty);
+  // Its own log (5.0): Pause or Resume, where it writes one.
+  final logLabel = sessionLogMenuLabel(l10n, sessionId);
   final picked = await showMenu<String>(
     context: context,
     position: RelativeRect.fromLTRB(
@@ -620,6 +648,22 @@ Future<void> _showSessionMenu(
       _menuItem('copy_ip_port', LucideIcons.copy, l10n.sessionInfoCopyIpPort),
       if (!filesOnly) ...[
         const PopupMenuDivider(height: 1),
+        // A command, or several lines, written under the terminal and sent
+        // (5.0).
+        _menuItem('command_window', LucideIcons.textCursorInput, l10n.commandWindowTitle),
+        // Buttons under the header that type a text or run a snippet, a script
+        // or a workflow (5.0): shown or hidden, and their editor.
+        _menuItem('button_bar', LucideIcons.layoutGrid, barShown ? l10n.buttonBarHide : l10n.buttonBarShow),
+        _menuItem('edit_button_bar', LucideIcons.slidersHorizontal, l10n.buttonBarEditBar),
+        // A password saved in Keys typed at a sudo, enable or su prompt, never
+        // shown (5.0). Where it may not be typed (Telnet, a local shell,
+        // recording mode), choosing it says why.
+        _menuItem('type_password', LucideIcons.keyRound, l10n.typePasswordTitle),
+        // What is typed here, with the prompt each line was typed at, as a
+        // draft script (5.0); Stop recording while it records.
+        _menuItem('record_script', LucideIcons.circleDot, scriptRecordingMenuLabel(l10n, ref, sessionId)),
+        // What is marked live in its output (5.0): pinned from Find or here.
+        _menuItem('highlights', LucideIcons.highlighter, l10n.pinnedHighlightsTitle),
         _menuItem('read_screen', LucideIcons.scrollText, l10n.terminalReadScreen),
         _menuItem('save_transcript', LucideIcons.save,
             l10n.sessionInfoSaveTranscriptSoFar),
@@ -631,6 +675,9 @@ Future<void> _showSessionMenu(
               : l10n.sessionInfoRecordTranscript,
           color: recording ? ZestColors.statusError : null,
         ),
+        if (logLabel != null)
+          _menuItem('session_log', SessionLogService.isPaused(sessionId) ? LucideIcons.play : LucideIcons.pause,
+              logLabel),
       ],
       if (canShare) ...[
         const PopupMenuDivider(height: 1),
@@ -640,6 +687,10 @@ Future<void> _showSessionMenu(
         const PopupMenuDivider(height: 1),
         _menuItem('edit_connection', LucideIcons.bookmarkPlus,
             l10n.sessionInfoSaveConnection),
+      ],
+      if (canDetach) ...[
+        const PopupMenuDivider(height: 1),
+        _menuItem('detach', LucideIcons.externalLink, l10n.pillDetachToNewWindow),
       ],
       const PopupMenuDivider(height: 1),
       _menuItem('disconnect', LucideIcons.powerOff, l10n.sessionInfoDisconnect,
@@ -658,6 +709,19 @@ Future<void> _showSessionMenu(
       final host = s.host ?? '';
       await _copyWithGate(context, ref,
           host.isEmpty ? '' : hostWithPort(host, s.port ?? 22), l10n.sessionInfoIpPortCopied);
+    case 'command_window':
+      ref.read(commandWindowOpenProvider.notifier).state = true;
+      ref.read(commandWindowFocusAskProvider.notifier).state++;
+    case 'button_bar':
+      toggleButtonBar(context, ref, sessionId: sessionId);
+    case 'edit_button_bar':
+      await showButtonBarEditor(context, sessionId: sessionId);
+    case 'type_password':
+      await showTypeSavedPassword(context, ref, sessionId);
+    case 'record_script':
+      await toggleScriptRecording(context, ref, sessionId);
+    case 'highlights':
+      if (context.mounted) await showPinnedHighlights(context, sessionId: sessionId);
     case 'read_screen':
       final terminal = s.session?.terminal;
       if (terminal != null) {
@@ -674,6 +738,8 @@ Future<void> _showSessionMenu(
           address: SessionTranscriptService.recordingAddress(username: s.username, host: s.host, port: s.port));
     case 'stop_recording':
       await TranscriptActions.stopAndSaveRecording(context, ref, sessionId);
+    case 'session_log':
+      toggleSessionLogPause(context, sessionId);
     case 'share':
       if (SessionShares.of(sessionId) != null) {
         await showShareParticipants(context, sessionId);
@@ -694,6 +760,8 @@ Future<void> _showSessionMenu(
             ? s.connectionLabel
             : null,
       );
+    case 'detach':
+      if (tabOfSession != null) await moveTabToWindow(context, tabOfSession.id);
     case 'disconnect':
       await confirmDisconnectSession(context, ref, sessionId, s);
   }

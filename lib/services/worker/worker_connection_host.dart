@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:zestssh/services/worker/worker_failure.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
 import 'package:zestssh/services/worker/worker_transport.dart';
 
@@ -98,11 +99,11 @@ class WorkerConnectionHost {
         emit(WorkerPasswordRequest(id));
         return completer.future;
       },
-      userInfoRequest: (name, prompts) {
+      userInfoRequest: (name, prompts, [instruction = '']) {
         final id = _nextRequestId++;
         final completer = Completer<List<String>>();
         _pendingUserInfo[id] = completer;
-        emit(WorkerUserInfoRequest(id, name, prompts));
+        emit(WorkerUserInfoRequest(id, name, prompts, instruction: instruction));
         return completer.future;
       },
       log: (message) => emit(WorkerLog(message)),
@@ -136,8 +137,11 @@ class WorkerConnectionHost {
       // A rejected host key or an auth failure lands here. Surface it and drop
       // the transport so the worker is back to a clean pre-connect state, and
       // fail any auth request still parked (the connect aborted before its
-      // reply arrived) so nothing on the main side awaits forever.
-      emit(WorkerError('$e'));
+      // reply arrived) so nothing on the main side awaits forever. The
+      // error crosses with its kind and fields where it has them
+      // ([encodeWorkerFailure]), so it is said and acted on as on the main
+      // isolate.
+      emit(WorkerError('$e', encodeWorkerFailure(e)));
       _transport = null;
       _failPending();
     }

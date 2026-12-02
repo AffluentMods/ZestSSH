@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/cloud_import/putty_sessions.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -124,6 +125,16 @@ HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\edge-router
       expect(await stateOf(locked.path), PuttySignIn.keyLocked);
       expect(await stateOf('${dir.path}${Platform.pathSeparator}gone.ppk'), PuttySignIn.keyMissing);
       expect(await stateOf(null), PuttySignIn.password);
+    });
+
+    test('noting how it signs in keeps the rest of the session: its proxy, and the note of one not taken', () {
+      const proxy = ProxySetting(kind: ProxyKind.socks5, host: '10.50.0.2', port: 1080);
+      const read = PuttySession(
+          name: 'behind-proxy', host: '192.168.10.30', user: 'deploy', proxy: proxy, proxyNote: 'PuTTY proxy: SOCKS4');
+      final noted = read.withSignIn(PuttySignIn.keyFound);
+      expect(noted.signIn, PuttySignIn.keyFound);
+      expect(noted.proxy, proxy, reason: 'imported with no proxy, it would be dialled directly');
+      expect(noted.proxyNote, 'PuTTY proxy: SOCKS4');
     });
 
     test('a key file on a network share is never opened', () async {

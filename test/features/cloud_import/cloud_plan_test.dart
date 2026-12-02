@@ -168,6 +168,32 @@ void main() {
     expect(rows.last.status, CloudRowStatus.gone, reason: 'after the machines');
   });
 
+  test('a Proxmox guest moved to another node of its cluster is the same guest: an update to the node it is on, '
+      'never gone; another cluster\'s guest of the same id is another', () {
+    CloudMachine guest(String id, String name, String address) =>
+        CloudMachine(provider: CloudProvider.proxmox, id: id, name: name, privateAddress: address, os: CloudOs.linux);
+    CloudLink linked(String id, String name, String address) =>
+        _link(id, label: 'Lab', address: address, name: name, p: CloudProvider.proxmox);
+    final moved = _h('h1', 'web', '192.168.10.21', link: linked('192.168.10.2:8006/pve1/101', 'web', '192.168.10.21'));
+    final rows = planCloudImport(
+      provider: CloudProvider.proxmox,
+      machines: [
+        guest('192.168.10.2:8006/pve2/101', 'web', '192.168.10.21'),
+        guest('192.168.20.2:8006/pve1/101', 'other-web', '192.168.20.21'),
+      ],
+      hosts: [moved],
+      label: 'Lab',
+      preferPrivate: true,
+    );
+    expect(rows.where((r) => r.status == CloudRowStatus.gone), isEmpty, reason: 'it was not removed, it moved');
+    final row = rows.firstWhere((r) => r.machine?.id == '192.168.10.2:8006/pve2/101');
+    expect((row.status, row.existing?.id, row.selected), (CloudRowStatus.changed, 'h1', true));
+    final update = cloudUpdateFor(moved, row.machine!, address: row.address, label: 'Lab');
+    expect(update.link.machineId, '192.168.10.2:8006/pve2/101', reason: 'the console opens on the node it is on');
+    final other = rows.firstWhere((r) => r.machine?.id == '192.168.20.2:8006/pve1/101');
+    expect(other.status, CloudRowStatus.fresh);
+  });
+
   test('a gone host that comes back is an update (it clears the mark)', () {
     final rows = planCloudImport(
       provider: CloudProvider.aws,

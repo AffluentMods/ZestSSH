@@ -92,9 +92,15 @@ class LockedFeatureView extends ConsumerWidget {
                 ),
                 child: Icon(icon, size: 19, color: ZestTokens.textSecondary),
               ),
-              const Spacer(),
-              // What Squeezed is, as every plan's name says it.
-              const PlanChip(key: ValueKey('locked-plan-chip'), plan: AccountPlan.squeezed),
+              const SizedBox(width: 12),
+              // What Squeezed is, as every plan's name says it: at the end,
+              // its full name wrapping where the card is narrow.
+              const Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.topEnd,
+                  child: PlanChip(key: ValueKey('locked-plan-chip'), plan: AccountPlan.squeezed),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 18),

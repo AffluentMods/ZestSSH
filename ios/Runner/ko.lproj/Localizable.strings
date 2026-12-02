@@ -20,3 +20,15 @@
 "Connect via SSH" = "SSH로 연결";
 "Opens ZestSSH and connects to a saved host." = "ZestSSH를 열고 저장된 호스트에 연결합니다.";
 "Run Snippet" = "스니펫 실행";
+"Run Workflow" = "워크플로 실행";
+"Runs a saved workflow in ZestSSH." = "ZestSSH에 저장된 워크플로를 실행합니다.";
+"Workflow Name" = "워크플로 이름";
+"The name of a saved workflow" = "저장된 워크플로의 이름";
+"Workflow sent to ZestSSH" = "워크플로를 ZestSSH로 보냈습니다";
+"Run Command on Several Hosts" = "여러 호스트에서 명령어 실행";
+"Runs one command on several saved hosts in ZestSSH." = "ZestSSH에 저장된 여러 호스트에서 명령어 하나를 실행합니다.";
+"Hosts" = "호스트";
+"The names of saved hosts, or their ids, separated by commas" = "저장된 호스트의 이름 또는 ID(쉼표로 구분)";
+"All at Once" = "모두 동시에";
+"Run on every host at the same time, or one after another" = "모든 호스트에서 동시에 실행하거나 하나씩 차례로 실행";
+"Run on Several Hosts" = "여러 호스트에서 실행";

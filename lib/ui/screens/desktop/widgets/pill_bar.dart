@@ -9,6 +9,9 @@ import 'package:zestssh/theme/ui_density.dart' show mouseExtrasProvider, touchSi
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/features/hosts/widgets/host_card.dart' show TmuxSessionsBadge;
+import 'package:zestssh/features/terminal_windows/move_to_window.dart' show tmuxSessionsOf;
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart'
+    show TermWindowTarget, TerminalWindows, tabMovableToWindow;
 import 'package:zestssh/features/notifications/widgets/notification_bell.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart' show orchardSummariesProvider;
 import 'package:zestssh/features/orchards/spaces.dart' show kOrchardsEnabled;
@@ -263,6 +266,19 @@ class PillBar extends ConsumerWidget {
           for (final tab in ref.watch(workTabsProvider).tabs)
             if (sshToolsSessionOf(tab, ref.watch(activeSessionsProvider)) != null) tab.id,
         },
+        // A computer's windows (a tablet's large screen has none of its own).
+        movableTabIds: touch
+            ? const {}
+            : {
+                for (final tab in ref.watch(workTabsProvider).tabs)
+                  if (tabMovableToWindow(tab, ref.watch(activeSessionsProvider),
+                      filesOnly: ref.watch(filesOnlySessionsProvider),
+                      screens: ref.watch(screenSessionsProvider),
+                      // (A tab showing tmux's workspace stays here.)
+                      tmux: tmuxSessionsOf(tab, ref.read(activeSessionsProvider.notifier))))
+                    tab.id,
+              },
+        windowTargets: TerminalWindows.instance.windows.value,
         tmuxCounts: ref.watch(tmuxSessionCountsProvider),
         onOpenTmux: onOpenTmux,
         tabSources: _tabSources(ref, l10n),
@@ -1086,6 +1102,11 @@ class _SessionTabStrip extends StatefulWidget {
   /// The tabs with a session that speaks SSH, for SFTP in their menus.
   final Set<String> sshTabIds;
 
+  /// The tabs that can go to a window of their own (terminals only, on a
+  /// computer), with the windows open to move them to.
+  final Set<String> movableTabIds;
+  final List<TermWindowTarget> windowTargets;
+
   /// tmux sessions per connection id (badge on the tab).
   final Map<String, int> tmuxCounts;
   final ValueChanged<String>? onOpenTmux;
@@ -1123,6 +1144,8 @@ class _SessionTabStrip extends StatefulWidget {
     required this.bindings,
     this.hasWorkspaces = false,
     this.sshTabIds = const {},
+    this.movableTabIds = const {},
+    this.windowTargets = const [],
     this.tmuxCounts = const {},
     this.onOpenTmux,
     this.tabSources = const {},
@@ -1591,15 +1614,21 @@ class _SessionTabStripState extends State<_SessionTabStrip> {
           enabled: hasMergeCandidates,
           disabledTooltip: l10n.pillMergeDisabledTooltip,
         ),
-        _tabMenuItem(
-          value: 'detach',
-          icon: LucideIcons.externalLink,
-          label: l10n.pillDetachToNewWindow,
-          // Multi-window detach isn't implemented - surface the row (§5) but
-          // disabled, so it doesn't advertise a dead action.
-          enabled: false,
-          disabledTooltip: l10n.pillDetachDisabledTooltip,
-        ),
+        // A tab of terminals to a window of its own, its sessions going on
+        // (TerminalWindows), or to a window open already.
+        if (widget.movableTabIds.contains(tabId)) ...[
+          _tabMenuItem(
+            value: 'detach',
+            icon: LucideIcons.externalLink,
+            label: l10n.pillDetachToNewWindow,
+          ),
+          for (final w in widget.windowTargets)
+            _tabMenuItem(
+              value: 'moveTo:${w.id}',
+              icon: LucideIcons.appWindow,
+              label: l10n.termWindowMoveToNumbered(w.number),
+            ),
+        ],
         // SFTP runs over SSH: a tab of local shells has none to open.
         if (widget.sshTabIds.contains(tabId))
           _tabMenuItem(

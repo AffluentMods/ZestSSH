@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show kMaxIdentitySecretLength;
 import 'package:zestssh/services/profiles/keychain.dart';
 import 'package:zestssh/services/profiles/profile_move.dart';
 import 'package:zestssh/services/settings_service.dart';
@@ -108,6 +110,26 @@ class OlderVersionData {
         ..remove('account_keys');
       final result = await into.restoreAll(payload);
       if (!result.success) throw StateError('It could not be brought in');
+      // A key whose saved password or private key secure storage did not take
+      // here: what is there stays, as it holds the only copy of it, and can be
+      // brought in again (it was deleted all the same before). The key was
+      // written without it: noted for sync, as every other restore notes it
+      // ([SyncDataService.owedUntilPulled]), so that it is not sent without
+      // its secret and taken off every other device.
+      if (result.secretsOwed.isNotEmpty) {
+        await into.owedUntilPulled(result.secretsOwed);
+        final names = await into.labelsOfOwed(result.secretsOwed);
+        throw StateError('Secure storage did not take the saved passwords or keys of: ${names.join(', ')}');
+      }
+      // A secret longer than a restore takes is left out of what is gathered
+      // (SyncDataService.keySecretsLeftOut): what is there holds the only copy
+      // of it, so it stays.
+      final leftOut = old.keySecretsLeftOut;
+      if (leftOut.isNotEmpty) {
+        throw StateError('${ErrorCodes.withCode('The saved secret is longer than '
+            '$kMaxIdentitySecretLength characters and was not brought in', ErrorCodes.syncKeySecretTooLong)}: '
+            '${{for (final s in leftOut) s.label}.join(', ')}');
+      }
     } finally {
       await db.close();
     }

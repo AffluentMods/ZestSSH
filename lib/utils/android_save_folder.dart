@@ -32,32 +32,27 @@ Future<Directory> androidSaveFolder({
   return (documents ?? getApplicationDocumentsDirectory)();
 }
 
-/// A test's stand-in for the system [downloadSaveFolder] chooses for, named
-/// as [Platform.operatingSystem] names it ('ios', 'macos', ...). Null in the
-/// app.
-@visibleForTesting
-String? debugDownloadSaveSystem;
-
-/// The system [downloadSaveFolder] chooses for.
-String get downloadSaveSystem => debugDownloadSaveSystem ?? Platform.operatingSystem;
+/// The system [downloadSaveFolder] chooses for, named as
+/// [Platform.operatingSystem] names it ('ios', 'macos', ...).
+String get downloadSaveSystem => Platform.operatingSystem;
 
 /// Whether [downloadSaveFolder] is the app's Documents on an iPhone or an
 /// iPad, which the Files app shows as the ZestSSH folder: a message names
 /// it so, since the device shows no path.
 bool get downloadsGoToIosFiles => downloadSaveSystem == 'ios';
 
-/// Where the file browser's plain Download saves a file on this device
-/// ([os] is Platform.operatingSystem; the rest are for tests): on Android
-/// [androidSaveFolder]; on an iPhone or iPad the app's Documents, which the
-/// Files app shows (the app declares file sharing); on a computer the
-/// system's Downloads folder, or the app's documents where there is none.
-/// The folder is made when it is not there.
+/// Where a file fetched from a host is saved on this device: where a phone's
+/// pane of this device starts in the file browser, and where a file a host's
+/// sz sends goes ([os] is Platform.operatingSystem; the rest are for tests).
+/// On Android [androidSaveFolder]; on an iPhone or iPad the app's Documents,
+/// which the Files app shows (the app declares file sharing); on a computer
+/// the system's Downloads folder, or the app's documents where there is
+/// none. The folder is made when it is not there.
 ///
 /// On iOS getDownloadsDirectory is never null: it names
 /// `<container>/Downloads`, a folder the system does not make and Files does
-/// not show, so the Documents fallback never ran and a plain Download went
+/// not show, so the Documents fallback never ran and a download went
 /// nowhere a person could find it, or failed on the missing folder.
-/// Only "Download and share" worked.
 Future<Directory> downloadSaveFolder({
   @visibleForTesting String? os,
   @visibleForTesting Future<Directory> Function()? android,

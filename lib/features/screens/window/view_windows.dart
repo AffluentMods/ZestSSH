@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/screens/window/screen_window_app.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
 import 'package:zestssh/features/screens/window/screen_windows.dart';
+import 'package:zestssh/features/terminal_windows/terminal_window_app.dart' show answerTerminalWindowCall, terminalWindowApp;
+import 'package:zestssh/features/terminal_windows/terminal_window_protocol.dart' show kTerminalWindowType;
 import 'package:zestssh/ui/screens/editor/editor_windows.dart' show EditorWindowBackend, kMainWindowId;
 import 'package:zestssh/ui/windows/editor_window.dart' show answerEditorWindowCall, editorWindowApp;
 
@@ -117,6 +119,20 @@ class ViewWindows {
 
   Future<void> focus(int id) => _channel.invokeMethod<void>('focus', {'id': id});
 
+  /// Where window [id] is on the screen (logical pixels, as [place] takes
+  /// it); null where it is gone, minimised, or the runner cannot say.
+  Future<ui.Rect?> frame(int id) async {
+    final Map<String, Object?>? answer;
+    try {
+      answer = await _channel.invokeMapMethod<String, Object?>('frame', {'id': id});
+    } catch (_) {
+      return null;
+    }
+    final x = answer?['x'], y = answer?['y'], w = answer?['width'], h = answer?['height'];
+    if (x is! num || y is! num || w is! num || h is! num || w <= 0 || h <= 0) return null;
+    return ui.Rect.fromLTWH(x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble());
+  }
+
   Future<void> fullScreen(int id, bool on) => _channel.invokeMethod<void>('fullScreen', {'id': id, 'on': on});
 
   /// The windows open.
@@ -158,17 +174,33 @@ class ViewWindowsBackend implements EditorWindowBackend {
 
   final ViewWindows _w;
 
-  /// The editor's windows among them (the rest show screens).
+  /// The editor's windows among them, and the terminals' (the rest show
+  /// screens).
   final Set<int> _editors = {};
+  final Set<int> _terminals = {};
 
   @override
   Future<int> createWindow(String payload) async {
     final raw = jsonDecode(payload) as Map<String, dynamic>;
     final screen = ScreenWindowPayload.fromJson(raw);
     final editor = raw['type'] == 'editor';
-    if (screen == null && !editor) throw ArgumentError('Not a screen\'s or an editor\'s window');
+    final terminal = raw['type'] == kTerminalWindowType;
+    if (screen == null && !editor && !terminal) throw ArgumentError('Not a screen\'s, an editor\'s or a terminal\'s window');
     final (id, view) = await _w.open();
-    if (screen != null) {
+    if (terminal) {
+      _terminals.add(id);
+      _w.show(
+        id,
+        view,
+        terminalWindowApp(
+          windowId: id,
+          payload: raw,
+          backend: _FromWindow(id, _w, close),
+          locked: _w.locked,
+          onActivity: () => unawaited(_w.mainCall?.call('activity', null, id)),
+        ),
+      );
+    } else if (screen != null) {
       _w.show(
         id,
         view,
@@ -214,7 +246,9 @@ class ViewWindowsBackend implements EditorWindowBackend {
   @override
   Future<Object?> invoke(int id, String method, [Object? arguments]) => _editors.contains(id)
       ? answerEditorWindowCall(id, method, arguments)
-      : answerScreenWindowCall(id, method, arguments);
+      : _terminals.contains(id)
+          ? answerTerminalWindowCall(id, method, arguments)
+          : answerScreenWindowCall(id, method, arguments);
 
   @override
   Future<List<int>> windowIds() async => _w.ids;
@@ -222,6 +256,7 @@ class ViewWindowsBackend implements EditorWindowBackend {
   @override
   Future<void> close(int id) {
     _editors.remove(id);
+    _terminals.remove(id);
     return _w.close(id);
   }
 }

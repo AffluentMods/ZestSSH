@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ZestSSH Host
+Comment=Lets ZestSSH open this screen through SSH, as this account
+Exec=/usr/bin/zestssh-host vnc
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true

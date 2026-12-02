@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:zestssh/models/workflow.dart' show WorkflowEvent;
+import 'package:zestssh/models/workflow_event.dart';
+import 'package:zestssh/features/automation/workflow_events.dart' show workflowEventHubProvider;
 import 'dart:io';
 
 import 'package:zestssh/ui/widgets/fido_prompt_sheet.dart';
@@ -7,17 +10,21 @@ import 'package:zestssh/ui/widgets/browser_sign_in_help.dart';
 import 'package:zestssh/ui/widgets/sign_in_again.dart' show refreshSignIn;
 import 'package:zestssh/services/store_handover_start.dart';
 import 'package:zestssh/services/review_prompt.dart';
+import 'package:zestssh/services/app_quit.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:zestssh/ui/screens/sync/cloud_device_room.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart' show McpStatus, mcpServerProvider;
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show answerMcpRequests;
+import 'package:zestssh/features/scripting/dev_run_script.dart' show runScriptFileIfAsked;
 import 'package:zestssh/features/password_managers/password_manager_providers.dart';
 import 'package:zestssh/features/automation/automation_link_question.dart' show answerAutomationLinks;
 import 'package:zestssh/features/orchards/widgets/team_host_commands_question.dart' show answerTeamCommandRequests;
 import 'package:zestssh/features/cloud_import/cloud_accounts.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart' show answerConfirmItIsYouRequests;
+import 'package:zestssh/features/orchards/widgets/team_route_question.dart' show answerTeamRouteRequests;
 import 'package:zestssh/features/orchards/widgets/cert_handover_dialogs.dart' show answerPassAskRequests;
 import 'package:zestssh/features/orchards/widgets/join_team.dart' show answerJoinLink;
 import 'package:zestssh/features/password_managers/widgets/password_manager_dialogs.dart';
@@ -41,6 +48,9 @@ import 'package:zestssh/ui/screens/sync/sync_now.dart';
 import 'package:zestssh/features/tickets/ticket_poller.dart';
 import 'package:zestssh/providers/help_dock_provider.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
+import 'package:zestssh/features/scripting/scripts_not_synced.dart';
+import 'package:zestssh/features/keys/key_secrets_left_out.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show KeySecretLeftOut;
 import 'package:zestssh/features/notifications/notification_permission_provider.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/automation_provider.dart';
@@ -255,6 +265,29 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
           dismissAfter: const Duration(seconds: 14),
         );
   }
+
+  /// Says which scripts the last sync had no room for (5.0), once for each
+  /// change of the list: they stay where they are, and none is deleted.
+  void _onScriptsNotSynced() {
+    final names = _autoSync?.scriptsNotSynced.value;
+    if (names == null || names.isEmpty || !mounted) return;
+    tellScriptsNotSynced(ref.read(notificationCenterProvider.notifier), Redactable.freeText(names).displayIn(ref));
+  }
+
+  /// Says which keys' secrets the last sync left out for being longer than a
+  /// restore takes (5.0), once for each change of the list: they stay on
+  /// this device, and what to do.
+  void _onKeySecretsNotSynced() {
+    final leftOut = _autoSync?.keySecretsNotSynced.value;
+    if (leftOut == null || leftOut.isEmpty || !mounted) return;
+    tellKeySecretsNotSynced(ref.read(notificationCenterProvider.notifier), leftOut,
+        Redactable.keyName(keySecretsLeftOutNames(leftOut)).displayIn(ref));
+  }
+
+  /// The keys whose secrets an automatic backup left out, as last said: an
+  /// automatic backup that leaves the same out again says nothing more in a
+  /// run.
+  List<KeySecretLeftOut> _keySecretsNotBackedUpSaid = const [];
 
   /// Warn once when this device's clock is far enough off the sync server that
   /// newest-wins conflict resolution could pick the wrong version.
@@ -655,6 +688,9 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     if (!_isMobile) {
       WindowService.instance?.setOnCloseWithoutShell(() => unawaited(_closeNoShell()));
       TrayService.instance?.onQuitWithoutShell = () => unawaited(_closeNoShell(quit: true));
+      // The system's own Quit on a Mac (Cmd+Q, the Dock, logging out) closes
+      // every database before the app ends, the shell up or not (AppQuit).
+      AppQuit.listen();
       // "Also show as system notifications" (4.0): started where this
       // computer's person turned it on; a click on one brings the window to
       // the front, at the place it is about.
@@ -950,6 +986,8 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     _autoSync?.clockSkew.removeListener(_onClockSkew);
     _autoSync?.hostKeyConflict.removeListener(_onHostKeyConflict);
     _autoSync?.storeWentBack.removeListener(_onStoreWentBack);
+    _autoSync?.scriptsNotSynced.removeListener(_onScriptsNotSynced);
+    _autoSync?.keySecretsNotSynced.removeListener(_onKeySecretsNotSynced);
     _autoSync?.staleReconcileHandler = null;
     _autoSync = null;
   }
@@ -1270,6 +1308,8 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
           onAction: _setAutoBackupPassword,
         ));
       case AutoBackupStatus.failed:
+        // A backup that failed is an event (5.0, step 5.5).
+        WorkflowEvents.fire(const WorkflowEventData(WorkflowEvent.backupOrSyncFailed));
         final said = outcome.error ?? gl10n.backupSvcCouldNotWrite;
         center.error(
           gl10n.autoBackupFailedTitle,
@@ -1277,6 +1317,13 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
           details: ErrorReport.build(what: said, where: 'Making an automatic backup', details: outcome.detail),
         );
       case AutoBackupStatus.made:
+        final leftOut = outcome.keySecretsLeftOut;
+        if (!listEquals(leftOut, _keySecretsNotBackedUpSaid)) {
+          _keySecretsNotBackedUpSaid = leftOut;
+          if (leftOut.isNotEmpty) {
+            tellKeySecretsNotBackedUp(center, leftOut, Redactable.keyName(keySecretsLeftOutNames(leftOut)).displayIn(ref));
+          }
+        }
         if (outcome.notCopied.isEmpty) return;
         final said = gl10n.autoBackupNotCopiedBody(outcome.notCopied.keys.join(', '));
         center.warning(
@@ -1378,30 +1425,11 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
         autoSync.startAutoSync();
 
         // Drive change-based pushes: a local DB write to a SYNCED table
-        // nudges auto-sync (debounced; no-op for users without sync creds).
-        // Filtered to only the synced tables so automation/scheduled-task/
-        // known-hosts churn never schedules a sync cycle (that unfiltered
-        // firing, plus the echo loop, is what starved the UI and froze the
-        // window on maximize in 1.5.26).
-        // The Tree's tables: only they sync as your personal blob.
+        // nudges auto-sync (debounced; no-op for users without sync creds),
+        // filtered to the Tree's tables that sync (treeTablesThatSync).
         final db = ref.read(treeDatabaseProvider);
         _dbChangeSub ??= db
-            .tableUpdates(TableUpdateQuery.onAllTables([
-              db.connections,
-              db.identities,
-              db.connectionGroups,
-              db.snippets,
-              db.portForwardRules,
-              // Networks feature tables (v1.6) - a network-only edit must also
-              // mark sync dirty so it pushes promptly ("everything should
-              // sync"), not just ride along on the next other-table change.
-              db.networks,
-              db.hostNetworkOverrides,
-              db.portForwardNetworkOverrides,
-              // Connection tags (blob v13): a tag-only edit must mark sync dirty
-              // so it pushes, otherwise tags never propagate.
-              db.connectionTags,
-            ]))
+            .tableUpdates(TableUpdateQuery.onAllTables(treeTablesThatSync(db)))
             .listen((_) => autoSync.notifyLocalChange());
 
         // Surface a split-brain / decrypt failure instead of letting sync
@@ -1412,6 +1440,8 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
         autoSync.clockSkew.addListener(_onClockSkew);
         autoSync.hostKeyConflict.addListener(_onHostKeyConflict);
         autoSync.storeWentBack.addListener(_onStoreWentBack);
+        autoSync.scriptsNotSynced.addListener(_onScriptsNotSynced);
+        autoSync.keySecretsNotSynced.addListener(_onKeySecretsNotSynced);
         autoSync.staleReconcileHandler = _onStaleReconcile;
       } catch (e) {
         AppLogger.error('Auto-sync start failed', e);
@@ -1674,6 +1704,8 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     _autoSync?.clockSkew.removeListener(_onClockSkew);
     _autoSync?.hostKeyConflict.removeListener(_onHostKeyConflict);
     _autoSync?.storeWentBack.removeListener(_onStoreWentBack);
+    _autoSync?.scriptsNotSynced.removeListener(_onScriptsNotSynced);
+    _autoSync?.keySecretsNotSynced.removeListener(_onKeySecretsNotSynced);
     _autoSync?.staleReconcileHandler = null;
     _keychainNotice?.stop();
     super.dispose();
@@ -1755,6 +1787,9 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     // change (3.0): asked here, over whatever screen is up.
     answerConfirmItIsYouRequests(
         ref, () => ref.read(routerProvider).routerDelegate.navigatorKey.currentContext);
+    // And before a team key's password goes along a way someone who may not
+    // see it chose (a host, jump host or carrier they wrote last).
+    answerTeamRouteRequests(ref, () => ref.read(routerProvider).routerDelegate.navigatorKey.currentContext);
 
     // A session connecting with a password from the person's password
     // manager asks here (3.0): to unlock Bitwarden or KeePassXC,
@@ -1774,6 +1809,11 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     // (reading a session, running a command) is asked here.
     ref.listen<McpStatus>(mcpServerProvider, (_, _) {});
     answerMcpRequests(ref, () => ref.read(routerProvider).routerDelegate.navigatorKey.currentContext);
+    // Events as triggers (5.0, step 5.5): the hub up while the app is.
+    ref.watch(workflowEventHubProvider);
+    // A script file a developer's debug build was started with (5.0, ZEST_RUN_SCRIPT): run once
+    // ZestSSH is unlocked, its questions asked here. Nothing in a release build.
+    runScriptFileIfAsked(ref, () => ref.read(routerProvider).routerDelegate.navigatorKey.currentContext);
     // What unlocked Bitwarden or KeePassXC is kept only until ZestSSH locks.
     ref.listen<bool>(isAppLockedProvider, (_, locked) {
       if (locked) ref.read(passwordManagersProvider)?.lock();

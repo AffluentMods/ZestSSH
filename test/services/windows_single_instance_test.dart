@@ -44,7 +44,12 @@ void main() {
       expect(decide, greaterThan(0));
       expect(decide, lessThan(main.indexOf('FlutterWindow window(project);')));
       expect(decide, lessThan(main.indexOf('flutter::DartProject project')));
-      expect(main, contains('!single_instance::RunsOnItsOwn(command_line_arguments) &&'));
+      expect(main, contains('const bool on_its_own =\n      single_instance::RunsOnItsOwn(command_line_arguments);'));
+      expect(main, contains('if (!on_its_own && single_instance::AnotherIsRunning() &&'));
+      // A start while the setup replaces the files ends there too, before anything of Flutter.
+      final installing = main.indexOf('if (single_instance::SetupIsInstalling()) {');
+      expect(installing, greaterThan(decide));
+      expect(installing, lessThan(main.indexOf('flutter::DartProject project')));
       expect(single, contains('return !args.empty() && args.front() == "admin";'));
       // As lib/main.dart reads its command line.
       expect(read('lib/main.dart'), contains("args.first == 'admin'"));
@@ -82,12 +87,16 @@ void main() {
       expect('${cKey[1]}${cKey[2]}'.replaceAll(r'\\', r'\'), key);
     });
 
-    test('takes only its own message, a link no longer than a share link, and only a zestssh:// one on to Dart', () {
+    test('takes only its own message, a link no longer than a share link, and only a zestssh:// or ssh:// one on to Dart', () {
       expect(header, contains('kMaxLinkChars = 12 * 1024;'));
       expect(ConnectionShareUrlService.maxLinkChars, 12 * 1024);
       expect(single, contains('data->dwData != kLinkCopyDataId'));
       expect(single, contains('data->cbData > (kMaxLinkChars + 1) * sizeof(wchar_t)'));
-      expect(single, contains('if (!StartsWithScheme(link)) {\n    return std::string();'));
+      expect(single, contains('if (!IsAppLink(link)) {\n    return std::string();'));
+      // The schemes it takes (ssh:// since 5.0), each with its `://`, and the
+      // command line's link picked by the same check.
+      expect(single, contains('constexpr const char* kSchemes[] = {"zestssh://", "ssh://"};'));
+      expect(single, contains('for (const auto& arg : args) {\n    if (IsAppLink(arg)) {'));
       // To the front: from minimised, from the tray, with the right the
       // second start (the person's click) passes on.
       expect(single, contains('::ShowWindow(hwnd, SW_RESTORE);'));
@@ -97,6 +106,19 @@ void main() {
       // Kept until Dart listens, then given to it.
       expect(window, contains('pending_links_.push_back(link);'));
       expect(window, contains('dart_listening_ = true;'));
+    });
+
+    // A message that comes once the controller is gone (OnDestroy clears it
+    // before the window goes) read it all the same: a font installed by
+    // another program as the app closed ended it with a null read.
+    test('every use of the controller in the window\'s message handler checks it is still there', () {
+      final handler = window.substring(window.indexOf('FlutterWindow::MessageHandler('));
+      final uses = RegExp(r'flutter_controller_->').allMatches(handler).length;
+      final guarded = RegExp(r'if \(flutter_controller_\) \{\n\s*(std::optional<LRESULT> result =\n\s*)?flutter_controller_->')
+          .allMatches(handler)
+          .length;
+      expect(uses, greaterThan(0));
+      expect(guarded, uses);
     });
   });
 

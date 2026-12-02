@@ -290,9 +290,20 @@ void main() {
 
     test('a link is asked about as what it is: a direction override drew it as another address', () {
       String text(String path) => File(path).readAsStringSync().replaceAll('\r\n', '\n');
-      expect(text('lib/ui/screens/terminal/terminal_screen.dart'), contains('body: withHiddenCharactersShown(url),'));
-      expect(text('lib/ui/screens/desktop/widgets/desktop_terminal_area.dart'),
-          contains('l10n.desktopTerminalAreaUrlDetectedBody(withHiddenCharactersShown(url))'));
+      // Every terminal (a session's on a computer and on a phone, a tmux
+      // pane's, a window of its own) opens links through one function, which
+      // asks so, and names the host the link goes to.
+      final asks = text('lib/ui/widgets/terminal_link_open.dart');
+      expect(asks, contains('l10n.desktopTerminalAreaUrlDetectedBody(terminalLinkQuestion(l10n, url))'));
+      expect(asks, contains('final shown = withHiddenCharactersShown(url);'));
+      for (final path in [
+        'lib/ui/screens/terminal/terminal_screen.dart',
+        'lib/ui/screens/desktop/widgets/desktop_terminal_area.dart',
+        'lib/ui/screens/tmux/tmux_workspace.dart',
+        'lib/features/terminal_windows/terminal_window_app.dart',
+      ]) {
+        expect(text(path), contains('openTerminalLink(context, url)'), reason: path);
+      }
     });
 
     testWidgets('a window of its own, which has no settings, pastes what the clipboard holds as a paste: marked '
@@ -357,8 +368,11 @@ void main() {
       expect(
           views,
           {
-            'main.dart', 'desktop_terminal_area.dart', 'session_replay_screen.dart', 'share_view_screen.dart',
+            'desktop_terminal_area.dart', 'session_replay_screen.dart', 'share_view_screen.dart',
             'terminal_screen.dart', 'tmux_workspace.dart',
+            // A computer's terminal window of its own. (main.dart had the old tear-off's terminal,
+            // which is gone: tabs move to windows through TerminalWindows.)
+            'terminal_window_app.dart',
           },
           reason: 'a terminal somewhere new: give it terminalKeys, or say here why not');
     });

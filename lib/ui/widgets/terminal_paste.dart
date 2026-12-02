@@ -212,9 +212,12 @@ Future<void> pasteTextAsIs(BuildContext context, Terminal terminal, String raw) 
 /// character is typed by no one ([CommandText.mayBeTyped]): it would act as a
 /// key on the way in, and such a name is what a file from somewhere else can
 /// have. The person is told, with the name as it is.
-void typeDroppedPaths(BuildContext context, Terminal terminal, List<String> paths) {
+void typeDroppedPaths(BuildContext context, Terminal terminal, List<String> paths,
+    {void Function(String text)? say}) {
   final typed = CommandText.quotedPaths(paths);
   if (typed == null) {
+    // (Dropped on a terminal window of its own: the words are that window's.)
+    if (say != null) return say(AppLocalizations.of(context)!.terminalNameNotTyped);
     showTopSnackBar(
       context,
       AppLocalizations.of(context)!.terminalNameNotTyped,

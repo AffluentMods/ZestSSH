@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart';
 import 'package:zestssh/models/pane_layout.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/work_tab.dart';
@@ -112,6 +114,22 @@ class WorkTabsNotifier extends StateNotifier<WorkTabsState> {
   /// before invoking `startSession` for split/duplicate-into-pane flows.
   void expectSplitSession() {
     _expectedNonTabSessions++;
+  }
+
+  /// Runs [start], which opens a session the caller places itself (a split,
+  /// a pane, a workspace's tab): the session it adds gets no tab of its own.
+  /// Where it adds none (refused at the plan's session limit, a session
+  /// already open given back, an error), nothing is left expected, so the
+  /// next session opened anywhere gets its tab as ever. [start] opens the
+  /// session synchronously, as the session notifier's starts do.
+  T startWithoutTab<T>(T Function() start) {
+    final before = _expectedNonTabSessions;
+    _expectedNonTabSessions++;
+    try {
+      return start();
+    } finally {
+      if (_expectedNonTabSessions > before) _expectedNonTabSessions = before;
+    }
   }
 
   WorkTabsNotifier(this._ref) : super(const WorkTabsState()) {
@@ -334,6 +352,40 @@ class WorkTabsNotifier extends StateNotifier<WorkTabsState> {
     _persist();
 
     return removedSessionIds;
+  }
+
+  /// Takes the tab [tabId] out of the strip, its sessions left as they are
+  /// (they go on in a window of their own, TerminalWindows), and returns it;
+  /// null where there is none. The tab in front, where it was this one, is
+  /// [thenActive] where that is still there, else its neighbour, as at a
+  /// close.
+  WorkTab? takeTab(String tabId, {String? thenActive}) {
+    final idx = state.indexOf(tabId);
+    if (idx < 0) return null;
+    final tab = state.tabs[idx];
+    final wasActive = state.activeTabId == tabId;
+    closeTab(tabId);
+    if (wasActive && thenActive != null && state.indexOf(thenActive) >= 0) setActiveTab(thenActive);
+    return tab;
+  }
+
+  /// Puts [tab] (one taken by [takeTab]) back at the end of the strip, in
+  /// front. Its sessions that ended meanwhile are not in it.
+  void returnTab(WorkTab tab) {
+    final sessions = _ref.read(activeSessionsProvider);
+    PaneNode? tree = tab.paneTree;
+    for (final sid in tab.sessionIds) {
+      if (!sessions.containsKey(sid) && tree != null) tree = removeSessionFromPanes(tree, sid);
+    }
+    if (tree == null) return;
+    // A session of it that came into a tab of its own meanwhile stays there.
+    for (final sid in tree.allLeaves.expand((l) => l.sessionIds).toList()) {
+      if (tabContaining(sid) != null && tree != null) tree = removeSessionFromPanes(tree, sid);
+    }
+    if (tree == null || state.indexOf(tab.id) >= 0) return;
+    final back = tab.copyWith(paneTree: identical(tree, tab.paneTree) ? tree : settledAfterRemoval(tab.paneTree, tree));
+    state = state.copyWith(tabs: [...state.tabs, back]);
+    setActiveTab(back.id);
   }
 
   /// Remove a session from whichever tab contains it. If the session was the
@@ -794,6 +846,13 @@ class WorkTabsNotifier extends StateNotifier<WorkTabsState> {
   /// finally fires - exactly the "I closed proxmox, then re-opened
   /// it, and it shut down by itself" bug.
   String onSessionCreated(String sessionId) {
+    // A session shown in a window of its own has its tab there: it gets no
+    // second one here (two terminals drawing one session fight over its
+    // size). Its window comes to the front instead.
+    if (_ref.read(detachedSessionsProvider).contains(sessionId)) {
+      unawaited(TerminalWindows.instance.focusSession(sessionId));
+      return '';
+    }
     final existing = tabContaining(sessionId);
     if (existing != null) {
       if (existing.pendingClose) {

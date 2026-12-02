@@ -57,6 +57,36 @@ void main() {
     expect(r.native.sessions, hasLength(1), reason: 'no session of its own');
   });
 
+  test('a reader with an owner opens its views as that owner\'s, so the session\'s owner can close what it left', () async {
+    final r = Rig();
+    final left = ScreenSession.reader(r.owner.handle, protocol: ScreenProtocol.rdp, native: r.native, every: every, viewOwner: 7);
+    final other = ScreenSession.reader(r.owner.handle, protocol: ScreenProtocol.rdp, native: r.native, every: every, viewOwner: 8);
+    final nobodys = r.reader();
+    addTearDown(other.close);
+    addTearDown(nobodys.close);
+    expect(r.owner.openViews, 3);
+    expect(r.engine.viewOwners.values.toSet(), {7, 8});
+    // Another part of the picture: the view it opens for it is its owner's too.
+    left.showPart(0, 0, 640, 400);
+    expect(r.owner.openViews, 3);
+    expect(r.engine.viewOwners.values.where((o) => o == 7), hasLength(1));
+
+    // The reader is gone with its engine and closed nothing: its owner's number closes its view,
+    // and nobody else's.
+    expect(r.owner.closeViewsOf(7), 1);
+    expect(r.owner.openViews, 2);
+    expect(r.owner.closeViewsOf(7), 0, reason: 'twice is once');
+    expect(r.owner.closeViewsOf(0), 0, reason: 'a view with no owner is closed by its reader only');
+    expect(r.owner.openViews, 2);
+    // What is left of the reader finds its view gone and ends, as when its session ends.
+    await looks(40);
+    expect(left.isClosed, isTrue);
+    expect(other.isClosed, isFalse);
+    expect(nobodys.isClosed, isFalse);
+    expect(r.owner.isClosed, isFalse);
+    expect(r.owner.openViews, 2);
+  });
+
   test('it finds new pixels by looking, says so once, and hands the frame over when asked', () async {
     final r = Rig();
     final reader = r.reader();

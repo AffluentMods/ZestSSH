@@ -92,11 +92,15 @@ class ScreenViewport {
   Offset _clamp(Offset o) {
     final s = scale, inner = _inner;
     // [slack]: how far up the picture may go past its bounds (the keyboard).
-    double axis(double v, double content, double view, double innerStart, double innerExtent, double slack) {
+    // [lift]: how much of the view's bottom a sheet covers, which a picture
+    // that fits moves up out from under ([liftedBottom]).
+    double axis(double v, double content, double view, double innerStart, double innerExtent, double slack,
+        {double lift = 0}) {
       // Smaller than the safe area: centred in it, on a whole logical pixel.
       // (A hair over, as 800 x 0.51375 comes out, is still the same size.)
       if (content <= innerExtent + 1e-6) {
-        final centred = (innerStart + math.max(0.0, innerExtent - content) / 2).floorToDouble();
+        var centred = (innerStart + math.max(0.0, innerExtent - content) / 2).floorToDouble();
+        if (lift > 0) centred = math.max(0.0, math.min(centred, (view - lift - content).floorToDouble()));
         return slack == 0 ? centred : v.clamp(centred - slack, centred);
       }
       // Larger: anywhere that leaves no gap inside the view.
@@ -106,9 +110,17 @@ class ScreenViewport {
 
     return Offset(
       axis(o.dx, remoteWidth * s, _view.width, inner.left, inner.width, 0),
-      axis(o.dy, remoteHeight * s, _view.height, inner.top, inner.height, _obscuredBottom),
+      axis(o.dy, remoteHeight * s, _view.height, inner.top, inner.height, _obscuredBottom, lift: _liftedBottom),
     );
   }
+
+  /// The bottom of the view a sheet over the picture covers (a phone's
+  /// screen options), in logical pixels: a picture that fits moves up so its
+  /// bottom is above it (never above the view's top), and comes back as it
+  /// goes to 0. A larger picture is left where it is panned to.
+  double get liftedBottom => _liftedBottom;
+  double _liftedBottom = 0;
+  set liftedBottom(double value) => _liftedBottom = math.max(0, value);
 
   /// The remote pixel under [local] (a point in the view), inside the screen.
   (int, int) toRemote(Offset local) {

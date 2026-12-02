@@ -509,6 +509,45 @@ void main() {
       }
     });
 
+    // A report from an iPhone Duo: Paste, and Claude Code answered as it does
+    // Ctrl+V (0x16). A paste of one character with Ctrl held went as its
+    // control character, and a longer paste left Ctrl held for the next
+    // letter typed.
+    test('a paste with Ctrl held on the key row goes as it came, one character too, and lets go of Ctrl', () async {
+      final a = await open('h1');
+      await flush();
+      at(a).clear();
+      final held = container.read(mobileSoftKeyModifierProvider.notifier);
+      held.state = SoftKeyModifier.ctrl;
+      term(a).paste('v');
+      expect(held.state, SoftKeyModifier.none);
+      term(a).textInput('v');
+      held.state = SoftKeyModifier.ctrl;
+      term(a).paste('claude --help');
+      expect(held.state, SoftKeyModifier.none, reason: 'a longer paste lets go too');
+      term(a).textInput('v');
+      // In brackets, where the program asked for them.
+      await shows(a, '$esc[?2004h', when: () => term(a).bracketedPasteMode);
+      held.state = SoftKeyModifier.alt;
+      term(a).paste('v');
+      expect(held.state, SoftKeyModifier.none);
+      await flush();
+      expect(got(a), 'vvclaude --helpv$esc[200~v$esc[201~');
+      expect(got(a), isNot(contains('\x16')));
+    });
+
+    test('a paste of nothing sends nothing, not an empty paste', () async {
+      final a = await open('h1');
+      await shows(a, '$esc[?2004h', when: () => term(a).bracketedPasteMode);
+      await flush();
+      at(a).clear();
+      term(a).paste('');
+      term(a).paste('\x16\x1b');
+      term(a).textInput('x');
+      await flush();
+      expect(got(a), 'x');
+    });
+
     test('a key row modifier set meanwhile is not used up by what a terminal receives', () async {
       final (a, b, _, _) = await typingTogether();
       // The answer to its own host must not use it up either.

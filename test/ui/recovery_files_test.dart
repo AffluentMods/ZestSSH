@@ -93,6 +93,17 @@ void main() {
       }
     });
 
+    test("icacls' listing is read as who each entry is for, names with spaces and bare SIDs too", () {
+      const path = r'C:\Temp\codes.txt';
+      const listing = 'C:\\Temp\\codes.txt DESKTOP-1\\Sandbox Users:(RX)\r\n'
+          '                    S-1-15-3-2968813833-811790644:(F)\r\n'
+          '                    NT AUTHORITY\\SYSTEM:(F)\r\n'
+          '                    DESKTOP-1\\alex:(R,W)\r\n'
+          '\r\nSuccessfully processed 1 files; Failed processing 0 files\r\n';
+      expect(icaclsEntriesOf(path, listing),
+          [r'DESKTOP-1\Sandbox Users', 'S-1-15-3-2968813833-811790644', r'NT AUTHORITY\SYSTEM', r'DESKTOP-1\alex']);
+    });
+
     test('a file that is not there cannot be kept private', () async {
       expect(await restrictFileToOwner(File('${tmp.path}${Platform.pathSeparator}gone.txt')), isFalse);
     });

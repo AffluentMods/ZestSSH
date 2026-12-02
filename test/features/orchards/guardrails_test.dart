@@ -9,6 +9,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
+import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart' show teamLogCrateIn;
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
@@ -157,15 +158,17 @@ void main() {
       expect(await screenCarrierRouteIn(db, (await db.connectionsDao.getById('h-edit'))!), isNull,
           reason: 'an SSH host has no carrier');
 
-      // The screen itself only at Connect, its carrier at Edit: refused.
-      await requirePasswordHostIn(db, 'k-connect', 's-through-edit');
+      // The screen itself only at Connect, its carrier at Edit: refused,
+      // named or found on the way (its Connect via).
+      await expectLater(requirePasswordHostIn(db, 'k-connect', 's-through-edit'),
+          refusedWith(gl10n.orchardPasswordWrongHost));
       await expectLater(requirePasswordHostIn(db, 'k-connect', 's-through-edit', carrierId: viaEdit.id),
           refusedWith(gl10n.orchardPasswordWrongHost), reason: 'it could point the carrier at an SSH server of its own');
       await requirePasswordHostIn(db, 'k-connect', 's-through-connect', carrierId: 'c-connect');
       await requirePasswordHostIn(db, 'k-use', 's-through-edit', carrierId: 'h-edit');
 
       // Asking again.
-      expect(await passwordAsksAgainIn(db, 'k-ask', 's-through-edit'), isFalse);
+      expect(await passwordAsksAgainIn(db, 'k-ask', 's-through-edit'), isTrue);
       expect(await passwordAsksAgainIn(db, 'k-ask', 's-through-edit', carrierId: 'h-edit'), isTrue);
       expect(await passwordAsksAgainIn(db, 'k-ask', 's-through-connect', carrierId: 'c-connect'), isFalse);
 
@@ -175,6 +178,57 @@ void main() {
       expect(await route('s-through-gone'), (id: 'h-gone', via: null));
       await expectLater(requirePasswordHostIn(db, 'k-connect', 's-through-gone', carrierId: 'h-gone'),
           refusedWith(gl10n.orchardPasswordWrongHost));
+    });
+
+    test('a hidden password goes to no host reached through one this account may change: a jump host, a '
+        "network rule's, a network's Reach via", () async {
+      final at = DateTime.utc(2026);
+      Future<void> host(String id, {String? via}) => db.into(db.connections).insert(ConnectionsCompanion.insert(
+            id: id, label: id, host: '192.168.20.10', connectViaId: Value(via), createdAt: at, updatedAt: at));
+      await host('h-edit');
+      await host('j-connect');
+      await host('t-direct');
+      await host('t-via-edit', via: 'h-edit');
+      await host('t-via-connect', via: 'j-connect');
+      await host('t-two-hops', via: 'j-onward');
+      await host('j-onward', via: 'h-edit');
+      await host('t-rule');
+      // A network rule's jump hosts (written before the host is placed:
+      // its rules are the host's).
+      // (Its Reach via is read only once the network is in the host's vault.)
+      await db.customStatement('INSERT INTO networks (id, name, icon_code_point, bring_up_vpn, created_at, updated_at) VALUES (?, ?, 1, ?, 0, 0)',
+          ['office', 'Office', 'h-edit']);
+      await db.customStatement(
+          'INSERT INTO host_network_overrides (id, connection_id, network_id, jump_chain_json, created_at, updated_at) '
+          'VALUES (?, ?, ?, ?, 0, 0)',
+          ['r-1', 't-rule', 'office', '["h-edit"]']);
+      for (final id in ['j-connect', 't-direct', 't-via-edit', 't-via-connect', 't-two-hops', 'j-onward', 't-rule']) {
+        await CratePlacement(db).place('host', id, _hostsConnect);
+      }
+
+      await requirePasswordHostIn(db, 'k-connect', 't-direct');
+      await requirePasswordHostIn(db, 'k-connect', 't-via-connect');
+      await expectLater(requirePasswordHostIn(db, 'k-connect', 't-via-edit'), refusedWith(gl10n.orchardPasswordWrongHost),
+          reason: "the jump host's address is where the way to the host goes");
+      await expectLater(requirePasswordHostIn(db, 'k-connect', 't-two-hops'), refusedWith(gl10n.orchardPasswordWrongHost),
+          reason: "followed as each hop's own Connect via is");
+      expect(await routeOfIn(db, 't-two-hops'), ['t-two-hops', 'j-onward', 'h-edit']);
+      // Shown at Use: anywhere, as before. Asking again counts every hop.
+      await requirePasswordHostIn(db, 'k-use', 't-via-edit');
+      expect(await passwordAsksAgainIn(db, 'k-ask', 't-via-connect'), isFalse);
+      expect(await passwordAsksAgainIn(db, 'k-ask', 't-via-edit'), isTrue);
+
+      // A network rule's jump hosts.
+      await expectLater(requirePasswordHostIn(db, 'k-connect', 't-rule'), refusedWith(gl10n.orchardPasswordWrongHost));
+
+      // A network's Reach via host, for a host with no Connect via of its
+      // own, where the network is in the host's vault.
+      await requirePasswordHostIn(db, 'k-connect', 't-direct');
+      await CratePlacement(db).place('network', 'office', _hostsConnect);
+      await expectLater(requirePasswordHostIn(db, 'k-connect', 't-direct'), refusedWith(gl10n.orchardPasswordWrongHost));
+      await requirePasswordHostIn(db, 'k-connect', 't-via-connect');
+      // In your Tree, nothing of this.
+      expect(await routeOfIn(tree, 't-via-edit'), ['t-via-edit']);
     });
 
     test('held back by the rules, every Crate asks again: a switch changed meanwhile cannot reach this device',
@@ -202,6 +256,78 @@ void main() {
       expect(await hostAllowsIn(tree, 'h-bare', CrateSwitches.sftp), isTrue, reason: 'your Tree');
       expect(await hostAllowsIn(null, 'h-edit', CrateSwitches.sftp), isFalse, reason: 'its Orchard closed');
       expect(await hostAllowsIn(null, null, CrateSwitches.sftp), isTrue, reason: 'a quick connect');
+    });
+
+    test("a Crate's key carries its Crate's rules wherever it signs in away from its Crate's hosts: SFTP, port "
+        "forwarding and session logs are the stricter of the host's Crate and the key's, for its default key, an "
+        "other account, a network rule's key and a jump host's", () async {
+      await db.customStatement('UPDATE orchard_sync_control SET applying = 1 WHERE id = 1');
+      final at = DateTime.utc(2026);
+      Future<void> key(String id) => db.identitiesDao.insertIdentity(IdentitiesCompanion.insert(
+          id: id, label: id, username: 'deploy', authMethod: 'publicKey', createdAt: at));
+      Future<void> host(String id, {String? key, String? via}) => db.into(db.connections).insert(
+          ConnectionsCompanion.insert(
+              id: id,
+              label: id,
+              host: '192.168.10.5',
+              identityId: Value(key),
+              connectViaId: Value(via),
+              createdAt: at,
+              updatedAt: at));
+      Future<void> place(String kind, String key, String crateId) => db.customStatement(
+          'INSERT OR REPLACE INTO crate_items_meta (kind, item_key, crate_id, server_revision) VALUES (?, ?, ?, 1)',
+          [kind, key, crateId]);
+      // The key of a Crate with SFTP and port forwarding off, and one of the
+      // Crate the copies are in.
+      await key('k-strict');
+      await key('k-own');
+      await place('key', 'k-strict', _hostsBare);
+      await place('key', 'k-own', _hostsConnect);
+      // The original, in the key's own Crate.
+      await host('orig', key: 'k-strict');
+      await place('host', 'orig', _hostsBare);
+      // Copies in another Crate: by its default key, an other account, a
+      // network rule's key, and a jump host signed in to with it.
+      await host('copy', key: 'k-strict');
+      await host('acct', key: 'k-own');
+      await db.into(db.hostAccounts)
+          .insert(HostAccountsCompanion.insert(connectionId: 'acct', identityId: 'k-strict', position: 0));
+      await host('rule', key: 'k-own');
+      await db.customStatement('INSERT INTO networks (id, name, icon_code_point, created_at, updated_at) '
+          "VALUES ('office', 'Office', 1, 0, 0)");
+      await db.customStatement(
+          'INSERT INTO host_network_overrides (id, connection_id, network_id, identity_id, created_at, updated_at) '
+          "VALUES ('r-k', 'rule', 'office', 'k-strict', 0, 0)");
+      await host('jump-copy', key: 'k-strict');
+      await host('through-copy', key: 'k-own', via: 'jump-copy');
+      // Through the original: the key signs in on a host of its own Crate,
+      // which judges that hop as it always did.
+      await host('through-orig', key: 'k-own', via: 'orig');
+      await host('plain', key: 'k-own');
+      for (final id in ['copy', 'acct', 'rule', 'jump-copy', 'through-copy', 'through-orig', 'plain']) {
+        await place('host', id, _hostsConnect);
+      }
+      await db.customStatement('UPDATE orchard_sync_control SET applying = 0 WHERE id = 1');
+
+      for (final id in ['copy', 'acct', 'rule', 'jump-copy', 'through-copy']) {
+        expect(await keyVaultsOnRouteIn(db, id), {_hostsBare}, reason: id);
+        expect(await hostAllowsIn(db, id, CrateSwitches.sftp), isFalse, reason: '$id: the key\'s Crate has no SFTP');
+        expect(await hostAllowsIn(db, id, CrateSwitches.forward), isFalse, reason: id);
+        expect(await teamLogCrateIn(db, id, (c) async => c == _hostsBare), _hostsBare,
+            reason: "$id: logged where the key's Crate logs sessions");
+      }
+      for (final id in ['through-orig', 'plain']) {
+        expect(await keyVaultsOnRouteIn(db, id), isEmpty, reason: id);
+        expect(await hostAllowsIn(db, id, CrateSwitches.sftp), isTrue, reason: id);
+        expect(await hostAllowsIn(db, id, CrateSwitches.forward), isTrue, reason: id);
+        expect(await teamLogCrateIn(db, id, (c) async => c == _hostsBare), isNull, reason: id);
+      }
+      // The host's own Crate logs: its log, as before.
+      expect(await teamLogCrateIn(db, 'copy', (c) async => true), _hostsConnect);
+      expect(await keyVaultAwayIn(db, 'k-strict', 'orig'), isNull, reason: 'at home');
+      expect(await keyVaultAwayIn(db, 'k-strict', 'copy'), _hostsBare);
+      expect(await keyVaultAwayIn(db, 'k-gone', 'copy'), isNull, reason: 'a key that is not there');
+      expect(await keyVaultsOnRouteIn(tree, 'copy'), isEmpty, reason: 'your Tree');
     });
   });
 

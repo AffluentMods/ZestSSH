@@ -2,7 +2,9 @@
 // Its picture (ScreenView) under a slim toolbar; the host's saved scaling and
 // view only applied as it opens. While the picture has the focus every key
 // goes to the remote, the app's shortcuts too; F8 opens the screen menu and
-// lets go of the keyboard. A tab not in front, a window hidden or minimized,
+// lets go of the keyboard. The pull tab on the picture's end edge and the
+// toolbar's Menu button open the same panel, and leave the keyboard with the
+// picture once it closes. A tab not in front, a window hidden or minimized,
 // the pane gone (another section shown), and recording mode's cover pause
 // the screen: the server sends nothing until it is seen again, then the whole
 // picture. Connecting, dropped and ended are the terminal's own views (the
@@ -11,7 +13,16 @@
 // The clipboard (screen_clipboard.dart): the remote's comes to this computer
 // while it is shared and recording mode is off; this computer's goes to the
 // remote as the picture takes the keyboard, if it changed since it last went.
-// The toolbar's switch keeps this computer's choice for the host.
+// The toolbar's switch keeps this computer's choice for the host. The link,
+// view only and whether the server sends are the session's
+// (screen_session_views.dart), not this pane's: they hold while another view
+// of the session is there (the pane that replaces this one in a split or a
+// join, a window of its own while the main window shows no pane).
+//
+// On a tablet's large screen (the computer's shell at touch size) the toolbar
+// has the phone's on-screen keyboard as well (ScreenSoftKeyboard, with its row
+// of Ctrl, Alt, Esc, Tab and the arrows under the picture), until a hardware
+// keyboard is typed on (HardwareKeyboardUse, as a terminal's row of keys).
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
@@ -27,6 +38,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/view/screen_full_screen.dart';
 import 'package:zestssh/features/screens/session/screen_clipboard.dart';
 import 'package:zestssh/features/screens/session/screen_round_trip.dart';
+import 'package:zestssh/features/screens/session/screen_session_views.dart';
 import 'package:zestssh/features/screens/details/screen_session_details.dart';
 import 'package:zestssh/features/screens/displays/screen_display_bars.dart';
 import 'package:zestssh/features/screens/hints/screen_held_line.dart';
@@ -34,6 +46,7 @@ import 'package:zestssh/features/screens/hints/screen_hint.dart';
 import 'package:zestssh/features/screens/menu/screen_text_size.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/features/screens/phone/phone_screen_view.dart' show screenTouchPrefKey;
+import 'package:zestssh/features/screens/phone/screen_key_bar.dart';
 import 'package:zestssh/features/screens/phone/screen_mouse_bar.dart';
 import 'package:zestssh/features/screens/menu/screen_session_panel.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
@@ -42,6 +55,8 @@ import 'package:zestssh/features/screens/session/screen_shell_service.dart';
 import 'package:zestssh/features/screens/session/screen_target.dart' show DirectTlsTarget;
 import 'package:zestssh/features/screens/view/screen_controller.dart';
 import 'package:zestssh/features/screens/view/screen_privacy_cover.dart';
+import 'package:zestssh/features/screens/view/screen_pull_tab.dart';
+import 'package:zestssh/features/screens/view/screen_soft_keyboard.dart';
 import 'package:zestssh/features/screens/view/screen_sound_gate.dart';
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart';
@@ -58,6 +73,10 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/window_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/session_chrome.dart' show confirmDisconnectSession;
+import 'package:zestssh/ui/screens/editor/editor_workspace.dart' show editorWorkspaceProvider;
+import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart' show hardwareKeyboardUseProvider;
+import 'package:zestssh/config/official_identity.dart' show kZestDocsOrigin;
+import 'package:zestssh/ui/widgets/guide_help_button.dart' show openGuide;
 import 'package:zestssh/ui/widgets/redacted_text.dart' show RedactableDisplay;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform, isTouchLayout;
@@ -118,14 +137,26 @@ class ScreenPane extends ConsumerStatefulWidget {
   ConsumerState<ScreenPane> createState() => _ScreenPaneState();
 }
 
-class _ScreenPaneState extends ConsumerState<ScreenPane> {
+class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObserver {
   final _focus = FocusNode(debugLabel: 'remote screen');
   late final AppLifecycleListener _life;
   bool _windowHidden = false;
 
   ScreenController? _c;
   ScreenSession? _session;
+
+  /// What the views of [_session] share, and its clipboard link (the
+  /// session's own: this pane is one of the views that share it).
+  ScreenSessionViews? _views;
   ScreenClipboardLink? _clip;
+
+  /// A tablet's on-screen keyboard for the remote (the phone's), and whether
+  /// it is up with its row of keys.
+  ScreenSoftKeyboard? _soft;
+  bool _keysShown = false;
+
+  /// The keyboard's height as last seen, to tell when it went away by itself.
+  double _lastKeyboardInset = 0;
 
   /// The person's choices in this tab, kept across a reconnect; the host's
   /// saved ones until they change them.
@@ -171,6 +202,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final now = WidgetsBinding.instance.lifecycleState;
     _windowHidden = now == AppLifecycleState.hidden || now == AppLifecycleState.paused;
     _life = AppLifecycleListener(
@@ -188,18 +220,6 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     _focus.addListener(_onFocus);
     unawaited(_countMonitors());
     ScreenWindows.instance.shown.addListener(_onOwnWindows);
-    // The picture of its own window took the keyboard: this computer's
-    // clipboard goes to the remote, as when the tab's picture takes it.
-    ScreenWindows.instance.onWindowFocus(widget.sessionId, () {
-      if (!mounted || !_inOwnWindow || _covered || (_viewOnly ?? false) || _sendsOnPaste) return;
-      unawaited(_clip?.sendLocal());
-    });
-    // Its person pastes into the picture of its own window: the same, and
-    // the window's key waits for it.
-    ScreenWindows.instance.onWindowPaste(widget.sessionId, () async {
-      if (!mounted || !_inOwnWindow) return;
-      await _sendForPaste();
-    });
   }
 
   /// This screen is shown in a window of its own now (4.0): the
@@ -248,6 +268,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
         displayCount: c.displayCount,
         smoothScaling: c.smoothScaling,
         commandAsControl: c.keyboard.commandAsControl,
+        engineTexture: screenTextureForWindow(ref),
         clipboardOnPaste: _sendsOnPaste,
         panelFolded: [for (final g in ref.read(screenPanelFoldedProvider)) g.name],
         displayKeys: _displayKeys(),
@@ -276,6 +297,67 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     await _clip?.sendLocal();
   }
 
+  // A tablet's on-screen keyboard: the phone's (screen_soft_keyboard.dart),
+  // its text and deletions typed on the remote as keys, with the phone's row
+  // of keys under the picture.
+
+  /// Whether the toolbar offers it: on a touch screen, not in full screen,
+  /// and not once a hardware keyboard was typed on ([hardwareRowHidden]: it
+  /// is offered again after a tap on the picture once none was for a while,
+  /// as a terminal's row of keys comes back), unless it is up now.
+  bool _softKeyboardOffered({required bool hardwareRowHidden}) =>
+      isTouchLayout && _soft != null && !_fullScreen && (_keysShown || !hardwareRowHidden);
+
+  void _toggleKeys() {
+    final soft = _soft;
+    if (soft == null) return;
+    if (_keysShown) {
+      _hideKeys();
+      return;
+    }
+    if ((_viewOnly ?? false) || _covered) return;
+    // Asked for: as a terminal's Show keyboard key, it stays offered after a
+    // hardware key until one is typed again.
+    ref.read(hardwareKeyboardUseProvider.notifier).wantSoftKeyboard();
+    setState(() => _keysShown = true);
+    soft.show(appearance: Theme.of(context).brightness);
+    // The picture keeps the keyboard's own keys (a hardware key still goes).
+    _takeKeyboardSoon();
+  }
+
+  /// Puts the on-screen keyboard and its row away ([rebuild] false: in a
+  /// build, or where one follows).
+  void _hideKeys({bool rebuild = true}) {
+    if (!_keysShown) return;
+    _soft?.hide();
+    if (rebuild && mounted) {
+      setState(() => _keysShown = false);
+    } else {
+      _keysShown = false;
+    }
+  }
+
+  /// The keyboard went away by itself (Android's Back, the iPad's own key):
+  /// its row goes with it.
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final inset = View.of(context).viewInsets.bottom;
+    final went = _keysShown && _lastKeyboardInset > 0 && inset == 0;
+    _lastKeyboardInset = inset;
+    if (went) _hideKeys();
+  }
+
+  /// A key from a keyboard that reached the picture on a touch screen: a
+  /// hardware keyboard's is noted, and the on-screen keyboard is no longer
+  /// offered (Android's on-screen keyboard sends some characters as keys
+  /// while it is up: those say nothing then).
+  void _noteKey(KeyEvent e) {
+    if (!isTouchLayout || !mounted) return;
+    ref.read(hardwareKeyboardUseProvider.notifier).key(e,
+        softKeyboardOpen: defaultTargetPlatform == TargetPlatform.android && _keysShown);
+  }
+
   void _setWindowHidden(bool hidden) {
     _windowHidden = hidden;
     _sync();
@@ -302,6 +384,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
   // Ctrl+Alt+Break lead out (ScreenFullScreenFrame).
   final _portal = OverlayPortalController();
   final _bodyKey = GlobalKey(debugLabel: 'screen-pane-body');
+
+  /// The picture's area (beside the displays' strip), for where the open
+  /// panel's pull tab sits.
+  final _pictureAreaKey = GlobalKey(debugLabel: 'screen-pane-picture-area');
   bool _fullScreen = false;
 
   /// Whether going full screen is what put the window into the system's
@@ -442,6 +528,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       }
       if (!mounted) return;
       _enteredWindowFullScreen = !was;
+      // The on-screen keyboard's row stays in the tab, under the full screen.
+      _hideKeys(rebuild: false);
       setState(() => _fullScreen = true);
       _portal.show();
       _sayFullScreen(true);
@@ -479,27 +567,49 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     _detach();
     _session = session;
     if (session == null || shell == null) return;
+    // Whether this device draws a screen as one texture: its setting, as a view starts.
+    screenDrawingAtStart(ref);
     final c = ScreenController(session, decodeTile: ScreenPane.debugDecodeTile)
       ..measureRoundTrip = screenRoundTripOf(shell)
       ..soundWanted = _soundWanted;
-    _clip = ScreenClipboardLink(
-      session,
-      on: screenClipboardOnFor(ref.read(sharedPreferencesProvider), shell.options,
+    final views = _views = ScreenSessionViews.of(session);
+    // Recording mode is asked of the app's state, not of this pane: the link
+    // outlives the pane while a window of its own shows the session. With no
+    // state left to ask, nothing is taken and nothing is sent.
+    final app = ProviderScope.containerOf(context, listen: false);
+    final sessionId = widget.sessionId;
+    bool asked(bool Function() read) {
+      try {
+        return read();
+      } catch (_) {
+        return true;
+      }
+    }
+
+    views.clipboardOnPaste = shell.options.clipboardOnPaste;
+    _clip = views.shareClipboard(
+      this,
+      on: () => screenClipboardOnFor(ref.read(sharedPreferencesProvider), shell.options,
           inTeam: shell.inTeam, connectionId: shell.connectionId),
-      recording: () => mounted && ref.read(recordingModeProvider),
-      // Seen: this tab in front, the window shown and in front, nothing over
-      // it; or its picture in a window of its own while that window is in
-      // front by its own word, whatever the main window shows (recording
-      // mode's cover brings it back here). A window behind another program,
-      // or minimised, takes nothing from the remote's clipboard.
+      recording: () => asked(() => app.read(recordingModeProvider)),
+      covered: () => asked(() => screenCoveredWhileRecording(
+            recording: app.read(recordingModeProvider),
+            behaviour: app.read(screenRecordingBehaviourProvider),
+            shown: app.read(screenShownWhileRecordingProvider).contains(sessionId),
+          )),
+      // Seen here: this tab in front, the window shown and in front, nothing
+      // over it. (Its picture in a window of its own is seen while that
+      // window is in front by its own word, which the window's own part of
+      // the link answers, whatever the main window shows.) A window behind
+      // another program, or minimised, takes nothing from the remote's
+      // clipboard.
       shown: () =>
           mounted &&
           !_covered &&
-          (_inOwnWindow
-              ? ScreenWindows.instance.isFront(widget.sessionId)
-              : (widget.visible &&
-                  !_windowHidden &&
-                  WidgetsBinding.instance.lifecycleState != AppLifecycleState.inactive)),
+          !_inOwnWindow &&
+          _seen &&
+          !_windowHidden &&
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.inactive,
       onRemoteTooLarge: () {
         if (mounted) showTopSnackBar(context, AppLocalizations.of(context)!.screenClipboardRemoteTooLarge);
       },
@@ -519,6 +629,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     // The limit picked here before stays across a reconnect; else the host's.
     c.frameLimit = _frameLimit ??= shell.options.frameLimit;
     c.keyboard.commandAsControl = _mac && ref.read(screenCommandAsControlProvider);
+    // Counted for the session's connection log (numbers only).
+    c.keyboard.counts = shell.keyCounts;
     c.smoothScaling = ref.read(screenSmoothScalingProvider);
     // RDP: the remote's screen follows the tab's size where the host says so
     // (or it was picked here before), shown fitted until it has.
@@ -529,13 +641,25 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       setState(() => _resizeRemote = false);
       showTopSnackBar(context, AppLocalizations.of(context)!.screenResizeUnavailable);
     };
-    c.viewOnly = _viewOnly ??= shell.options.viewOnly;
+    // View only is the session's: as its person last set it in any view of
+    // it (the pane before this one, its own window). A session nobody has
+    // said it for starts with this tab's from before a reconnect, else the
+    // host's saved option.
+    final viewOnly = _viewOnly = views.viewOnly.value ?? _viewOnly ?? shell.options.viewOnly;
+    views.viewOnly
+      ..value = viewOnly
+      ..addListener(_onSessionViewOnly);
+    c.viewOnly = viewOnly;
     c.keyboard.onPaste = shell.options.clipboardOnPaste ? _sendForPaste : null;
     // Shown in a window of its own (the area was left and come back to
     // meanwhile): this view takes nothing, and does not stop the server.
     c.idle = _inOwnWindow;
     final kept = _kept;
-    if (kept != null) c.restore(kept);
+    if (kept != null) {
+      c.restore(kept);
+      // (What this tab's view was left at; view only is the session's.)
+      c.viewOnly = viewOnly;
+    }
     // On a touch screen (a tablet in the computer layout): the finger's way
     // this host was last given on this device, else Settings' (4.2; the pane
     // took fingers as Touch whatever either said).
@@ -549,6 +673,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       };
     }
     _c = c;
+    c.addListener(_onController);
+    _soft = isTouchLayout ? ScreenSoftKeyboard(c.keyboard) : null;
     // Reconnected while on all monitors: the new controller asks for one
     // display per monitor again.
     final spanned = _spanDisplays;
@@ -556,34 +682,81 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     // This view holds the sound from now on (what a window of its own held
     // for it while no tab showed it comes back here).
     ScreenSoundGate.of(session).release(ScreenSoundGate.ownWindow(widget.sessionId));
-    // Paused by a view of it that went (the area left for another section
-    // and come back to): its whole picture again.
-    if (session.isPaused) session.resume();
+    // (A session paused by a view of it that went, the area left for another
+    // section and come back to, sends again as its new controller is made:
+    // the whole picture.)
     _sync();
     if (widget.front) _takeKeyboardSoon();
   }
 
+  /// View only was set in another view of the session (its own window).
+  void _onSessionViewOnly() {
+    final now = _views?.viewOnly.value;
+    if (now == null || now == _viewOnly) return;
+    _viewOnly = now;
+    _c?.viewOnly = now;
+    if (!mounted) return;
+    // Nothing is typed in view only: the on-screen keyboard goes.
+    if (now) _hideKeys(rebuild: false);
+    setState(() {});
+  }
+
   void _detach() {
-    _clip?.dispose();
+    // This pane's part of the session's clipboard: the link itself goes with
+    // the last view of the session, not with this one.
+    _views?.viewOnly.removeListener(_onSessionViewOnly);
+    _views?.leaveClipboard(this);
+    _views = null;
     _clip = null;
+    _soft?.hide();
+    _soft = null;
+    _keysShown = false;
     final c = _c;
     if (c == null) return;
+    c.removeListener(_onController);
     if (c.viewport.hasRemote) _kept = c.kept();
     // Shown in a window of its own: that window is seen, and plays its sound
     // on (until it closes, or the lock or recording mode silences it:
     // screen_sound_guard.dart). Otherwise the sound stops with this view.
     if (_inOwnWindow) c.handSoundToOwnWindow(widget.sessionId);
-    // Nobody sees it now: the server stops sending until a view comes back.
+    // This view sees it no more: the server stops sending until a view comes
+    // back, unless another view of the session shows it now.
     c.pause();
     c.dispose();
     _c = null;
   }
 
+  /// Whether the picture was zoomed in as the pane last drew its bar (which
+  /// offers the whole screen again while it is).
+  bool _zoomedDrawn = false;
+
+  /// The controller moved on (a pinch, a frame): the bar is drawn again where
+  /// the zoom came or went.
+  void _onController() {
+    final zoomed = _c?.viewport.isZoomed ?? false;
+    if (zoomed != _zoomedDrawn && mounted) setState(() {});
+  }
+
+  /// The whole screen again: the zoom goes, the scaling stays.
+  void _wholeScreen() {
+    _c?.resetZoom();
+    setState(() {});
+    _takeKeyboardSoon();
+  }
+
+  /// The in-app editor is in front of the terminals' area, which stays
+  /// mounted behind it: nothing of this pane is seen then.
+  bool _behindEditor = false;
+
+  /// On screen: the tab in front (or its pane shown in a split), and not
+  /// behind the editor.
+  bool get _seen => widget.visible && !_behindEditor;
+
   /// Paused unless it is seen.
   void _sync() {
     final c = _c;
     if (c == null) return;
-    if (widget.visible && !_windowHidden && !_covered) {
+    if (_seen && !_windowHidden && !_covered) {
       c.resume();
     } else {
       c.pause();
@@ -596,20 +769,45 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     _attach();
     if (old.visible != widget.visible) _sync();
     if (widget.front && !old.front) _takeKeyboardSoon();
+    // Another tab or pane has the keyboard now: the on-screen one goes.
+    if (old.front && !widget.front) _hideKeys(rebuild: false);
   }
 
   /// The keyboard to the picture, once this frame is laid out: not under a
-  /// dialog or the menu, not while it is covered.
+  /// dialog or the menu, not while it is covered. Under a dialog (a question
+  /// asked in the main window while a screen reached through an SSH host
+  /// connects) it is owed, and taken when the dialog has gone
+  /// ([didChangeDependencies]): refused once and never asked again, keys
+  /// typed after the question went nowhere until the picture was clicked.
   void _takeKeyboardSoon() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.front || _covered || _menuOpen || _c == null) return;
-      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+        _keyboardOwed = true;
+        return;
+      }
+      _keyboardOwed = false;
       _focus.requestFocus();
     });
   }
 
+  /// The picture asked for the keyboard under a dialog ([_takeKeyboardSoon]).
+  bool _keyboardOwed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // (Read here so a dialog going calls this again.)
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    if (_keyboardOwed && current) {
+      _keyboardOwed = false;
+      _takeKeyboardSoon();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     WindowService.fullscreen.removeListener(_onFullscreen);
     unawaited(_displays?.cancel());
     // Closed while on all monitors: the window is put back.
@@ -635,7 +833,6 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     }
     _focus.removeListener(_onFocus);
     ScreenWindows.instance.shown.removeListener(_onOwnWindows);
-    ScreenWindows.instance.onWindowFocus(widget.sessionId, null);
     _life.dispose();
     _detach();
     _focus.dispose();
@@ -664,6 +861,12 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     setState(() => _menuOpen = true);
     _menuNotifier.value = _menuState(keyboardHeld: held);
     final c = _c;
+    // The panel's pull tab at the height of the picture's own (its middle),
+    // in the tab, a split's pane or full screen alike.
+    final area = _pictureAreaKey.currentContext?.findRenderObject();
+    final tabCentreY = area is RenderBox && area.hasSize && area.attached
+        ? area.localToGlobal(area.size.center(Offset.zero)).dy
+        : null;
     await showScreenPanel(
       context,
       state: _menuNotifier,
@@ -674,6 +877,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       menuKey: ref.read(screenMenuKeyProvider),
       displays: c?.displays,
       onDisplay: c?.showDisplay,
+      pullTab: true,
+      pullTabCentreY: tabCentreY,
     );
     if (!mounted) return;
     setState(() => _menuOpen = false);
@@ -698,6 +903,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
         touchMode: isTouchLayout ? _c?.touchMode : null,
         mouseButtonsOn: ref.read(screenMouseBarProvider),
         fit: _fit ?? ScreenFit.fit,
+        zoomed: _c?.viewport.isZoomed ?? false,
         viewOnly: _viewOnly ?? false,
         fullScreen: _fullScreen,
         allMonitorsOffered: (defaultTargetPlatform == TargetPlatform.windows || ScreenPane.debugSpanner != null) &&
@@ -770,6 +976,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
         case ScreenAction.viewOnly:
           setState(() => _viewOnly = !(_viewOnly ?? false));
           c?.viewOnly = _viewOnly!;
+          // The session's, for every view of it.
+          _views?.viewOnly.value = _viewOnly;
+          // Nothing is typed in view only: the on-screen keyboard goes.
+          if (_viewOnly!) _hideKeys();
         case ScreenAction.fullScreen:
           await _setFullScreen(!_fullScreen);
           return;
@@ -903,11 +1113,24 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
       shown: ref.watch(screenShownWhileRecordingProvider).contains(widget.sessionId),
     );
     final menuKey = ref.watch(screenMenuKeyProvider);
+    // Behind the editor (the area is kept, off stage): as a tab behind
+    // another, paused, and nothing of the remote's clipboard is taken.
+    final behindEditor = ref.watch(editorWorkspaceProvider.select((w) => w.hostedInShell && w.front));
+    if (behindEditor != _behindEditor) {
+      _behindEditor = behindEditor;
+      // (Paused or resumed once this build is done: not mid-build.)
+      scheduleMicrotask(() {
+        if (mounted) _sync();
+      });
+    }
     // The open panel follows the session (it redraws after this frame).
     if (_menuOpen) _menuNotifier.value = _menuState(keyboardHeld: _heldAtOpen);
     if (covered != _covered) {
       _covered = covered;
-      if (covered) _focus.unfocus();
+      if (covered) {
+        _focus.unfocus();
+        _hideKeys(rebuild: false);
+      }
       // Recording mode covers the picture: not in a window that would show it.
       if (covered && _inOwnWindow) unawaited(ScreenWindows.instance.bringBack(widget.sessionId));
       // (Paused or resumed once this build is done: not mid-build.)
@@ -942,7 +1165,17 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
     // remote's, unless Settings says otherwise (4.1, Windows).
     c?.systemKeysWanted = _fullScreen && defaultTargetPlatform == TargetPlatform.windows && ref.watch(screenSystemKeysProvider);
     // Alt and a digit (unless changed): that display, caught before the remote has it.
-    if (c != null) c.keyboard.onAppKey = (e) => showDisplayForKey(_displayKeys(), c, e);
+    // A hardware keyboard's key on a touch screen is noted first.
+    if (c != null) {
+      c.keyboard.onAppKey = (e) {
+        _noteKey(e);
+        return showDisplayForKey(_displayKeys(), c, e);
+      };
+    }
+    final hardwareRowHidden = isTouchLayout && ref.watch(hardwareKeyboardUseProvider).rowHidden;
+    // Zoomed in (a pinch on a tablet, a trackpad's pinch): the bar and full
+    // screen's bar offer the whole screen again, as a phone's bar does.
+    final zoomed = _zoomedDrawn = c?.viewport.isZoomed ?? false;
     // Their labels for full screen's buttons, following a change in Settings.
     final displayKeyLabels = [for (final k in _displayKeys(watch: true)) k?.displayLabel];
     if (_inOwnWindow) {
@@ -989,11 +1222,17 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
                     ),
                     Expanded(
                       child: Stack(
+                  key: _pictureAreaKey,
                   fit: StackFit.expand,
                   children: [
                     Listener(
                       behavior: HitTestBehavior.translucent,
-                      onPointerDown: (_) => _focusPane(),
+                      onPointerDown: (_) {
+                        _focusPane();
+                        // On a touch screen: the on-screen keyboard is offered
+                        // again once no hardware key came for a while.
+                        if (isTouchLayout) ref.read(hardwareKeyboardUseProvider.notifier).tapped();
+                      },
                       child: ScreenView(
                         key: ValueKey('screen-view-${widget.sessionId}'),
                         controller: c,
@@ -1002,6 +1241,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
                         insets: EdgeInsets.zero,
                         onMenuKey: () => unawaited(_openMenu()),
                         menuKey: menuKey.logical,
+                        // A computer's keyboard; a tablet's has its own on-screen one.
+                        catchText: !isTouchLayout,
                       ),
                     ),
                     // The mouse's buttons and wheel for fingers (4.2), as a
@@ -1040,8 +1281,28 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
                     if (!covered && !_fullScreen)
                       Positioned.fill(
                         child: ScreenHintOverlay(
-                          offer: const [ScreenHintKind.releaseKey],
+                          offer: [
+                            // Windows Remote Desktop takes the computer from
+                            // whoever is at it (not the ZestSSH Host's own screen).
+                            if (_shell?.protocol == ScreenProtocol.rdp && !(_shell?.options.zestHost ?? false))
+                              ScreenHintKind.rdpTakesOver,
+                            ScreenHintKind.releaseKey,
+                          ],
                           menuKey: menuKey.label,
+                          onLearnMore: kZestDocsOrigin == '' ? null : () => openGuide(context, ref, 'remote-screens'),
+                        ),
+                      ),
+                    // The pull tab on the edge the session panel slides in
+                    // from: in the black bars beside a fitted picture, else
+                    // faint over its edge (screen_pull_tab.dart). In full
+                    // screen the frame draws its own, on the monitor's edge.
+                    if (!_fullScreen)
+                      Positioned.fill(
+                        child: ScreenPullTabSlot(
+                          picture: c,
+                          tabKey: const ValueKey('screen-pull-tab'),
+                          label: l10n.screenSessionMenu,
+                          onTap: () => unawaited(_openMenu(fromBar: true)),
                         ),
                       ),
                     // The pointer is held for the remote: said for as long as it
@@ -1089,6 +1350,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
               menuLabel: l10n.screenMenuTooltipKey(menuKey.label),
               onDisconnect: () => unawaited(_act(ScreenAction.disconnect)),
               disconnectLabel: l10n.terminalDisconnect,
+              onWholeScreen: zoomed ? _wholeScreen : null,
+              wholeScreenLabel: l10n.screenViewWholeScreen,
             ),
             // The picture moves between its tab and this layer, also while a
             // dialog's barrier is up (the session panel's Exit full screen):
@@ -1126,6 +1389,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
           // The remote's displays (4.0): the bar's segment.
           displays: c?.displays,
           onDisplay: c?.showDisplay,
+          softKeyboardShown: _keysShown,
+          onToggleSoftKeyboard: _softKeyboardOffered(hardwareRowHidden: hardwareRowHidden) ? _toggleKeys : null,
+          zoomed: zoomed,
+          onWholeScreen: _wholeScreen,
         ),
             ),
           ),
@@ -1133,6 +1400,10 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> {
             // In full screen the picture is over the whole window, not here.
             child: _fullScreen ? const ColoredBox(color: AppColors.screenLetterbox, child: SizedBox.expand()) : body,
           ),
+          // The on-screen keyboard's row of keys, under the picture and over
+          // the keyboard (the shell makes room for the keyboard).
+          if (c != null && _keysShown && !_fullScreen && !covered)
+            ScreenKeyBar(keyboard: c.keyboard, windowsKey: _shell?.protocol == ScreenProtocol.rdp),
         ],
       ),
     );

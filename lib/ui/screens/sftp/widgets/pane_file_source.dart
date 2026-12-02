@@ -5,12 +5,11 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show protected, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:zestssh/features/sftp/local_places.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
-import 'package:zestssh/providers/sftp_pins_provider.dart' show SftpHiddenLevel;
 import 'package:zestssh/utils/android_save_folder.dart' show downloadSaveFolder;
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/services/sftp_service.dart';
@@ -108,7 +107,38 @@ abstract class PaneFileSource {
   /// Rename / move a file or directory within the same source. Cross-source
   /// moves are NOT supported - the dual-pane dispatcher handles those by
   /// copying then deleting.
+  ///
+  /// Never onto a name that is taken: where something else is under
+  /// [newPath], nothing is renamed and an [SftpNameTakenException] is thrown
+  /// ([refuseTakenName]). A rename that replaces is a file lost with no word,
+  /// and what a rename does to a name that is taken differs from one system
+  /// and one server to the next.
   Future<void> rename(String oldPath, String newPath);
+
+  /// Throws an [SftpNameTakenException] where something other than what is at
+  /// [oldPath] is under [newPath]; for a [rename] to call first. [there] says
+  /// whether anything is under a path ([exists] where not given).
+  ///
+  /// A change of letter case only (`notes.txt` to `Notes.txt`) must go
+  /// through where such names are one file (a Windows server): there the file
+  /// itself answers for its new name. The folder's listing tells the two
+  /// apart: an entry written exactly as the new name is another file.
+  ///
+  /// Between this look and the rename something may take the name; a server
+  /// has no rename that refuses a taken name for every kind of server, so
+  /// that moment is left.
+  @protected
+  Future<void> refuseTakenName(String oldPath, String newPath, {Future<bool> Function(String path)? there}) async {
+    if (oldPath == newPath) return;
+    if (!await (there ?? exists)(newPath)) return;
+    final cut = newPath.lastIndexOf(isPosix ? '/' : Platform.pathSeparator);
+    final name = cut < 0 ? newPath : newPath.substring(cut + 1);
+    if (oldPath.toLowerCase() == newPath.toLowerCase()) {
+      final listed = await list(parentOf(newPath));
+      if (!listed.any((entry) => entry.name == name)) return;
+    }
+    throw SftpNameTakenException(newPath, name);
+  }
 
   /// Move [paths] to the OS trash / Recycle Bin, recoverable outside the app
   /// (delete safety spec, section 1). Returns true when every path was trashed,
@@ -305,16 +335,6 @@ bool isWindowsSystemFile(String name) {
   return false;
 }
 
-/// Whether a remote entry named [name] is hidden at [level]: a protected
-/// Windows name at every level but None, a dotfile only at Hidden and system
-/// (as a computer's remote pane decides from the flags its source sets). A
-/// phone's browser decides by it.
-bool remoteNameHiddenAt(SftpHiddenLevel level, String name) => switch (level) {
-      SftpHiddenLevel.none => false,
-      SftpHiddenLevel.systemOnly => isWindowsSystemFile(name),
-      SftpHiddenLevel.hiddenAndSystem => name.startsWith('.') || isWindowsSystemFile(name),
-    };
-
 // Windows file-attribute bits: Read-only, and the two that mean "Explorer
 // hides this by default".
 const int _fileAttributeReadOnly = 0x1;
@@ -362,6 +382,36 @@ final int Function(Pointer<Utf16>)? _getFileAttributesW = Platform.isWindows
     return none;
   } finally {
     calloc.free(ptr);
+  }
+}
+
+/// SetFileAttributesW, bound once (Windows only).
+final int Function(Pointer<Utf16>, int)? _setFileAttributesW = Platform.isWindows
+    ? DynamicLibrary.open('kernel32.dll').lookupFunction<
+        Int32 Function(Pointer<Utf16>, Uint32),
+        int Function(Pointer<Utf16>, int)>('SetFileAttributesW')
+    : null;
+
+/// Gives [to] the Hidden and System attributes of [from] (Windows only), for
+/// a file written beside another that takes its name. Whether that was done:
+/// false on any error, and on other systems.
+bool copyWindowsHiddenSystem(String from, String to) {
+  final get = _getFileAttributesW;
+  final set = _setFileAttributesW;
+  if (get == null || set == null) return false;
+  final src = from.toNativeUtf16();
+  final dst = to.toNativeUtf16();
+  try {
+    final a = get(src);
+    final b = get(dst);
+    if (a == _invalidFileAttributes || b == _invalidFileAttributes) return false;
+    const carried = _fileAttributeHidden | _fileAttributeSystem;
+    return set(dst, (b & ~carried) | (a & carried)) != 0;
+  } catch (_) {
+    return false;
+  } finally {
+    calloc.free(src);
+    calloc.free(dst);
   }
 }
 
@@ -530,7 +580,7 @@ class TrashResult {
 
 /// PaneFileSource backed by `dart:io` for the local OS filesystem.
 class LocalPaneFileSource extends PaneFileSource {
-  LocalPaneFileSource({@visibleForTesting this.debugOs, @visibleForTesting this.phoneFolder});
+  LocalPaneFileSource({@visibleForTesting this.debugOs, @visibleForTesting this.phoneFolder, @visibleForTesting this.debugWrite});
 
   /// The system, as [Platform.operatingSystem] names it, for tests.
   final String? debugOs;
@@ -538,14 +588,18 @@ class LocalPaneFileSource extends PaneFileSource {
   /// Where a phone's pane starts, for tests ([downloadSaveFolder]).
   final Future<Directory> Function()? phoneFolder;
 
+  /// How [writeBytes] writes the bytes into a file, for tests (a write that
+  /// stops halfway).
+  final Future<void> Function(File file, Uint8List bytes)? debugWrite;
+
   @override
   String get sourceId => 'local';
 
   @override
   bool get isPosix => Platform.pathSeparator == '/';
 
-  /// On a phone (an FTPS host opens the two panes there too) the pane starts
-  /// where the file browser's Download saves, a folder the app may list and
+  /// On a phone (its files are the two panes, an FTPS host's too) the pane
+  /// starts where downloads are saved ([downloadSaveFolder]), a folder the app may list and
   /// the person can find: HOME is unset or the system's root for an Android
   /// app, which it may not list, and the app's container on an iPhone, which
   /// Files does not show. On a computer, the
@@ -571,32 +625,13 @@ class LocalPaneFileSource extends PaneFileSource {
 
   @override
   Future<PaneFreeSpace?> freeSpace(String path) async {
-    try {
-      if (Platform.isWindows) {
-        // Windows' own free-space call, made in a helper isolate: no program
-        // is started (this used to launch PowerShell once per drive), and a
-        // network drive that does not answer keeps only the helper waiting.
-        // Works for a drive, a folder and a \\server\share path alike.
-        final space = await windowsDiskSpace(path);
-        if (space == null) return null;
-        return PaneFreeSpace(freeBytes: space.free, totalBytes: space.total);
-      }
-      // macOS / Linux: `df -Pk` → data row columns are
-      // [filesystem, 1024-blocks, used, available, capacity, mounted-on].
-      final res = await Process.run('df', ['-Pk', path]);
-      if (res.exitCode != 0) return null;
-      final lines = res.stdout.toString().trim().split('\n');
-      if (lines.length < 2) return null;
-      final cols = lines[1].trim().split(RegExp(r'\s+'));
-      if (cols.length < 4) return null;
-      final totalKb = int.tryParse(cols[1]);
-      final availKb = int.tryParse(cols[3]);
-      if (totalKb == null || availKb == null) return null;
-      return PaneFreeSpace(
-          freeBytes: availKb * 1024, totalBytes: totalKb * 1024);
-    } catch (_) {
-      return null;
-    }
+    // Windows' own free-space call, made in a helper isolate: no program is
+    // started (this used to launch PowerShell once per drive), and a network
+    // drive that does not answer keeps only the helper waiting. Works for a
+    // drive, a folder and a \\server\share path alike. `df` elsewhere.
+    final space = await localDiskSpace(path);
+    if (space == null) return null;
+    return PaneFreeSpace(freeBytes: space.free, totalBytes: space.total);
   }
 
   @override
@@ -642,8 +677,20 @@ class LocalPaneFileSource extends PaneFileSource {
     await Directory(path).create(recursive: recursive);
   }
 
+  /// Never onto a name that is taken. The rename of dart:io replaces a file
+  /// that is under the new name (and, off Windows, an empty folder), with no
+  /// word and past the bin.
+  ///
+  /// Where the system has a rename that refuses a taken name in the same
+  /// step, that one is asked first ([renameOntoFreeName]: Windows and
+  /// Linux). Everywhere else, and where that one did nothing, the new name is
+  /// looked at and then renamed onto: something that takes the name between
+  /// the two is the one case left.
   @override
   Future<void> rename(String oldPath, String newPath) async {
+    // (Off the thread the app draws on: a disk on a network may take its time.)
+    if (debugRenameInOneStep && await Isolate.run(() => renameOntoFreeName(oldPath, newPath))) return;
+    if (await _heldByAnother(oldPath, newPath)) throw SftpNameTakenException(newPath, p.basename(newPath));
     final type = await FileSystemEntity.type(oldPath, followLinks: false);
     if (type == FileSystemEntityType.directory) {
       await Directory(oldPath).rename(newPath);
@@ -651,6 +698,92 @@ class LocalPaneFileSource extends PaneFileSource {
       await File(oldPath).rename(newPath);
     }
   }
+
+  /// The system's own rename onto a free name is asked first where there is
+  /// one. (A test turns it off to see the look before the rename, which is
+  /// all that every other system has.)
+  @visibleForTesting
+  static bool debugRenameInOneStep = true;
+
+  /// Whether something is under [newPath] that is not what is at [oldPath]
+  /// under another spelling (a change of letter case only, where the system
+  /// takes such names for one, names the file itself).
+  static Future<bool> _heldByAnother(String oldPath, String newPath) async {
+    if (await FileSystemEntity.type(newPath, followLinks: false) == FileSystemEntityType.notFound) return false;
+    try {
+      return !await FileSystemEntity.identical(oldPath, newPath);
+    } catch (_) {
+      // One of the two cannot be looked at: taken, as far as can be told.
+      return true;
+    }
+  }
+
+  /// Renames [oldPath] to [newPath] with the system's own rename that does
+  /// nothing where the new name is taken, and says whether it renamed. False
+  /// says nothing of why (the name is taken, the system or the file system
+  /// has no such rename, or anything else): the caller looks.
+  @visibleForTesting
+  static bool renameOntoFreeName(String oldPath, String newPath) {
+    try {
+      if (Platform.isWindows) {
+        final move = _moveFileExW;
+        if (move == null) return false;
+        final from = oldPath.toNativeUtf16();
+        final to = newPath.toNativeUtf16();
+        try {
+          // No MOVEFILE_REPLACE_EXISTING: a taken name is refused.
+          return move(from, to, _movefileWriteThrough) != 0;
+        } finally {
+          malloc.free(from);
+          malloc.free(to);
+        }
+      }
+      if (Platform.isLinux) {
+        final move = _renameat2;
+        if (move == null) return false;
+        final from = oldPath.toNativeUtf8();
+        final to = newPath.toNativeUtf8();
+        try {
+          return move(_atFdCwd, from, _atFdCwd, to, _renameNoReplace) == 0;
+        } finally {
+          malloc.free(from);
+          malloc.free(to);
+        }
+      }
+    } catch (_) {
+      // No such call here: looked at and renamed the other way.
+    }
+    return false;
+  }
+
+  /// MoveFileExW flag: the move is on the disk when the call returns.
+  static const _movefileWriteThrough = 0x8;
+
+  static final int Function(Pointer<Utf16>, Pointer<Utf16>, int)? _moveFileExW = () {
+    try {
+      return DynamicLibrary.open('kernel32.dll').lookupFunction<
+          Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32),
+          int Function(Pointer<Utf16>, Pointer<Utf16>, int)>('MoveFileExW');
+    } catch (_) {
+      return null;
+    }
+  }();
+
+  /// renameat2(2): "relative to the current folder", and "fail where the new
+  /// name is there" (Linux 3.15, glibc 2.28; a file system without it says
+  /// that the request is not valid).
+  static const _atFdCwd = -100;
+  static const _renameNoReplace = 1;
+
+  static final int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)? _renameat2 = () {
+    try {
+      return DynamicLibrary.process().lookupFunction<
+          Int32 Function(Int32, Pointer<Utf8>, Int32, Pointer<Utf8>, Uint32),
+          int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)>('renameat2');
+    } catch (_) {
+      return null;
+    }
+  }();
 
   static const MethodChannel _nativeTrashChannel =
       MethodChannel('zestssh/native_trash');
@@ -838,9 +971,59 @@ class LocalPaneFileSource extends PaneFileSource {
       // no security weight and the size is what the OS reports.
       File(path).readAsBytes();
 
+  /// Writes beside the file and then gives what was written the file's name,
+  /// so a write that stops halfway (a full disk, a USB stick or a network
+  /// share that goes, the app or the machine going down) leaves the file as
+  /// it was. Written into the file itself, which is emptied as it is opened,
+  /// such a save left it empty or cut short.
+  ///
+  /// Written in place as before where the file is a link (it stays a link),
+  /// where its folder takes no new file, where it is new, and where its name
+  /// cannot be handed over (Windows refuses while another program has the
+  /// file open). The new file is given the old one's permissions on macOS and
+  /// Linux, and its Hidden and System attributes on Windows (which refuses to
+  /// write into a hidden file by opening it anew, so such a save failed
+  /// before).
   @override
   Future<void> writeBytes(String path, Uint8List bytes) async {
-    await File(path).writeAsBytes(bytes, flush: true);
+    final write = debugWrite ?? (File f, Uint8List b) => f.writeAsBytes(b, flush: true);
+    final target = File(path);
+    if (await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.file) {
+      return write(target, bytes);
+    }
+    final File staged;
+    try {
+      staged = await createStagingFile(path);
+    } on FileSystemException {
+      return write(target, bytes);
+    }
+    Future<void> drop() async {
+      try {
+        await staged.delete();
+      } catch (_) {}
+    }
+
+    try {
+      await write(staged, bytes);
+    } catch (_) {
+      await drop();
+      rethrow;
+    }
+    try {
+      if (Platform.isWindows) {
+        final a = windowsFileAttributes(path);
+        if ((a.hidden || a.system) && !copyWindowsHiddenSystem(path, staged.path)) {
+          throw const FileSystemException('attributes not carried over');
+        }
+      } else {
+        final mode = (await target.stat()).mode & 0xFFF;
+        if ((await staged.stat()).mode & 0xFFF != mode) await chmod(staged.path, mode);
+      }
+      await publishDownload(staged, target);
+    } catch (_) {
+      await drop();
+      await write(target, bytes);
+    }
   }
 
   @override
@@ -883,7 +1066,13 @@ class LocalPaneFileSource extends PaneFileSource {
     // or mid-copy error would leave the user with a truncated (or empty)
     // destination while their source is still intact - silent data loss for a
     // same-filesystem "copy". The SFTP download path uses exactly this pattern.
-    final staging = File('${dest.path}.zestpart');
+    //
+    // The staging file is this copy's own, created where nothing has its
+    // name ([createStagingFile]): under the one name `<dest>.zestpart`, a
+    // file of the person's already there was emptied on open and removed
+    // with the staging file (found in a review). Only this file is removed
+    // below.
+    final staging = await createStagingFile(dest.path);
     final sink = staging.openWrite();
     var completed = false;
     // Bound the in-memory write buffer: `sink.add` doesn't block, so on a slow
@@ -934,19 +1123,31 @@ class LocalPaneFileSource extends PaneFileSource {
         } catch (_) {}
       }
       if (completed) {
-        // Fail closed on a short copy before publishing (skips size 0 sources).
-        verifyTransferSize(
-          path: dest.path,
-          expected: total,
-          actual: await staging.length(),
-        );
-        // File.rename replaces on POSIX but throws on Windows if the target
-        // exists, so remove the old destination first - only ever once a
-        // complete replacement exists in staging, so nothing is lost.
+        var published = false;
         try {
-          if (await dest.exists()) await dest.delete();
-        } catch (_) {}
-        await staging.rename(dest.path);
+          // Fail closed on a short copy before publishing (skips size 0 sources).
+          verifyTransferSize(
+            path: dest.path,
+            expected: total,
+            actual: await staging.length(),
+          );
+          await _keepWhatWasThere(dest, staging);
+          // In its place in one rename, which replaces the destination on
+          // every platform ([publishDownload]). The destination is never
+          // deleted first: it was, and when the rename was then refused (the
+          // file open in another program, say) the old file was gone and the
+          // new one was not there either (found in a review).
+          await publishDownload(staging, dest);
+          published = true;
+        } finally {
+          // A short copy, or one not put in place: this copy's staging file
+          // goes (the source is as it was).
+          if (!published) {
+            try {
+              await staging.delete();
+            } catch (_) {}
+          }
+        }
         // Carry the source mtime across, as the SFTP paths do, so a later
         // "replace changed files" copy recognises the unchanged file by size
         // and time instead of hashing it. Best-effort.
@@ -960,6 +1161,26 @@ class LocalPaneFileSource extends PaneFileSource {
         } catch (_) {}
       }
     }
+  }
+
+  /// Gives [staged], about to take the name of the file [dest] that is there,
+  /// what that file has beyond its bytes, as a save does ([writeBytes]): its
+  /// permissions on macOS and Linux (a private file copied over stays
+  /// private), its Hidden and System attributes on Windows. The staged file
+  /// is made with the system's defaults, and the rename puts it in the old
+  /// one's place with them. Best effort, as the time carried after it: where
+  /// it cannot be done the copy is put in place as before.
+  Future<void> _keepWhatWasThere(File dest, File staged) async {
+    try {
+      if (await FileSystemEntity.type(dest.path, followLinks: false) != FileSystemEntityType.file) return;
+      if (Platform.isWindows) {
+        final a = windowsFileAttributes(dest.path);
+        if (a.hidden || a.system) copyWindowsHiddenSystem(dest.path, staged.path);
+        return;
+      }
+      final mode = (await dest.stat()).mode & 0xFFF;
+      if ((await staged.stat()).mode & 0xFFF != mode) await chmod(staged.path, mode);
+    } catch (_) {}
   }
 
 }
@@ -1213,9 +1434,13 @@ class RemotePaneFileSource extends PaneFileSource {
     }
   }
 
+  /// Never onto a name that is taken. OpenSSH's server refuses that itself;
+  /// SFTP leaves a server free to replace, so it is looked at here first.
   @override
-  Future<void> rename(String oldPath, String newPath) =>
-      _sftp.rename(oldPath, newPath);
+  Future<void> rename(String oldPath, String newPath) async {
+    await refuseTakenName(oldPath, newPath, there: _sftp.isThere);
+    await _sftp.rename(oldPath, newPath);
+  }
 
   @override
   Future<void> deleteFile(String path) => _sftp.deleteFile(path);

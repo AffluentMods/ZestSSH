@@ -230,6 +230,8 @@ class _PasswordManagerToolSetupState extends ConsumerState<PasswordManagerToolSe
 
     final install = passwordManagerInstall(kind, managers.platform);
     final set = settings.paths[kind];
+    // One that is here, in a place other accounts of the PC can write to.
+    final aside = set == null ? managers.toolSetAside(kind) : null;
     final name = passwordManagerName(kind);
     final after = switch (kind) {
       PasswordManagerKind.onePassword => l10n.pmSetupAfterOnePassword,
@@ -265,6 +267,14 @@ class _PasswordManagerToolSetupState extends ConsumerState<PasswordManagerToolSe
               ),
             ],
           ),
+          if (aside != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              l10n.pmSetupSetAside(tool, aside),
+              key: ValueKey('pm-setup-aside-$code'),
+              style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textSecondary),
+            ),
+          ],
           const SizedBox(height: 10),
           Text(l10n.pmSetupInstallIt, style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
           const SizedBox(height: 6),

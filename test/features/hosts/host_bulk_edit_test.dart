@@ -316,6 +316,18 @@ void main() {
           isTrue);
     });
 
+    test('as a session sees it: the key exchange ended the sign-in, and is its reason', () {
+      expect(
+          refusedForOldKeyExchange(SSHAuthAbortError('Connection closed before authentication',
+              SSHHandshakeError('No matching cipher algorithm', offered: const ['aes256-ctr'], otherSideOffered: const ['aes128-cbc']))),
+          isTrue);
+      expect(
+          refusedForOldKeyExchange(SSHAuthAbortError('Connection closed before authentication',
+              SSHKexGroupError('of 1024 bits', bits: 1024, shortestTaken: 2048))),
+          isTrue);
+      expect(refusedForOldKeyExchange(SSHAuthAbortError('Connection closed before authentication')), isFalse);
+    });
+
     test('not what the mode cannot help with', () {
       expect(refusedForOldKeyExchange(SSHKexGroupError('of 768 bits', bits: 768, shortestTaken: 2048)), isFalse,
           reason: 'shorter than the mode takes');

@@ -10,6 +10,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show kMaxIdentitySecretLength;
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/models/redactable.dart';
@@ -125,6 +126,16 @@ class _CertImportDialogState extends ConsumerState<CertImportDialog> {
     final bytes = file.bytes;
     if (bytes == null) {
       _toast(l10n.certImportCouldNotReadBytes, error: true);
+      return;
+    }
+    // A certificate is kept as base64, a few characters shorter than its
+    // file: a file far past the bound a key's secret is held to could not be
+    // kept, and is not read.
+    if (bytes.length > kMaxIdentitySecretLength + 4096) {
+      _toast(l10n.certNotImported,
+          error: true,
+          cause: ArgumentError('The file is ${bytes.length} bytes; a certificate is kept up to '
+              '$kMaxIdentitySecretLength characters'));
       return;
     }
     final text = String.fromCharCodes(bytes);

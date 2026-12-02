@@ -27,6 +27,11 @@ class TerminalSearchBar extends StatefulWidget {
   /// it (a computer's Find asked for again); the bar's own otherwise.
   final FocusNode? focusNode;
 
+  /// "Pin as highlight" (5.0): keeps what is looked for marked in the
+  /// session as new output comes, after the bar closes, with the bar's case
+  /// and whole word options. The button shows where this is given.
+  final void Function(String text, {required bool caseSensitive, required bool wholeWord})? onPin;
+
   const TerminalSearchBar({
     super.key,
     required this.terminal,
@@ -35,6 +40,7 @@ class TerminalSearchBar extends StatefulWidget {
     required this.onClose,
     this.onShowLine,
     this.focusNode,
+    this.onPin,
   });
 
   @override
@@ -148,12 +154,12 @@ class _TerminalSearchBarState extends State<TerminalSearchBar> {
     // backtracking ReDoS on untrusted terminal output); a plain search keeps
     // the faster indexOf scan. Free-form regex find is deferred to a future
     // release where it runs in a timeout-guarded background isolate.
+    RegExp? word;
     if (_wholeWord) {
       var pattern = RegExp.escape(query);
       pattern = '\\b(?:$pattern)\\b';
-      RegExp re;
       try {
-        re = RegExp(pattern, caseSensitive: _caseSensitive, unicode: true);
+        word = RegExp(pattern, caseSensitive: _caseSensitive, unicode: true);
       } catch (_) {
         setState(() {
           _regexError = true;
@@ -162,51 +168,68 @@ class _TerminalSearchBarState extends State<TerminalSearchBar> {
         });
         return;
       }
-      for (var lineIdx = 0; lineIdx < buffer.lines.length; lineIdx++) {
-        final lineText = buffer.lines[lineIdx].toString();
-        for (final m in re.allMatches(lineText)) {
+    }
+    final searchQuery = _caseSensitive ? query : query.toLowerCase();
+    // The same letters in either case, for a line whose lower case has
+    // another length than the line (some letters do): there a position in
+    // the lower case is no position in the line.
+    RegExp? eitherCase;
+
+    // The lines are read from the last to the first, and the reading stops
+    // at [_maxMatches]: past that many, the matches kept are the newest, the
+    // ones on the screen and just above it. (Read from the first line down,
+    // the oldest 500 were kept: the count said 500+, and no match near the
+    // prompt was ever marked or reached.) What is kept is put back in the
+    // order of the lines below.
+    final found = <_MatchPosition>[];
+    final inLine = <(int, int)>[];
+    for (var lineIdx = buffer.lines.length - 1; lineIdx >= 0 && !_capped; lineIdx--) {
+      final line = buffer.lines[lineIdx];
+      final lineText = line.toString();
+      inLine.clear();
+      if (word != null) {
+        for (final m in word.allMatches(lineText)) {
           if (m.end <= m.start) continue; // skip zero-width matches (e.g. "a*")
-          _matchPositions.add(_MatchPosition(
-            line: lineIdx,
-            startX: m.start,
-            endX: m.end),
-          );
-          if (_matchPositions.length >= _maxMatches) {
-            _capped = true;
-            break;
-          }
+          inLine.add((m.start, m.end));
         }
-        if (_capped) break;
-      }
-    } else {
-      final searchQuery = _caseSensitive ? query : query.toLowerCase();
-      // Scan buffer lines for matches, stopping at [_maxMatches] to keep the
-      // UI isolate responsive on very large scrollbacks.
-      for (var lineIdx = 0; lineIdx < buffer.lines.length; lineIdx++) {
-        final lineText = buffer.lines[lineIdx].toString();
+      } else {
         final searchLine = _caseSensitive ? lineText : lineText.toLowerCase();
-
-        var startPos = 0;
-        while (true) {
-          final matchIdx = searchLine.indexOf(searchQuery, startPos);
-          if (matchIdx == -1) break;
-
-          _matchPositions.add(_MatchPosition(
-            line: lineIdx,
-            startX: matchIdx,
-            endX: matchIdx + query.length,
-          ));
-
-          startPos = matchIdx + 1;
-
-          if (_matchPositions.length >= _maxMatches) {
-            _capped = true;
-            break;
+        if (searchLine.length == lineText.length) {
+          var startPos = 0;
+          while (true) {
+            final matchIdx = searchLine.indexOf(searchQuery, startPos);
+            if (matchIdx == -1) break;
+            inLine.add((matchIdx, matchIdx + searchQuery.length));
+            startPos = matchIdx + 1;
+          }
+        } else {
+          eitherCase ??= RegExp(RegExp.escape(query), caseSensitive: false);
+          for (final m in eitherCase.allMatches(lineText)) {
+            if (m.end > m.start) inLine.add((m.start, m.end));
           }
         }
-        if (_capped) break;
+      }
+      if (inLine.isEmpty) continue;
+      // A position in the line's text is no column where a character takes
+      // two cells (an emoji, a CJK letter) or none (an accent, a joined
+      // emoji's parts): each end is taken to the cell it is in. Counted as a
+      // column, a match after such a character was marked left or right of
+      // where it is.
+      final cells = line.getTextWithCells().cells;
+      for (var i = inLine.length - 1; i >= 0; i--) {
+        final (start, end) = inLine[i];
+        if (start >= cells.length || end > cells.length) continue;
+        final first = cells[start];
+        final last = cells[end - 1];
+        final width = line.getWidth(last);
+        found.add(_MatchPosition(line: lineIdx, startX: first, endX: last + (width < 1 ? 1 : width)));
+        if (found.length >= _maxMatches) {
+          _capped = true;
+          break;
+        }
       }
     }
+    _matchPositions.addAll(found.reversed);
 
     _totalMatches = _matchPositions.length;
 
@@ -480,6 +503,24 @@ class _TerminalSearchBarState extends State<TerminalSearchBar> {
             onPressed: _toggleWholeWord,
             tooltip: l10n.terminalSearchWholeWord,
           ),
+
+          // Pin as highlight (5.0): marked live after the bar closes.
+          if (widget.onPin != null)
+            SizedBox(
+              width: _side,
+              height: _side,
+              child: IconButton(
+                key: const ValueKey('find-pin-highlight'),
+                icon: const Icon(LucideIcons.pin, size: 20),
+                onPressed: queryNotEmpty
+                    ? () => widget.onPin!(_searchController.text,
+                        caseSensitive: _caseSensitive, wholeWord: _wholeWord)
+                    : null,
+                tooltip: l10n.pinnedHighlightPin,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
 
           // Previous match
           SizedBox(

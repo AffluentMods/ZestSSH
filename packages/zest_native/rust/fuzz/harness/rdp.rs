@@ -385,6 +385,18 @@ impl Made {
             .into_iter()
             .chain([0u8; 4])
             .collect::<Vec<u8>>();
+        // A bitmap update of 1,500 rectangles, each the whole screen as an RLE stream of 24 bits
+        // a pixel with no data (a picture of zeros), 18 bytes each: the session refuses it once
+        // they come to more than four screens (vendor/ironrdp-session/NOTICE-ZESTSSH,
+        // MAX_BITMAP_COVER). Without that ceiling every one is a fill and a paint of the screen
+        // inside one call: the slow input `-timeout` is there to catch.
+        let cover = [le16(1), le16(1500)]
+            .concat()
+            .into_iter()
+            .chain((0..1500).flat_map(|_| {
+                [0, 0, WIDTH - 1, HEIGHT - 1, WIDTH, HEIGHT, 24, 0x0401, 0].into_iter().flat_map(le16)
+            }))
+            .collect::<Vec<u8>>();
         // Set Surface Bits: 4 by 4 pixels at 32 bits into a rectangle `right` wide and 4 high.
         let surface = |right: u16, codec: u8| {
             [le16(1), le16(0), le16(0), le16(right), le16(4)]
@@ -458,6 +470,7 @@ impl Made {
             ("carrier_too_long", seed(0, 0, Self::piece(self.drdynvc, u32::MAX, 1, &[0x30, 1, 2, 3]))),
             ("dynamic_too_long", seed(0, 0, long_dynamic)),
             ("bitmap", seed(2, 0, fast_path(&[(1, bitmap.clone()), (3, Vec::new())]))),
+            ("bitmap_cover", seed(2, 0, fast_path(&[(1, cover)]))),
             ("surface", seed(1, 0x3f, fast_path(&[(4, surface(4, 0)), (1, bitmap), (3, Vec::new())]))),
             ("surface_remotefx", seed(1, 0, fast_path(&[(4, surface(4, 3))]))),
             // What the first run of this target found: an empty destination (IronRDP took 1 off

@@ -171,6 +171,75 @@ void main() {
         reason: 'set-aside keys do not sync');
   });
 
+  // A server that answers "no keys" (a fault, a restore, or a lie) to a
+  // device that holds keys of a later version: first keys were published
+  // once, so nothing is made, written or published over what is here.
+  group('the server shows no keys', () {
+    late AccountKeyStore store;
+    setUp(() => store = AccountKeyStore(const FlutterSecureStorage()));
+
+    Future<Map<String, dynamic>> hold(StoredKeyState state, {required int version}) async {
+      final secret = await (await AccountKeys.generate(version: version)).toSecretJson();
+      await store.write(uid, StoredAccountKeys(state, secret));
+      return secret;
+    }
+
+    test('confirmed keys of a later version stay, and nothing is published over them', () async {
+      final mine = await hold(StoredKeyState.confirmed, version: 2);
+      final retired = await (await AccountKeys.generate()).toSecretJson();
+      await store.writePrevious(uid, StoredAccountKeys(StoredKeyState.superseded, retired));
+
+      expect(await service(store: store).ensureKeys(), AccountKeyStatus.unavailable);
+      final kept = (await store.read(uid))!;
+      expect(kept.state, StoredKeyState.confirmed);
+      expect(kept.secret, mine, reason: 'the confirmed keys are still the ones in the slot');
+      expect((await store.readPrevious(uid))!.secret, retired);
+      expect(server.publishes, 0);
+      expect(server.published, isNull);
+      expect(changes, 0);
+      // They go on standing in while the server cannot be trusted.
+      final here = await service(store: store).confirmedKeysHere(uid);
+      expect(await here!.toSecretJson(), mine);
+
+      // And again at the next check: still nothing.
+      expect(await service(store: store).ensureKeys(), AccountKeyStatus.unavailable);
+      expect((await store.read(uid))!.secret, mine);
+      expect(server.publishes, 0);
+    });
+
+    test('keys of a later version that were set aside, or came through sync, stay too', () async {
+      for (final state in [StoredKeyState.superseded, StoredKeyState.synced]) {
+        final mine = await hold(state, version: 3);
+        expect(await service(store: store).ensureKeys(), AccountKeyStatus.unavailable, reason: state.name);
+        final kept = (await store.read(uid))!;
+        expect(kept.state, state);
+        expect(kept.secret, mine, reason: state.name);
+        expect(server.publishes, 0, reason: state.name);
+      }
+    });
+
+    test('first keys this device holds are published again, as before', () async {
+      final mine = await hold(StoredKeyState.confirmed, version: 1);
+      expect(await service(store: store).ensureKeys(), AccountKeyStatus.ready);
+      expect(server.publishes, 1);
+      final kept = (await store.read(uid))!;
+      expect(kept.state, StoredKeyState.confirmed);
+      expect(kept.secret, mine, reason: 'the same keys, not new ones');
+      expect(
+          PublishedAccountKeys.fromJson(uid, server.published!)
+              .matches(await AccountKeys.fromSecretJson(mine)),
+          isTrue);
+    });
+
+    test('first keys that came through sync are published and confirmed, as before', () async {
+      final mine = await hold(StoredKeyState.synced, version: 1);
+      expect(await service(store: store).ensureKeys(), AccountKeyStatus.ready);
+      expect(server.publishes, 1);
+      expect((await store.read(uid))!.state, StoredKeyState.confirmed);
+      expect((await store.read(uid))!.secret, mine);
+    });
+  });
+
   // For when the server cannot be asked (3.0): an Orchard on
   // this device, and a certificate it holds, go on working through an
   // outage with the keys the server last confirmed.
@@ -341,6 +410,41 @@ void main() {
       await expectLater(service(token: null).startOver(), throwsA(isA<AccountKeysNotReady>()));
       await expectLater(service().startOver(), throwsA(isA<AccountKeysNotReady>()));
       expect(server.resets, 0);
+    });
+  });
+
+  // ZestSSH Cloud takes ten replacements of an account's keys a day; the
+  // eleventh was "HTTP 429" in a plain failure, with nothing to say why.
+  group('replaced too many times today (429 rate-limited)', () {
+    final tooOften = http.Response(
+        jsonEncode({'error': 'These keys were replaced too many times today. Try again tomorrow.', 'code': 'rate-limited'}),
+        429,
+        headers: {'retry-after': '5400'});
+
+    AccountKeysApi api(http.Response answer) =>
+        AccountKeysApi(client: MockClient((_) async => answer), baseUrl: 'https://api.test/v1', bearer: () async => 'token');
+
+    test('a replacement and a start-over each say so, with how long is left', () async {
+      final next = await (await AccountKeys.generate(version: 2)).publish(uid);
+      final said = isA<AccountKeysReplacedTooOften>()
+          .having((e) => e.retryAfter, 'retryAfter', const Duration(seconds: 5400));
+      await expectLater(api(tooOften).replace(next, copies: const []), throwsA(said));
+      await expectLater(api(tooOften).reset(next), throwsA(said));
+    });
+
+    test('another 429 is not taken for it', () async {
+      final next = await (await AccountKeys.generate(version: 2)).publish(uid);
+      final other = http.Response(jsonEncode({'error': 'Too many key requests. Try again later.'}), 429);
+      await expectLater(api(other).replace(next, copies: const []), throwsA(isA<StateError>()));
+      await expectLater(api(other).reset(next), throwsA(isA<StateError>()));
+    });
+
+    test('a start-over refused for it changes nothing on this device', () async {
+      server.published = await bundleFor(await AccountKeys.generate());
+      final store = AccountKeyStore(const FlutterSecureStorage());
+      server.resetAnswer = tooOften;
+      await expectLater(service(store: store).startOver(), throwsA(isA<AccountKeysReplacedTooOften>()));
+      expect(await store.read(uid), isNull);
     });
   });
 

@@ -380,7 +380,13 @@ void main() {
       // The notifier itself: what the callers call, and Retry; and a host's
       // files on their own, from the SFTP dock of an SSH session (4.0); and a
       // Proxmox guest's console (4.0), opened, again and duplicated: never Telnet.
-      'lib/providers/terminal_providers.dart': 16,
+      // A workspace's pane that was a host's files on their own (the workspace
+      // asks about its Telnet hosts first).
+      'lib/providers/terminal_providers.dart': 17,
+      // A host opened in a terminal window of its own (5.0): the window asks
+      // before a Telnet host (confirmUnencryptedConnection in
+      // terminal_window_app.dart) and only then asks the main window to open it.
+      'lib/features/terminal_windows/terminal_windows_app_host.dart': 1,
       // The shell's own connect (asks), the two restores (asked above),
       // Retry and a duplicate of an open tab (answered when first opened).
       'lib/ui/screens/desktop/desktop_shell.dart': 5,

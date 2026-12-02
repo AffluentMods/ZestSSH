@@ -193,7 +193,7 @@ class BroadcastPopover extends ConsumerWidget {
                     children: [
                       for (final id in terminals)
                         if (sessions[id] case final session?)
-                          _ReceiverRow(
+                          SessionCheckRow(
                             key: ValueKey('broadcast-receiver-$id'),
                             session: session,
                             receives: !leftOut.contains(id),
@@ -348,9 +348,10 @@ class _PopoverActionState extends State<_PopoverAction> {
 
 /// One terminal of the tab in the pop-over: its status, its host's name
 /// first and the address after it where there is room, and whether it gets
-/// what is typed. A click anywhere on it changes that.
-class _ReceiverRow extends StatelessWidget {
-  const _ReceiverRow({super.key, required this.session, required this.receives, required this.onChanged});
+/// what is typed. A click anywhere on it changes that. (The command window's
+/// Choose lists the sessions it sends to with it too.)
+class SessionCheckRow extends StatelessWidget {
+  const SessionCheckRow({super.key, required this.session, required this.receives, required this.onChanged});
 
   final SessionState session;
   final bool receives;

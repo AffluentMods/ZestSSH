@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zest_ssh_core/dartssh2.dart';
+import 'package:zestssh/services/ssh_auth_prompts.dart' show SignInTimedOut;
+import 'package:zestssh/services/worker/worker_failure.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
 
 /// Design B worker protocol.
@@ -203,6 +206,47 @@ void main() {
       final back = WorkerEvent.fromWire(const WorkerError('auth failed').toWire())
           as WorkerError;
       expect(back.message, 'auth failed');
+      expect(back.failure, isNull);
+    });
+
+    test('WorkerError carries the kind and fields of the error, which the main isolate rebuilds', () {
+      final failures = <Object>[
+        SSHAuthAbortError(
+          'Connection closed before authentication',
+          SSHHandshakeError('No matching client cipher algorithm',
+              offered: const ['aes256-ctr'], otherSideOffered: const ['aes256-cbc']),
+        ),
+        SSHAuthFailError('All authentication methods failed',
+            methodsTried: const ['password'], serverTakes: const ['publickey', 'password']),
+        SSHKexGroupError('of 1024 bits', bits: 1024, shortestTaken: 2048),
+        SSHHostkeyError('too short', fault: SSHHostkeyFault.tooShort, bits: 768, shortestTaken: 1024),
+        SSHAuthAbortError('Connection closed before authentication',
+            SSHDisconnectError(2, 'Too many authentication failures', authentic: true)),
+        SignInTimedOut(const Duration(seconds: 15)),
+      ];
+      for (final failure in failures) {
+        final evt = WorkerError('$failure', encodeWorkerFailure(failure));
+        _assertWireSafe(evt.toWire(), '$failure');
+        final back = decodeWorkerFailure((WorkerEvent.fromWire(evt.toWire()) as WorkerError).failure);
+        expect(back.runtimeType, failure.runtimeType, reason: '$failure');
+        expect('$back', '$failure');
+      }
+      final abort = decodeWorkerFailure(encodeWorkerFailure(failures[0])) as SSHAuthAbortError;
+      expect((abort.reason as SSHHandshakeError).otherSideOffered, ['aes256-cbc']);
+      final refused = decodeWorkerFailure(encodeWorkerFailure(failures[1])) as SSHAuthFailError;
+      expect(refused.methodsTried, ['password']);
+      expect(refused.serverTakes, ['publickey', 'password']);
+      final key = decodeWorkerFailure(encodeWorkerFailure(failures[3])) as SSHHostkeyError;
+      expect((key.fault, key.bits, key.shortestTaken), (SSHHostkeyFault.tooShort, 768, 1024));
+      // Anything else crosses as its text, as before.
+      expect(encodeWorkerFailure(StateError('x')), isNull);
+    });
+
+    test('WorkerUserInfoRequest carries the server\'s instruction', () {
+      const evt = WorkerUserInfoRequest(3, 'Duo', [(promptText: 'Passcode:', echo: false)],
+          instruction: 'Enter the code from your phone.');
+      final back = WorkerEvent.fromWire(evt.toWire()) as WorkerUserInfoRequest;
+      expect(back.instruction, 'Enter the code from your phone.');
     });
 
     test('WorkerSignInNotice preserves the cleaned banner and its link, or none (3.4.1)', () {

@@ -102,7 +102,7 @@ import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/providers/profile_providers.dart';
 import 'package:zestssh/providers/local_data_wipe.dart';
 import 'package:zestssh/ui/screens/profile/widgets/guest_data_question.dart';
-import 'package:zestssh/ui/screens/settings/settings_screen.dart' show showBackupPlacesDialog;
+import 'package:zestssh/ui/screens/settings/settings_screen.dart' show nudgeSyncAfterReset, showBackupPlacesDialog;
 import 'package:zestssh/l10n/time_text.dart';
 
 /// Which of the account page's sections a [ProfileScreen] shows (4.0, the
@@ -330,6 +330,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       unawaited(_readKeyVersion());
     } on AccountKeysReplaceConflict {
       if (mounted) showTopSnackBar(context, l10n.accountStartOverChanged, isError: true);
+    } on AccountKeysReplacedTooOften catch (e) {
+      if (mounted) _replacedTooOften(l10n, e);
     } catch (e) {
       AppLogger.warning('Starting over with new keys failed: $e');
       if (mounted) showTopSnackBar(context, l10n.accountStartOverFailed, isError: true, details: '$e');
@@ -337,6 +339,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) setState(() => _startingOver = false);
     }
   }
+
+  /// ZestSSH Cloud took no more replacements of the account's keys today
+  /// (a replacement or a start-over): said with its code, and Copy details.
+  void _replacedTooOften(AppLocalizations l10n, AccountKeysReplacedTooOften e) => showTopSnackBar(
+        context,
+        ErrorCodes.withCode(l10n.accountKeysReplacedTooOften, ErrorCodes.accountKeysReplacedTooOften),
+        isError: true,
+        details: '$e',
+      );
 
   /// Replaces the account's keys after a device was lost
   /// (3.0). Asks first; signs the person in again when the server wants a
@@ -391,6 +402,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) showTopSnackBar(context, l10n.accountReplaceKeysNotReady, isError: true);
     } on AccountKeysReplaceConflict {
       if (mounted) showTopSnackBar(context, l10n.accountReplaceKeysChanged, isError: true);
+    } on AccountKeysReplacedTooOften catch (e) {
+      if (mounted) _replacedTooOften(l10n, e);
     } catch (e) {
       AppLogger.warning('Replacing account keys failed: $e');
       // Where ZestSSH Cloud or the way to it was what stopped it, that is
@@ -793,7 +806,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       // tap says what each plan is (the plan popover, 4.0).
                       if (signedIn && paid) ...[
                         const SizedBox(width: 8),
-                        const PlanChip(key: ValueKey('account-plan-chip')),
+                        // Flexible, with two shares to the name's one: a
+                        // plan's full name wraps beside a long account name
+                        // instead of running over, its longest word whole.
+                        const Flexible(flex: 2, child: PlanChip(key: ValueKey('account-plan-chip'))),
                       ],
                     ],
                   ),
@@ -1985,7 +2001,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       confirmLabel: l10n.settingsInlineReset,
     );
     if (confirmed != true) return;
-    await ref.read(settingsServiceProvider).resetAllToDefaults();
+    if (await ref.read(settingsServiceProvider).resetAllToDefaults()) nudgeSyncAfterReset(ref);
     if (mounted) showTopSnackBar(context, l10n.settingsInlineSettingsResetRestart, width: 360);
   }
 
@@ -2774,7 +2790,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       try {
         await _backend.verifyEntitlement();
         if (!mounted) return;
-        final data = await _syncDataService.gatherAll();
+        // For the store: its share of scripts (4 MB), as every push has it (a
+        // security review: a large set of scripts made a first blob past what the store takes), and the person
+        // told which did not fit.
+        final data = await _syncDataService.gatherAll(forSync: true);
+        final leftOut = _syncDataService.scriptsLeftOut;
+        ref.read(autoSyncServiceProvider).scriptsNotSynced.value = leftOut.isEmpty ? null : leftOut.join(', ');
+        ref.read(autoSyncServiceProvider).noteKeySecretsLeftOut(_syncDataService.keySecretsLeftOut);
         final (:version, :blobSize, updatedAt: _) = await _backend.push(
           data: data,
           dek: dek,
@@ -3014,19 +3036,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       final dekBytes = await dek.extractBytes();
       final cloudFingerprint =
           SyncDataService.contentFingerprint(data, dekBytes);
-      final mergedData = await _syncDataService.gatherAll();
+      // As the next push gathers it (A4): else a set of scripts past the share always differed.
+      final mergedData = await _syncDataService.gatherAll(forSync: true);
       final mergedFingerprint =
           SyncDataService.contentFingerprint(mergedData, dekBytes);
       await settings.setSyncContentHash(cloudFingerprint);
       await settings.setSyncDirty(mergedFingerprint != cloudFingerprint);
       await settings.setSyncMode('auto');
+      final partial = await _sayOwedSecrets(result.secretsOwed);
       await setup.markCompleteViaJoin(salt: pullResult.salt);
       ref.read(autoSyncServiceProvider).resetFailures();
       ref.read(autoSyncServiceProvider).startAutoSync();
 
       notifier.setSynced(
           pullResult.updatedAt, pullResult.encryptedData.length);
-      if (mounted) {
+      if (mounted && !partial) {
         showTopSnackBar(
           context,
           l10n.profileJoinedSyncSuccess,
@@ -3110,11 +3134,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           duration: const Duration(seconds: 10),
         );
       }
+      final partial = await _sayOwedSecrets(result.secretsOwed);
       await setup.markCompleteViaJoin(salt: joined.pull.salt);
       ref.read(autoSyncServiceProvider).resetFailures();
       ref.read(autoSyncServiceProvider).startAutoSync();
       notifier.setSynced(joined.pull.updatedAt, joined.pull.encryptedData.length);
-      if (mounted) {
+      if (mounted && !partial) {
         showTopSnackBar(context, l10n.profileJoinedSyncSuccess, isSuccess: true);
       }
     } on SyncDecryptionException catch (e) {
@@ -3352,6 +3377,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  /// Keys a restore from the account's store wrote without all their secrets
+  /// ([SyncRestoreResult.secretsOwed]): noted, so the next sync takes them
+  /// again before it sends anything ([SyncDataService.owedUntilPulled]), and
+  /// said, by name. Whether there were any. (Found in a review: each of these
+  /// restores said it was done.)
+  Future<bool> _sayOwedSecrets(Set<String> owed) async {
+    if (owed.isEmpty) return false;
+    await _syncDataService.owedUntilPulled(owed);
+    final names = await _syncDataService.labelsOfOwed(owed);
+    if (mounted) {
+      showTopSnackBar(
+        context,
+        AppLocalizations.of(context)!.syncRestoreSecretsMissing(names.join(', ')),
+        isWarning: true,
+        duration: const Duration(seconds: 12),
+      );
+    }
+    return true;
+  }
+
   Future<void> _restoreFromCloud() async {
     final l10n = AppLocalizations.of(context)!;
     final notifier = ref.read(syncStatusProvider.notifier);
@@ -3417,11 +3462,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           SyncDataService.contentFingerprint(data, await dek.extractBytes()));
       // A change made here later than the cloud's copy was kept: it goes up.
       await settings.setSyncDirty(result.keptHere > 0);
+      final partial = await _sayOwedSecrets(result.secretsOwed);
       ref.read(autoSyncServiceProvider).resetFailures();
 
       notifier.setSynced(
           pullResult.updatedAt, pullResult.encryptedData.length);
-      if (mounted) {
+      if (mounted && !partial) {
         showTopSnackBar(
           context,
           l10n.profileDataRestored,
@@ -3586,6 +3632,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             l10n.profileRestoredSetPassword,
           );
         }
+        await _sayOwedSecrets(result.secretsOwed);
         await _refreshSetupState();
         return;
       }
@@ -3637,6 +3684,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       // A change made here later than the cloud's copy was kept: it goes up.
       await settings.setSyncDirty(result.keptHere > 0);
       await settings.setSyncMode('auto');
+      final partial = await _sayOwedSecrets(result.secretsOwed);
       await ref
           .read(syncSetupStateServiceProvider)
           .markCompleteViaJoin(salt: newSalt);
@@ -3646,7 +3694,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ref.read(autoSyncServiceProvider).startAutoSync();
 
       notifier.setSynced(DateTime.now(), blobSize);
-      if (mounted) {
+      if (mounted && !partial) {
         showTopSnackBar(
           context,
           l10n.profileRecoveredResecured,

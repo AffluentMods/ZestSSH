@@ -195,6 +195,46 @@ void main() {
     expect(pages, hasLength(5));
   });
 
+  testWidgets('in a team, a key of the user typed from another vault is not taken to an address that is not saved: '
+      "it would sign in there without its vault's rules; the person is told", (tester) async {
+    await db.close();
+    db = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: true);
+    const own = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await db.customStatement(
+        'INSERT INTO orchard_info (id, orchard_id, name, role, key_generation, default_crate_id) '
+        "VALUES (1, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Acme', 'member-role', 1, ?)",
+        [own]);
+    for (final crate in [own, other]) {
+      await db.customStatement(
+          "INSERT INTO orchard_crates (crate_id, name, level, switches, key_generation) VALUES (?, 'v', 'edit', ?, 1)",
+          [crate, '["connect","sftp","forward","reveal","add","edit","delete"]']);
+    }
+    await db.customStatement('UPDATE orchard_sync_control SET applying = 1 WHERE id = 1');
+    for (final (id, user, crate) in [('i-root', 'root', own), ('i-ops', 'ops', other), ('i-deploy', 'deploy', own)]) {
+      await db.into(db.identities).insert(IdentitiesCompanion.insert(
+          id: id, label: '$user key', username: user, authMethod: 'publicKey', createdAt: at));
+      await db.customStatement(
+          "INSERT INTO crate_items_meta (kind, item_key, crate_id, server_revision) VALUES ('key', ?, ?, 1)", [id, crate]);
+    }
+    await db.into(db.connections).insert(ConnectionsCompanion.insert(
+        id: 'h-web', label: 'web-01', host: 'web-01.example.com', identityId: const Value('i-root'), createdAt: at, updatedAt: at));
+    await db.customStatement(
+        "INSERT INTO crate_items_meta (kind, item_key, crate_id, server_revision) VALUES ('host', 'h-web', ?, 1)", [own]);
+    await db.customStatement('UPDATE orchard_sync_control SET applying = 0 WHERE id = 1');
+    await pump(tester);
+
+    await connect(tester, 'ops@web-01.example.com');
+    final ops = sessions.asked.last;
+    expect(ops.host.id, startsWith('quick_'));
+    expect((ops.host.identityId, ops.user), (null, 'ops'), reason: "ops's key is in another vault");
+    expect(find.text(l10n.quickConnectKeyOtherVault('ops')), findsOneWidget);
+
+    // A key of the vault an address that is not saved counts as: taken.
+    await connect(tester, 'deploy@web-01.example.com');
+    expect((sessions.asked.last.host.identityId, sessions.asked.last.user), ('i-deploy', 'deploy'));
+  });
+
   testWidgets('a new address is saved, with a key of the user typed, and connected to; an IPv6 address in brackets is '
       'found as saved', (tester) async {
     await seed();

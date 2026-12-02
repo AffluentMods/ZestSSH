@@ -52,6 +52,52 @@ void main() {
     expect((failed as LastUpdateNotInstalled).version, '3.0.0');
   });
 
+  group('installed as the app quit (from the background)', () {
+    late Directory dir;
+    setUp(() async => dir = await Directory.systemTemp.createTemp('zest-pending-quit-'));
+    tearDown(() => dir.delete(recursive: true));
+
+    Future<SharedPreferences> noted() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await markUpdatePending(
+          prefs, PreparedUpdate(version: '3.0.1', executable: 'x', arguments: const [], logPath: '${dir.path}/setup.log'),
+          from: '3.0.0', atQuit: true);
+      return prefs;
+    }
+
+    test('in: said so, as after a restart', () async {
+      final prefs = await noted();
+      final last = await takeLastUpdate(prefs, '3.0.1') as LastUpdateInstalled;
+      expect(last.atQuit, isTrue);
+      expect(last.version, '3.0.1');
+    });
+
+    test('put off (ZestSSH open again then): nothing said, and it is not noted as failed', () async {
+      final prefs = await noted();
+      File(updateSkippedMarkerFor('${dir.path}/setup.log')).writeAsStringSync('ZestSSH is open again');
+      final last = await takeLastUpdate(prefs, '3.0.0');
+      expect(last, isA<LastUpdatePutOff>());
+      expect(prefs.getString('update_auto_failed'), isNull);
+      expect(prefs.getString(kUpdatePendingKey), isNull, reason: 'read once');
+    });
+
+    test('not in, and not put off: the failure is said with its log (ZS-1905), as after a restart', () async {
+      final prefs = await noted();
+      File('${dir.path}/setup.log').writeAsStringSync('Setup failed to copy a file.');
+      final last = await takeLastUpdate(prefs, '3.0.0') as LastUpdateNotInstalled;
+      expect(last.atQuit, isTrue);
+      expect(last.log, contains('Setup failed'));
+      expect(prefs.getString('update_auto_failed'), '3.0.1');
+    });
+  });
+
+  test('the switch of background updates is the device\'s, and Reset all settings turns it back on', () {
+    expect(SettingsService.isProfileKey('update_background_download'), isFalse);
+    expect(SettingsService.deviceKeys, contains('update_background_download'));
+    expect(SettingsService.isResetKey('update_background_download'), isTrue);
+  });
+
   test('the note is kept by "Reset all settings" (it is no setting)', () {
     expect(SettingsService.keptKeys, contains(kUpdatePendingKey));
     expect(SettingsService.isResetKey(kUpdatePendingKey), isFalse);

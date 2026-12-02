@@ -10,6 +10,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/orchards/crypto/orchard_crypto.dart';
 import 'package:zestssh/features/orchards/key_replacement.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart';
+import 'package:zestssh/features/orchards/record/orchard_record.dart' show RecordTracking;
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/features/orchards/sync/crate_sync_engine.dart';
 import 'package:zestssh/features/teams/account_key_service.dart';
@@ -365,6 +366,62 @@ void main() {
     final onA = (await a.sync.syncAll())[id]!;
     expect(onA.rejected, 1);
     expect((await a.rows(id, 'SELECT label FROM connections')).single['label'], 'prod-web');
+  });
+
+  // Nothing signs a version again where the follow-up never ran, an item
+  // was written on a device since lost, or its author may no longer edit
+  // the vault; and what is in the trash or the history is never signed
+  // again. All of it was signed with the keys of its time, which the team's
+  // record holds.
+  group('what the old keys signed before the replacement still opens', () {
+    late String id;
+    late String prod;
+
+    /// A host renamed (the history has its first version) and one deleted
+    /// (in the trash), then the keys replaced and nothing written again. A
+    /// fresh device with the new keys comes back, synced.
+    Future<({_Device b, CrateSyncReport report})> fresh() async {
+      final a = device();
+      (id, prod, _) = await orchard(a);
+      await a.service.setTracking(id, const RecordTracking(history: true));
+      await addHost(a, id, 'h-2', 'old-db');
+      await a.sync.syncAll();
+      final db = await a.db(id);
+      await db.customStatement("UPDATE connections SET label = 'prod-web-2' WHERE id = 'h-1'");
+      await a.sync.syncAll();
+      await db.customStatement("DELETE FROM connections WHERE id = 'h-2'");
+      expect((await a.sync.syncAll())[id]!.sent, 1);
+
+      await keyService.replaceKeys(reseal: a.service.resealAll, records: memberKeysRecords(a.service));
+      expect(keyServer.published!.version, 2);
+      expect(crates.items[prod]!.values.map((i) => i.item!.keyGeneration).toSet(), {1},
+          reason: 'every version there is as the old keys signed it');
+      final b = device();
+      return (b: b, report: (await b.sync.syncAll())[id]!);
+    }
+
+    test('on a fresh device', () async {
+      final (:b, :report) = await fresh();
+      expect(report.rejected, 0);
+      expect((await b.rows(id, 'SELECT label FROM connections')).single['label'], 'prod-web-2');
+    });
+
+    test('in the trash, and comes back from it as a change the new keys sign', () async {
+      final (:b, report: _) = await fresh();
+      final trash = await b.service.trashOf(id, prod);
+      expect([for (final t in trash) (t.key, t.name, t.deletedBy)], [('h-2', 'old-db', _uid)]);
+      await b.service.restoreFromTrash(id, trash.single);
+      expect((await b.sync.syncAll())[id]!.sent, 1);
+      expect(await b.rows(id, "SELECT label FROM connections WHERE id = 'h-2'"), [containsPair('label', 'old-db')]);
+    });
+
+    test('in the version history', () async {
+      final (:b, report: _) = await fresh();
+      final versions = await b.service.itemVersions(id, prod, kind: 'host', key: 'h-1');
+      expect([for (final v in versions) (v.name, v.record.authorKeyVersion)], [('prod-web-2', 1), ('prod-web', 1)]);
+      final changes = await b.service.crateChanges(id, prod);
+      expect([for (final c in changes.changes) (c.key, c.deleted)], containsAll([('h-1', false), ('h-2', true)]));
+    });
   });
 
   test('a sign-in that is not recent stops it before anything changes, and the retry uses the same new keys',

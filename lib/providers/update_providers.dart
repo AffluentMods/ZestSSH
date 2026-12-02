@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File;
+import 'dart:io' show Directory, File, Platform;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
@@ -11,6 +13,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider, openSessionCount;
 import 'package:zestssh/services/app_updater.dart';
+import 'package:zestssh/services/background_update.dart';
 import 'package:zestssh/services/update_check_service.dart';
 
 /// SharedPreferences keys owned by the update-check feature.
@@ -20,6 +23,7 @@ const _kLastCheckMsKey = 'update_last_check_ms';
 const _kAutoInstallKey = 'update_auto_install';
 const _kHiddenOnKey = 'update_pill_hidden_on';
 const _kAutoFailedKey = 'update_auto_failed';
+const _kBackgroundKey = 'update_background_download';
 
 /// Don't hit the network more than once every few hours, even across several
 /// launches - the manifest changes at most a few times a month. An app left
@@ -136,6 +140,12 @@ final updateNoticeHiddenProvider = Provider<bool>((ref) {
   ref.watch(autoUpdateProvider);
   ref.watch(updateCheckEnabledProvider);
   if (installsItself(ref, info)) return true;
+  // Coming quietly in the background: nothing is said until it is ready
+  // (then "Update ready", quietly: UpdateAvailablePill).
+  final background = ref.watch(backgroundUpdateProvider);
+  if ((background is BackgroundDownloading || background is BackgroundPreparing) && sameRelease(background.info!, info)) {
+    return true;
+  }
   if (info.critical) return false;
   final hiddenOn = ref.watch(updatePillHiddenOnProvider);
   if (hiddenOn == null) return false;
@@ -266,6 +276,12 @@ class UpdateBannerNotifier extends Notifier<UpdateInfo?> {
       return;
     }
 
+    // Downloaded in the background and installed as the app quits, where
+    // that is on: nothing more is said for it now ("Update ready", quietly,
+    // once it is; the banner stays hidden while it comes).
+    final background = ref.read(backgroundUpdateProvider.notifier);
+    unawaited(background.found(info));
+
     // Respect a per-version dismissal: once the user waves off "1.5.42",
     // don't nag again until an even newer version ships.
     if (prefs.getString(_kDismissedVersionKey) == info.version) return;
@@ -278,8 +294,9 @@ class UpdateBannerNotifier extends Notifier<UpdateInfo?> {
     state = info;
 
     // Surface it in the notification center too (the banner is easy to miss),
-    // gated by the user's "Update available" notification toggle.
-    if (ref.read(notifyUpdateAvailableProvider)) {
+    // gated by the user's "Update available" notification toggle; not for
+    // one that comes quietly in the background.
+    if (ref.read(notifyUpdateAvailableProvider) && !background.takesQuietly(info)) {
       ref.read(notificationCenterProvider.notifier).info(
             gl10n.notifPrefsUpdateAvailable,
             body: gl10n.updateAvailableBody(info.version),
@@ -323,6 +340,7 @@ class UpdateBannerNotifier extends Notifier<UpdateInfo?> {
       case UpdateAvailable(:final info):
         ref.read(availableUpdateProvider.notifier).set(info);
         if (state != null) state = info;
+        unawaited(ref.read(backgroundUpdateProvider.notifier).found(info));
       case UpdateCheckUpToDate():
         ref.read(availableUpdateProvider.notifier).set(null);
         state = null;
@@ -371,6 +389,161 @@ final appBuildNumberProvider = FutureProvider<int?>((ref) async {
 /// Downloads, checks and installs an update (a test puts a stand-in).
 final appUpdaterProvider = Provider<AppUpdater>((ref) => AppUpdater());
 
+// ── Updates in the background (lib/services/background_update.dart) ────
+
+/// Whether a new version is downloaded in the background and installed when
+/// the app quits (on by default; Settings, About). Off, whatever was
+/// downloaded is deleted and nothing is installed at quit.
+final backgroundDownloadEnabledProvider =
+    NotifierProvider<BackgroundDownloadEnabledNotifier, bool>(BackgroundDownloadEnabledNotifier.new);
+
+class BackgroundDownloadEnabledNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.read(sharedPreferencesProvider).getBool(_kBackgroundKey) ?? true;
+
+  Future<void> set(bool value) async {
+    await ref.read(sharedPreferencesProvider).setBool(_kBackgroundKey, value);
+    state = value;
+    final background = ref.read(backgroundUpdateProvider.notifier);
+    if (value) {
+      await background.turnOn();
+    } else {
+      await background.turnOff();
+    }
+  }
+}
+
+/// This copy's background updater: a computer's build from the website, its
+/// files under the app's own folder (`updates`). Null elsewhere (a store's
+/// build, a phone) and in a test, which puts its own.
+final backgroundUpdaterProvider = Provider<BackgroundUpdater?>((ref) {
+  if (!ref.watch(inAppUpdateSupportedProvider) || Platform.environment.containsKey('FLUTTER_TEST')) return null;
+  final updater = BackgroundUpdater(
+    root: () async => Directory(p.join((await getApplicationSupportDirectory()).path, 'updates')),
+    makeUpdater: (root) => AppUpdater(tempRoot: root),
+    running: () async =>
+        (version: await ref.read(appVersionProvider.future), build: await ref.read(appBuildNumberProvider.future)),
+  );
+  ref.onDispose(updater.dispose);
+  return updater;
+});
+
+/// Where the background update is; the title bar and the status bar say
+/// "Update ready" from it, and the update's dialog offers Restart to update.
+final backgroundUpdateProvider =
+    NotifierProvider<BackgroundUpdateNotifier, BackgroundUpdateState>(BackgroundUpdateNotifier.new);
+
+class BackgroundUpdateNotifier extends Notifier<BackgroundUpdateState> {
+  BackgroundUpdater? _updater;
+
+  @override
+  BackgroundUpdateState build() {
+    final updater = _updater = ref.watch(backgroundUpdaterProvider);
+    if (updater == null) return const BackgroundIdle();
+    void heard() {
+      state = updater.state.value;
+      // Ready from an earlier run, before any check of this one: the
+      // status bar and the title bar say so at once.
+      final info = state.info;
+      if (state is BackgroundReady && info != null && ref.read(availableUpdateProvider) == null) {
+        ref.read(availableUpdateProvider.notifier).set(info);
+      }
+    }
+
+    updater.state.addListener(heard);
+    QuitUpdate.apply = _applyAtQuit;
+    final life = _life = Object();
+    ref.onDispose(() {
+      updater.state.removeListener(heard);
+      if (QuitUpdate.apply == _applyAtQuit) QuitUpdate.apply = null;
+      if (identical(_life, life)) _life = null;
+    });
+    if (_on) unawaited(turnOn());
+    return updater.state.value;
+  }
+
+  bool get _on => ref.read(backgroundDownloadEnabledProvider) && ref.read(updateCheckEnabledProvider);
+
+  /// This build of the notifier, while it lasts: what [turnOn] awaited is not
+  /// gone on with once it is disposed or built again.
+  Object? _life;
+
+  /// Takes up what an earlier run left, and the release known now.
+  Future<void> turnOn() async {
+    final updater = _updater;
+    final life = _life;
+    if (updater == null || !_on) return;
+    // The last update's installer log is read first: taking up what the
+    // last run left can clear away the folder it is in.
+    try {
+      await ref.read(lastUpdateProvider.future);
+    } catch (_) {
+      // (Nothing to say about it; the background goes on.)
+    }
+    if (!identical(_life, life) || !_on) return;
+    await updater.start();
+    if (!identical(_life, life)) return;
+    final known = ref.read(availableUpdateProvider);
+    if (known != null) await updater.found(known);
+  }
+
+  Future<void> turnOff() async => _updater?.turnOff();
+
+  /// A check found [info] (the switch on, and this copy able to install it).
+  Future<void> found(UpdateInfo info) async {
+    final updater = _updater;
+    if (updater == null || !_on) return;
+    await updater.found(info);
+  }
+
+  /// Whether [info] comes in the background, with nothing said until it is
+  /// ready: the switch on and this copy able to install it itself.
+  bool takesQuietly(UpdateInfo info) {
+    if (_updater == null || !_on || info.package == null) return false;
+    return ref.read(appUpdaterProvider).check(info) is CanInstall;
+  }
+
+  /// What is ready for [info], to start as [then] asks, or null.
+  PreparedUpdate? preparedFor(UpdateInfo info, UpdateThen then) => _updater?.preparedFor(info, then);
+
+  Future<void> pause() async => _updater?.pause();
+  void resume() => _updater?.resume();
+  void handedOver(bool handed) => _updater?.handedOver(handed);
+
+  Future<bool> _applyAtQuit() async {
+    final updater = _updater;
+    if (updater == null || !_on) return false;
+    final prefs = ref.read(sharedPreferencesProvider);
+    final from = ref.read(appVersionProvider).valueOrNull ?? '';
+    return updater.applyAtQuit(
+      note: (prepared) => markUpdatePending(prefs, prepared, from: from, atQuit: true),
+      unnote: () => prefs.remove(kUpdatePendingKey),
+    );
+  }
+}
+
+/// The update made ready in the background, installed as the app quits
+/// normally: the app's way out calls [run] once its windows and sessions are
+/// closed, before the window goes (the shell's Quit and close, the tray's
+/// Quit, a close from the lock screen; never a crash or a forced end). It
+/// only starts the installer or the helper, which waits for the app to be
+/// gone: at most [limit], whatever happens.
+abstract final class QuitUpdate {
+  static Future<bool> Function()? apply;
+
+  static const Duration limit = Duration(seconds: 8);
+
+  static Future<void> run() async {
+    final a = apply;
+    if (a == null) return;
+    try {
+      await a().timeout(limit);
+    } catch (_) {
+      // (The app quits all the same; the update goes in at a later quit.)
+    }
+  }
+}
+
 /// How many sessions an update's restart would end, counted as quitting
 /// counts them ([openSessionCount]). A test says its own.
 final updateOpenSessionCountProvider = Provider<int>((ref) => openSessionCount(ref.watch(activeSessionsProvider)));
@@ -387,8 +560,10 @@ abstract final class UpdateRestart {
 /// version that was being installed and where its installer logged.
 const kUpdatePendingKey = 'update_pending_v1';
 
-/// Notes an update as started, just before the app quits for it.
-Future<void> markUpdatePending(SharedPreferences prefs, PreparedUpdate prepared, {required String from}) =>
+/// Notes an update as started, just before the app quits for it ([atQuit]:
+/// installed as the app quit by itself, from the background).
+Future<void> markUpdatePending(SharedPreferences prefs, PreparedUpdate prepared,
+        {required String from, bool atQuit = false}) =>
     prefs.setString(
       kUpdatePendingKey,
       jsonEncode({
@@ -396,6 +571,7 @@ Future<void> markUpdatePending(SharedPreferences prefs, PreparedUpdate prepared,
         if (prepared.build != null) 'build': prepared.build,
         'from': from,
         'log': prepared.logPath,
+        if (atQuit) 'atQuit': true,
       }),
     );
 
@@ -404,19 +580,46 @@ sealed class LastUpdate {
   const LastUpdate();
 }
 
-/// It went in: this is the new version.
+/// It went in: this is the new version ([atQuit]: installed as the app
+/// quit, from the background).
 class LastUpdateInstalled extends LastUpdate {
-  const LastUpdateInstalled(this.version);
+  const LastUpdateInstalled(this.version, {this.atQuit = false});
   final String version;
+  final bool atQuit;
 }
 
 /// The app opened again on the old version; [log] is the end of what the
 /// installer or the helper wrote, if it wrote anything.
 class LastUpdateNotInstalled extends LastUpdate {
-  const LastUpdateNotInstalled(this.version, this.log);
+  const LastUpdateNotInstalled(this.version, this.log, {this.atQuit = false});
   final String version;
   final String? log;
+  final bool atQuit;
 }
+
+/// An update meant for the quit was put off, not failed: ZestSSH was open
+/// again by then (the setup or the helper left [updateSkippedMarkerFor]).
+/// Nothing is said; it goes in at a later quit.
+class LastUpdatePutOff extends LastUpdate {
+  const LastUpdatePutOff(this.version);
+  final String version;
+}
+
+/// What became of the update started before this start ([takeLastUpdate]),
+/// read once in a run: the desktop shell says it, and the background updater
+/// waits for it before it takes up what an earlier run left, because that
+/// can clear away the folder holding the installer's log.
+final lastUpdateProvider = FutureProvider<LastUpdate?>((ref) async {
+  final running = await ref.read(appVersionProvider.future).catchError((_) => '');
+  if (running.isEmpty) return null;
+  final int? build;
+  try {
+    build = await ref.read(appBuildNumberProvider.future);
+  } catch (_) {
+    return null;
+  }
+  return takeLastUpdate(ref.read(sharedPreferencesProvider), running, runningBuild: build);
+});
 
 /// Reads, and forgets, the update started before this start; null where
 /// there was none. [running] is this start's version and [runningBuild]
@@ -430,11 +633,13 @@ Future<LastUpdate?> takeLastUpdate(SharedPreferences prefs, String running, {int
     final m = jsonDecode(raw) as Map<String, Object?>;
     final version = m['version'] as String;
     final build = m['build'] is int ? m['build'] as int : null;
-    if (compareReleases(running, runningBuild, version, build) >= 0) return LastUpdateInstalled(version);
+    final atQuit = m['atQuit'] == true;
+    if (compareReleases(running, runningBuild, version, build) >= 0) return LastUpdateInstalled(version, atQuit: atQuit);
+    final path = m['log'];
+    if (atQuit && path is String && File(updateSkippedMarkerFor(path)).existsSync()) return LastUpdatePutOff(version);
     // Not installed by itself again at every start: it is offered instead.
     await prefs.setString(_kAutoFailedKey, releaseKey(version, build));
     String? log;
-    final path = m['log'];
     if (path is String) {
       try {
         final lines = await File(path).readAsLines();
@@ -443,7 +648,7 @@ Future<LastUpdate?> takeLastUpdate(SharedPreferences prefs, String running, {int
         // (The installer wrote no log: it may not have started.)
       }
     }
-    return LastUpdateNotInstalled(version, log);
+    return LastUpdateNotInstalled(version, log, atQuit: atQuit);
   } catch (_) {
     return null;
   }

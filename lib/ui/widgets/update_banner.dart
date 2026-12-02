@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/update_providers.dart';
+import 'package:zestssh/services/background_update.dart' show BackgroundReady, sameRelease;
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/update_check_now.dart' show openUpdate;
 
@@ -20,6 +21,10 @@ class UpdateBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final update = ref.watch(updateBannerProvider);
     if (update == null || ref.watch(updateNoticeHiddenProvider)) return const SizedBox.shrink();
+    // Downloaded in the background: the title bar says "Update ready",
+    // quietly, and nothing more.
+    final background = ref.watch(backgroundUpdateProvider);
+    if (background is BackgroundReady && sameRelease(background.info, update)) return const SizedBox.shrink();
 
     final l10n = AppLocalizations.of(context)!;
     final accent = update.critical ? AppColors.v3Warning : AppColors.v3AccentPrimary;

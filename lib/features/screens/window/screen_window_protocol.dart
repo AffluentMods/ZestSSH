@@ -46,6 +46,13 @@ const kScreenWindowPasteMethod = 'screenWindowPaste';
 /// A window that never says so is never in front.
 const kScreenWindowFrontMethod = 'screenWindowFront';
 
+/// A screen's window to the main window: view only was turned on (true) or
+/// off (false) in the window. View only is the session's, whichever view
+/// sets it: the main window sends nothing of the clipboard for a screen that
+/// is only looked at, and the screen is still view only once it is back in
+/// its tab. Anything that is not a plain yes or no changes nothing.
+const kScreenWindowViewOnlyMethod = 'screenWindowViewOnly';
+
 /// The largest remote cursor taken from the main window, a side.
 const kScreenWindowMaxCursorSide = 512;
 
@@ -65,6 +72,7 @@ class ScreenWindowPayload {
     this.displayCount = 1,
     this.smoothScaling = false,
     this.commandAsControl = false,
+    this.engineTexture = true,
     this.clipboardOnPaste = false,
     this.panelFolded = const [],
     this.displayKeys = const [],
@@ -92,6 +100,12 @@ class ScreenWindowPayload {
   final int displayCount;
   final bool smoothScaling;
   final bool commandAsControl;
+
+  /// Whether the window may draw the picture as one texture: false where
+  /// this device's setting turned that off, or a texture of the main window
+  /// already showed nothing. A window of the plugin's runs an engine of its
+  /// own that knows neither.
+  final bool engineTexture;
 
   /// This computer's clipboard goes to the remote only on a paste
   /// (ScreenOptions.clipboardOnPaste): the window asks the main window then.
@@ -123,6 +137,7 @@ class ScreenWindowPayload {
         'displayCount': displayCount,
         'smoothScaling': smoothScaling,
         'commandAsControl': commandAsControl,
+        'engineTexture': engineTexture,
         'clipboardOnPaste': clipboardOnPaste,
         'panelFolded': panelFolded,
         'displayKeys': [for (final k in displayKeys) k?.toJson()],
@@ -156,6 +171,7 @@ class ScreenWindowPayload {
       displayCount: count(json['displayCount'], 1, 4, 1),
       smoothScaling: json['smoothScaling'] == true,
       commandAsControl: json['commandAsControl'] == true,
+      engineTexture: json['engineTexture'] != false,
       clipboardOnPaste: json['clipboardOnPaste'] == true,
       panelFolded: [
         if (json['panelFolded'] case final List<dynamic> names)

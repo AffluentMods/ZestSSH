@@ -54,6 +54,12 @@ enum TabletShortcut {
   }
 }
 
+/// The keys the app has on a phone's and a tablet's screens on [platform]
+/// (the one the app runs on unless told), each with the action it is the key
+/// of: what a key that sends may not take there.
+Map<ShortcutKey, ShortcutAction> tabletShortcutKeys([TargetPlatform? platform]) =>
+    {for (final s in TabletShortcut.values) s.keyOn(platform): s.action};
+
 /// The shortcut among [among] that [event] is the key of, or null. Only a
 /// key's press (and, for zoom, its repeat while held) counts.
 TabletShortcut? tabletShortcutFor(

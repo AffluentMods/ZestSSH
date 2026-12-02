@@ -111,6 +111,8 @@ class WorkspaceLaunchResult {
     required this.workspaceFound,
     required this.launchedTabCount,
     required this.unresolvedHostNames,
+    this.refusedHostNames = const [],
+    this.notAsSavedHostNames = const [],
   });
 
   /// False when no workspace with the requested id exists.
@@ -119,9 +121,20 @@ class WorkspaceLaunchResult {
   /// How many tabs were materialised.
   final int launchedTabCount;
 
-  /// Display names of the referenced hosts that could not be resolved
-  /// (their connection was deleted). Empty on a fully-resolved launch.
+  /// Display names of the referenced hosts that could not be opened: their
+  /// connection was deleted, or ([refusedHostNames]) the plan's session
+  /// limit kept them from opening. Empty on a fully-resolved launch.
   final List<String> unresolvedHostNames;
 
-  bool get fullyResolved => unresolvedHostNames.isEmpty;
+  /// Those of [unresolvedHostNames] that are still saved and were not opened
+  /// because the plan's session limit was reached.
+  final List<String> refusedHostNames;
+
+  /// Hosts of panes that could not be opened the way they were saved (a
+  /// console whose host no longer names its guest, a kind of session a newer
+  /// version saved): their places stay empty rather than opening the host
+  /// another way.
+  final List<String> notAsSavedHostNames;
+
+  bool get fullyResolved => unresolvedHostNames.isEmpty && notAsSavedHostNames.isEmpty;
 }

@@ -47,6 +47,10 @@ class ConnectParams {
   final bool forwardAgent;
   final int keepAliveSeconds;
 
+  /// How long the TCP connection may take, as the in-isolate session's
+  /// (Settings, connection timeout).
+  final int connectTimeoutSeconds;
+
   const ConnectParams({
     required this.host,
     required this.port,
@@ -55,6 +59,7 @@ class ConnectParams {
     this.zlibCompression = false,
     this.forwardAgent = false,
     this.keepAliveSeconds = 0,
+    this.connectTimeoutSeconds = 15,
   });
 
   List<Object?> toWire() => [
@@ -65,6 +70,7 @@ class ConnectParams {
         zlibCompression,
         forwardAgent,
         keepAliveSeconds,
+        connectTimeoutSeconds,
       ];
 
   factory ConnectParams.fromWire(List<Object?> w) => ConnectParams(
@@ -75,6 +81,7 @@ class ConnectParams {
         zlibCompression: w[4] as bool,
         forwardAgent: w[5] as bool,
         keepAliveSeconds: w[6] as int,
+        connectTimeoutSeconds: w[7] as int,
       );
 
   @override
@@ -86,11 +93,12 @@ class ConnectParams {
       other.compatibilityMode == compatibilityMode &&
       other.zlibCompression == zlibCompression &&
       other.forwardAgent == forwardAgent &&
-      other.keepAliveSeconds == keepAliveSeconds;
+      other.keepAliveSeconds == keepAliveSeconds &&
+      other.connectTimeoutSeconds == connectTimeoutSeconds;
 
   @override
   int get hashCode => Object.hash(host, port, username, compatibilityMode,
-      zlibCompression, forwardAgent, keepAliveSeconds);
+      zlibCompression, forwardAgent, keepAliveSeconds, connectTimeoutSeconds);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -261,11 +269,12 @@ sealed class WorkerEvent {
             for (final p in (w[3] as List<Object?>).cast<List<Object?>>())
               (promptText: p[0] as String, echo: p[1] as bool),
           ],
+          instruction: w.length > 4 ? w[4] as String : '',
         );
       case _exitedEvt:
         return WorkerExited(w[1] as bool);
       case _errorEvt:
-        return WorkerError(w[1] as String);
+        return WorkerError(w[1] as String, w.length > 2 ? w[2] as List<Object?>? : null);
       case _signInNoticeEvt:
         return WorkerSignInNotice(w[1] as String, w[2] as String?);
       default:
@@ -336,13 +345,19 @@ class WorkerPasswordRequest extends WorkerEvent {
 }
 
 /// The server asked keyboard-interactive prompts. Answer with a
-/// [WorkerUserInfoReply] carrying the same [id]; each [WorkerAuthPrompt] is
-/// resolved by the fail-closed rule on the main isolate.
+/// [WorkerUserInfoReply] carrying the same [id]. The main isolate answers
+/// them as the in-isolate sign-in does: the saved password only for a real
+/// password prompt (the fail-closed rule), the rest put to the person with
+/// the server's [name], [instruction] and prompts where someone watches,
+/// and empty where nobody does.
 class WorkerUserInfoRequest extends WorkerEvent {
   final int id;
   final String name;
   final List<WorkerAuthPrompt> prompts;
-  const WorkerUserInfoRequest(this.id, this.name, this.prompts);
+
+  /// The server's explanation of its questions, often empty.
+  final String instruction;
+  const WorkerUserInfoRequest(this.id, this.name, this.prompts, {this.instruction = ''});
   @override
   List<Object?> toWire() => [
         _userInfoReqEvt,
@@ -351,6 +366,7 @@ class WorkerUserInfoRequest extends WorkerEvent {
         [
           for (final p in prompts) [p.promptText, p.echo],
         ],
+        instruction,
       ];
 }
 
@@ -363,12 +379,16 @@ class WorkerExited extends WorkerEvent {
   List<Object?> toWire() => [_exitedEvt, clean];
 }
 
-/// A fatal connection error to surface to the user.
+/// A fatal connection error to surface to the user: its text, and where it
+/// is one of the kinds that carry their fields across ([failure],
+/// encodeWorkerFailure in worker_failure.dart), those, so the main isolate
+/// rebuilds the same error the in-isolate path would have.
 class WorkerError extends WorkerEvent {
   final String message;
-  const WorkerError(this.message);
+  final List<Object?>? failure;
+  const WorkerError(this.message, [this.failure]);
   @override
-  List<Object?> toWire() => [_errorEvt, message];
+  List<Object?> toWire() => [_errorEvt, message, failure];
 }
 
 /// The server's login banner has an https link the sign-in waits on

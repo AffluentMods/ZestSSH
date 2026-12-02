@@ -9,12 +9,13 @@ import 'package:zestssh/services/shortcut_service.dart';
 /// and an iPhone's quick actions), the last used first: kept up to date while
 /// Home is on screen, whichever Home it is (the phone's tabs or, on a large
 /// screen, the computer's shell). A Squeezed feature: without it there are
-/// none. Call from a build.
+/// none (an iPhone's or iPad's fixed shortcuts stay, as Android's do). Call
+/// from a build.
 void keepAppIconShortcuts(WidgetRef ref) {
   final isPro = ref.watch(isProProvider);
   ref.listen(connectionsWithDetailsProvider, (_, next) {
     if (!isPro) {
-      ShortcutService.clearShortcuts();
+      ShortcutService.updateShortcuts(const []);
       return;
     }
     next.whenData((connections) {

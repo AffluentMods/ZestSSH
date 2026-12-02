@@ -7,10 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/core/theme/group_color.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/networks/engine/connection_resolver.dart';
+import 'package:zestssh/features/networks/models/network.dart';
+import 'package:zestssh/features/networks/models/network_trigger.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
+import 'package:zestssh/features/orchards/rules/route_authors.dart' show requireRouteConfirmedIn;
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
+import 'package:zestssh/providers/network_providers.dart' show connectionResolverProvider;
 import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/ssh_connection_factory.dart';
 
@@ -42,7 +49,8 @@ void main() {
   /// [db] (an Orchard's where [orchard]), and two hosts it signs in to:
   /// h-mine, which this account may change, and h-team, which it may not.
   /// The store of secrets is [secrets] where one is given.
-  Future<void> start({bool orchard = false, bool afterKey = true, IdentitySecretStore? secrets}) async {
+  Future<void> start(
+      {bool orchard = false, bool afterKey = true, IdentitySecretStore? secrets, ConnectionResolver? resolver}) async {
     FlutterSecureStorage.setMockInitialValues({});
     db = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: orchard);
     if (orchard) {
@@ -78,6 +86,7 @@ void main() {
       identitiesDaoProvider.overrideWithValue(db.identitiesDao),
       identityCrudProvider.overrideWithValue(
           IdentityCrudNotifier(db.identitiesDao, secrets ?? store, db.connectionsDao)),
+      if (resolver != null) connectionResolverProvider.overrideWithValue(resolver),
     ]);
   }
 
@@ -123,6 +132,36 @@ void main() {
     expect(await monitorSignsIn('h-team'), (password: saved, key: true));
   });
 
+  test('a team key on a way part of which someone who may not use it set last: not at all, nobody being here to '
+      'say "Sign in with this key?"; once the person said so for that way, the key', () async {
+    await start(orchard: true);
+    await keyIn(_keysConnect);
+    // The host last written by a member this device holds no rights for.
+    await db.customStatement(
+        "UPDATE crate_items_meta SET author = 'uid-alex', edited_at = 1795000000000 WHERE item_key = 'h-team'");
+    expect(await monitorSignsIn('h-team'), isNull);
+    await requireRouteConfirmedIn(db, keyId, 'h-team',
+        host: 'h-team.example.com', port: 22, key: true, ask: (_) async => true);
+    expect(await monitorSignsIn('h-team'), (password: null, key: true),
+        reason: 'its password still waits for its own question');
+  });
+
+  test('Server Monitor looks for the way the person confirmed at the address and port of the rule for this network, '
+      'which is where it dials', () async {
+    final office = _RuleOnOffice();
+    await start(orchard: true, resolver: office);
+    office.key = keyId;
+    await keyIn(_keysConnect);
+    await db.customStatement(
+        "UPDATE crate_items_meta SET author = 'uid-alex', edited_at = 1795000000000 WHERE item_key = 'h-team'");
+    // Confirmed for the rule's address on this network, which the poll dials.
+    await requireRouteConfirmedIn(db, keyId, 'h-team',
+        host: '192.168.10.40', port: 2222, key: true, ask: (_) async => true);
+    final host = (await (db.select(db.connections)..where((c) => c.id.equals('h-team'))).get()).single;
+    expect(await container.read(sshConnectionFactoryProvider).canPollSilently(host), isTrue,
+        reason: 'it was looked for at the address the host is saved with');
+  });
+
   test('one from a Crate that asks again: the key alone to a host it may change, nobody being here to confirm',
       () async {
     await start(orchard: true);
@@ -149,4 +188,31 @@ class _PasswordUnreadable implements IdentitySecretStore {
 
   @override
   Future<void> deleteAll(String identityId) => _inner.deleteAll(identityId);
+}
+
+/// The Office network, whose rule reaches every host at 192.168.10.40:2222 with [key].
+class _RuleOnOffice implements ConnectionResolver {
+  late String key;
+
+  @override
+  Future<ResolvedConnection> resolve(String hostId) async => ResolvedConnection(
+        hostId: hostId,
+        network: const Network(
+          id: 'n-office',
+          name: 'Office',
+          color: GroupColor.blue,
+          icon: LucideIcons.globe,
+          triggers: [AlwaysTrigger()],
+          isFallback: false,
+        ),
+        address: '192.168.10.40',
+        port: 2222,
+        username: 'deploy',
+        identityKeyId: key,
+        jumpChain: const [],
+        bringUpVpnHostId: null,
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

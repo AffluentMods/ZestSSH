@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/utils/type_name.dart';
 
 import '../../../database/daos/connections_dao.dart';
@@ -27,6 +29,7 @@ class ResolvedConnection {
     required this.identityKeyId,
     required this.jumpChain,
     required this.bringUpVpnHostId,
+    this.proxy,
   });
 
   /// Stable id of the originating host (Connection row id).
@@ -60,6 +63,11 @@ class ResolvedConnection {
   /// should bring that host up before attempting the target connection.
   /// Null = no VPN auto-up.
   final String? bringUpVpnHostId;
+
+  /// The proxy the first connection goes through on this network (5.0): the
+  /// network rule's where it sets one (none included), else the host's own.
+  /// Null: none.
+  final ProxySetting? proxy;
 }
 
 /// Per-network resolution status for a host - the 3 states Doc-3 A1 wants
@@ -136,7 +144,9 @@ class ConnectionResolver {
     required NetworkRepository networks,
     required NetworkDetector detector,
     required ValueListenable<String?> manualOverride,
+    AppDatabase? database,
   })  : _connections = connections,
+        _database = database,
         _identities = identities,
         _overrides = overrides,
         _networks = networks,
@@ -144,6 +154,11 @@ class ConnectionResolver {
         _manualOverride = manualOverride;
 
   final ConnectionsDao _connections;
+
+  /// The database the hosts are in: in a team's, a network's "Reach via"
+  /// host carries only hosts of the network's own vault. Null reads as
+  /// your Tree's.
+  final AppDatabase? _database;
   final IdentitiesDao _identities;
   final HostNetworkOverridesRepository _overrides;
   final NetworkRepository _networks;
@@ -180,7 +195,7 @@ class ConnectionResolver {
     // A "Reach via" host that was deleted is none, as its field shows it:
     // the hosts connect as they would without it.
     final via = network.bringUpVpn;
-    if (via != null && via != hostId && await _connections.getById(via) == null) {
+    if (via != null && via != hostId && (await _connections.getById(via) == null || !await _reachViaHolds(network.id, hostId, via))) {
       network = network.copyWith(bringUpVpn: null);
     }
 
@@ -195,6 +210,22 @@ class ConnectionResolver {
       override: override,
       network: network,
     );
+  }
+
+  /// Whether the network [networkId]'s "Reach via" host [via] carries the
+  /// host [hostId]: always in your Tree; in a team's space only where the
+  /// network, the host and [via] are in one vault. A team's pins and
+  /// certificate authorities count only in their own vault; so does a way
+  /// to its hosts, or whoever may add a network in one vault would route
+  /// the hosts of every other vault through a server of theirs.
+  Future<bool> _reachViaHolds(String networkId, String hostId, String via) async {
+    final db = _database;
+    if (db == null || !db.isOrchard) return true;
+    final placement = CratePlacement(db);
+    final vault = await placement.placedIn('network', networkId);
+    return vault != null &&
+        vault == await placement.placedIn('host', hostId) &&
+        vault == await placement.placedIn('host', via);
   }
 
   /// Decide which network to evaluate against. Manual override wins when
@@ -250,7 +281,27 @@ class ConnectionResolver {
       identityKeyId: identityKeyId,
       jumpChain: jumpChain,
       bringUpVpnHostId: network.bringUpVpn,
+      proxy: effectiveProxy(host.proxy, override?.proxy),
     );
+  }
+
+  /// The proxy a host goes through ([hostProxy], its column) where its
+  /// network rule says [ruleProxy]: the rule's where it sets one (none
+  /// included), else the host's. Null where neither sets a proxy.
+  ///
+  /// A value that is there and cannot be read (damaged, or of a kind a later
+  /// version made) is [ProxySetting.unreadableValue]: a connection told it
+  /// refuses to connect (ProxyFailureKind.unreadable), as a proxy that was
+  /// meant to be used is never gone past without a word. (It was read as no
+  /// proxy, and the host was dialled directly.)
+  static ProxySetting? effectiveProxy(String? hostProxy, String? ruleProxy) {
+    bool set(String? v) => v != null && v.trim().isNotEmpty;
+    final rule = ProxySetting.decode(ruleProxy);
+    if (rule == null && set(ruleProxy)) return ProxySetting.unreadableValue;
+    if (rule != null && rule.kind != ProxyKind.inherit) return rule.isProxy ? rule : null;
+    final own = ProxySetting.decode(hostProxy);
+    if (own == null && set(hostProxy)) return ProxySetting.unreadableValue;
+    return own != null && own.isProxy ? own : null;
   }
 
   /// Jump-chain resolution with the spec's explicit-empty-list semantics:

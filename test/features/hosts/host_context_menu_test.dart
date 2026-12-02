@@ -328,7 +328,8 @@ void main() {
     bool menuOpen() => find.byKey(const ValueKey('host-menu-connect')).evaluate().isNotEmpty;
 
     /// A point of the Hosts page with no card and no menu under it: below the
-    /// last card, at the right of the page (the menus open at the left).
+    /// last card, the rightmost such point the open menus leave (they open at
+    /// the left, a submenu beside its menu, and grow with the host's actions).
     Offset emptySpot(WidgetTester tester) {
       final page = tester.getRect(find.byType(HostsHomePage));
       var bottom = 0.0;
@@ -336,12 +337,14 @@ void main() {
         final r = tester.getRect(find.byWidget(e.widget));
         if (r.bottom > bottom) bottom = r.bottom;
       }
-      final at = Offset(page.right - 60, bottom + 40);
-      expect(page.contains(at), isTrue, reason: 'the spot is on the page');
-      for (final r in menuBoxes(tester)) {
-        expect(r.contains(at), isFalse, reason: 'the spot is not on a menu');
+      final menus = menuBoxes(tester);
+      for (var x = page.right - 60; x > page.left; x -= 40) {
+        for (var y = bottom + 40; y < page.bottom - 10; y += 40) {
+          final at = Offset(x, y);
+          if (menus.every((r) => !r.contains(at))) return at;
+        }
       }
-      return at;
+      fail('no spot of the page below the cards is free of the menus');
     }
 
     Future<void> leftClickAt(WidgetTester tester, Offset at) async {

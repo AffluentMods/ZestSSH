@@ -75,6 +75,17 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="zestssh"/>
             </intent-filter>
+            <!-- ssh:// links (5.0): a host named on a wiki or a web page,
+                 typed into Quick connect and never connected to by itself
+                 (lib/features/hosts/ssh_link.dart). Its own filter, so it
+                 adds no other scheme to zestssh's; Android asks which app
+                 opens it where another can too. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="ssh"/>
+            </intent-filter>
             <!-- Automation: Connect to saved session (test) -->
             <intent-filter>
                 <action android:name="com.affluentlabs.zestssh.CONNECT"/>

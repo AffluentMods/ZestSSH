@@ -55,6 +55,8 @@ import 'package:zestssh/features/hosts/models/host_card_settings.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
 import 'package:zestssh/features/terminal/terminal_dictation.dart' show voiceInputSupportedProvider;
 import 'package:zestssh/features/shortcuts/widgets/keyboard_shortcuts_panel.dart';
+import 'package:zestssh/features/button_bar/button_bar_ui.dart' show showButtonBarEditor;
+import 'package:zestssh/features/button_bar/key_mappings_panel.dart' show KeyMappingsPanel;
 import 'package:zestssh/providers/host_card_settings_provider.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/settings_dock.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/app_theme_gallery.dart';
@@ -86,6 +88,8 @@ import 'package:zestssh/ui/widgets/setting_help.dart' show SettingMoreButton;
 import 'package:zestssh/utils/redactor.dart' show RedactLevel;
 import 'package:zestssh/ui/widgets/ink_layer.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
+import 'package:zestssh/features/ai/ai_settings.dart' show aiSettingsProvider;
+import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart';
 
 /// Bumped to force the Terminal settings section to rebuild after a custom
 /// terminal theme is deleted (the theme store is a static map, not a provider,
@@ -124,6 +128,8 @@ enum _SettingsSection {
   // Remote screens (4.0): the screen menu's key, a new screen's scaling, a
   // phone's pointer and what recording mode does to the picture.
   screens(LucideIcons.monitor, _SettingsGroup.connections),
+  // ZestSSH's own AI with the person's model and key (5.0): every device.
+  assistant(LucideIcons.sparkles, _SettingsGroup.connections),
   // Your own AI app using ZestSSH through MCP (4.1): computers only.
   ai(LucideIcons.bot, _SettingsGroup.connections),
   // The app lock, encryption at rest, host keys, dangerous commands and
@@ -215,6 +221,7 @@ String _sectionLabel(AppLocalizations l10n, _SettingsSection section) => switch 
       _SettingsSection.terminal => l10n.settingsPageTerminalSsh,
       _SettingsSection.files => l10n.settingsPageFiles,
       _SettingsSection.screens => l10n.settingsScreensSection,
+      _SettingsSection.assistant => l10n.settingsPageAi,
       _SettingsSection.ai => l10n.settingsPageMcp,
       _SettingsSection.security => l10n.settingsPageSecurityPrivacy,
       _SettingsSection.data => l10n.settingsPageBackupsData,
@@ -442,6 +449,7 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
       SettingsJumpTarget.terminal => _SettingsSection.terminal,
       SettingsJumpTarget.files => _SettingsSection.files,
       SettingsJumpTarget.data => _SettingsSection.data,
+      SettingsJumpTarget.ai => _SettingsSection.assistant,
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1021,6 +1029,9 @@ class _SettingsNavItem extends StatelessWidget {
   /// Quiet words at the right end (Plan's plan).
   final String? trailing;
 
+  /// The most the plan beside Plan takes: the rest is the page's name.
+  static const double _planTagWidth = 112;
+
   @override
   Widget build(BuildContext context) {
     final colour = selected ? AppColors.v3AccentInk : AppColors.v3TextPrimary;
@@ -1058,11 +1069,22 @@ class _SettingsNavItem extends StatelessWidget {
                     ),
                     if (trailing != null) ...[
                       const SizedBox(width: 8),
-                      Text(
-                        trailing!,
-                        key: const ValueKey('settings-nav-plan-tag'),
-                        maxLines: 1,
-                        style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12),
+                      // A plan's full name: on two lines where the list is
+                      // narrow, never cut (a word longer than the room is
+                      // drawn a little smaller).
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: _planTagWidth),
+                        child: Text(
+                          trailing!,
+                          key: const ValueKey('settings-nav-plan-tag'),
+                          textAlign: TextAlign.end,
+                          style: planWordsFit(
+                            context,
+                            trailing!,
+                            TextStyle(color: AppColors.v3TextSecondary, fontSize: 12),
+                            _planTagWidth,
+                          ),
+                        ),
                       ),
                     ],
                   ],
@@ -1321,7 +1343,11 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   // Keyboard and mouse
   _SettingSearchSpec(_SettingsSection.keyboard, (l) => l.settingsInlineRightClickPaste),
   _SettingSearchSpec(_SettingsSection.keyboard, (l) => l.settingsInlineMiddleClickPaste),
+  // The way from a tablet to the keyboard page of a phone (platform parity audit).
+  _SettingSearchSpec.touchOnly(_SettingsSection.keyboard, (l) => l.settingsPageKeyboardMouse, (l) => l.settingsPageKeyboardMousePhoneDesc),
   _SettingSearchSpec.macOnly(_SettingsSection.keyboard, (l) => l.hwKeysOptionMeta, (l) => l.hwKeysOptionMetaDesc),
+  // Button bars (5.0).
+  _SettingSearchSpec(_SettingsSection.keyboard, (l) => l.buttonBarTitle, (l) => l.buttonBarSettingsDesc),
   // Notifications
   _SettingSearchSpec.computerOnly(_SettingsSection.notifications, (l) => l.notifPrefsSystemComputer, (l) => l.notifPrefsSystemComputerDesc),
   _SettingSearchSpec(_SettingsSection.notifications, (l) => l.notifPrefsMonitorAlerts, (l) => l.notifPrefsMonitorAlertsDesc),
@@ -1330,7 +1356,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.notifications, (l) => l.notifPrefsTransferComplete, (l) => l.notifPrefsTransferCompleteDesc),
   _SettingSearchSpec(_SettingsSection.notifications, (l) => l.notifPrefsTransferFailed, (l) => l.notifPrefsTransferFailedDesc),
   _SettingSearchSpec(_SettingsSection.notifications, (l) => l.notifPrefsSecurityAlerts, (l) => l.notifPrefsSecurityAlertsDesc),
-  _SettingSearchSpec(_SettingsSection.notifications, (l) => l.notifPrefsUpdateAvailable, (l) => l.notifPrefsUpdateAvailableDesc),
+  _SettingSearchSpec.computerOnly(_SettingsSection.notifications, (l) => l.notifPrefsUpdateAvailable, (l) => l.notifPrefsUpdateAvailableDesc),
   // Terminal and SSH
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsInlineDefaultSshPort),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsInlineDefaultUsername),
@@ -1355,10 +1381,12 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsTabSourceVault, (l) => l.settingsTabSourceVaultDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsTabSourceGroup, (l) => l.settingsTabSourceGroupDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsTmuxAutoDetect, (l) => l.settingsTmuxAutoDetectDesc),
+  _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsZmodem, (l) => l.settingsZmodemDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsInlineSshKeepaliveInterval, (l) => l.settingsKeepaliveDesc),
   _kMoshSearchSpec,
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsSessionLogEnabled, (l) => l.settingsSessionLogEnabledDesc),
-  _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsSessionLogFolder),
+  _SettingSearchSpec.computerOnly(_SettingsSection.terminal, (l) => l.settingsSessionLogFolder),
+  _SettingSearchSpec.touchOnly(_SettingsSection.terminal, (l) => l.settingsSessionLogBrowse, (l) => l.settingsSessionLogBrowseDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsSessionLogTimestamps, (l) => l.settingsSessionLogTimestampsDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.transcriptsTitle, (l) => l.transcriptsSettingsDesc),
   // Files
@@ -1371,26 +1399,33 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenTouchDefault, (l) => l.settingsScreenTouchDefaultDesc),
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenRecording, (l) => l.settingsScreenRecordingDesc),
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenClipboardDefault, (l) => l.settingsScreenClipboardDefaultDesc),
+  _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenGpuDrawing, (l) => l.settingsScreenGpuDrawingDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.screenSystemKeys, (l) => l.screenSystemKeysDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.thisPcLabel, (l) => l.thisPcDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiProviderLabel, (l) => l.aiProviderDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiAddressLabel, (l) => l.aiAddressDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiKeyLabel, (l) => l.aiKeyDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiModelLabel, (l) => l.aiModelDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiTestLabel, (l) => l.aiTestDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiHostsLabel, (l) => l.aiHostsDesc),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpSwitch, (l) => l.mcpSwitchDesc),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpStatusLabel),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpPortLabel, (l) => l.mcpPortDesc),
-  _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpTokenLabel, (l) => l.mcpTokenDesc),
-  _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpSetupLabel, (l) => l.mcpSetupDesc),
+  _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpAppsLabel, (l) => l.mcpAppsDesc),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpActivityLabel, (l) => l.mcpActivityDesc),
   // Security and privacy
   _SettingSearchSpec(_SettingsSection.security, (l) => l.settingsInlineAppLock),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetChangePin, (l) => l.secSetChangePinSubtitle),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.settingsInlineAutoLock, (l) => l.settingsInlineAutoLockDesc),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetIdleLock),
-  _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetLockWithComputer, (l) => l.secSetLockWithComputerDesc),
+  _SettingSearchSpec.computerOnly(_SettingsSection.security, (l) => l.secSetLockWithComputer, (l) => l.secSetLockWithComputerDesc),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetLockShowSessions, (l) => l.secSetLockShowSessionsDesc),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetEncryptAtRest),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetHwEncryption),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.settingsInlineDangerousCommandProtection, (l) => l.settingsDangerousCommandDesc),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.settingsInlineUnknownHostKeys),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetTrustedHostKeys, (l) => l.secSetTrustedHostKeysSubtitle),
+  _SettingSearchSpec(_SettingsSection.security, (l) => l.hostCasTitle, (l) => l.hostCasSettingSubtitle),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.secSetClearAllKeys, (l) => l.secSetClearAllKeysSubtitle),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.recModeName, (l) => l.recModeTooltipOff),
   _SettingSearchSpec(_SettingsSection.security, (l) => l.recModeLevelLabel, (l) => l.recModeLevelStrictDesc),
@@ -1409,6 +1444,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   if (UpdateCheckService.manualCheckSupported) ...[
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateCheckAutomatic, (l) => l.updateCheckAutomaticDesc),
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateAutoInstall, (l) => l.updateAutoInstallDesc),
+    _SettingSearchSpec(_SettingsSection.about, (l) => l.updateBackgroundDownload, (l) => l.updateBackgroundDownloadDesc),
   ],
 ];
 
@@ -1668,6 +1704,7 @@ class _ContentArea extends ConsumerWidget {
         _SettingsSection.terminal => l10n.settingsPageTerminalSshDesc,
         _SettingsSection.files => l10n.settingsPageFilesDesc,
         _SettingsSection.screens => l10n.settingsScreensHelp,
+        _SettingsSection.assistant => l10n.settingsPageAiDesc,
         _SettingsSection.ai => l10n.settingsPageMcpDesc,
         _SettingsSection.security => l10n.settingsPageSecurityPrivacyDesc,
         _SettingsSection.data => l10n.settingsPageBackupsDataDesc,
@@ -1882,6 +1919,17 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (v) => ref.read(screenClipboardDefaultProvider.notifier).set(v),
         ),
       ),
+      // One texture of the graphics card, or the tiles' images (5.0): for a
+      // device whose graphics show a black or flickering screen the first way.
+      _SettingRow(
+        label: l10n.settingsScreenGpuDrawing,
+        subtitle: l10n.settingsScreenGpuDrawingDesc,
+        child: _Toggle(
+          key: const ValueKey('screen-settings-gpu-drawing'),
+          value: ref.watch(screenEngineTextureProvider),
+          onChanged: (v) => ref.read(screenEngineTextureProvider.notifier).set(on: v),
+        ),
+      ),
       // The system keys to the remote in full screen (4.1, Windows' keyboard hook).
       if (defaultTargetPlatform == TargetPlatform.windows && !isTouchLayout)
         _SettingRow(
@@ -1906,6 +1954,52 @@ class _ContentArea extends ConsumerWidget {
             onPressed: () => showThisPcRemoteAccess(context),
           ),
         ),
+    ];
+  }
+
+  /// ZestSSH AI (5.0): the provider, a compatible service's address, the key (kept in the keychain,
+  /// shown by its last four characters), the model, a Test, and the hosts it may use. Squeezed's: the
+  /// free plan sees the page with made-up examples and the upgrade.
+  List<Widget> _buildAssistant(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    if (!ref.watch(isProProvider)) return const [SizedBox(height: 560, child: AiLockedView())];
+    final kind = ref.watch(aiSettingsProvider).kind;
+    return [
+      _SettingRow(
+        label: l10n.aiProviderLabel,
+        subtitle: l10n.aiProviderDesc,
+        alwaysShowSubtitle: true,
+        child: const AiProviderChooser(),
+      ),
+      if (kind.typedAddress)
+        _SettingRow(
+          label: l10n.aiAddressLabel,
+          subtitle: l10n.aiAddressDesc,
+          alwaysShowSubtitle: true,
+          child: const AiAddressField(),
+        ),
+      _SettingRow(
+        label: l10n.aiKeyLabel,
+        subtitle: l10n.aiKeyDesc,
+        alwaysShowSubtitle: true,
+        child: const AiKeyField(),
+      ),
+      _SettingRow(
+        label: l10n.aiModelLabel,
+        subtitle: l10n.aiModelDesc,
+        child: const AiModelChooser(),
+      ),
+      _SettingRow(
+        label: l10n.aiTestLabel,
+        subtitle: l10n.aiTestDesc,
+        child: const AiTestButton(),
+      ),
+      _SettingRow(
+        label: l10n.aiHostsLabel,
+        subtitle: l10n.aiHostsDesc,
+        alwaysShowSubtitle: true,
+        child: const AiHostsRow(),
+      ),
     ];
   }
 
@@ -1952,17 +2046,15 @@ class _ContentArea extends ConsumerWidget {
           ),
         ),
       ),
+      // The person's AI apps (5.0, a token per app): each one's token is made here, and the hosts it
+      // may reach chosen (5.0, step 5.4): none for a new one until then.
       _SettingRow(
-        label: l10n.mcpTokenLabel,
-        subtitle: l10n.mcpTokenDesc,
-        child: const McpTokenButtons(),
-      ),
-      _SettingRow(
-        label: l10n.mcpSetupLabel,
-        subtitle: l10n.mcpSetupDesc,
+        label: l10n.mcpAppsLabel,
+        subtitle: l10n.mcpAppsDesc,
         alwaysShowSubtitle: true,
-        child: const McpSetupButtons(),
+        child: const SizedBox.shrink(),
       ),
+      const McpAppsList(),
       _SettingRow(
         label: l10n.mcpActivityLabel,
         subtitle: l10n.mcpActivityDesc,
@@ -2001,6 +2093,8 @@ class _ContentArea extends ConsumerWidget {
         return _buildFiles(context, ref);
       case _SettingsSection.screens:
         return _buildScreens(context, ref);
+      case _SettingsSection.assistant:
+        return _buildAssistant(context, ref);
       case _SettingsSection.ai:
         return _buildMcp(context, ref);
       case _SettingsSection.security:
@@ -2153,14 +2247,18 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (v) => updater.setNotifySecurityAlerts(v),
         ),
       ),
-      _SettingRow(
-        label: l10n.notifPrefsUpdateAvailable,
-        subtitle: l10n.notifPrefsUpdateAvailableDesc,
-        child: _Toggle(
-          value: ref.watch(notifyUpdateAvailableProvider),
-          onChanged: (v) => updater.setNotifyUpdateAvailable(v),
+      // Only where this build looks for updates: a tablet's (its store keeps it up to date) and a
+      // store build's never do, and the switch did nothing (platform parity audit, November 2026).
+      if (ref.watch(updateCheckServiceProvider).checksForUpdates)
+        _SettingRow(
+          key: const ValueKey('settings-notify-update'),
+          label: l10n.notifPrefsUpdateAvailable,
+          subtitle: l10n.notifPrefsUpdateAvailableDesc,
+          child: _Toggle(
+            value: ref.watch(notifyUpdateAvailableProvider),
+            onChanged: (v) => updater.setNotifyUpdateAvailable(v),
+          ),
         ),
-      ),
     ];
   }
 
@@ -2645,6 +2743,14 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (v) => updater.setTmuxAutoDetect(v),
         ),
       ),
+      _SettingRow(
+        label: l10n.settingsZmodem,
+        subtitle: l10n.settingsZmodemDesc,
+        child: _Toggle(
+          value: ref.watch(zmodemDetectProvider),
+          onChanged: (v) => updater.setZmodemDetect(v),
+        ),
+      ),
       // Mosh (4.0): the app's own client, or the mosh program installed on
       // this computer (a Mac and Linux only; every other device has the
       // app's own alone).
@@ -2710,7 +2816,23 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (v) => updater.setSessionLogEnabled(v),
         ),
       ),
+      // A tablet's large screen: the phone's way to them, its logs page (share, delete). Its folder is the
+      // app's own, which no file manager opens, and Open folder did nothing there (platform parity audit,
+      // November 2026).
+      if (isTouchLayout)
+        _SettingRow(
+          key: const ValueKey('settings-session-logs-browse'),
+          label: l10n.settingsSessionLogBrowse,
+          subtitle: l10n.settingsSessionLogBrowseDesc,
+          child: _ActionButton(
+            label: l10n.transcriptsOpen,
+            icon: LucideIcons.folder,
+            onPressed: () => context.push(Routes.sessionLogs),
+          ),
+        )
+      else
       _SettingRow(
+        key: const ValueKey('settings-session-log-folder'),
         label: l10n.settingsSessionLogFolder,
         // The folder in use: a value, not help, so it is always shown.
         subtitle: effectiveDir,
@@ -3038,6 +3160,22 @@ class _ContentArea extends ConsumerWidget {
           ),
         ),
       ],
+      // A tablet's large screen: the phone's keyboard page, where the keys row is made and the screen
+      // keyboard and the volume keys set (and Option as Meta on an iPad). The large screen showed the
+      // keys row with nothing to change it (platform parity audit, November 2026).
+      if (isTouchLayout) ...[
+        const _SettingDivider(),
+        _SettingRow(
+          key: const ValueKey('settings-keyboard-row-page'),
+          label: l10n.settingsPageKeyboardMouse,
+          subtitle: l10n.settingsPageKeyboardMousePhoneDesc,
+          child: _ActionButton(
+            label: l10n.transcriptsOpen,
+            icon: LucideIcons.keyboard,
+            onPressed: () => context.push(Routes.keyboardRow),
+          ),
+        ),
+      ],
       const _SettingDivider(),
       _SubSectionLabel(label: l10n.settingsInlineKeyboardShortcutsSection),
       // As many as the table lists (it said 28).
@@ -3049,6 +3187,27 @@ class _ContentArea extends ConsumerWidget {
         ),
       ),
       const KeyboardShortcutsPanel(),
+      // Keys that send (5.0): a key that types a text or runs a snippet in
+      // the terminal the keyboard is in.
+      const _SettingDivider(),
+      _SubSectionLabel(label: l10n.keyMapTitle),
+      Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 4),
+        child: Text(l10n.keyMapDesc, style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12.5)),
+      ),
+      const KeyMappingsPanel(),
+      // Button bars (5.0): their editor, from the default bar.
+      const _SettingDivider(),
+      _SettingRow(
+        key: const ValueKey('settings-button-bar'),
+        label: l10n.buttonBarTitle,
+        subtitle: l10n.buttonBarSettingsDesc,
+        child: _ActionButton(
+          label: l10n.buttonBarEditBar,
+          icon: LucideIcons.layoutGrid,
+          onPressed: () => showButtonBarEditor(context),
+        ),
+      ),
     ];
   }
 
@@ -3157,8 +3316,9 @@ class _ContentArea extends ConsumerWidget {
         }),
       // The app locks with the computer, when its lock screen comes up or it
       // sleeps; on by default with the app lock (from a security experience
-      // review).
-      if (lockEnabled)
+      // review). A computer's: on a tablet nothing tells it (the provider is
+      // false there), and the switch did nothing (platform parity audit).
+      if (lockEnabled && !isTouchLayout)
         _SettingRow(
           key: const ValueKey('settings-lock-with-computer'),
           label: l10n.secSetLockWithComputer,
@@ -3212,8 +3372,12 @@ class _ContentArea extends ConsumerWidget {
       ),
       // Without full-disk encryption, an attacker who takes the raw drive
       // can attempt the PIN offline with nothing to throttle them; disk
-      // encryption is the real stolen-device defence on a computer.
+      // encryption is the real stolen-device defence on a computer. A
+      // computer's alone, as the phone's screen has it: a tablet's large
+      // screen said "BitLocker" (platform parity audit, November 2026).
+      if (!isTouchLayout)
       Padding(
+        key: const ValueKey('settings-disk-note'),
         padding: const EdgeInsets.only(top: 2, bottom: 6),
         child: Text(
           l10n.secSetDesktopDiskNote(SecurityActions.diskEncryptionName()),
@@ -3223,8 +3387,10 @@ class _ContentArea extends ConsumerWidget {
       ),
       // Hardware-backed encryption: binds the vault key to the TPM, or on a
       // Mac to its Secure Enclave (4.0), so an extracted file is useless off
-      // this machine. Linux has no provider yet.
-      if (Platform.isWindows || Platform.isMacOS)
+      // this machine; on a tablet's large screen to its Keystore or Secure
+      // Enclave, as the phone's screen does (it was missing there: platform
+      // parity audit, November 2026). Linux has no provider yet.
+      if (isTouchLayout || Platform.isWindows || Platform.isMacOS)
         _LateRow(builder: (_) => FutureBuilder<({bool available, bool bound})>(
           future: actions.hardwareState(),
           builder: (context, snap) {
@@ -3287,6 +3453,15 @@ class _ContentArea extends ConsumerWidget {
           label: l10n.accountManage,
           icon: LucideIcons.keyRound,
           onPressed: () => context.push(Routes.knownHosts),
+        ),
+      ),
+      _SettingRow(
+        label: l10n.hostCasTitle,
+        subtitle: l10n.hostCasSettingSubtitle,
+        child: _ActionButton(
+          label: l10n.accountManage,
+          icon: LucideIcons.badgeCheck,
+          onPressed: () => context.push(Routes.hostCas),
         ),
       ),
       _SettingRow(
@@ -3354,8 +3529,13 @@ class _ContentArea extends ConsumerWidget {
     final asyncVersion = ref.watch(appVersionProvider);
     // Tier rendered from the ONE source (spec 4 note 4), so it can never
     // disagree with the rail or the Account card.
-    final tierLabel =
-        ref.watch(tierLabelProvider) ?? l10n.settingsInlineTierFree;
+    // Said by the plan's full name, as the plan chip says it.
+    final tierLabel = switch (ref.watch(tierLabelProvider)) {
+      'Juiced' => l10n.narrowSidebarTierJuiced,
+      'Squeezed' => l10n.narrowSidebarTierSqueezed,
+      final String other => other,
+      null => l10n.settingsInlineTierFree,
+    };
 
     final versionString = asyncVersion.maybeWhen(
       data: (v) => v,
@@ -3534,6 +3714,18 @@ class _ContentArea extends ConsumerWidget {
               key: const ValueKey('settings-update-auto-install'),
               value: ref.watch(autoUpdateProvider),
               onChanged: (v) => ref.read(autoUpdateProvider.notifier).set(v),
+            ),
+          ),
+          // A new version downloaded quietly and installed as the app quits
+          // (on by default); off, whatever was downloaded is deleted.
+          const SizedBox(height: 12),
+          _SettingRow(
+            label: l10n.updateBackgroundDownload,
+            subtitle: l10n.updateBackgroundDownloadDesc,
+            child: _Toggle(
+              key: const ValueKey('settings-update-background'),
+              value: ref.watch(backgroundDownloadEnabledProvider),
+              onChanged: (v) => ref.read(backgroundDownloadEnabledProvider.notifier).set(v),
             ),
           ),
         ],

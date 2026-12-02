@@ -298,6 +298,72 @@ void main() {
     expect(settings.syncServerVersion, 0);
     expect(await autoSync.readCredentials(), isNull);
   });
+
+  // Found in a review: a join that left a key without its password said it
+  // was done, and took the store's version, so nothing pulled the key again
+  // before this device sent it without its password.
+  test('a key whose password secure storage refuses here is noted, and the store\'s version is not taken', () async {
+    final desktop = AppDatabase.forTesting(NativeDatabase.memory());
+    await desktop.into(desktop.identities).insert(IdentitiesCompanion.insert(
+        id: 'k-1', label: 'web', username: 'deploy', authMethod: 'password', createdAt: DateTime.utc(2026, 9, 25)));
+    final desktopVault = _Vault()..kept['identity_password_k-1'] = 'demo password';
+    backend = _CheckRecorded(MemoryStore());
+    await backend.push(
+      data: await memoryDataService(desktop, desktopVault, settings).gatherAll(),
+      dek: dek,
+      salt: salt,
+      verificationHash: verHash,
+      wrappedDekPassword: await SyncService.wrapDek(dek, mek),
+      createOnly: true,
+      argon2Params: fast,
+    );
+    await desktop.close();
+
+    final vault = _Vault()..refuses = {'identity_password_k-1'};
+    final phoneData = memoryDataService(phone, vault, settings);
+    final joined = await joinWithHandover(
+      backend: backend,
+      handover: await handover(),
+      dataService: phoneData,
+      autoSync: autoSync,
+      secureStorage: storage,
+      settings: settings,
+    );
+    expect(joined.restore.success, isTrue);
+    expect(joined.restore.secretsOwed, {'identities/k-1'});
+    expect(await phoneData.labelsOfOwed(joined.restore.secretsOwed), ['web']);
+    expect(await phoneData.loadSecretsOwed(), {'identities/k-1'});
+    expect(settings.syncServerVersion, 0, reason: 'the next sync pulls the key again before it sends anything');
+    expect(await storage.read(key: 'sync_dek'), isNotNull, reason: 'joined all the same');
+  });
+}
+
+/// Secure storage in memory that refuses the names in [refuses].
+class _Vault implements FlutterSecureStorage {
+  final kept = <String, String>{};
+  Set<String> refuses = const {};
+
+  @override
+  dynamic noSuchMethod(Invocation i) {
+    final key = i.namedArguments[#key] as String?;
+    switch (i.memberName) {
+      case #read:
+        return Future<String?>.value(kept[key]);
+      case #write:
+        if (refuses.contains(key)) return Future<void>.error(StateError('the keychain did not take it'));
+        final value = i.namedArguments[#value] as String?;
+        value == null ? kept.remove(key) : kept[key!] = value;
+        return Future<void>.value();
+      case #delete:
+        kept.remove(key);
+        return Future<void>.value();
+      case #readAll:
+        return Future<Map<String, String>>.value(Map.of(kept));
+      case #containsKey:
+        return Future<bool>.value(kept.containsKey(key));
+    }
+    return super.noSuchMethod(i);
+  }
 }
 
 /// A store that remembers the verification value each push carried.

@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:zestssh/features/activity/activity_screen.dart' show ActivityScreen;
 import 'package:zestssh/services/foreground_service.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
@@ -42,6 +43,7 @@ import 'package:zestssh/ui/screens/settings/terminal_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/keyboard_row_screen.dart';
 import 'package:zestssh/ui/screens/settings/remote_screens_settings.dart';
 import 'package:zestssh/ui/screens/settings/sftp_settings_screen.dart';
+import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart' show AiSettingsScreen;
 import 'package:zestssh/ui/screens/settings/automation_settings_screen.dart';
 import 'package:zestssh/ui/screens/settings/data_settings_screen.dart';
 import 'package:zestssh/features/networks/pages/networks_mobile_page.dart';
@@ -73,11 +75,11 @@ import 'package:zestssh/ui/screens/help/ticket_detail_screen.dart';
 import 'package:zestssh/ui/screens/help/tickets_screen.dart';
 import 'package:zestssh/ui/screens/sharing/share_view_screen.dart';
 import 'package:zestssh/ui/screens/settings/known_hosts_screen.dart';
+import 'package:zestssh/ui/screens/settings/host_cas_screen.dart';
 import 'package:zestssh/ui/screens/settings/sync_backend_screen.dart';
 import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/ui/screens/sftp/sftp_dual_pane_screen.dart';
 import 'package:zestssh/ui/screens/automation/automation_guide_screen.dart';
-import 'package:zestssh/ui/screens/automation/automation_history_screen.dart';
 import 'package:zestssh/ui/screens/automation/automation_wizard_screen.dart';
 import 'package:zestssh/ui/screens/automation/scheduled_tasks_screen.dart';
 import 'package:zestssh/ui/screens/automation/workflow_list_screen.dart';
@@ -89,6 +91,7 @@ import 'package:zestssh/ui/screens/transcripts/transcripts_screen.dart';
 import 'package:zestssh/providers/desktop_providers.dart' show ConnectionEditorTarget, v3ActiveSessionTabProvider;
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/providers/work_tabs_provider.dart' show workTabsProvider;
+import 'package:zestssh/features/scripting/widgets/scripts_view.dart';
 
 /// A [Page] that shows its child as a centered dialog overlay on desktop.
 ///
@@ -634,6 +637,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SftpSettingsScreen(),
       ),
       GoRoute(
+        path: Routes.aiSettings,
+        builder: (context, state) => const AiSettingsScreen(),
+      ),
+      GoRoute(
         path: Routes.screenSettings,
         builder: (context, state) => const RemoteScreensSettingsScreen(),
       ),
@@ -762,10 +769,25 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const KnownHostsScreen(),
       ),
 
+      // ── Host certificate authorities (5.0) ─────────────────────────
+      GoRoute(
+        path: Routes.hostCas,
+        builder: (context, state) => const HostCasScreen(),
+      ),
+
       // ── Triggers (trigger / highlight rules) ──────────────────────
       GoRoute(
         path: Routes.triggers,
         builder: (context, state) => const TriggersScreen(),
+      ),
+
+      // ── Scripts (5.0): a phone's or a tablet's page; a computer's Automation tab ──
+      GoRoute(
+        path: Routes.scripts,
+        builder: (context, state) => Scaffold(
+          appBar: AppBar(title: Text(AppLocalizations.of(context)!.scriptsTitle)),
+          body: const ScriptsView(),
+        ),
       ),
 
       // ── Command History ───────────────────────────────────────────
@@ -838,7 +860,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: Routes.automationHistory,
-        builder: (context, state) => const AutomationHistoryScreen(),
+        builder: (context, state) => ActivityScreen(who: state.uri.queryParameters['who']),
       ),
       GoRoute(
         path: Routes.automationWizard,

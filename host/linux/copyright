@@ -1,0 +1,6 @@
+ZestSSH Host for Linux
+© 2026 Affluent Labs LLC. All rights reserved.
+Licensed under the GNU General Public License, version 3 only, as ZestSSH is (https://zestssh.com).
+
+The Host installs nothing of anyone else's: sshd, x11vnc and wayvnc are the distribution's own
+packages, under their own licences (x11vnc: GPL-2.0; wayvnc: ISC; OpenSSH: BSD).

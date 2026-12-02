@@ -242,6 +242,57 @@ const Duration kSessionLogLate = Duration(minutes: 10);
 /// has told an owner ([takeSessionLogsFull]). The session goes on either way.
 const String kSessionLogsFullState = 'orchards.session_logs_full';
 
+/// Why a session's team log stopped taking what its session shows while the
+/// session went on ([TeamSessionLogWriter.endedEarly]).
+enum TeamLogStopReason {
+  /// The log reached what one log holds ([kSessionLogMaxBytes]).
+  full('log-full'),
+
+  /// The member's session logs reached what one member's logs may hold in
+  /// a day.
+  memberDay('day-full'),
+
+  /// The team's session logs reached what its seats keep.
+  teamFull('team-full'),
+
+  /// Session logs were turned off for the vault.
+  off('off'),
+
+  /// ZestSSH Cloud stopped taking the log for another reason (the log or
+  /// the vault is gone, or what was sent was refused).
+  refused('refused');
+
+  const TeamLogStopReason(this.code);
+
+  /// How an activity event names it.
+  final String code;
+
+  /// The reason a server's refusal [code] gives.
+  static TeamLogStopReason ofServer(String? code) => switch (code) {
+        'log-full' => full,
+        'session-logs-full-today' => memberDay,
+        'session-logs-team-full' => teamFull,
+        'session-logs-off' => off,
+        _ => refused,
+      };
+
+  /// The reason an activity event names by [code], or null for none known.
+  static TeamLogStopReason? ofCode(String? code) {
+    for (final r in values) {
+      if (r.code == code) return r;
+    }
+    return null;
+  }
+}
+
+/// When and why a session's team log stopped while its session went on.
+class TeamLogStop {
+  const TeamLogStop(this.reason, this.at);
+
+  final TeamLogStopReason reason;
+  final DateTime at;
+}
+
 /// Whether the server's answer [e] to a session log's start, or to a chunk
 /// of it, holds for good: session logs are off for the Crate, the Crate or
 /// the log is not there for this account, the log is closed or full, or the
@@ -436,6 +487,8 @@ class TeamSessionLogWriter {
     required this.logId,
     required this.keyGeneration,
     required Uint8List key,
+    this.connectionId,
+    this.label,
     this.flushEvery = const Duration(seconds: 5),
     this.slowFlushEvery = kSessionLogSlowFlush,
     this.flushAtBytes = 64 * 1024,
@@ -448,6 +501,11 @@ class TeamSessionLogWriter {
   final String logId;
   final int keyGeneration;
   final Uint8List _key;
+
+  /// The host the session is to, and its name then, as the log's header
+  /// says: what the team's activity names where the log stops early.
+  final String? connectionId;
+  final String? label;
   final Duration flushEvery;
   final Duration slowFlushEvery;
   final int flushAtBytes;
@@ -509,6 +567,23 @@ class TeamSessionLogWriter {
   /// the session's "logged" chip says of it (TeamSessionLogs.waiting).
   final onDevice = ValueNotifier<bool>(false);
 
+  /// When and why the log stopped taking what the session shows while the
+  /// session went on, once it has ([full], or the server stopped taking
+  /// it); null while it takes it. The session's "logged" chip says so
+  /// (TeamSessionLogs.stoppedLogs), and the team's activity records it,
+  /// where the team records activity, naming the member: an owner sees who
+  /// went on unlogged, and whose logs took the room.
+  final endedEarly = ValueNotifier<TeamLogStop?>(null);
+
+  /// Notes that the log stopped early, for [why]: once, and only while its
+  /// session goes on.
+  void _stopEarly(TeamLogStopReason why) {
+    if (endedEarly.value != null || _closed) return;
+    endedEarly.value = TeamLogStop(why, OrchardService.debugNow());
+    unawaited(_service.recordActivity(orchardId, ActivityKind.logStopped,
+        crateId: crateId, itemKind: 'host', itemKey: connectionId, name: label, why: why.code));
+  }
+
   /// How long what the session shows waits before it is sealed:
   /// [flushEvery] while the server has all that was sealed before, and
   /// [slowFlushEvery] while some of it still waits on this device.
@@ -524,8 +599,10 @@ class TeamSessionLogWriter {
     _timer = Timer(flushEvery, () => unawaited(flush()));
   }
 
-  /// Leaves [value] out of the log wherever it appears (a password,
-  /// passphrase or masked snippet value used in this session).
+  /// Leaves [value] out of the log wherever it appears: what the app knows
+  /// to be secret in this session (a saved password it typed, the password
+  /// or passphrase the session signed in with, a sudo password typed for
+  /// the files, a masked snippet value), where the host prints it back.
   void addSecret(String value) => redactor.addSecret(value);
 
   /// Output as the session shows it, escape sequences and all.
@@ -569,8 +646,9 @@ class TeamSessionLogWriter {
     var text = _pending.toString();
     var cut = all ? text.length : text.lastIndexOf('\n') + 1;
     // A line that never ends (a progress bar with no newline) goes anyway
-    // once it is large.
-    if (cut == 0 && text.length >= flushAtBytes) cut = text.length;
+    // once it is large; but for its end where that may be the start of a
+    // value the log leaves out, which waits for the rest of it.
+    if (cut == 0 && text.length >= flushAtBytes) cut = text.length - redactor.startedAtEnd(text);
     final open = SessionLogRedactor.openPrivateKeyAt(text.substring(0, cut));
     if (open != null) {
       if (all || cut - open > kSessionLogKeyHoldBytes) {
@@ -605,6 +683,7 @@ class TeamSessionLogWriter {
       if (!last && _sealedBytes + (to - from) + _kSealOverhead > maxBytes - _kSessionLogReserve) {
         _full = true;
         _pending.clear();
+        _stopEarly(TeamLogStopReason.full);
         await _sealPart(utf8.encode('\n$kSessionLogFull\n'), last: false);
         return;
       }
@@ -755,7 +834,9 @@ extension OrchardTeamSessionLogs on OrchardService {
   /// feed, or null when the session is not logged. The log's start is kept
   /// on this device before the server is asked, so the session is logged
   /// whether or not the server can be reached; a server that answers and
-  /// says no (session logs are off there) ends it, and nothing is kept.
+  /// says no (session logs are off there) ends it, and nothing is kept. One
+  /// that says no for want of room hands back the writer already stopped,
+  /// with why ([TeamSessionLogWriter.endedEarly]): nothing is kept either.
   Future<TeamSessionLogWriter?> startTeamSessionLog(
     String orchardId,
     String crateId, {
@@ -809,12 +890,21 @@ extension OrchardTeamSessionLogs on OrchardService {
           logId: logId,
           keyGeneration: generation,
           key: key,
+          connectionId: connectionId,
+          label: label,
           flushEvery: flushEvery,
           slowFlushEvery: slowFlushEvery,
           flushAtBytes: flushAtBytes,
           maxBytes: maxBytes);
       _sessionLogWriters[logId] = writer;
-      if (await _sendSessionLog(orchardId, logId) == _LogSend.refused) return null;
+      // Refused at its start: no log. Where it is for want of room (the
+      // team's logs are full, this member's are for the day), the vault
+      // still logs sessions, and the writer is handed back stopped so that
+      // the session says it is not logged and why, instead of nothing.
+      if (await _sendSessionLog(orchardId, logId) == _LogSend.refused) {
+        final why = writer.endedEarly.value?.reason;
+        return why == TeamLogStopReason.teamFull || why == TeamLogStopReason.memberDay ? writer : null;
+      }
       return writer;
     } catch (e) {
       AppLogger.info('Orchards: this session is not logged for its team ($e)');
@@ -911,9 +1001,10 @@ extension OrchardTeamSessionLogs on OrchardService {
 
   /// Takes everything this device keeps of the log [logId] out, and stops
   /// whoever writes it.
-  Future<void> _dropSessionLog(AppDatabase db, String logId) async {
+  Future<void> _dropSessionLog(AppDatabase db, String logId, {TeamLogStopReason? why}) async {
     final writer = _sessionLogWriters.remove(logId);
     if (writer != null) {
+      if (why != null) writer._stopEarly(why);
       writer
         .._stopped = true
         .._waiting = 0;
@@ -1051,7 +1142,7 @@ extension OrchardTeamSessionLogs on OrchardService {
         AppLogger.info('Orchards: the server takes no more of a session log, which is dropped ($e)');
         if (e.code == 'session-logs-team-full') await store.write(kSessionLogsFullState, '1');
         _sessionLogStanding(db).leftAlone = null;
-        await _dropSessionLog(db, logId);
+        await _dropSessionLog(db, logId, why: TeamLogStopReason.ofServer(e.code));
         return _LogSend.refused;
       }
       if (answered) _sessionLogStanding(db).leftAlone = null;

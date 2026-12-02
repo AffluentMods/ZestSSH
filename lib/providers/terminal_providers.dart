@@ -18,6 +18,7 @@ import 'package:zestssh/features/orchards/activity/activity_notes.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show Space;
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart';
 import 'package:zestssh/features/sharing/session_shares.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart' show TerminalWindows;
 import 'package:zestssh/features/sharing/share_host.dart' show ShareTerminal;
 import 'package:zestssh/features/sharing/share_messages.dart' show ShareScreen;
 import 'package:zestssh/features/sharing/terminal_snapshot.dart';
@@ -62,6 +63,11 @@ import 'package:zestssh/services/shell_client_missing.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/services/ssh_connection_factory.dart';
 import 'package:zestssh/services/jump_host_failure.dart';
+import 'package:zestssh/features/hosts/key_users.dart';
+import 'package:zestssh/features/networks/engine/route_depends_on_network.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/services/proxy_dialer.dart';
+import 'package:zestssh/services/proxy_failure_text.dart';
 import 'package:zestssh/services/reconnect_cannot_help.dart';
 import 'package:zestssh/config/feature_flags.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
@@ -84,12 +90,20 @@ import 'package:zestssh/services/notification_service.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
 import 'package:zestssh/services/port_forward_service.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
+import 'package:zestssh/features/session_logs/host_log_setting.dart';
+import 'package:zestssh/features/session_logs/session_log_secrets.dart';
 import 'package:zestssh/services/session_log_service.dart';
 import 'package:zestssh/services/serial_service.dart';
 import 'package:zestssh/services/telnet_service.dart';
-import 'package:zest_native/ftps.dart' show FtpsConnectOptions, FtpsException;
+import 'package:zestssh/features/logon_actions/logon_actions.dart';
+import 'package:zestssh/features/logon_actions/logon_run.dart';
+import 'package:zestssh/features/logon_actions/logon_session.dart';
+import 'package:zestssh/features/zmodem/zmodem_link.dart';
+import 'package:zestssh/features/activity/activity_log.dart' show logActivity, ActivityActor, ActivityApproval;
+import 'package:zest_native/ftps.dart' show FtpsConnectOptions, FtpsErrorKind, FtpsException, FtpsNative, RustFtpsNative;
 import 'package:zestssh/services/ftps/ftps_session.dart';
 import 'package:zest_native/screen.dart' show ScreenChannel, ScreenNative, ScreenProtocol;
+import 'package:zestssh/features/screens/host/zest_host_waiting.dart' show zestHostWaitingProvider;
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/screens/session/rdp_account.dart';
 import 'package:zestssh/features/screens/model/rdp_gateway_offered.dart';
@@ -126,6 +140,7 @@ import 'package:zestssh/router/router.dart';
 import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/features/orchards/certs/team_certificate_login.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/features/host_cas/host_cas.dart';
 import 'package:zestssh/features/orchards/hostkeys/team_host_keys.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart' show orchardServiceProvider;
 import 'package:zestssh/features/orchards/orchard_service.dart'
@@ -134,6 +149,8 @@ import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/rules/confirmed_destinations.dart';
 import 'package:zestssh/features/orchards/rules/crate_offline.dart' show CrateClosedOffline, requireCratesOpenIn;
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart' show askConfirmItIsYou;
+import 'package:zestssh/features/orchards/rules/route_authors.dart'
+    show TeamRouteRequest, askTeamRoute, kKeySignIns, requireRouteConfirmedIn;
 import 'package:zestssh/features/orchards/session_spaces.dart';
 import 'package:zestssh/features/orchards/sync/item_store.dart' show teamMayNotOpenWith;
 import 'package:zestssh/features/orchards/team_host_commands.dart';
@@ -150,6 +167,8 @@ import 'package:zestssh/l10n/time_text.dart';
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/fido/fido_words.dart';
 import 'package:zestssh/providers/output_batch.dart';
+import 'package:zestssh/features/script_recorder/script_recorder.dart' show RecorderScreen;
+import 'package:zestssh/features/script_recorder/script_recordings.dart' show scriptRecordingsProvider, TerminalRecorderScreen;
 
 // Whether a try is worth making again is asked here, of a session that
 // dropped, and by Server Monitor: the rule has one home.
@@ -217,7 +236,8 @@ Object jumpHostFailureOf(
       error is SshPromptCancelled ||
       error is OrchardAccessRefused ||
       error is CrateClosedOffline ||
-      error is NotSilentlyPollableException) {
+      error is NotSilentlyPollableException ||
+      error is ProxyFailure) {
     return error;
   }
   return JumpHostFailure(
@@ -397,6 +417,12 @@ String connectionFailureText(Object e) {
   // A remote screen's (4.0): nothing at its address, forwarding refused, its
   // password, its security or certificate, its socket (ZS-1801 to ZS-1806).
   if (e is ScreenFailure) return translator.saidByApp(screenFailureText(gl10n, e));
+  // A host's proxy (5.0): not reached, no answer, a sign-in, a refusal, or a
+  // proxy command that did not start or ended (ZS-1013 to ZS-1020). A
+  // command that ends while the SSH connection starts ends its stream with
+  // one, which the SSH core hands on as the socket's error.
+  if (e is ProxyFailure) return translator.saidByApp(proxyFailureText(gl10n, e));
+  if (e is SSHSocketError && e.error is ProxyFailure) return connectionFailureText(e.error);
   return switch (e) {
     // A sign-in that the server refused, with what was tried and what the
     // server takes, where it said: whatever shows it says which it was.
@@ -474,6 +500,7 @@ String connectionFailureText(Object e) {
     MoshSessionFailure() => translator.saidByApp(moshSessionFailureText(gl10n, e)),
     SSHAuthFailedException() ||
     HostSkippedOnNetworkException() ||
+    HostRouteRefused() ||
     OrchardAccessRefused() ||
     CrateClosedOffline() ||
     JumpChainBroken() ||
@@ -505,6 +532,7 @@ Future<String> passwordAfterKeyIn(
   required IdentityCrudNotifier crud,
   required Future<bool> Function(String destination) askItIsYou,
   required Future<PasswordPromptResult?> Function(String? why) askForIt,
+  Future<bool> Function(TeamRouteRequest request)? askRoute,
   ConnectionLogCallback? onLog,
   ScreenCarrierRoute? carrier,
 }) async {
@@ -519,6 +547,10 @@ Future<String> passwordAfterKeyIn(
       throw OrchardAccessRefused(gl10n.orchardPasswordNotConfirmed);
     }
   }
+  // Nor along a way someone who may not see it chose, unless the person
+  // says so ([askRoute]), once for that very way on this device.
+  await requireRouteConfirmedIn(db, identity.id, connectionId,
+      host: host, port: port, carrierId: carrier?.id, via: carrier?.via, ask: askRoute ?? (_) async => false, onLog: onLog);
   String? why;
   try {
     final saved = await crud.getPassword(identity.id);
@@ -932,6 +964,32 @@ class TerminalSession {
 /// Current state of a terminal session.
 enum SessionStatus { connecting, connected, disconnected, error }
 
+/// Why a saved password is not typed into a session (5.0, "Type a saved
+/// password": [ActiveSessionsNotifier.typeSecret]).
+enum TypeSecretRefusal {
+  /// The app is locked.
+  locked,
+
+  /// Recording mode is on: the screen is shown to others.
+  recording,
+
+  /// The session is not connected (or is hidden, or has gone).
+  notConnected,
+
+  /// The session has no shell: files only, a remote screen.
+  noShell,
+
+  /// A Telnet session: what is typed crosses the network as it is.
+  telnet,
+
+  /// Not an SSH session: a local shell, serial, Mosh and the like.
+  notSsh,
+
+  /// The password holds a line end or another control character, which
+  /// would be keys in the terminal (or it is empty).
+  unusable,
+}
+
 /// Whether the host [connectionId] is open: any session to it is connected
 /// or on its way. A host can have several sessions (a duplicate, a pane
 /// split off it); it is open while one of them is.
@@ -949,19 +1007,34 @@ int openSessionCount(Map<String, SessionState> sessions) => sessions.values
 
 /// A session's terminal as a live view sees it (3.0, session sharing).
 class _SessionShareTerminal implements ShareTerminal {
-  _SessionShareTerminal(this._sessions, this._sessionId);
+  _SessionShareTerminal(this._sessions, this._sessionId) {
+    final terminal = _sessions._terminalOf(_sessionId);
+    if (terminal != null) _start = (terminal, snapshotStartOf(terminal));
+  }
 
   final ActiveSessionsNotifier _sessions;
   final String _sessionId;
+
+  /// The terminal as the view started, and the row at the top of its screen
+  /// then: viewers are sent the screen as it stood and what came after, not
+  /// what had scrolled away before (it can hold a secret printed earlier).
+  /// (No row where the terminal came after the view started.)
+  (Terminal, BufferLine?)? _start;
 
   @override
   ShareScreen snapshot() {
     final terminal = _sessions._terminalOf(_sessionId);
     if (terminal == null) return const ShareScreen(columns: 80, rows: 24, text: '');
+    // A terminal that came after the view started (a session that was
+    // waiting to connect) holds nothing from before it: all of it may go.
+    final start = _start ??= (terminal, null);
     return ShareScreen(
       columns: terminal.viewWidth.clamp(1, 1000),
       rows: terminal.viewHeight.clamp(1, 500),
-      text: terminalSnapshot(terminal),
+      // Another terminal than the one marked: its screen alone.
+      text: identical(start.$1, terminal)
+          ? terminalSnapshot(terminal, since: start.$2)
+          : terminalSnapshot(terminal, scrollback: 0),
     );
   }
 
@@ -1253,6 +1326,11 @@ class PasswordPromptRequest {
   /// person says. [username] is empty then.
   final bool askUsername;
 
+  /// Whether "Save" is ticked as the question opens: where a password saved
+  /// with the host's key was refused, the one typed replaces it (once the
+  /// server takes it). Off for a host that has none saved.
+  final bool saveByDefault;
+
   PasswordPromptRequest({
     required this.host,
     required this.username,
@@ -1261,6 +1339,7 @@ class PasswordPromptRequest {
     required this.completer,
     this.offerSave = true,
     this.askUsername = false,
+    this.saveByDefault = false,
   });
 }
 
@@ -1500,6 +1579,30 @@ final hostKeyVerificationProvider = Provider<HostKeyVerification?>((ref) {
 final mobileSoftKeyModifierProvider =
     StateProvider<SoftKeyModifier>((ref) => SoftKeyModifier.none);
 
+/// What the key row's held Ctrl or Alt ([held], [mobileSoftKeyModifierProvider])
+/// makes of [data], typed here as [typed]: one character typed on the
+/// on-screen keyboard becomes its control character (Ctrl) or goes after ESC
+/// (Alt), and the key row lets go of the key.
+///
+/// A paste is no key: it goes as it came, whatever its length, and the key
+/// row lets go as well. A paste of one character with Ctrl held went as its
+/// control character (a "v" on the clipboard as Ctrl+V, which Claude Code
+/// takes for its image paste), and a longer paste left Ctrl held, so the next
+/// letter typed after it went as a control character.
+String withKeyRowModifier(StateController<SoftKeyModifier> held, String data, TerminalTyped? typed) {
+  final modifier = held.state;
+  if (modifier == SoftKeyModifier.none) return data;
+  if (typed is TypedPaste) {
+    held.state = SoftKeyModifier.none;
+    return data;
+  }
+  if (data.length != 1) return data;
+  held.state = SoftKeyModifier.none;
+  if (modifier == SoftKeyModifier.alt) return '\x1B$data';
+  final code = data.toUpperCase().codeUnitAt(0) - 64;
+  return code >= 1 && code <= 26 ? String.fromCharCode(code) : data;
+}
+
 // ── Broadcast: asking before a risky command runs everywhere ─────
 
 /// Asks the person before the risky command [command] is run on every
@@ -1559,6 +1662,34 @@ typedef LocalProgramRunConfirm = Future<bool> Function(Connection host, LocalHos
   );
 }
 
+/// A test's word for whether this device runs proxy commands (a computer's
+/// does, a phone's and a tablet's do not). Null in the app.
+@visibleForTesting
+bool? debugProxyCommandOnComputer;
+
+/// Asks whether a host's proxy command may run on this device (5.0): true for
+/// yes. (A provider, so that a test can answer in the person's place.)
+typedef ProxyCommandConfirm = Future<bool> Function(String hostLabel, String command);
+
+final proxyCommandConfirmProvider = Provider<ProxyCommandConfirm>((ref) {
+  return (hostLabel, command) async {
+    final ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return false;
+    final l10n = AppLocalizations.of(ctx)!;
+    final yes = await ZestConfirmDialog.show(
+      ctx,
+      tone: ZestDialogTone.warning,
+      title: l10n.proxyCommandAskTitle,
+      // Every character as what it is (visibleCommand), as a local host's.
+      body: '${l10n.proxyKindCommand}: ${visibleCommand(command.trim())}',
+      warning: l10n.proxyCommandAskBody(hostLabel),
+      confirmLabel: l10n.localProgramRun,
+      autofocusConfirm: false,
+    );
+    return yes == true;
+  };
+});
+
 final localProgramRunConfirmProvider = Provider<LocalProgramRunConfirm>((ref) {
   return (host, run) async {
     // Providers have no BuildContext of their own: the router's navigator
@@ -1581,6 +1712,81 @@ final localProgramRunConfirmProvider = Provider<LocalProgramRunConfirm>((ref) {
     return yes == true;
   };
 });
+
+/// A live session as its logon actions (5.0) see it: they type as its person
+/// would ([ActiveSessionsNotifier.typeAsPerson], so history, broadcast and
+/// recording rules apply as to the command window), and a saved password the
+/// way "Type a saved password" types one ([ActiveSessionsNotifier.typeSecret]:
+/// to the host, and to nothing else of ours). A saved password is one of the
+/// person's own sign-ins, by its name, read as the step types it; a team's
+/// host types none; over Telnet only where the host's tick allows it.
+class _SessionLogonTarget implements LogonTarget {
+  _SessionLogonTarget(this._sessions, this._sessionId, this._connection, this._actions, {required this.team});
+
+  final ActiveSessionsNotifier _sessions;
+  final String _sessionId;
+  final Connection _connection;
+  final LogonActions _actions;
+  final bool team;
+
+  // Once the sessions are gone (the app quitting, a change of profile), a run
+  // still ticking reads as locked, so it stops, and as recording, so it shows
+  // nothing: the state these read is gone with them.
+  @override
+  bool get locked => !_sessions.mounted || _sessions._ref.read(isAppLockedProvider);
+
+  @override
+  bool get recording => !_sessions.mounted || _sessions._ref.read(recordingModeProvider);
+
+  @override
+  String screenLine() {
+    try {
+      final terminal = _sessions._ref.read(activeSessionsProvider)[_sessionId]?.session?.terminal;
+      if (terminal == null) return '';
+      final buffer = terminal.buffer;
+      return buffer.lines[buffer.absoluteCursorY].toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  @override
+  bool typeText(String text) => _sessions.typeAsPerson(_sessionId, TypedText(text));
+
+  @override
+  bool pressEnter() => _sessions.typeAsPerson(_sessionId, const TypedKey(TerminalKey.enter));
+
+  @override
+  Future<LogonPasswordTyped> typePassword(String name, {required bool enter, required bool Function() stillGoing}) async {
+    if (locked) return LogonPasswordTyped.locked;
+    if (recording) return LogonPasswordTyped.recording;
+    if (team) return LogonPasswordTyped.team;
+    final telnet = _connection.protocol == ConnectionProtocol.telnet.name || _sessions.isTelnet(_sessionId);
+    if (telnet && !_actions.passwordsOverTelnet) return LogonPasswordTyped.telnet;
+    final AppDatabase tree;
+    try {
+      tree = _sessions._ref.read(treeDatabaseProvider);
+    } catch (_) {
+      return LogonPasswordTyped.locked;
+    }
+    final found = await logonPasswordOf(
+        tree, IdentitySecretStore.forDatabase(tree, _sessions._ref.read(secureStorageProvider)), name);
+    final password = found.password;
+    if (password == null) return found.why;
+    // The read takes a moment: Stop, the session ending or connecting again
+    // meanwhile ends the run, and nothing is typed into what is there now.
+    if (!stillGoing()) return LogonPasswordTyped.refused;
+    final refusal = _sessions.typeSecret(_sessionId, password,
+        enter: enter, overTelnet: telnet && _actions.passwordsOverTelnet, overSerial: true);
+    return switch (refusal) {
+      null => LogonPasswordTyped.typed,
+      TypeSecretRefusal.locked => LogonPasswordTyped.locked,
+      TypeSecretRefusal.recording => LogonPasswordTyped.recording,
+      TypeSecretRefusal.telnet => LogonPasswordTyped.telnet,
+      _ => LogonPasswordTyped.refused,
+    };
+  }
+}
 
 // ── Active sessions ──────────────────────────────────────────────
 
@@ -1867,6 +2073,33 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// wire stream and never gates the session's own execution.
   final _typedLines = <String, TypedLine>{};
 
+  /// What every hand sent into each session's shell since its last line end
+  /// ([ShellLine]): the person's keys, a broadcast's, and what the app sent
+  /// for them ([sendInput]). An AI app's command is typed only onto a line
+  /// that holds nothing ([shellLineOf]).
+  final _shellLines = <String, ShellLine>{};
+
+  /// [input] was sent into the shell of the session [sessionId]
+  /// ([_shellLines]): keys a full-screen program takes are its own.
+  void _noteShellInput(String sessionId, String input, {Terminal? terminal}) {
+    final term = terminal ?? state[sessionId]?.session?.terminal;
+    _shellLines.putIfAbsent(sessionId, ShellLine.new).feed(input, toProgram: term?.isUsingAltBuffer ?? false);
+  }
+
+  /// The line of the session [sessionId]'s shell, as an AI app's command
+  /// would be typed onto it now: what was typed since its last line end
+  /// ([ShellLine]), whether a full-screen program has the screen or tmux's
+  /// control mode has the channel (where what is typed is that program's
+  /// keys, or tmux's commands), and a stamp that changes with anything sent.
+  /// Null where the session has no terminal to type into.
+  ({bool clear, bool fullScreen, int stamp})? shellLineOf(String sessionId) {
+    final terminal = state[sessionId]?.session?.terminal;
+    if (terminal == null) return null;
+    final tmux = _tmuxWatchers[sessionId]?.inControl ?? false;
+    final line = _shellLines.putIfAbsent(sessionId, ShellLine.new);
+    return (clear: line.clear, fullScreen: terminal.isUsingAltBuffer || tmux, stamp: line.stamp);
+  }
+
   /// The values typed with dots (`${VAR:secret}`) filled into what was typed into
   /// each session, in every way they can stand in a command ([filledForms]), while
   /// the session is there: the shell keeps the line, and an arrow brings it back.
@@ -1922,11 +2155,347 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // (A session that is files only has no shell to type into, nor has a
     // remote screen: its keys go to its picture.)
     if (shell == null || _filesOnly.contains(sessionId) || _screens.contains(sessionId)) return false;
+    // (Noted before it is written: whose keys these are goes by the screen
+    // they were sent to.)
+    final text = utf8.decode(bytes, allowMalformed: true);
+    _noteShellInput(sessionId, text);
     shell.write(bytes);
-    _noteLinesEntered(sessionId, utf8.decode(bytes, allowMalformed: true));
+    _noteLinesEntered(sessionId, text);
     if (!atStart) _noteInput(sessionId);
     return true;
   }
+
+  /// The sessions the command window is typing into right now
+  /// ([typeAsPerson]): what they are sent goes to them alone, never on to the
+  /// terminals that type together with them by a broadcast. The window picks
+  /// its own targets.
+  final Set<String> _typingAlone = {};
+
+  /// Types [typed] into the session [sessionId] as if its person typed it
+  /// there: the command window's way in (5.0). It goes the way a key pressed
+  /// in the terminal goes (the terminal turns it into what its program asked
+  /// for, tmux's pane in front takes it in tmux mode), so the session's line
+  /// is followed and its command history sees what was entered. It is not
+  /// broadcast on from there. False, and nothing is typed, where the session
+  /// is not connected, is hidden, or has no shell (files only, a remote
+  /// screen).
+  bool typeAsPerson(String sessionId, TerminalTyped typed) {
+    final s = state[sessionId];
+    if (s == null || s.status != SessionStatus.connected || s.isHidden) return false;
+    if (_filesOnly.contains(sessionId) || _screens.contains(sessionId)) return false;
+    final terminal = _typingTerminal(sessionId);
+    if (terminal == null) return false;
+    final nested = !_typingAlone.add(sessionId);
+    try {
+      typed.typeInto(terminal);
+    } finally {
+      if (!nested) _typingAlone.remove(sessionId);
+    }
+    return true;
+  }
+
+  /// The terminal that what is typed into the session [sessionId] goes to,
+  /// where its person may type there now: a button of a button bar and a key
+  /// that sends (5.0) type there as a snippet picked in the session is typed,
+  /// so a broadcast, the session's line and its history see it as they see a
+  /// paste. Null where the session is not connected, is hidden, or has no
+  /// shell (files only, a remote screen), and in tmux mode while tmux has no
+  /// pane in front.
+  Terminal? typingTerminalOf(String sessionId) {
+    final s = state[sessionId];
+    if (s == null || s.status != SessionStatus.connected || s.isHidden) return null;
+    if (_filesOnly.contains(sessionId) || _screens.contains(sessionId)) return null;
+    return _typingTerminal(sessionId);
+  }
+
+  /// The sessions a saved password is being typed into right now
+  /// ([typeSecret]): what they are sent is written to the host and nowhere
+  /// else. Not to command history, not to the line followed for a broadcast's
+  /// question, not to a history suggestion's lookup, not on to other terminals.
+  final Set<String> _typingSecret = {};
+
+  /// Why a saved password may not be typed into the session [sessionId] now
+  /// ([typeSecret]), or null where it may: the app is locked, recording mode
+  /// is on (the screen is shown to others), the session is not connected or
+  /// has no shell, it is Telnet (which sends what is typed in the clear), or
+  /// it is not SSH (a local shell, serial, Mosh and the like: the password is
+  /// one saved for SSH sign-ins).
+  ///
+  /// A host's logon actions (5.0) type one over Telnet where the host's own
+  /// tick allows it ([overTelnet]: the person was told it goes unencrypted),
+  /// and into a serial console reached over SSH ([overSerial]: encrypted as
+  /// far as the console server).
+  TypeSecretRefusal? typeSecretRefusal(String sessionId, {bool overTelnet = false, bool overSerial = false}) {
+    if (_ref.read(isAppLockedProvider)) return TypeSecretRefusal.locked;
+    if (_ref.read(recordingModeProvider)) return TypeSecretRefusal.recording;
+    final s = state[sessionId];
+    if (s == null || s.status != SessionStatus.connected || s.isHidden || s.session == null) {
+      return TypeSecretRefusal.notConnected;
+    }
+    if (_filesOnly.contains(sessionId) || _screens.contains(sessionId)) return TypeSecretRefusal.noShell;
+    if (isTelnet(sessionId)) return overTelnet ? null : TypeSecretRefusal.telnet;
+    if (overSerial && s.session?.shell is SerialService) return null;
+    if (!s.speaksSsh) return TypeSecretRefusal.notSsh;
+    return null;
+  }
+
+  /// Types the saved password [secret] into the session [sessionId] for its
+  /// person (5.0, "Type a saved password"), at a sudo, enable or su prompt,
+  /// then Enter where [enter] is true. It goes the way a key pressed in the
+  /// terminal goes ([typeAsPerson]: tmux's pane in front in tmux mode), and is
+  /// marked secret all the way: the host is sent it, and nothing of ours keeps
+  /// or passes on any of it. Command history records nothing of the line it
+  /// is in, the line followed for a broadcast's question holds none of it, a
+  /// history suggestion is not looked up for it, and no broadcast or command
+  /// window sends it on. What the host prints is what the session's
+  /// transcript and a live view get, as always: at a prompt that does not
+  /// show what is typed, none of it. The session's logs, its team's and the
+  /// person's own file, are told the password before it is typed and leave
+  /// it out where the host prints it back (a prompt that shows what is
+  /// typed: sudo did not ask this time). Refused, and nothing typed, for any
+  /// [typeSecretRefusal], and for a password holding a line end or another
+  /// control character, which would be keys there ([TypeSecretRefusal.unusable]).
+  TypeSecretRefusal? typeSecret(String sessionId, String secret,
+      {bool enter = true, bool overTelnet = false, bool overSerial = false}) {
+    final refusal = typeSecretRefusal(sessionId, overTelnet: overTelnet, overSerial: overSerial);
+    if (refusal != null) return refusal;
+    if (secret.isEmpty || secret.codeUnits.any((c) => c < 0x20 || c == 0x7f)) return TypeSecretRefusal.unusable;
+    // Before a key of it is sent: the logs hold what the host prints back.
+    keepOutOfSessionLogs(secret);
+    final nested = !_typingSecret.add(sessionId);
+    final bool typed;
+    try {
+      typed = typeAsPerson(sessionId, TypedText(secret));
+    } finally {
+      if (!nested) _typingSecret.remove(sessionId);
+    }
+    if (!typed) return TypeSecretRefusal.notConnected;
+    // The Enter is a key like any other: the line it ends holds the password,
+    // so history keeps nothing of it ([CommandCapture.passOver]).
+    if (enter) typeAsPerson(sessionId, const TypedKey(TerminalKey.enter));
+    return null;
+  }
+
+  // ── ZMODEM (5.0) ────────────────────────────────────────────────────
+
+  /// Each terminal's ZMODEM, where its output can carry it ([zmodemCarriedBy]):
+  /// sz and rz run on the host offer their files.
+  final _zmodem = <String, ZmodemLink>{};
+
+  /// The ZMODEM of the session [sessionId] (its strip's answers go there).
+  ZmodemLink? zmodemOf(String sessionId) => _zmodem[sessionId];
+
+  // ── Logon actions (5.0) ─────────────────────────────────────────────
+
+  /// The logon actions running in each session ([LogonRun]): what it prints
+  /// is read by them as it comes, and they end with the connection.
+  final _logonRuns = <String, LogonRun>{};
+
+  /// Whether logon actions run in the session [sessionId] now.
+  bool logonActionsRunning(String sessionId) => _logonRuns[sessionId]?.running ?? false;
+
+  /// The person stops the logon actions of the session [sessionId] (the
+  /// strip's Stop): nothing more is typed.
+  void stopLogonActions(String sessionId) => _logonRuns[sessionId]?.stop();
+
+  /// The strip's word on the logon actions of [sessionId] goes.
+  void dismissLogonActions(String sessionId) {
+    if (_logonRuns[sessionId]?.running ?? false) return;
+    if (mounted) _ref.read(logonRunViewProvider(sessionId).notifier).state = null;
+  }
+
+  /// Ends the logon actions of the session [sessionId] without a word (it
+  /// ended, dropped, or connects again), and what the strip said of them.
+  void _endLogonRun(String sessionId) {
+    _logonRuns.remove(sessionId)?.cancel();
+    if (mounted) _ref.read(logonRunViewProvider(sessionId).notifier).state = null;
+  }
+
+  /// The logon actions of [connection] that a session of it runs, or null:
+  /// none set, unreadable, or a kind of host that runs none (SSH, Telnet and
+  /// Serial over SSH run them).
+  static LogonActions? logonActionsOf(Connection connection) {
+    if (!logonActionsFor(connection.protocol)) return null;
+    final actions = LogonActions.decode(connection.logonActions);
+    return actions == null || actions.isEmpty ? null : actions;
+  }
+
+  /// The strip's Run again: the host's logon actions as they are now, in the
+  /// session [sessionId], with the same question where they came from
+  /// somewhere else. What the session typed as it started is not typed again.
+  Future<void> runLogonActionsAgain(String sessionId) async {
+    final s = state[sessionId];
+    final id = s?.connectionId;
+    if (s == null || id == null || s.status != SessionStatus.connected) return;
+    final connection = await _sessionDb(id)?.connectionsDao.getById(id);
+    if (connection == null) return;
+    final actions = logonActionsOf(connection);
+    if (actions == null) return _endLogonRun(sessionId);
+    await _runLogonActions(sessionId, connection, actions, nobodyThere: false);
+  }
+
+  /// Runs [actions], the logon actions of [connection], in the session
+  /// [sessionId], which has just connected (or connected again), then
+  /// [then] (what the host types as a session starts: its variables, startup
+  /// command and snippet) once every step ran. Nothing of that is typed
+  /// where they stopped: it would go into whatever prompt they stopped at.
+  ///
+  /// Actions written on this device run as they are; any that arrived from
+  /// somewhere else (sync, a restore, an import, a team's record) are asked
+  /// about once on this device, and again after a change
+  /// ([LocalProgramTrust] under [logonActionsTrustKey]); with nobody there,
+  /// they do not run, and the strip says why. Nothing runs while the app is
+  /// locked, nor in recording mode where a step types a saved password.
+  /// Each run is noted in the activity log, never what it typed.
+  Future<void> _runLogonActions(
+    String sessionId,
+    Connection connection,
+    LogonActions actions, {
+    required bool nobodyThere,
+    Future<void> Function()? then,
+  }) async {
+    _logonRuns.remove(sessionId)?.cancel();
+    void show(LogonRunView v) {
+      if (mounted) _ref.read(logonRunViewProvider(sessionId).notifier).state = v;
+    }
+
+    LogonRunView notRun(LogonStopReason reason, {int index = 0}) {
+      final v = LogonRunView(
+        phase: LogonRunPhase.stopped,
+        index: index,
+        count: actions.steps.length,
+        step: actions.steps.isEmpty ? null : actions.steps[index],
+        reason: reason,
+      );
+      show(v);
+      return v;
+    }
+
+    final label = connection.label.isNotEmpty ? connection.label : connection.host;
+    final team = _sessionDb(connection.id)?.isOrchard ?? false;
+    final telnet = connection.protocol == ConnectionProtocol.telnet.name;
+    var asked = false;
+
+    final trust = LocalProgramTrust(_ref.read(sharedPreferencesProvider));
+    final key = logonActionsTrustKey(connection.id);
+    final print = actions.fingerprint;
+    if (!trust.agreed(key, print)) {
+      if (nobodyThere) {
+        _noteLogonRun(connection, label, notRun(LogonStopReason.nobodyToAsk), asked: false);
+        return;
+      }
+      final session = state[sessionId]?.session;
+      final bool yes;
+      try {
+        yes = await _oneQuestionAtATime(
+            () => _ref.read(logonActionsConfirmProvider)(label, actions, telnet: telnet),
+            ended: () => !mounted || !identical(state[sessionId]?.session, session));
+      } on ConnectionCancelledException {
+        return;
+      }
+      if (!identical(state[sessionId]?.session, session) || state[sessionId]?.status != SessionStatus.connected) return;
+      if (!yes) {
+        _noteLogonRun(connection, label, notRun(LogonStopReason.declined), asked: true);
+        return;
+      }
+      await trust.agree(key, print);
+      asked = true;
+    }
+    if (_ref.read(isAppLockedProvider)) {
+      _noteLogonRun(connection, label, notRun(LogonStopReason.locked), asked: asked);
+      return;
+    }
+    if (actions.typesPasswords && _ref.read(recordingModeProvider)) {
+      final at = actions.steps.indexWhere((s) => s.kind == LogonStepKind.password);
+      _noteLogonRun(connection, label, notRun(LogonStopReason.recording, index: at), asked: asked);
+      return;
+    }
+
+    final run = LogonRun(
+      actions: actions,
+      target: _SessionLogonTarget(this, sessionId, connection, actions, team: team),
+      onView: show,
+    );
+    _logonRuns[sessionId] = run;
+    _addLog(sessionId, 'logon: ${actions.steps.length} logon action(s) start');
+    run.start();
+    final end = await run.finished;
+    if (!mounted || !identical(_logonRuns[sessionId], run)) return; // ended without a word, or the sessions are gone
+    _addLog(sessionId, 'logon: ${end.phase == LogonRunPhase.done ? 'done' : 'stopped (${end.reason?.name})'}');
+    _noteLogonRun(connection, label, end, asked: asked);
+    if (end.phase != LogonRunPhase.done) return;
+    await then?.call();
+    // "Done" stays a moment, then the strip goes.
+    Timer(const Duration(seconds: 4), () {
+      if (!identical(_logonRuns[sessionId], run)) return;
+      _logonRuns.remove(sessionId);
+      if (mounted && _ref.read(logonRunViewProvider(sessionId))?.phase == LogonRunPhase.done) {
+        _ref.read(logonRunViewProvider(sessionId).notifier).state = null;
+      }
+    });
+  }
+
+  /// Notes a run of logon actions in the activity log: the host and how it
+  /// ended, never what it typed.
+  void _noteLogonRun(Connection connection, String label, LogonRunView end, {required bool asked}) {
+    final AppDatabase tree;
+    try {
+      tree = _ref.read(treeDatabaseProvider);
+    } catch (_) {
+      return; // (Locked: no log is open.)
+    }
+    unawaited(logActivity(
+      tree,
+      actor: ActivityActor.logonActions,
+      hostId: connection.id,
+      hostName: label,
+      action: 'logon_actions',
+      approval: asked ? ActivityApproval.asked : ActivityApproval.none,
+      // The activity screen's outcomes: done; refused where they did not run
+      // (not allowed here, locked, recording mode); failed where they
+      // stopped on the way (a wait timed out, a password not typed, Stop).
+      outcome: end.phase == LogonRunPhase.done
+          ? 'ok'
+          : switch (end.reason) {
+              LogonStopReason.declined ||
+              LogonStopReason.nobodyToAsk ||
+              LogonStopReason.locked ||
+              LogonStopReason.recording ||
+              LogonStopReason.stepUnusable =>
+                'refused',
+              _ => 'failed',
+            },
+    ));
+  }
+
+  /// The line followed in the session [sessionId] for a broadcast's question
+  /// ([_typedLines]), as it stands.
+  @visibleForTesting
+  ({String text, bool followed})? debugTypedLine(String sessionId) {
+    final line = _typedLines[sessionId];
+    return line == null ? null : (text: line.text, followed: line.followed);
+  }
+
+  /// What command history follows of the line in the session [sessionId]
+  /// ([CommandCapture]), as it stands.
+  @visibleForTesting
+  ({String text, bool trusted})? debugCapturedLine(String sessionId) {
+    final capture = _cmdCaptures[sessionId];
+    return capture == null ? null : (text: capture.line, trusted: capture.trusted);
+  }
+
+  /// The whole line the cursor is on where typing into the session
+  /// [sessionId] goes (wrapped rows joined): what the command window waits to
+  /// see a line it typed on before its Enter. Null with no terminal to type
+  /// into.
+  String? cursorLine(String sessionId) {
+    final terminal = _typingTerminal(sessionId);
+    return terminal == null ? null : _cursorLineOf(terminal);
+  }
+
+  /// Whether the session [sessionId] is a Telnet session: what is typed into
+  /// it crosses the network as it is.
+  bool isTelnet(String sessionId) => state[sessionId]?.session?.shell is TelnetService;
 
   /// What was sent into each session for its person since the last line end
   /// ([_noteLinesEntered]). (A window of its own sends its keys one by one.)
@@ -2049,6 +2618,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// other session. What its tab says of its end names it.
   String? xProgramNameOf(String sessionId) => _xPrograms[sessionId]?.name;
 
+  /// The program of an X program's screen, as it was opened; null for any
+  /// other session. What a workspace keeps to open the same screen again.
+  XProgramTarget? xProgramOf(String sessionId) => _xPrograms[sessionId];
+
   /// The sessions that are a Proxmox guest's console (4.0),
   /// by session: opened from the imported host, through its Proxmox
   /// account, in a tab of their own as an X program's.
@@ -2064,6 +2637,41 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
   /// What [sessionId] of [connection] is called: the host's label, or for an
   /// X program the program's name on it ("xterm on gw").
+  /// The session log setting a session to [connection] uses (5.0): the
+  /// host's own, else its group's, else the app-wide one. Read from the
+  /// space the host is in; a quick connect has the app-wide one.
+  Future<EffectiveSessionLog> _sessionLogFor(Connection connection) async {
+    final appWideOn = _ref.read(sessionLogEnabledProvider);
+    final appWideStamps = _ref.read(sessionLogTimestampsProvider);
+    String? groupSetting;
+    final groupId = connection.groupId;
+    if (groupId != null && !connection.id.startsWith('quick_')) {
+      try {
+        groupSetting = (await _sessionDb(connection.id)?.connectionGroupsDao.getById(groupId))?.sessionLog;
+      } catch (e) {
+        AppLogger.info('Session log: the group could not be read (${errorKind(e)})');
+      }
+    }
+    return resolveSessionLog(
+      hostId: connection.id,
+      hostSetting: connection.sessionLog,
+      groupId: groupId,
+      groupSetting: groupSetting,
+      appWideOn: appWideOn,
+      appWideTimestamps: appWideStamps,
+    );
+  }
+
+  /// The folder [log] writes in on this device: the one chosen here for its
+  /// host or group, on a computer; else the app-wide one (a phone keeps
+  /// every log in the app's own folder, where Settings lists them).
+  String _sessionLogFolder(EffectiveSessionLog log) {
+    final appWide = _ref.read(sessionLogDirectoryProvider);
+    final scope = log.scopeId;
+    if (scope == null || !isDesktopPlatform) return appWide;
+    return _ref.read(settingsServiceProvider).sessionLogFolders[scope] ?? appWide;
+  }
+
   String _sessionLabel(String sessionId, Connection connection) {
     final host = connection.label.isNotEmpty ? connection.label : hostWithPort(connection.host, connection.port);
     if (_consoles.containsKey(sessionId)) return gl10n.consoleTabLabel(host);
@@ -2554,6 +3162,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   String? startXProgram(Connection connection, XProgramTarget xProgram, {Space? space}) =>
       _startSession(connection, space: space, xProgram: xProgram);
 
+  /// Opens [connection] for its files in a new session of their own, with no
+  /// terminal, signed in as [asAccount] (another of its accounts; its own
+  /// where null): a workspace's pane that was such a session when it was
+  /// saved. Null where the plan's session limit is reached, as [startSession].
+  String? startFilesOnly(Connection connection, {String? asAccount, Space? space}) =>
+      _startSession(connection, allowDuplicate: true, asAccount: asAccount, space: space, filesOnly: true);
+
   /// Opens the console of the Proxmox guest [connection] was imported from
   /// (its cloud link names it) in a screen tab of its own (4.0: "Open
   /// console"): its session id, or null where the plan's session limit is
@@ -2562,6 +3177,26 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     final guest = proxmoxGuestOf(connection);
     if (guest == null) return null;
     return _startSession(connection, space: space, console: guest);
+  }
+
+  /// The last number a session id was given in this process.
+  static int _lastSessionStamp = 0;
+
+  /// A new session's id: the host's id and a number, `<host id>_<number>`,
+  /// the shape ids have always had (the phone's split pickers read the host's
+  /// id from before the underscore where a session has no name). The number is
+  /// the current millisecond, raised past the last one given so that hosts
+  /// opened within the same millisecond (a workspace, several panes) each get
+  /// a session of their own. Nothing reads a session's start from its id:
+  /// [TerminalSession.startedAt] holds it.
+  String _newSessionId(String connectionId) {
+    var stamp = DateTime.now().millisecondsSinceEpoch;
+    if (stamp <= _lastSessionStamp) stamp = _lastSessionStamp + 1;
+    while (state.containsKey('${connectionId}_$stamp')) {
+      stamp++;
+    }
+    _lastSessionStamp = stamp;
+    return '${connectionId}_$stamp';
   }
 
   String? _startSession(
@@ -2639,8 +3274,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       }
     }
 
-    final sessionId =
-        '${connection.id}_${DateTime.now().millisecondsSinceEpoch}';
+    final sessionId = _newSessionId(connection.id);
     if (account != null) _accountOf[sessionId] = account;
     if (unattended) _unattended.add(sessionId);
     if (_startingRestored) _restored.add(sessionId);
@@ -2680,11 +3314,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
   /// [startSession] for a session brought back as the app starts, with no click
   /// for it: what a team's host would type as it connects is not asked about, and
-  /// is not typed without a yes from before.
-  String? startRestoredSession(Connection connection) {
+  /// is not typed without a yes from before. [asAccount] and [filesOnly]: as
+  /// the session was opened when the app closed (another of the host's
+  /// accounts, its files only).
+  String? startRestoredSession(Connection connection, {String? asAccount, bool filesOnly = false}) {
     _startingRestored = true;
     try {
-      return startSession(connection, allowDuplicate: true);
+      return filesOnly
+          ? startFilesOnly(connection, asAccount: asAccount)
+          : startSession(connection, allowDuplicate: true, asAccount: asAccount);
     } finally {
       _startingRestored = false;
     }
@@ -2692,8 +3330,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
   /// Append a log message to a session's connection log.
   void _addLog(String sessionId, String message) {
+    if (!mounted) return;
     final current = state[sessionId];
-    if (current != null && mounted) {
+    if (current != null) {
       state = {...state, sessionId: current.withLog(message)};
     }
   }
@@ -2709,6 +3348,29 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     final nobodyThere = _nobodyAt(sessionId);
     final thisTry = _connectTries[sessionId] = Object();
     bool endedMeanwhile() => !mounted || !identical(_connectTries[sessionId], thisTry);
+    // What the connection asks once it is made (an FTPS session connecting
+    // again by itself asks about a changed certificate) is asked for the
+    // session this try made, and is over once that session is: the try itself
+    // is over by then, whatever the answer.
+    TerminalSession? made;
+    bool questionsEnded() {
+      final session = made;
+      if (session == null) return endedMeanwhile();
+      return !mounted || !identical(state[sessionId]?.session, session);
+    }
+    // The shell made for the session, until the session has it: a try that
+    // fails before then closes it ([closeUnused]). What it holds already (the
+    // jump hosts on its way, a Mosh or Eternal Terminal key file) stayed open,
+    // with nothing left to close it.
+    ShellService? created;
+    void closeUnused() {
+      final shell = created;
+      created = null;
+      if (shell == null || made != null) return;
+      unawaited(Future.sync(shell.disconnect).catchError((Object e) {
+        AppLogger.info('A shell of a try that failed did not close cleanly (${errorKind(e)})');
+      }));
+    }
     try {
       final label = _sessionLabel(sessionId, connection);
 
@@ -2737,6 +3399,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             refusal: ErrorCodes.withCode(gl10n.screenWatched, ErrorCodes.screenWatched));
       }
 
+      // A session opened to sign in as another of the host's accounts (Connect
+      // as, a workspace saved with one) whose account the host no longer has
+      // is not signed in with the host's own instead: it says so, and the host
+      // opened again signs in as it is now.
+      final account = _accountOf[sessionId];
+      if (account != null &&
+          !(await _readDb(connection.id).hostAccountsDao.otherAccountsOf(connection.id)).contains(account)) {
+        throw OrchardAccessRefused(ErrorCodes.withCode(gl10n.sessionAccountGone, ErrorCodes.sessionAccountGone));
+      }
+
       // Session moderation (3.0): a session to a host in a watched
       // Crate starts only once someone else who manages the Crate is
       // watching it. Nothing is connected before that, not even a jump host
@@ -2758,18 +3430,27 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // (4.2): what is typed into its shell below is this, never the host
       // read again, which a sync may have changed while the question stood.
       LocalHostRun? localRun;
-      final ownShell = await _createShell(
-        connection,
-        onLocalRun: (run) => localRun = run,
-        onLog: (msg) => _addLog(sessionId, msg),
-        usernameOverride: usernameOverride,
-        accountChosen: _accountOf.containsKey(sessionId),
-        unattended: _unattended.contains(sessionId),
-        filesOnly: filesOnly,
-        ended: endedMeanwhile,
-        xProgram: _xPrograms[sessionId],
-        console: _consoles[sessionId],
-      );
+      // The passwords and passphrases its sign-ins resolve (its own and the
+      // jump hosts' on its way) are noted here, for its logs to leave out
+      // once they are open (below): a host prints one back where it is
+      // typed again at a prompt that shows what is typed.
+      final signInSecrets = <String>{};
+      final ownShell = await collectingSignInSecrets(
+          signInSecrets,
+          () => _createShell(
+                connection,
+                onLocalRun: (run) => localRun = run,
+                onLog: (msg) => _addLog(sessionId, msg),
+                usernameOverride: usernameOverride,
+                accountChosen: _accountOf.containsKey(sessionId),
+                unattended: _unattended.contains(sessionId),
+                filesOnly: filesOnly,
+                ended: questionsEnded,
+                xProgram: _xPrograms[sessionId],
+                console: _consoles[sessionId],
+              ));
+      created = ownShell;
+      debugShellMade?.call(ownShell);
       // The try lets go of the session (finally) without waiting for the close; unchanged.
       // ignore: unawaited_return_in_try_block
       if (endedMeanwhile()) return _dropEndedTry(sessionId, connection.id, ownShell);
@@ -2813,21 +3494,36 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // Session log to file: opened here so the header carries the target
       // and the first bytes of output are already captured. A reconnect
       // of the same session appends to the file it started.
-      // (A remote screen writes nothing there: it has no text.)
-      if (_ref.read(sessionLogEnabledProvider) && !screen) {
-        // The resolved login name lives on the SSH service (a saved
-        // connection's username comes from its identity); other shells
-        // (mosh, telnet, local) log the target without one.
-        final user = ownShell is SshService ? ownShell.username : usernameOverride;
-        final logPath = await SessionLogService.start(
-          sessionId,
-          label: label,
-          target: '${user == null || user.isEmpty ? '' : '$user@'}'
-              '${connection.host}:${connection.port}',
-          directory: _ref.read(sessionLogDirectoryProvider),
-          timestamps: _ref.read(sessionLogTimestampsProvider),
-        );
-        if (logPath != null) _addLog(sessionId, 'log: writing to $logPath');
+      // (A remote screen writes nothing there: it has no text.) The host's
+      // own setting beats its group's, which beats the app-wide one (5.0).
+      // This is the person's own log on this device: a team's session logs
+      // (below) are the team's, and go on whatever this says, paused or not.
+      if (!screen) {
+        final log = await _sessionLogFor(connection);
+        if (log.on) {
+          // The resolved login name lives on the SSH service (a saved
+          // connection's username comes from its identity); other shells
+          // (mosh, telnet, local) log the target without one.
+          final user = ownShell is SshService ? ownShell.username : usernameOverride;
+          final setting = log.setting;
+          final logPath = await SessionLogService.start(
+            sessionId,
+            label: label,
+            target: '${user == null || user.isEmpty ? '' : '$user@'}'
+                '${connection.host}:${connection.port}',
+            directory: _sessionLogFolder(log),
+            timestamps: setting.timestamps,
+            options: SessionLogOptions(
+              template: setting.template,
+              values: LogNameValues(host: connection.host, label: connection.label, user: user ?? '', session: label),
+              raw: setting.asReceived,
+              daily: setting.daily,
+              onConnect: setting.onConnect,
+              onDisconnect: setting.onDisconnect,
+            ),
+          );
+          if (logPath != null) _addLog(sessionId, 'log: writing to $logPath');
+        }
       }
 
       // Team session logs (3.0): a session to a host in a Crate
@@ -2856,6 +3552,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             kind: screen ? screenLogKind(rdp: connection.protocol == ConnectionProtocol.rdp.name) : null);
       }
 
+      // What the session signed in with stays out of the logs opened just
+      // now. With neither open, nothing of it is kept.
+      signInSecrets
+        ..forEach(keepOutOfSessionLogs)
+        ..clear();
+
       // Wire shell stdout → terminal with output throttling: drawn, and read
       // by the transcript, the logs, the alert rules and the two counters,
       // once every 16 ms (~1 frame) with that batch's text ([OutputBatch]).
@@ -2871,6 +3573,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // Session sharing (3.0): those watching a live view of this
           // session get exactly what the terminal was just given.
           SessionShares.output(sessionId, shown);
+          // A window of its own that shows this session gets the same.
+          TerminalWindows.output(sessionId, shown);
           // The echo of what was typed may be on screen now.
           _suggesters[sessionId]?.output(_cmdCaptures[sessionId], terminal);
         },
@@ -2885,6 +3589,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // no-op unless the user has notify rules configured. A line cut
           // in two by a batch is put together by the rules' own scanner.
           _ref.read(triggerRuntimeProvider).processOutput(sessionId, connection.id, text);
+          // Logon actions (5.0) waiting for a prompt read it as it comes.
+          _logonRuns[sessionId]?.output(text);
+          // A recording (Record as script, 5.0) reads it for the echo of
+          // what was typed.
+          _ref.read(scriptRecordingsProvider.notifier).output(sessionId, text);
           // Signal data activity for UI pulse animation, and the
           // received-byte total for the session-details panel: one write each
           // a batch, where each chunk wrote both.
@@ -2898,6 +3607,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
       // Everything below the tmux demux: ordinary terminal bytes.
       void handleOutput(Uint8List data) {
+          // A raw session log (5.0) takes the bytes as they came (no-op for
+          // any other log, and where there is none).
+          SessionLogService.appendBytes(sessionId, data);
           final text = utf8Chunks.decode(data);
           // Its batch is set first, so that nothing below it can stop the
           // screen (with the text left behind by something that threw, a
@@ -2932,17 +3644,46 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       );
       _tmuxWatchers[sessionId] = watcher;
 
+      void toTerminal(Uint8List data) {
+        watcher.addBytes(
+          data,
+          // tmux's control mode turns this channel into one for commands
+          // and draws the panes here: a watched session's stays a
+          // terminal, which is what is watched.
+          enabled: watched == null && _ref.read(tmuxAutoDetectProvider),
+        );
+      }
+
+      // ZMODEM (5.0): ahead of everything else that reads the output, so
+      // that a transfer's binary frames never reach the screen, the logs or
+      // tmux's watcher. Where the output can carry it, and not in a watched
+      // session (its files would pass by whoever watches).
+      _zmodem.remove(sessionId)?.dispose();
+      final zmodem = zmodemCarriedBy(ownShell) && watched == null && !filesOnly && !screen
+          ? ZmodemLink(
+              sessionId: sessionId,
+              ref: _ref,
+              hostLabel: label,
+              write: (bytes) => shell.write(bytes),
+              passthrough: toTerminal,
+              enabled: () => _ref.read(zmodemDetectProvider) && !watcher.inControl,
+              filesAllowed: () => hostAllows(connection.id, CrateSwitches.sftp),
+              log: (line) => _addLog(sessionId, line),
+            )
+          : null;
+      if (zmodem != null) _zmodem[sessionId] = zmodem;
+
       _stdoutSubscriptions[sessionId] = shell.stdout.listen(
         (data) {
-          watcher.addBytes(
-            data,
-            // tmux's control mode turns this channel into one for commands
-            // and draws the panes here: a watched session's stays a
-            // terminal, which is what is watched.
-            enabled: watched == null && _ref.read(tmuxAutoDetectProvider),
-          );
+          if (zmodem != null) {
+            zmodem.gate.addBytes(data);
+          } else {
+            toTerminal(data);
+          }
         },
         onDone: () {
+          // A transfer under way ends with the output.
+          zmodem?.connectionEnded();
           // Flush any remaining buffered data on stream close
           watcher.finish();
           // A character the output ended inside of shows as one replacement.
@@ -2964,25 +3705,27 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // broadcast to other hosts belong to it alone. An answer goes to
         // the host that asked and nowhere else: sent on to other hosts, it
         // was typed into whatever ran there, and a dialog took it for keys.
+        // A ZMODEM transfer (5.0) has the line: nothing typed goes to the
+        // host's sz or rz, whose bytes it would spoil. Ctrl+C stops it.
+        final zmodemNow = _zmodem[sessionId];
+        if (zmodemNow != null && zmodemNow.active) {
+          if (terminal.outputOrigin == TerminalOutputOrigin.typed && data.contains('\x03')) zmodemNow.cancel();
+          return;
+        }
         final origin = terminal.outputOrigin;
         final typedEvent = terminal.outputTyped;
         final received = _broadcastReceiving.contains(sessionId);
         final typedHere = origin == TerminalOutputOrigin.typed && !received;
+        // A saved password typed for the person ([typeSecret]): to the host
+        // as it is (no soft key held on a phone changes it, no suggestion
+        // takes its place), and to nothing else of ours.
+        final secret = typedHere && _typingSecret.contains(sessionId);
         String transformed = data;
-        if (typedHere) {
-          final modifier = _ref.read(mobileSoftKeyModifierProvider);
-          if (modifier == SoftKeyModifier.ctrl && data.length == 1) {
-            final code = data.toUpperCase().codeUnitAt(0) - 64;
-            if (code >= 1 && code <= 26) {
-              transformed = String.fromCharCode(code);
-            }
-            _ref.read(mobileSoftKeyModifierProvider.notifier).state =
-                SoftKeyModifier.none;
-          } else if (modifier == SoftKeyModifier.alt && data.length == 1) {
-            transformed = '\x1B$data';
-            _ref.read(mobileSoftKeyModifierProvider.notifier).state =
-                SoftKeyModifier.none;
-          }
+        if (secret) {
+          terminal.ghostText = null;
+        } else if (typedHere) {
+          // The key row's held Ctrl or Alt, on a key typed (never on a paste).
+          transformed = withKeyRowModifier(_ref.read(mobileSoftKeyModifierProvider.notifier), data, typedEvent);
           // A history suggestion on screen (3.0): Right arrow sends the rest
           // of it, as if typed. Until then none of it was sent anywhere.
           transformed = _suggesterFor(sessionId, connection).input(transformed, terminal);
@@ -3016,6 +3759,28 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // An answer of the terminal's own, or the mouse, is no command and
         // is nobody else's.
         if (origin != TerminalOutputOrigin.typed) return;
+        // Record as script (5.0), where this session is recorded: a cheap
+        // look-up otherwise.
+        final recordings = _ref.read(scriptRecordingsProvider.notifier);
+        final recorded = recordings.recording(sessionId);
+        if (secret) {
+          // None of it is kept: the line it is in is followed no further, is
+          // no command for history, and goes to no other terminal.
+          _typedLines.putIfAbsent(sessionId, TypedLine.new).passOver();
+          _shellLines.putIfAbsent(sessionId, ShellLine.new).passOver();
+          _cmdCaptures.putIfAbsent(sessionId, CommandCapture.new).passOver();
+          // A recording names a saved password there, and holds none of it.
+          if (recorded) recordings.typedSecret(sessionId, () => TerminalRecorderScreen(terminal));
+          _noteInput(sessionId);
+          return;
+        }
+        if (recorded) {
+          // In tmux's workspace the screen is tmux's panes: read as a
+          // full-screen program's, its keys not followed.
+          recordings.typed(
+              sessionId, transformed, () => inTmux ? const _FullScreenOnly() : TerminalRecorderScreen(terminal));
+        }
+        _noteShellInput(sessionId, transformed, terminal: terminal);
         for (final line in _typedLines.putIfAbsent(sessionId, TypedLine.new).feed(transformed)) {
           tmuxWatcher?.lineEntered(line.text);
         }
@@ -3076,6 +3841,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       _shareTypers[sessionId] = (bytes) {
         final tmuxWatcher = _tmuxWatchers[sessionId];
         if (tmuxWatcher != null && tmuxWatcher.inControl) return;
+        // (Nor while a ZMODEM transfer has the line.)
+        if (_zmodem[sessionId]?.active ?? false) return;
+        _noteShellInput(sessionId, utf8.decode(bytes, allowMalformed: true));
         shell.write(bytes);
       };
 
@@ -3084,10 +3852,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // ignore: unawaited_return_in_try_block
       if (endedMeanwhile()) return _dropEndedTry(sessionId, connection.id, shell);
       _addLog(sessionId, 'connect: Initiating connection...');
-      if (filesOnly) {
+      if (filesOnly && ownShell is! FtpsShellService) {
         // Signed in with no terminal and no shell asked for: the server of
         // a host that gives files only refuses both. (What it is opened with
-        // is always an SSH connection: _createShell makes one for it.)
+        // is an SSH connection, _createShell makes one for it, except for an
+        // FTPS host, whose connection is files only by itself and is made
+        // below as any other.)
         if (ownShell is! SshService) throw StateError('A session that is files only needs an SSH connection');
         await ownShell.connectForFiles(notice: gl10n.sessionFilesOnlyLine);
       } else {
@@ -3152,10 +3922,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // here and to whoever watches. (With what waited for an answer about
           // tmux control mode: there is nothing left to answer about.)
           watcher.answer(false);
+          // A ZMODEM transfer under way ends with the connection (5.0).
+          _zmodem[sessionId]?.connectionEnded();
           batch.flushNow();
           _shareTypers.remove(sessionId);
           SessionWatches.end(sessionId);
           SessionShares.sessionClosed(sessionId);
+          // Its logon actions (5.0) end with the connection; connected again,
+          // they run again.
+          _endLogonRun(sessionId);
           // The shell ended by itself: that is no dropped connection, and
           // connecting again by itself (the old behavior) just reopened a
           // shell that had ended.
@@ -3284,6 +4059,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         shell: shell,
         startedAt: DateTime.now(),
       );
+      made = session;
 
       // Preserve the log and colorIndex in the connected state
       final currentState = state[sessionId];
@@ -3352,37 +4128,23 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           TeamSessionLogs.append(sessionId, '${ScreenSessionLogLines.clipboard(on: true)}\n');
         }
       } else if (!filesOnly) {
-        final db = _sessionDb(connection.id);
-        if (db == null || db.isOrchard) {
-          // A team's host: what its record types is its person's to allow.
-          await _typeTeamConnectCommands(sessionId, shell, terminal, db, connection,
-              initialCommand: initialCommand, nobodyThere: nobodyThere);
-        } else if (connection.protocol == 'localShell') {
-          // A local host (4.2): its variables were given to what started, in
-          // its environment, and are never typed. What is typed is the
-          // startup command and the snippet as they were agreed to on this
-          // device ([_agreedLocalRun]); a contextual command still wins.
-          if (initialCommand != null && initialCommand.isNotEmpty) {
-            _injectInitialCommand(sessionId, shell, initialCommand);
-          } else if (localRun case final run?) {
-            if (run.startup.isNotEmpty) _injectInitialCommand(sessionId, shell, run.startup);
-            if (run.snippet.isNotEmpty) _injectInitialCommand(sessionId, shell, run.snippet);
-          }
+        // Logon actions (5.0): where the host has any, they run first (a login
+        // prompt, an enable password, a console's menu), and what the session
+        // types as it starts follows once they are done ([_runLogonActions]).
+        // Not waited for: the session is open, and its forwards and status do
+        // not wait on a prompt that may take its time.
+        final logon = logonActionsOf(connection);
+        if (logon != null) {
+          final session = state[sessionId]?.session;
+          unawaited(_runLogonActions(sessionId, connection, logon, nobodyThere: nobodyThere, then: () async {
+            // (The try is over by now: the session it made is what counts.)
+            if (!mounted || session == null || !identical(state[sessionId]?.session, session)) return;
+            await _typeConnectCommands(sessionId, shell, terminal, connection,
+                initialCommand: initialCommand, nobodyThere: nobodyThere, localRun: localRun);
+          }));
         } else {
-          // Inject environment variables if configured.
-          _injectEnvVars(sessionId, label, shell, connection.envVars);
-
-          // On-connect commands, once the shell is live (same post-connect
-          // channel as env vars). An explicit [initialCommand] - SFTP "Open
-          // terminal here" cd'ing into the folder the pane was showing - is a
-          // contextual override and wins outright; otherwise run the host's own
-          // configured startup command and its "Run snippet on connect", both
-          // stored on the record.
-          if (initialCommand != null && initialCommand.isNotEmpty) {
-            _injectInitialCommand(sessionId, shell, initialCommand);
-          } else {
-            await _injectConnectCommands(sessionId, shell, connection);
-          }
+          await _typeConnectCommands(sessionId, shell, terminal, connection,
+              initialCommand: initialCommand, nobodyThere: nobodyThere, localRun: localRun);
         }
       }
 
@@ -3406,6 +4168,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     } on ConnectionCancelledException {
       // User cancelled a prompt (password, host key, etc.) - silently
       // remove the connecting session without showing an error state.
+      closeUnused();
       _watchNeverStarted(sessionId, watch);
       if (endedMeanwhile()) {
         _endedTryStopped(sessionId, connection.id);
@@ -3415,6 +4178,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       _dropCancelledSession(sessionId);
     } on SshPromptCancelled {
       // The same for a server's own sign-in question (a 2FA code).
+      closeUnused();
       _watchNeverStarted(sessionId, watch);
       if (endedMeanwhile()) {
         _endedTryStopped(sessionId, connection.id);
@@ -3424,9 +4188,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       _dropCancelledSession(sessionId);
     } on SessionWatchCancelled {
       // The same when nobody was asked to watch, or the wait was given up.
+      closeUnused();
       _dropPendingOpens(connection.id);
       _dropCancelledSession(sessionId);
     } catch (e, stack) {
+      closeUnused();
       _watchNeverStarted(sessionId, watch);
       // Ended while it connected: nobody is waiting to hear how that went.
       if (endedMeanwhile()) {
@@ -3842,6 +4608,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// snippet on connect): one Enter per line end, and one at the end.
   void _injectInitialCommand(String sessionId, ShellService shell, String command) {
     try {
+      _noteShellInput(sessionId, CommandText.entered(command));
       shell.write(
           Uint8List.fromList(utf8.encode(CommandText.entered(command))));
       _noteLinesEntered(sessionId, CommandText.entered(command));
@@ -3886,6 +4653,56 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       _injectInitialCommand(sessionId, shell, commandWithDefaults(snippet.command));
     } catch (e) {
       AppLogger.error('Failed to run on-connect snippet', e);
+    }
+  }
+
+  /// What a session of [connection] types into its shell as it starts, once
+  /// it connected (and its logon actions, where it has any, are done): a
+  /// team's host's as its person allows it; a local host's startup command
+  /// and snippet as this device agreed to them ([localRun]); any other host's
+  /// variables, startup command and snippet. [initialCommand], the person's
+  /// own (SFTP's "Open terminal here"), wins over the host's.
+  Future<void> _typeConnectCommands(
+    String sessionId,
+    ShellService shell,
+    Terminal terminal,
+    Connection connection, {
+    String? initialCommand,
+    required bool nobodyThere,
+    LocalHostRun? localRun,
+  }) async {
+    final label = _sessionLabel(sessionId, connection);
+    final db = _sessionDb(connection.id);
+    if (db == null || db.isOrchard) {
+      // A team's host: what its record types is its person's to allow.
+      await _typeTeamConnectCommands(sessionId, shell, terminal, db, connection,
+          initialCommand: initialCommand, nobodyThere: nobodyThere);
+    } else if (connection.protocol == 'localShell') {
+      // A local host (4.2): its variables were given to what started, in
+      // its environment, and are never typed. What is typed is the
+      // startup command and the snippet as they were agreed to on this
+      // device ([_agreedLocalRun]); a contextual command still wins.
+      if (initialCommand != null && initialCommand.isNotEmpty) {
+        _injectInitialCommand(sessionId, shell, initialCommand);
+      } else if (localRun case final run?) {
+        if (run.startup.isNotEmpty) _injectInitialCommand(sessionId, shell, run.startup);
+        if (run.snippet.isNotEmpty) _injectInitialCommand(sessionId, shell, run.snippet);
+      }
+    } else {
+      // Inject environment variables if configured.
+      _injectEnvVars(sessionId, label, shell, connection.envVars);
+
+      // On-connect commands, once the shell is live (same post-connect
+      // channel as env vars). An explicit [initialCommand] - SFTP "Open
+      // terminal here" cd'ing into the folder the pane was showing - is a
+      // contextual override and wins outright; otherwise run the host's own
+      // configured startup command and its "Run snippet on connect", both
+      // stored on the record.
+      if (initialCommand != null && initialCommand.isNotEmpty) {
+        _injectInitialCommand(sessionId, shell, initialCommand);
+      } else {
+        await _injectConnectCommands(sessionId, shell, connection);
+      }
     }
   }
 
@@ -4032,6 +4849,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     if (mounted) _ref.read(terminalFolderProvider(sessionId).notifier).state = null;
     _pendingCmd.remove(sessionId);
     _osc52IgnoredLogged.remove(sessionId);
+    // Its logon actions (5.0) end with it; connected again, they run again.
+    _endLogonRun(sessionId);
+    // A ZMODEM transfer under way ends with it (5.0).
+    _zmodem.remove(sessionId)?.dispose();
   }
 
   /// Sessions that already logged one "remote copy ignored" line, so a
@@ -4399,6 +5220,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         _connectionStateSubscriptions.remove(sessionId)?.cancel();
         _outputBatches.remove(sessionId)?.close();
         _typedLines.remove(sessionId);
+        _shellLines.remove(sessionId);
         _broadcastConfirmPending.remove(sessionId);
         _portForwardServices.remove(sessionId)?.dispose();
         refreshForwardStatus();
@@ -4516,7 +5338,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     _disposeCaptureState(sessionId);
     _connectionStateSubscriptions.remove(sessionId)?.cancel();
     _outputBatches.remove(sessionId)?.close();
+    // Its alerts' partial line, and their actions' cooldowns and caps (5.0),
+    // with any run waiting for its cooldown.
+    try {
+      if (_ref.exists(triggerRuntimeProvider)) _ref.read(triggerRuntimeProvider).endSession(sessionId);
+    } catch (_) {/* (The app is going.) */}
     _typedLines.remove(sessionId);
+    _shellLines.remove(sessionId);
     _filledSecrets.remove(sessionId);
     _lastInputAt.remove(sessionId);
     _broadcastConfirmPending.remove(sessionId);
@@ -4648,6 +5476,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     _connectionStateSubscriptions.remove(sessionId)?.cancel();
     _outputBatches.remove(sessionId)?.close();
     _typedLines.remove(sessionId);
+    _shellLines.remove(sessionId);
     // (Connected again, it is another shell: nothing was typed into that one.)
     _lastInputAt.remove(sessionId);
     _broadcastConfirmPending.remove(sessionId);
@@ -4827,6 +5656,270 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     return run;
   }
 
+  /// The way through [setting], the proxy of [owner] (the host whose setting
+  /// it is: the host, or the first jump host on the way), with what it needs
+  /// read now (5.0). Null where there is no proxy.
+  ///
+  /// A proxy command runs on a computer only, never for a team's host, and is
+  /// asked about before it first runs on this device and again after it
+  /// changes, as a local host's program is ([LocalProgramTrust], under its
+  /// own key); with nobody there to ask, it stops the connection.
+  ///
+  /// A sign-in is the username and password of the saved key it names, read
+  /// now, and sent only where the person allowed it to go unencrypted (HTTP
+  /// Basic and SOCKS5's are plain text): otherwise none is sent, and a proxy
+  /// that asks for one is said to have asked for one that was held back. A
+  /// team's host sends none. What cannot be read is logged by its kind, and
+  /// none is sent.
+  Future<ProxyRoute?> _proxyRouteFor(
+    Connection owner,
+    ProxySetting? setting, {
+    required bool unattended,
+    bool Function()? ended,
+    ConnectionLogCallback? onLog,
+  }) =>
+      _proxyRouteOf(owner.id, owner.label.isNotEmpty ? owner.label : owner.host, setting,
+          unattended: unattended, ended: ended, onLog: onLog);
+
+  /// [_proxyRouteFor] for a host's test in its form (5.0): the host as the
+  /// form holds it ([hostId] null for one not saved yet, called [label]),
+  /// the proxy the test goes through. A proxy command is asked about as a
+  /// session asks.
+  Future<ProxyRoute?> proxyRouteForTest({String? hostId, required String label, required ProxySetting? setting}) =>
+      _proxyRouteOf(hostId ?? 'connection-test', label, setting, unattended: false);
+
+  Future<ProxyRoute?> _proxyRouteOf(
+    String ownerId,
+    String ownerLabel,
+    ProxySetting? setting, {
+    required bool unattended,
+    bool Function()? ended,
+    ConnectionLogCallback? onLog,
+  }) async {
+    if (setting == null || !setting.isProxy) return null;
+    // A proxy that was set and cannot be read: refused, never gone past.
+    if (setting.unreadable) {
+      onLog?.call('proxy: The proxy set for this host cannot be read here; nothing is dialled');
+      throw const ProxyFailure(ProxyFailureKind.unreadable);
+    }
+    final db = _readDb(ownerId);
+    if (setting.kind == ProxyKind.command) {
+      if (!(debugProxyCommandOnComputer ?? isDesktopPlatform) || db.isOrchard) {
+        onLog?.call("proxy: A proxy command runs on a computer only, and never for a team's host");
+        throw const ProxyFailure(ProxyFailureKind.commandNotHere);
+      }
+      final command = setting.command;
+      final trust = LocalProgramTrust(_ref.read(sharedPreferencesProvider));
+      final print = ProxyCommandLine.fingerprint(command);
+      // The host's own command under the host's name; a network rule's (any
+      // other) under its own, so that each is agreed to once.
+      final own = ProxySetting.decode((await db.connectionsDao.getById(ownerId))?.proxy) == setting;
+      final key = own ? proxyCommandTrustKey(ownerId) : ruleProxyCommandTrustKey(ownerId, print);
+      if (!trust.agreed(key, print)) {
+        if (unattended) throw UnattendedSignInStopped(gl10n.unattendedNobodyToAsk);
+        final yes = await _oneQuestionAtATime(() => _ref.read(proxyCommandConfirmProvider)(ownerLabel, command),
+            ended: _askedFor(ownerId, ended));
+        if (!yes) throw ConnectionCancelledException();
+        await trust.agree(key, print);
+      }
+      final parts = LocalProgram.splitArguments(command.trim());
+      final name = parts.isEmpty ? '' : parts.first;
+      final found = debugProxyProgramFound != null
+          ? debugProxyProgramFound!(name)
+          : resolveLocalProgram(name, Platform.environment);
+      if (found == null) {
+        onLog?.call('proxy: The program of the proxy command was not found on this device');
+        throw ProxyFailure(ProxyFailureKind.commandDidNotStart, detail: 'notFound', program: name);
+      }
+      if (Platform.isWindows && isWindowsBatchFile(found)) {
+        throw ProxyFailure(ProxyFailureKind.commandDidNotStart, detail: 'batch', program: name);
+      }
+      return CommandProxyRoute(found, command);
+    }
+    String? user;
+    String? password;
+    var heldBack = false;
+    if (setting.hasSignIn) {
+      if (db.isOrchard) {
+        onLog?.call("proxy: A team's host sends no proxy sign-in");
+      } else if (!setting.plainSignIn) {
+        heldBack = true;
+        onLog?.call('proxy: A sign-in is set for the proxy and is not sent: it would go unencrypted, '
+            'and that is not allowed in its settings');
+      } else {
+        try {
+          final identity = await db.identitiesDao.getById(setting.identityId!);
+          if (identity == null) {
+            onLog?.call('proxy: The key set to sign in to the proxy is gone; no sign-in is sent');
+          } else {
+            final saved = await _identityCrudFor(db).getPassword(identity.id);
+            if (saved == null || identity.username.isEmpty) {
+              onLog?.call('proxy: The key set to sign in to the proxy has no username and password; none is sent');
+            } else {
+              user = identity.username;
+              password = saved;
+              onLog?.call('proxy: Signing in to the proxy (unencrypted, as allowed in its settings)');
+            }
+          }
+        } on CrateClosedOffline {
+          rethrow;
+        } catch (e) {
+          onLog?.call('proxy: The proxy sign-in could not be read (${signInReadFailure(e)}); none is sent');
+        }
+      }
+    }
+    return setting.kind == ProxyKind.http
+        ? HttpProxyRoute(setting.host, setting.effectivePort,
+            username: user, password: password, signInHeldBack: heldBack)
+        : Socks5ProxyRoute(setting.host, setting.effectivePort,
+            username: user, password: password, signInHeldBack: heldBack);
+  }
+
+  /// How [connection] is reached on the network the device is on: its rule
+  /// for that network and the network's "Reach via" host, merged with the
+  /// host as it is saved. Every connection made to a saved host asks here
+  /// first, whatever it is opened with.
+  ///
+  /// A host set to skip on this network is not connected to
+  /// ([HostSkippedOnNetworkException]). Where the network or the rule could
+  /// not be read (the lookup failed, or did not finish in 5 seconds), a host
+  /// that has a rule for any network, or that a network's "Reach via" host
+  /// could apply to, is not connected to either ([HostRouteRefused]): dialled
+  /// as saved it could go past a jump host or a proxy, or be one to skip
+  /// here. A host with neither connects as saved (null), which the
+  /// connection log says. (Every failure to read went on with the host as
+  /// saved, and the log read as any direct connection's.)
+  Future<ResolvedConnection?> _routeOf(Connection connection, {ConnectionLogCallback? onLog}) async {
+    try {
+      return await _resolverFor(connection.id).resolve(connection.id).timeout(const Duration(seconds: 5));
+    } on HostUnreachableException catch (e) {
+      onLog?.call('network: "${e.hostName}" is set to skip on "${e.networkName}"');
+      throw HostSkippedOnNetworkException(_skipHostMessage(e.hostName, e.networkName));
+    } catch (e) {
+      AppLogger.warning('Network resolver failed for connection "${connection.id}": $e');
+      final depends = await routeDependsOnNetwork(_readDb(connection.id), connection);
+      // A host that is not saved (typed into quick connect, a shared
+      // session's) has no rule to read.
+      if (depends == null) return null;
+      final why = e is TimeoutException ? 'no answer in 5 seconds' : errorKind(e);
+      if (depends) {
+        onLog?.call('network: The network this device is on, or this host\'s rule for it, could not be read ($why). '
+            'The host has a rule for a network, or a network has a Reach via host: it is not dialled as saved');
+        throw HostRouteRefused(
+            ErrorCodes.withCode(
+                gl10n.connectRouteNotRead(connection.label.isNotEmpty ? connection.label : connection.host),
+                ErrorCodes.networkRulesNotRead),
+            ErrorCodes.networkRulesNotRead);
+      }
+      onLog?.call('network: The network this device is on could not be read ($why). This host has no rule for any '
+          'network, and no network has a Reach via host: connecting to it as saved');
+      return null;
+    }
+  }
+
+  /// Refuses to open a host with [client] (Mosh, Eternal Terminal, Telnet, FTPS)
+  /// where it is set to go through [proxy] (5.0): that client's traffic
+  /// goes through none, so the host would be reached past it. A proxy whose
+  /// value cannot be read is said as that.
+  void _refuseClientPastProxy(ProxySetting? proxy, String client, {ConnectionLogCallback? onLog}) {
+    if (proxy == null) return;
+    if (proxy.unreadable) {
+      onLog?.call('proxy: The proxy set for this host cannot be read here; nothing is dialled');
+      throw const ProxyFailure(ProxyFailureKind.unreadable);
+    }
+    onLog?.call('proxy: $client cannot go through the host proxy; the host is not opened');
+    throw ProxyFailure(ProxyFailureKind.clientCannotGoThrough, detail: client);
+  }
+
+  /// Where [client] dials [connection] on the network the device is on:
+  /// a client that makes a connection of its own (the mosh and et programs,
+  /// Telnet, FTPS, a serial console's SSH), which reads the host's rule for the
+  /// network as far as it can follow it. Its address and port there, the
+  /// host with them and with the rule's key ([signIn], which an account
+  /// chosen for the session stands before), and the rule's user name.
+  ///
+  /// What it cannot follow is refused before anything is sent, so that the
+  /// host is never reached past its route: a host skipped on this network
+  /// and rules that could not be read ([_routeOf]), a proxy unless
+  /// [proxyCarried], and a jump host, which none of these goes through: the
+  /// host's own, a rule's, or the network's "Reach via" host. Without
+  /// Squeezed a jump host is not dialled and the host is connected to
+  /// directly, with the same notice as an SSH session's. (These dialled the
+  /// address the host is saved with, whatever its rule for the network
+  /// said: one set to skip there was opened, and one moved to another
+  /// address, or behind a jump host, was dialled directly.)
+  Future<({ResolvedConnection? resolved, String host, int port, Connection signIn, ProxySetting? proxy})>
+      _ownClientRoute(
+    Connection connection,
+    String client, {
+    bool proxyCarried = false,
+    bool accountChosen = false,
+    ConnectionLogCallback? onLog,
+  }) async {
+    final resolved = await _routeOf(connection, onLog: onLog);
+    final proxy = resolved != null ? resolved.proxy : ConnectionResolver.effectiveProxy(connection.proxy, null);
+    if (!proxyCarried) _refuseClientPastProxy(proxy, client, onLog: onLog);
+    final baseChain = connection.connectViaId != null ? <String>[connection.connectViaId!] : const <String>[];
+    final chain = resolved?.jumpChain ?? baseChain;
+    if (chain.isNotEmpty) {
+      final gateSkip = ConnectionResolver.jumpGateSkip(
+        isPro: _ref.read(isProProvider),
+        baseHasConnectVia: baseChain.isNotEmpty,
+        overrideChangedJump: !_sameJumpChain(chain, baseChain),
+        overrideChain: chain,
+        networkName: resolved?.network.name,
+      );
+      if (gateSkip == null) {
+        onLog?.call('jump: $client cannot go through a jump host, and this host is reached through one on this '
+            'network; the host is not opened');
+        throw HostRouteRefused(
+            ErrorCodes.withCode(gl10n.routeFailClientCannotJump(client), ErrorCodes.jumpHostNotForThisClient),
+            ErrorCodes.jumpHostNotForThisClient);
+      }
+      onLog?.call('jump: Jump host routing needs Squeezed; connecting directly.');
+      _raiseJumpGateNotice(connection, gateSkip);
+    }
+    final host = resolved?.address ?? connection.host;
+    final port = resolved?.port ?? connection.port;
+    if (resolved != null && (host != connection.host || port != connection.port)) {
+      onLog?.call('network: On "${resolved.network.name}" this host is reached at ${hostWithPort(host, port)}');
+    }
+    return (
+      resolved: resolved,
+      host: host,
+      port: port,
+      signIn: resolved == null
+          ? connection
+          : connection.copyWith(
+              host: host,
+              port: port,
+              identityId: Value(accountChosen ? connection.identityId : resolved.identityKeyId),
+            ),
+      proxy: proxy,
+    );
+  }
+
+  /// The user name [route] signs in with: its network rule's, where it has
+  /// one and no account was chosen for the session; else [fromKey], the
+  /// key's own.
+  static String _userOn(ResolvedConnection? resolved, String fromKey, {required bool accountChosen}) =>
+      !accountChosen && resolved != null && resolved.username.isNotEmpty ? resolved.username : fromKey;
+
+  /// Where a test finds a proxy command's program in place of the system's
+  /// PATH; null in the app.
+  @visibleForTesting
+  static String? Function(String name)? debugProxyProgramFound;
+
+  /// What an FTPS session speaks through in place of the native library;
+  /// null in the app.
+  @visibleForTesting
+  static FtpsNative? debugFtpsNative;
+
+  /// Told of each shell a try of connecting makes, before the session has it;
+  /// null in the app.
+  @visibleForTesting
+  static void Function(ShellService shell)? debugShellMade;
+
   /// Create the appropriate [ShellService] for the connection's protocol.
   /// [filesOnly]: a session with no terminal (an SFTP-only host, or an SSH
   /// host's files opened once), always on an SSH connection of this isolate,
@@ -4891,32 +5984,66 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // the password of the host's key (asked where none is saved); the
     // certificate checked as a host key is.
     if (ConnectionProtocol.storedIsFtps(protocol)) {
+      // Its route on this network, as far as an FTPS connection can follow
+      // it: the rule's address, port, key and user name, and Skip. It goes
+      // through no proxy and no jump host, so a host set to go through one
+      // is refused before anything is sent ([_ownClientRoute]), and so is a
+      // host whose rule cannot be read.
+      final route = await _ownClientRoute(connection, 'FTPS', accountChosen: accountChosen, onLog: onLog);
       final creds = await _resolveIdentity(
-        connection,
+        route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
         unattended: unattended,
         ended: ended,
       );
+      final username = _userOn(route.resolved, creds.username, accountChosen: accountChosen);
       var password = creds.password ?? await creds.passwordAfterKey?.call();
       if (password == null) {
         if (unattended) throw UnattendedSignInStopped(gl10n.unattendedNobodyToAsk);
-        final asked = await _promptForPassword(connection.host, creds.username,
+        final asked = await _promptForPassword(route.host, username,
             offerSave: false, ended: _askedFor(connection.id, ended));
         if (asked == null) throw ConnectionCancelledException();
         password = asked.password;
       }
       final known = _spaces.knownHosts(connection.id);
       if (known == null) throw ConnectionCancelledException();
+      final signedInWith = password;
+      final implicitTls = connection.protocol == ConnectionProtocol.ftpsImplicit.name;
       return FtpsShellService(
         options: FtpsConnectOptions(
-          host: connection.host,
-          port: connection.port,
-          username: creds.username,
-          password: password,
-          implicitTls: connection.protocol == ConnectionProtocol.ftpsImplicit.name,
+          host: route.host,
+          port: route.port,
+          username: username,
+          password: signedInWith,
+          implicitTls: implicitTls,
           timeout: _connectTimeout,
         ),
+        // Connecting again by itself (a dropped connection) follows the route
+        // as it is then, as opening the host then would: the rule's address and
+        // port on the network the device is on by then, and nothing dialled where
+        // the host is skipped there or its route is refused. A rule that signs in
+        // with another key or user name there is not signed in to with this
+        // session's password: the session ends, and opened again it signs in as
+        // the rule says.
+        routeAgain: () async {
+          final now = await _ownClientRoute(connection, 'FTPS', accountChosen: accountChosen, onLog: onLog);
+          final user = _userOn(now.resolved, creds.username, accountChosen: accountChosen);
+          if (now.signIn.identityId != route.signIn.identityId || user != username) {
+            onLog?.call('network: On this network the host signs in with another key or user name now; '
+                'this session is not connected again');
+            throw const FtpsException(FtpsErrorKind.closed, 'the host signs in otherwise on this network now');
+          }
+          return FtpsConnectOptions(
+            host: now.host,
+            port: now.port,
+            username: username,
+            password: signedInWith,
+            implicitTls: implicitTls,
+            timeout: _connectTimeout,
+          );
+        },
+        native: debugFtpsNative ?? const RustFtpsNative(),
         trust: KnownHostsFtpsTrust(
           known,
           _askAboutCertificate(connection.id, ended),
@@ -4928,7 +6055,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // A team's host (3.4): its Crate's pinned certificate, as an SSH
           // host's pinned key.
           team: switch (_spaces.database(connection.id)) {
-            final db? when db.isOrchard => FtpsTeamPins(TeamHostKeys(db), hostId: connection.id),
+            final db? when db.isOrchard => FtpsTeamPins(TeamHostKeys(db, activity: _ref.read(orchardServiceProvider)), hostId: connection.id),
             _ => null,
           },
         ),
@@ -4970,6 +6097,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // sign-in (its key, network, jump hosts and Compatibility mode), then
       // the session is UDP to it.
       if (moshUsesBuiltIn(preferSystem: _ref.read(moshSystemClientProvider))) {
+        // A host set to go through a proxy (5.0): Mosh's session is UDP to
+        // the host, which no proxy carries. Refused before anything is sent,
+        // never opened past it. The rest of its route is its SSH sign-in's.
+        final resolved = await _routeOf(connection, onLog: onLog);
+        _refuseClientPastProxy(
+            resolved != null ? resolved.proxy : ConnectionResolver.effectiveProxy(connection.proxy, null), 'Mosh',
+            onLog: onLog);
         onLog?.call('mosh: Opening with the built-in Mosh client');
         return BuiltinMoshService(
           onLog: onLog,
@@ -4981,6 +6115,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
               ended: ended),
         );
       }
+      // The mosh program installed here signs in with its own ssh and sends
+      // its UDP itself: through no proxy and no jump host, at the address
+      // and with the key the host's rule for this network names.
+      final route = await _ownClientRoute(connection, 'Mosh', accountChosen: accountChosen, onLog: onLog);
       onLog?.call('mosh: Checking if mosh is installed...');
       final moshAvailable = await MoshService.isAvailable();
       if (!moshAvailable) {
@@ -4988,87 +6126,120 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         throw ShellClientMissing(ShellClient.mosh, onPhone: Platform.isAndroid || Platform.isIOS);
       }
       final creds = await _resolveIdentity(
-        connection,
+        route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
         unattended: unattended,
         ended: ended,
       );
-      onLog?.call('mosh: Launching mosh session to ${connection.host}');
+      onLog?.call('mosh: Launching mosh session to ${route.host}');
       return MoshService(
-        host: connection.host,
-        port: connection.port,
-        username: creds.username,
-        sshIdentityPath: await _resolveIdentityKeyPath(connection),
+        host: route.host,
+        port: route.port,
+        username: _userOn(route.resolved, creds.username, accountChosen: accountChosen),
+        sshIdentityPath: await _resolveIdentityKeyPath(route.signIn),
       );
     }
 
     if (protocol == 'et') {
+      // The et program makes its own connections, which go through no proxy
+      // of the app's and no jump host: a host set to go through one is
+      // refused (5.0). The address, port and key are its rule's for this
+      // network.
+      final route = await _ownClientRoute(connection, 'Eternal Terminal', accountChosen: accountChosen, onLog: onLog);
       onLog?.call('et: Checking if the Eternal Terminal client is installed...');
       if (!await EternalTerminalService.isAvailable()) {
         throw ShellClientMissing(ShellClient.eternalTerminal, onPhone: Platform.isAndroid || Platform.isIOS);
       }
       final creds = await _resolveIdentity(
-        connection,
+        route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
         unattended: unattended,
         ended: ended,
       );
-      onLog?.call('et: Launching Eternal Terminal session to ${connection.host}');
+      onLog?.call('et: Launching Eternal Terminal session to ${route.host}');
       return EternalTerminalService(
-        host: connection.host,
-        port: connection.port,
-        username: creds.username,
-        sshIdentityPath: await _resolveIdentityKeyPath(connection),
+        host: route.host,
+        port: route.port,
+        username: _userOn(route.resolved, creds.username, accountChosen: accountChosen),
+        sshIdentityPath: await _resolveIdentityKeyPath(route.signIn),
       );
     }
 
     if (protocol == 'telnet') {
+      // Telnet is a connection of its own straight to the host: a host set to
+      // go through a proxy or a jump host is refused, never reached past it,
+      // and one skipped on this network is not dialled. The address and port
+      // are its rule's for this network.
+      final route = await _ownClientRoute(connection, 'Telnet', onLog: onLog);
       onLog?.call('⚠️  WARNING: Telnet transmits ALL data (including passwords) in PLAINTEXT.');
       onLog?.call('⚠️  Anyone on the network can intercept your session. Use SSH instead.');
-      onLog?.call('telnet: Connecting to ${connection.host}:${connection.port}');
+      onLog?.call('telnet: Connecting to ${route.host}:${route.port}');
       return TelnetService(
-        host: connection.host,
-        port: connection.port,
+        host: route.host,
+        port: route.port,
         connectTimeout: _connectTimeout,
       );
     }
 
     if (protocol == 'serial') {
-      onLog?.call('serial: Connecting to console server ${connection.host}:${connection.port}');
+      // A console server is signed in to over SSH with no jump host: where
+      // it is set to be reached through one, it is refused. Its address,
+      // port, key and proxy are its rule's for this network.
+      final route = await _ownClientRoute(connection, 'Serial',
+          proxyCarried: true, accountChosen: accountChosen, onLog: onLog);
+      onLog?.call('serial: Connecting to console server ${route.host}:${route.port}');
       onLog?.call('serial: Serial-over-SSH - traffic is encrypted');
       final credentials = await _resolveIdentity(
-        connection,
+        route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
         unattended: unattended,
         ended: ended,
       );
+      final username = _userOn(route.resolved, credentials.username, accountChosen: accountChosen);
+      // Through the console server's proxy, as an SSH host goes through its
+      // own (5.0): its network rule's where it sets one, else the host's.
+      final proxy =
+          await _proxyRouteFor(connection, route.proxy, unattended: unattended, ended: ended, onLog: onLog);
       return SerialOverSshService(
-        host: connection.host,
-        port: connection.port,
-        username: credentials.username,
+        host: route.host,
+        port: route.port,
+        proxy: proxy,
+        username: username,
         password: credentials.password,
         passwordAfterKey: credentials.passwordAfterKey,
         keyPairs: credentials.keyPairs,
         serialConfig: SerialConfig.cisco(), // Default; UI can customize later
         compatibilityMode: connection.compatibilityMode,
         connectTimeout: _connectTimeout,
-        onHostKeyVerify: _buildHostKeyVerifier(connectionId: connection.id, unattended: unattended, ended: ended),
+        // The console server's certificate, where an authority of its space
+        // is trusted for it, checked by the same verifier as a host's.
+        hostCertificates: await _hostCertificateTrust(connection.id, route.host, route.port),
+        // Its key is kept under the address it is dialled at; one moved by
+        // its network rule is asked about, as an SSH host's is.
+        onHostKeyVerify: _buildHostKeyVerifier(
+          connectionId: connection.id,
+          targetBaseHost: connection.host,
+          targetBasePort: connection.port,
+          targetDialedHost: route.host,
+          targetDialedPort: route.port,
+          unattended: unattended,
+          ended: ended,
+        ),
         onLog: onLog,
         onServerQuestion: _serverQuestions(
           unattended: unattended,
-          host: connection.host,
-          port: connection.port,
-          username: credentials.username,
+          host: route.host,
+          port: route.port,
+          username: username,
           ended: _askedFor(connection.id, ended),
         ),
         // A console server's login banner with a link its sign-in waits on
         // goes to the person, as a host's does.
-        onSignInNotice: unattended
-            ? null
-            : signInNoticeShower(_ref, host: connection.host, port: connection.port, username: credentials.username),
+        onSignInNotice:
+            unattended ? null : signInNoticeShower(_ref, host: route.host, port: route.port, username: username),
       );
     }
 
@@ -5102,7 +6273,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         accountChosen: accountChosen,
         forCommands: true,
         unattended: unattended,
-        ended: ended);
+        ended: ended,
+        // This connection runs mosh-server and is closed: nobody works in
+        // it, so the agent is not forwarded on it, whatever the host's
+        // switch says.
+        allowAgent: false);
     final ssh = shell as SshService;
     try {
       await ssh.connectExec();
@@ -5224,12 +6399,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     String? username;
     String? domain;
     String? password;
+    // The password came from the host's key, kept there as a password (not a
+    // password manager's): one the server refuses is asked for again.
+    var keyPassword = false;
     if (connection.identityId != null) {
       final creds = await _resolveIdentity(connection, onLog: onLog, unattended: unattended, ended: ended);
       username = creds.username.isEmpty ? null : creds.username;
       // Without NLA no password is the app's to send: none is fetched (unless
       // an RD Gateway signs in with it).
       if (!rdp || options.nla || gatewaySignsInAsPc) password = creds.password ?? await creds.passwordAfterKey?.call();
+      keyPassword = password != null && creds.authMethod == 'password';
     }
     if (rdp && username != null) {
       final account = rdpAccount(username);
@@ -5247,26 +6426,43 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     PasswordPromptResult? asked;
     ScreenPasswordAsker? askPassword;
     ScreenAccountAsker? askAccount;
+    // Where what is typed may be kept, by the rules of the host's space (a
+    // team's vault): with the host's key, replacing its password, where it
+    // has one; else as a new key of the host. Not for a host that is not
+    // saved (Quick connect), nor where the vault does not let this account
+    // change the key or the host: then "Save" is not offered at all.
+    final keyId = connection.identityId;
+    Future<bool> mayKeep() async {
+      if (connection.id.startsWith('quick_')) return false;
+      return keyId != null ? mayEditIn(db, 'key', keyId) : mayEditIn(db, 'host', connection.id);
+    }
+
     if (noAccount) {
       askAccount = ({required bool again}) async {
         final answer = await _promptForPassword(nameOf(connection), '',
             why: again ? gl10n.screenRdpAccountAgain : gl10n.screenRdpAccountWhy,
-            // No key to keep it with: the host's editor is where a key is given.
-            offerSave: false,
+            // Kept as a new key of the host with the name and the password
+            // (a host whose key has no user name keeps that key as it is).
+            offerSave: keyId == null && await mayKeep(),
             askUsername: true,
             ended: _askedFor(connection.id, ended));
         final name = answer?.username?.trim() ?? '';
         if (answer == null || name.isEmpty) throw ConnectionCancelledException();
+        asked = answer;
         return (username: name, password: answer.password);
       };
-    } else if (password == null && !unattended && (!rdp || options.nla || gatewaySignsInAsPc)) {
+    } else if ((password == null || keyPassword) && !unattended && (!rdp || options.nla || gatewaySignsInAsPc)) {
       askPassword = ({required bool again}) async {
         final answer = await _promptForPassword(nameOf(connection), username ?? '',
             // An RDP account's password is not a VNC password of 8 characters.
             why: rdp
                 ? (again ? gl10n.screenRdpPasswordAgain : gl10n.screenRdpPasswordWhy)
                 : (again ? gl10n.screenPasswordAgain : gl10n.screenPasswordWhy),
-            offerSave: !connection.id.startsWith('quick_'),
+            offerSave: await mayKeep(),
+            // A saved one the server refused: the one typed takes its place.
+            // Ticked only where the key is this host's alone: a key other
+            // hosts sign in with is never changed from here by default.
+            saveByDefault: keyPassword && keyId != null && await keyIsHostsAlone(db, keyId, connection.id),
             ended: _askedFor(connection.id, ended));
         if (answer == null) throw ConnectionCancelledException();
         asked = answer;
@@ -5291,7 +6487,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             // (A screen opened from a typed address has no name of its own.)
             name: connection.label.isNotEmpty && connection.label != connection.host ? connection.label : null),
         viaScope: via,
-        team: db.isOrchard ? ScreenTeamPins(TeamHostKeys(db), hostId: connection.id) : null,
+        team: db.isOrchard ? ScreenTeamPins(TeamHostKeys(db, activity: _ref.read(orchardServiceProvider)), hostId: connection.id) : null,
         onAdopted: (host, port, from) => _ref.read(hostKeyProvenanceProvider.notifier).state = HostKeyProvenanceEvent(
             host: host, port: port, device: from.device, recordedAt: from.recordedAt, certificate: true),
       ),
@@ -5366,6 +6562,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       gatewayTrust: gatewayTrust,
       openDirect: debugOpenScreenSocket,
       connectTimeout: _connectTimeout,
+      // The ZestSSH Host's own server, attended: the connecting view says it waits for the person.
+      onWaitingForPerson: (seconds) {
+        final waiting = _ref.read(zestHostWaitingProvider.notifier);
+        seconds == null ? waiting.done(connection.id) : waiting.waiting(connection.id, seconds);
+      },
     );
   }
 
@@ -5461,23 +6662,93 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     );
   }
 
-  /// A password asked for a remote screen, that its server took: saved as a
-  /// key of the screen's where its person ticked "Save" and may change the
-  /// host (in a team's space, by its rules).
+  /// A password (or an RDP account) asked for a remote screen, that its
+  /// server took, kept where its person ticked "Save", by the rules of the
+  /// host's space (a team's vault): with the host's key, in place of the
+  /// password the server refused, where the host has one; else as a new key
+  /// of the host, linked to it, as a password typed at an SSH host's sign-in
+  /// is. Only once the server took it: a password it refused is never kept.
+  ///
+  /// It never throws: this runs while the screen that has just connected is
+  /// still inside its connection's own try, where a failure would close it
+  /// and be said as the connection's. A sign-in that could not be saved (the
+  /// device's secure storage or the vault refused the write) is said to the
+  /// person, with details to copy, and the screen stays connected.
   Future<void> _saveScreenPassword(Connection connection, PasswordPromptResult? asked, ConnectionLogCallback? onLog) async {
+    try {
+      await _keepScreenPassword(connection, asked, onLog);
+    } catch (e) {
+      // (The kind of failure only: nothing of what was typed.)
+      onLog?.call("identity: WARNING - could not save the screen's sign-in (${errorKind(e)})");
+      if (!mounted) return;
+      final name = connection.label.isNotEmpty ? connection.label : connection.host;
+      _notify().warning(
+        gl10n.screenSignInNotSavedTitle(Redactable.host(name).display),
+        body: gl10n.screenSignInNotSavedBody,
+        details: "The remote screen's sign-in could not be saved: ${errorKind(e)}",
+      );
+    }
+  }
+
+  /// What [_saveScreenPassword] does; it throws where the sign-in could not
+  /// be kept, leaving nothing half made (a key made for a host that then
+  /// could not be linked to it is taken away again).
+  Future<void> _keepScreenPassword(Connection connection, PasswordPromptResult? asked, ConnectionLogCallback? onLog) async {
     if (asked == null || !asked.saveToIdentity || connection.id.startsWith('quick_')) return;
     final db = _readDb(connection.id);
+    final keyId = connection.identityId;
+    if (keyId != null) {
+      // (An account typed for a key with no user name is not kept: the
+      // question did not offer it.)
+      if (asked.username != null) return;
+      // A key another host names in any way (its key, one of its other
+      // accounts, a network rule, its RD Gateway's or its proxy's sign-in, a
+      // logon action that types its password: keyUsersOf) keeps its
+      // password: what this server takes is kept as a new key of this host
+      // alone, with the key's user name, and the host is linked to it.
+      if (!await keyIsHostsAlone(db, keyId, connection.id)) {
+        if (!await mayEditIn(db, 'host', connection.id)) return;
+        final key = await db.identitiesDao.getById(keyId);
+        final user = key?.username ?? '';
+        final label = connection.label.isNotEmpty ? connection.label : connection.host;
+        await _keyOfItsOwn(db, connection,
+            label: user.isNotEmpty ? '$user@${connection.host}' : 'VNC $label', username: user, password: asked.password);
+        onLog?.call("identity: The screen's password saved as a key of this host; the shared key is unchanged");
+        return;
+      }
+      if (!await mayEditIn(db, 'key', keyId)) return;
+      await _identityCrudFor(db).setPassword(keyId, asked.password);
+      onLog?.call("identity: The screen's password saved with its key, in place of the one refused");
+      return;
+    }
     if (!await mayEditIn(db, 'host', connection.id)) return;
     final label = connection.label.isNotEmpty ? connection.label : connection.host;
-    final identityId = await _identityCrudFor(db).create(
-      label: 'VNC $label',
-      username: '',
-      authMethod: 'password',
-      password: asked.password,
-    );
-    await ConnectionCrudNotifier(db.connectionsDao, db.portForwardRulesDao, db.connectionTagsDao)
-        .update(id: connection.id, identityId: identityId);
+    // An RDP account: its name as typed (DOMAIN\user, user@domain), named as
+    // an SSH host's saved sign-in is.
+    final account = asked.username?.trim() ?? '';
+    await _keyOfItsOwn(db, connection,
+        label: account.isNotEmpty ? '$account@${connection.host}' : 'VNC $label', username: account, password: asked.password);
     onLog?.call("identity: Saved the screen's password as a key");
+  }
+
+  /// A new password key for the host [connection] alone, and the host linked
+  /// to it. A key whose host could not be linked to it is taken away again:
+  /// it would be a key of no host.
+  Future<void> _keyOfItsOwn(AppDatabase db, Connection connection,
+      {required String label, required String username, required String password}) async {
+    final keys = _identityCrudFor(db);
+    final own = await keys.create(label: label, username: username, authMethod: 'password', password: password);
+    try {
+      await ConnectionCrudNotifier(db.connectionsDao, db.portForwardRulesDao, db.connectionTagsDao)
+          .update(id: connection.id, identityId: own);
+    } catch (_) {
+      try {
+        await keys.delete(own);
+      } catch (_) {
+        // Left as it is; the failure is said either way.
+      }
+      rethrow;
+    }
   }
 
   /// How a remote screen's VeNCrypt certificate is asked about (4.0): as an
@@ -5600,6 +6871,21 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         }
 
         try {
+          // A private key, a certificate or a security key signs in along a
+          // way someone who may not use it chose (a host, jump host or
+          // carrier they wrote last) only once the person says so, once for
+          // that very way here: whoever chose it may hold the session.
+          if (kKeySignIns.contains(identity.authMethod)) {
+            final carrier = await screenCarrierRouteIn(identityDb, connection);
+            await requireRouteConfirmedIn(identityDb, identity.id, connection.id,
+                host: connection.host,
+                port: connection.port,
+                carrierId: carrier?.id,
+                via: carrier?.via,
+                key: true,
+                ask: (request) => toPerson(() => askTeamRoute(_ref.read, request)),
+                onLog: onLog);
+          }
           if (identity.authMethod == 'password') {
             resolvedAuthMethod = 'password';
             // An Orchard password this account may not see goes only to a
@@ -5627,6 +6913,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
                 throw OrchardAccessRefused(gl10n.orchardPasswordNotConfirmed);
               }
             }
+            // Nor along a way to the host that someone who may not see the
+            // password chose (a host, jump host or carrier they wrote last),
+            // unless the person says so, once for that very way here.
+            await requireRouteConfirmedIn(identityDb, identity.id, connection.id,
+                host: connection.host,
+                port: connection.port,
+                carrierId: carrier?.id,
+                via: carrier?.via,
+                ask: (request) => toPerson(() => askTeamRoute(_ref.read, request)),
+                onLog: onLog);
             password = await identityCrud.getPassword(identity.id);
             if (password != null) {
               onLog?.call('identity: Password credentials loaded for $username');
@@ -5646,8 +6942,14 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
               // Saved back only where the key's Crate lets this account
               // change it (3.0).
               if (result.saveToIdentity && await mayEditIn(identityDb, 'key', identity.id)) {
-                await identityCrud.setPassword(identity.id, result.password);
-                onLog?.call('identity: Password saved to identity');
+                // One that cannot be kept (secure storage refused it, or it
+                // is longer than a key's secret may be) still signs in now.
+                try {
+                  await identityCrud.setPassword(identity.id, result.password);
+                  onLog?.call('identity: Password saved to identity');
+                } catch (_) {
+                  onLog?.call('identity: WARNING - could not save password to identity');
+                }
               }
             }
           } else if (identity.authMethod == 'publicKey' ||
@@ -5854,6 +7156,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
                 asker: unattended
                     ? NobodyToAsk(() => UnattendedSignInStopped(gl10n.unattendedNobodyToAsk))
                     : PromptedAsker(_ref.read),
+                // A reference that was not set on this device (it came from
+                // sync, a restored backup or an import) is asked about first.
+                deviceTrust: LocalProgramTrust(_ref.read(sharedPreferencesProvider)),
                 onLog: onLog,
               );
             } on PasswordRefMissing {
@@ -5876,8 +7181,14 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           // that.
           if (identity.passwordAfterKey && kKeysWithPasswordAfter.contains(identity.authMethod)) {
             final signingIn = username;
-            passwordAfterKey = () =>
-                _passwordAfterKeyFor(identityDb, identity, connection, signingIn, onLog: onLog, toPerson: toPerson, ended: gone);
+            passwordAfterKey = () async {
+              final saved = await _passwordAfterKeyFor(identityDb, identity, connection, signingIn,
+                  onLog: onLog, toPerson: toPerson, ended: gone);
+              // Fetched while the session connects, with its logs open
+              // already: they leave it out as they do the rest.
+              keepOutOfSessionLogs(saved);
+              return saved;
+            };
           }
         } catch (e, stack) {
           if (e is ConnectionCancelledException) rethrow;
@@ -5988,6 +7299,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       }
     }
 
+    // For the logs of the session this is a sign-in of, where it is one
+    // ([collectingSignInSecrets]).
+    noteSignInSecret(password);
+    noteSignInSecret(workerKeyPassphrase);
     return (
       username: username,
       password: password,
@@ -6023,6 +7338,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         crud: _identityCrudFor(db),
         askItIsYou: (destination) => toPerson(() => askConfirmItIsYou(_ref, destination: destination)),
         askForIt: (why) => toPerson(() => _promptForPassword(connection.host, username, why: why, ended: ended)),
+        askRoute: (request) => toPerson(() => askTeamRoute(_ref.read, request)),
         onLog: onLog,
         carrier: await screenCarrierRouteIn(db, connection),
       );
@@ -6039,10 +7355,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     String? why,
     bool offerSave = true,
     bool askUsername = false,
+    bool saveByDefault = false,
     bool Function()? ended,
   }) =>
       _oneQuestionAtATime(
-          () => _askForPassword(host, username, why: why, offerSave: offerSave, askUsername: askUsername),
+          () => _askForPassword(host, username,
+              why: why, offerSave: offerSave, askUsername: askUsername, saveByDefault: saveByDefault),
           ended: ended);
 
   /// Questions of a sign-in to its person, a password or a key's passphrase,
@@ -6071,6 +7389,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     String? why,
     bool offerSave = true,
     bool askUsername = false,
+    bool saveByDefault = false,
   }) async {
     AppLogger.info('Password prompt requested for $username@$host');
     final completer = Completer<PasswordPromptResult?>();
@@ -6081,6 +7400,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       completer: completer,
       offerSave: offerSave,
       askUsername: askUsername,
+      saveByDefault: offerSave && saveByDefault,
     );
     // Timeout after 2 minutes to prevent permanent hangs if the dialog
     // fails to show (e.g. no terminal screen mounted to display it).
@@ -6146,6 +7466,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           {required String connectionId,
           String? dialedHost,
           int? dialedPort,
+          String? viaScope,
           bool unattended = false,
           bool Function()? ended}) =>
       _buildHostKeyVerifier(
@@ -6154,6 +7475,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         targetBasePort: dialedPort,
         targetDialedHost: dialedHost,
         targetDialedPort: dialedPort,
+        targetViaScope: viaScope,
         unattended: unattended,
         ended: ended,
       );
@@ -6218,6 +7540,22 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     };
   }
 
+  /// The host certificate authorities trusted for [host] at [port] in the
+  /// space [connectionId]'s sessions belong to (5.0), for the saved host
+  /// [hostId] (a jump host on the way; the connection's own host where it is
+  /// null): in a team, only its own vault's count. Null where none covers it
+  /// (nothing is offered then, and nothing changes), and where it cannot be
+  /// read.
+  Future<SSHHostCertificateTrust?> _hostCertificateTrust(String connectionId, String host, int port,
+          {String? hostId}) =>
+      hostCertificateTrustIn(_spaces.database(connectionId), host, port, hostId: hostId ?? connectionId);
+
+  /// [_hostCertificateTrust], for tests of what a connect offers.
+  @visibleForTesting
+  Future<SSHHostCertificateTrust?> debugHostCertificateTrust(String connectionId, String host, int port,
+          {String? hostId}) =>
+      _hostCertificateTrust(connectionId, host, port, hostId: hostId);
+
   ChainHostKeyVerifyCallback _buildHostKeyVerifier({
     required String connectionId,
     String? targetBaseHost,
@@ -6243,7 +7581,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // Team-pinned host keys (3.0): the pins of the Orchard the
     // host's sessions belong to.
     final sessionDb = _spaces.database(connectionId);
-    final team = sessionDb != null && sessionDb.isOrchard ? TeamHostKeys(sessionDb) : null;
+    final team = sessionDb != null && sessionDb.isOrchard ? TeamHostKeys(sessionDb, activity: _ref.read(orchardServiceProvider)) : null;
     Future<String> crateName(String? crateId) async {
       if (crateId == null || sessionDb == null) return '';
       final row = await sessionDb.customSelect('SELECT name FROM orchard_crates WHERE crate_id = ?',
@@ -6283,15 +7621,32 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       final badgePort =
           (isTargetEndpoint && targetOverridden) ? targetBasePort : port;
 
+      // A host certificate (5.0), offered only where an authority of this
+      // space is trusted for the host (in a team, of the host's own vault):
+      // where it counts, the host connects with no question, whatever key it
+      // has. The known host keys and the team's pins stay as they are: they
+      // are what the host is checked against where its certificate does not
+      // count. Where it does not, the person is told why, and the key is
+      // checked as any host's is.
+      if (hostCertificateSettles(hostKey,
+          whyNot: unattended
+              ? null
+              : (check) =>
+                  _ref.read(hostCertificateNoticeProvider.notifier).state = HostCertificateNoticeEvent.of(host, port, check))) {
+        return true;
+      }
+
       // A key the team pinned here is trusted without a prompt; any
       // other key stops the connection until someone who may edit the pin's
       // Crate checks it and replaces the pin. A pin counts only for the
       // hosts of its own Crate: the one looked for is that of the host the
       // key is for (a jump host on the way is [hostId]), so a pin another
       // Crate made for the same address is not this host's.
+      // Whichever route it is reached by (TeamHostKeys.pinForAnyRoute).
       final pin = team == null
           ? null
-          : await team.pinFor(host, port, viaScope: viaScope, crateId: await team.crateOfHost(hostId ?? connectionId));
+          : await team.pinForAnyRoute(host, port,
+              viaScope: viaScope, crateId: await team.crateOfHost(hostId ?? connectionId));
       if (pin != null) {
         if (pin.matches(hostKey)) return true;
         // A run with nobody there (automation, 3.0) asks nothing: another
@@ -6320,7 +7675,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
               host: host, port: port, crate: await crateName(pin.crateId));
         }
         if (!replaced) throw HostKeyNotAccepted(HostKeyRefusal.declinedChanged, host: host, port: port);
-        await team.pin(host, port, hostKey, viaScope: viaScope, crateId: pin.crateId!);
+        // The pin shown is the one replaced, whichever route it was made
+        // for: "Replace the team's key" leaves no old key held beside it.
+        await team.pin(host, port, hostKey, viaScope: viaScope, crateId: pin.crateId!, replacing: pin);
         await knownHostsService.trustHost(host, port, hostKey, viaScope: viaScope);
         await _ref.read(changedHostKeysProvider.notifier).resolve(badgeHost, badgePort);
         return true;
@@ -6557,6 +7914,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     bool unattended = false,
     bool Function()? ended,
     SignInNoticeFor noticeFor = SignInNoticeFor.session,
+    bool allowAgent = true,
   }) async {
     // ── Network resolution (per-host overrides + skip-host) ──────────────
     //
@@ -6564,46 +7922,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // network overrides (address / port / username / identity / jump chain)
     // and "skip on this network" actually take effect at connect time.
     //
-    // GUARD (critical, non-negotiable): a resolver failure must NEVER be able
-    // to break a base connection.
-    //   • HostUnreachableException (skip-host) → abort cleanly with a
-    //     friendly, localized message. We never open a socket.
-    //   • ANY other error (StateError for an unknown/edge host id, a detector
-    //     failure, a timeout, a resolver bug, …) → log it and fall back to
-    //     the EXACT base `connection` config, i.e. behave precisely as this
-    //     flow did before the resolver was ever wired in.
-    ResolvedConnection? resolved;
-    try {
-      resolved = await _resolverFor(connection.id)
-          .resolve(connection.id)
-          // Defensive cap: resolve() consults the network detector
-          // (connectivity / SSID), which lives OFF the critical connect path.
-          // If it ever hangs, time out and fall back to the base config
-          // rather than wedging the connection forever. try/catch below
-          // turns the resulting TimeoutException into that fallback.
-          .timeout(const Duration(seconds: 5));
-    } on HostUnreachableException catch (e) {
-      // The user explicitly marked this host unreachable on the current
-      // network. Surface a friendly, localized message through the same error
-      // path every other connect failure uses (the catch in _connectAsync
-      // populates connectionErrorProvider + fires the notification). Do NOT
-      // touch a socket - just abort.
-      onLog?.call(
-        'network: "${e.hostName}" is set to skip on "${e.networkName}"',
-      );
-      throw HostSkippedOnNetworkException(
-        _skipHostMessage(e.hostName, e.networkName),
-      );
-    } catch (e) {
-      // Resolver bug, DB edge, deleted host id, detector failure, timeout,
-      // etc. Falling back to the base config keeps the critical connect path
-      // alive no matter what the (newer) resolver does.
-      AppLogger.warning(
-        'Network resolver failed for connection "${connection.id}"; '
-        'falling back to base connection config: $e',
-      );
-      resolved = null; // explicit: use the base config unchanged
-    }
+    // [_routeOf]:
+    //   • A host set to skip on this network → stops with a localized
+    //     message through the path every connect failure uses. No socket is
+    //     opened.
+    //   • The network or the rule could not be read (a failure, or no answer
+    //     in 5 seconds) → a host with a rule for any network, or one a
+    //     network's "Reach via" host could apply to, stops with a code; a
+    //     host with neither goes on with the base `connection` (null), and
+    //     the connection log says so.
+    final resolved = await _routeOf(connection, onLog: onLog);
 
     // Effective endpoint. In the no-override case AND the fallback case these
     // equal the base fields verbatim, so the common path is byte-identical.
@@ -6656,6 +7984,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
     // Scope the target's host-key trust by the jump route ([_targetViaScope]).
     final targetViaScope = await _targetViaScope(connection, resolved);
+
+    // The proxy (5.0): the network rule's where it sets one, else the host's
+    // own; for the first connection made, to the host or to the outermost
+    // jump host.
+    final proxySetting = resolved != null ? resolved.proxy : ConnectionResolver.effectiveProxy(connection.proxy, null);
 
     final hostKeyVerifier = _buildHostKeyVerifier(
       connectionId: connection.id,
@@ -6733,6 +8066,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           unattended: unattended,
           ended: ended,
           noticeFor: noticeFor,
+          proxy: proxySetting,
         );
         through(chain);
       }
@@ -6752,9 +8086,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         unattended: unattended,
         ended: ended,
         noticeFor: noticeFor,
+        proxy: proxySetting,
       );
       through(chain);
     }
+
+    // A host dialled directly goes through its proxy itself.
+    final proxyRoute = tunnelSocket == null
+        ? await _proxyRouteFor(connection, proxySetting, unattended: unattended, ended: ended, onLog: onLog)
+        : null;
 
     // S2: a connection with no explicit keepalive (keepAliveSeconds == 0)
     // falls back to the global setting (default 30s; 0 there = disabled).
@@ -6762,13 +8102,21 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         ? connection.keepAliveSeconds
         : _ref.read(keepaliveIntervalProvider);
     // Agent forwarding only where the host's Crate allows it (3.0).
-    final forwardAgent = connection.forwardAgent && await hostAllows(connection.id, CrateSwitches.agent);
+    // ([allowAgent] false: never, whatever the host says: a script's session, 5.0.)
+    final forwardAgent =
+        allowAgent && connection.forwardAgent && await hostAllows(connection.id, CrateSwitches.agent);
+
+    // The host certificate authorities trusted in the host's space for the
+    // address it is dialled at (5.0); null where none covers it, which
+    // changes nothing.
+    final hostCertificates = await _hostCertificateTrust(connection.id, effectiveHost, effectivePort);
 
     // The in-isolate session (also the Design B worker's graceful fallback).
     SshService buildInIsolate() => SshService(
           host: effectiveHost,
           port: effectivePort,
           username: effectiveUsername,
+          hostCertificates: hostCertificates,
           password: creds.password,
           passwordAfterKey: creds.passwordAfterKey,
           keyPairs: creds.keyPairs,
@@ -6796,6 +8144,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
               : signInNoticeShower(_ref,
                   host: effectiveHost, port: effectivePort, username: effectiveUsername, purpose: noticeFor),
           tunnelSocket: tunnelSocket,
+          proxy: proxyRoute,
           jumpClients: jumpClients,
           jumpLabels: jumpLabels,
           onHostKeyVerify: hostKeyVerifier,
@@ -6815,7 +8164,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // session that is files only): the worker makes a terminal's.
     final workerEligible = kWorkerConnectionIsolation &&
         !forCommands &&
+        // Nor one whose host a certificate authority is trusted for: the
+        // worker offers no host certificates.
+        hostCertificates == null &&
         tunnelSocket == null &&
+        // Nor one through a proxy: the worker dials directly.
+        proxyRoute == null &&
         jumpClients.isEmpty &&
         creds.passwordAfterKey == null &&
         (creds.authMethod == 'password' ||
@@ -6834,6 +8188,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           zlibCompression: connection.zlibCompression,
           forwardAgent: forwardAgent,
           keepAliveSeconds: effectiveKeepAlive,
+          connectTimeoutSeconds: _connectTimeout.inSeconds,
         ),
         keyPems: creds.keyPems,
         passphrase: creds.keyPassphrase,
@@ -6841,6 +8196,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         forwardAgent: forwardAgent,
         onHostKeyVerify: hostKeyVerifier,
         onLog: onLog,
+        // As the in-isolate session's: a 2FA code or other server question
+        // goes to the person, with the same dialog (not for a run with
+        // nobody there: it stops).
+        onServerQuestion: _serverQuestions(
+          unattended: unattended,
+          host: effectiveHost,
+          port: effectivePort,
+          username: effectiveUsername,
+          ended: _askedFor(connection.id, ended),
+        ),
         // As the in-isolate session's: a login banner's link goes to the
         // person, never for a run with nobody there.
         onSignInNotice: unattended
@@ -6883,8 +8248,25 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// its person ("last used"). [space], where it is given, is the space the
   /// host is run in (automation's: your Tree), whatever is on screen; else
   /// the one it was filed under when the run started ([runStarting]).
+  ///
+  /// With [withShell] (a script's session, 5.0) it is signed in the same
+  /// way and then given a terminal's shell, which no terminal on screen
+  /// shows: [SshService.connect] where a run has none
+  /// ([SshService.connectExec]). [ended] is true once whatever asked for it
+  /// is over: a question of its sign-in answered after that trusts nothing
+  /// and stops it, as a session's that was ended does. [beforeConnect] is
+  /// given the connection before it signs in: what it prints from the start
+  /// (a notice before sign-in, the first prompt) is not missed by whoever
+  /// reads it there. With [forwardAgent] false the agent is not forwarded,
+  /// whatever the host's switch says (a script's session).
   Future<RunClient> openRunClient(Connection connection,
-      {ConnectionLogCallback? onLog, bool unattended = false, Space? space}) async {
+      {ConnectionLogCallback? onLog,
+      bool unattended = false,
+      Space? space,
+      bool withShell = false,
+      bool Function()? ended,
+      void Function(SshService ssh)? beforeConnect,
+      bool forwardAgent = true}) async {
     // A host that is SFTP only runs no command: its server refuses one.
     final noTerminal = noTerminalReason(connection, gl10n);
     if (noTerminal != null) throw SSHAuthFailedException(noTerminal);
@@ -6898,10 +8280,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       throw OrchardAccessRefused(gl10n.runOnHostsWatched);
     }
     final shell = await _createSshShell(connection,
-        onLog: onLog, forCommands: true, unattended: unattended, noticeFor: SignInNoticeFor.run);
+        onLog: onLog,
+        forCommands: true,
+        unattended: unattended,
+        ended: ended,
+        noticeFor: SignInNoticeFor.run,
+        allowAgent: forwardAgent);
     final ssh = shell as SshService;
+    beforeConnect?.call(ssh);
     try {
-      await ssh.connectExec();
+      await (withShell ? ssh.connect() : ssh.connectExec());
     } catch (_) {
       await ssh.disconnect();
       rethrow;
@@ -6950,6 +8338,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     required List<String> jumpChain,
     String? network,
     bool Function()? ended,
+    ProxySetting? proxy,
   }) async {
     if (jumpChain.isEmpty) return null;
     final db = hostId == null ? _ref.read(databaseProvider) : _readDb(hostId);
@@ -6997,6 +8386,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       override: ownWay ? null : (chain: jumpChain, network: network),
       ended: ended,
       noticeFor: SignInNoticeFor.test,
+      proxy: proxy,
     );
     return TestTunnel(
       socket: chain.targetSocket,
@@ -7059,22 +8449,18 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
     final factory = _ref.read(sshConnectionFactoryProvider);
 
-    // ── Step 1: network resolution (same guard/fallback as _createSshShell)
-    ResolvedConnection? resolved;
+    // ── Step 1: network resolution (as _createSshShell: [_routeOf])
+    final ResolvedConnection? resolved;
     try {
-      resolved = await _resolverFor(connection.id)
-          .resolve(connection.id)
-          .timeout(const Duration(seconds: 5));
-    } on HostUnreachableException {
+      resolved = await _routeOf(connection);
+    } on HostSkippedOnNetworkException {
       // The host is explicitly skipped on the current network - nothing to
       // poll right now (not an error, not a credential problem).
       return MonitorExecResult.notEligible('skipped on current network');
-    } catch (e) {
-      // Resolver edge/bug/timeout → fall back to the base config, exactly as
-      // the interactive connect path does.
-      AppLogger.warning(
-          'Monitor: resolver failed for "${connection.id}", using base: $e');
-      resolved = null;
+    } on HostRouteRefused catch (e) {
+      // Its rule for this network could not be read, and it has one: it is
+      // not polled as saved, and its card says why, with the code.
+      return MonitorExecResult.error(e);
     }
 
     final effectiveHost = resolved?.address ?? connection.host;
@@ -7086,6 +8472,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             port: effectivePort,
             identityId: Value(resolved.identityKeyId),
           );
+
+    final proxySetting = resolved != null ? resolved.proxy : ConnectionResolver.effectiveProxy(connection.proxy, null);
 
     // ── Step 2: silent credential resolution for the TARGET ─────────────
     final creds = await factory.resolveCredentialsSilently(credConnection);
@@ -7162,6 +8550,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             targetPort: effectivePort,
             override: (chain: resolved.jumpChain, network: resolved.network.name),
             hopCredentialResolver: resolveHopSilently,
+            proxy: proxySetting,
           );
           tunnelSocket = chain.targetSocket;
           jumpClients.addAll(chain.clients);
@@ -7175,10 +8564,14 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           targetHost: effectiveHost,
           targetPort: effectivePort,
           hopCredentialResolver: resolveHopSilently,
+          proxy: proxySetting,
         );
         tunnelSocket = chain.targetSocket;
         jumpClients.addAll(chain.clients);
       }
+
+      final proxyRoute =
+          tunnelSocket == null ? await _proxyRouteFor(connection, proxySetting, unattended: true) : null;
 
       service = SshService(
         host: effectiveHost,
@@ -7186,6 +8579,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         username: effectiveUsername,
         password: creds.password,
         keyPairs: creds.keyPairs,
+        // The host certificate authorities of the host's space (5.0), as a
+        // session offers them.
+        hostCertificates: await _hostCertificateTrust(connection.id, effectiveHost, effectivePort),
         zlibCompression: connection.zlibCompression,
         // No agent forwarding, whatever the host's switch says. The switch
         // is for a session its person works in, to reach a next host from
@@ -7201,6 +8597,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         compatibilityMode: connection.compatibilityMode,
         connectTimeout: _connectTimeout,
         tunnelSocket: tunnelSocket,
+        proxy: proxyRoute,
         jumpClients: jumpClients,
         onHostKeyVerify: hostKeyVerifier,
       );
@@ -7424,6 +8821,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   }
 
   void _broadcastTyped(String sessionId, String data, TerminalTyped replay) {
+    // (What the command window types goes where the window sends it, and no
+    // further: [typeAsPerson].)
+    if (_typingAlone.contains(sessionId)) return;
     if (_broadcastPeers(sessionId).isEmpty) return;
     _handleBroadcastInput(sessionId, data, replay);
   }
@@ -7432,7 +8832,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// (tmux_session_host.dart hands it on): it is broadcast like anything
   /// typed into the session's own terminal.
   void typedInTmuxPane(String sessionId, String data, TerminalTyped typed) {
+    // A saved password ([typeSecret]) went to the pane, and no further.
+    if (_typingSecret.contains(sessionId)) {
+      _typedLines.putIfAbsent(sessionId, TypedLine.new).passOver();
+      _shellLines.putIfAbsent(sessionId, ShellLine.new).passOver();
+      _noteInput(sessionId);
+      return;
+    }
     _typedLines.putIfAbsent(sessionId, TypedLine.new).feed(data);
+    _noteShellInput(sessionId, data);
     _noteInput(sessionId);
     // (What a pane was sent by a broadcast goes no further.)
     if (_broadcastReceiving.contains(sessionId)) return;
@@ -7621,6 +9029,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     bool unattended = false,
     bool Function()? ended,
     SignInNoticeFor noticeFor = SignInNoticeFor.session,
+    ProxySetting? proxy,
   }) async {
     // A caller must never hand us an empty explicit chain - "no jump" is
     // expressed by not calling this method at all. Guarding here keeps the
@@ -7753,9 +9162,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
         final SSHSocket socket;
         if (prevClient == null) {
-          // First (outermost) hop: direct TCP.
+          // First (outermost) hop: direct TCP, or through the proxy (5.0):
+          // the host's (the network rule's) where it has one, else the jump
+          // host's own.
+          final hopProxy = proxy ?? ConnectionResolver.effectiveProxy(hop.proxy, null);
+          final route = await _proxyRouteFor(proxy != null ? target : hop, hopProxy,
+              unattended: unattended || hopCredentialResolver != null, ended: ended, onLog: onLog);
           try {
-            socket = await openSshSocket(hop.host, hop.port, _connectTimeout);
+            socket = await openSshSocket(hop.host, hop.port, _connectTimeout,
+                proxy: route, user: hopCreds.username, onLog: onLog);
           } catch (e) {
             throw atJumpHost(hop, JumpStage.reach, e, username: hopCreds.username);
           }
@@ -7818,6 +9233,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           onLog: onLog,
         );
 
+        final hopCertificates = await _hostCertificateTrust(target.id, hop.host, hop.port, hostId: hop.id);
         final hopClient = SSHClient(
           socket,
           username: hopCreds.username,
@@ -7847,6 +9263,14 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             // (The clock stops while its person is asked about this key,
             // as in SshService for the host itself.) The jump host is named:
             // its own Crate's team pin is the one that counts for it.
+            return hopDeadline.whileAsking(() => hostKeyVerifier(hop.host, hop.port, sshHostKey, hostId: hop.id));
+          },
+          // The jump host's own certificate, where an authority of its space
+          // (its own vault's, in a team) is trusted for it.
+          hostCertificates: hopCertificates,
+          onVerifyHostCertificate: (String type, Uint8List key, SSHHostCertificateCheck certificate) {
+            onLog?.call('jump: ${hop.label}: ${hostCertificateLogLine(certificate)}');
+            final sshHostKey = SSHHostKey(type: type, bytes: key, certificate: certificate);
             return hopDeadline.whileAsking(() => hostKeyVerifier(hop.host, hop.port, sshHostKey, hostId: hop.id));
           },
         );
@@ -7996,4 +9420,20 @@ void keepCompletionListing(Map<String, ({DateTime at, List<(String, bool)> names
     List<(String, bool)> names, DateTime now) {
   listings.removeWhere((_, v) => now.difference(v.at) >= kCompletionListingKeptFor);
   listings[key] = (at: now, names: names);
+}
+
+/// The screen of a session in tmux's workspace, as Record as script (5.0)
+/// reads it: tmux's panes, like a full-screen program's, so its keys are not
+/// followed.
+class _FullScreenOnly implements RecorderScreen {
+  const _FullScreenOnly();
+
+  @override
+  String get cursorLine => '';
+
+  @override
+  String get lastLineShown => '';
+
+  @override
+  bool get fullScreen => true;
 }

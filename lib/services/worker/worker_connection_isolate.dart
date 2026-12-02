@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:zest_ssh_core/dartssh2.dart';
-import 'package:zestssh/services/ssh_auth_prompts.dart' show AuthDeadline, SignInLinkBanners;
+import 'package:zestssh/services/ssh_auth_prompts.dart' show AuthDeadline, SignInLinkBanners, kServerQuestionPatience;
 import 'package:zestssh/services/ssh_service.dart' show SshService, kAgentSignedLogLine, openSshSocket;
 import 'package:zestssh/services/worker/terminal_output_batcher.dart';
 import 'package:zestssh/services/worker/worker_connection_host.dart';
@@ -44,6 +44,10 @@ import 'package:zestssh/services/worker/worker_transport.dart';
 ///                      ([WorkerSignInNotice]) and the server is given
 ///                      kSignInLinkPatience; absent or false, a banner changes
 ///                      nothing (a run nobody watches)
+///   [7] `bool`       - serverQuestions: the main isolate has someone to put a
+///                      server's questions to (a 2FA code), so keyboard-interactive
+///                      is offered without a saved password too, as the
+///                      in-isolate path offers it; absent or false, only with one
 void workerConnectionMain(List<Object?> bootstrap) {
   final mainSendPort = bootstrap[0] as SendPort;
   final params = ConnectParams.fromWire(bootstrap[1] as List<Object?>);
@@ -52,6 +56,7 @@ void workerConnectionMain(List<Object?> bootstrap) {
   final forwardAgent = bootstrap[4] as bool;
   final hasPassword = bootstrap[5] as bool;
   final signInNotices = bootstrap.length > 6 && bootstrap[6] == true;
+  final serverQuestions = bootstrap.length > 7 && bootstrap[7] == true;
 
   final commandPort = ReceivePort();
   // First message back to main is our command port, so it can send us commands.
@@ -67,6 +72,7 @@ void workerConnectionMain(List<Object?> bootstrap) {
       forwardAgent: forwardAgent,
       hasPassword: hasPassword,
       signInNotices: signInNotices,
+      serverQuestions: serverQuestions,
     ),
     // When the connection is torn down, close the port so the isolate's event
     // loop drains and the isolate exits on its own.
@@ -103,6 +109,9 @@ class _SshCoreTransport implements WorkerTransport {
   /// A person watches the sign-in: a login banner with a link goes to them.
   final bool signInNotices;
 
+  /// The main isolate can put a server's questions to someone.
+  final bool serverQuestions;
+
   _SshCoreTransport({
     required this.params,
     required this.hooks,
@@ -111,6 +120,7 @@ class _SshCoreTransport implements WorkerTransport {
     required this.forwardAgent,
     required this.hasPassword,
     required this.signInNotices,
+    required this.serverQuestions,
   });
 
   SSHClient? _client;
@@ -141,7 +151,13 @@ class _SshCoreTransport implements WorkerTransport {
     }
 
     hooks.log('Resolving ${params.host}...');
-    final socket = await openSshSocket(params.host, params.port, const Duration(seconds: 15));
+    final socket =
+        await openSshSocket(params.host, params.port, Duration(seconds: params.connectTimeoutSeconds.clamp(1, 600)));
+    // Closed while it dialled: nothing would close this socket.
+    if (_torn) {
+      socket.destroy();
+      return;
+    }
     hooks.log('tcp_connect: Connected to ${params.host}:${params.port}');
     hooks.log('ssh_session: Starting SSH-2.0 protocol negotiation');
 
@@ -150,6 +166,9 @@ class _SshCoreTransport implements WorkerTransport {
     // mode), which gives the server kSignInLinkPatience instead
     // (SignInLinkBanners, the same as every watched sign-in in the app).
     final deadline = AuthDeadline();
+    // Each question for the main isolate (the host key, the password, the
+    // server's questions) stops that clock while it is answered.
+    final asking = hooks.offTheClock(deadline);
     final signInOver = Completer<void>();
     final links = SignInLinkBanners(
       signInNotices ? (notice) => hooks.signInNotice(notice.text, notice.link?.toString()) : null,
@@ -168,20 +187,29 @@ class _SshCoreTransport implements WorkerTransport {
       identities: identities,
       algorithms:
           SshService.buildAlgorithms(compatibility: params.compatibilityMode),
-      onVerifyHostKey: hooks.verifyHostKey,
-      // Wire password / keyboard-interactive ONLY when the main isolate holds a
-      // password, mirroring the in-isolate path (which leaves these null for a
-      // publickey-only session). The main isolate still applies the fail-closed
-      // 2FA rule (isRealPasswordPrompt) to every answer it does give.
-      onPasswordRequest: hasPassword ? () => hooks.passwordRequest() : null,
-      onUserInfoRequest: hasPassword
-          ? (request) => hooks.userInfoRequest(
+      onVerifyHostKey: asking.verifyHostKey,
+      // Wire password auth ONLY when the main isolate holds a password, and
+      // keyboard-interactive where it holds one or has someone to ask,
+      // mirroring the in-isolate path (KeyboardInteractiveAnswerer.canAnswer).
+      // The main isolate applies the fail-closed 2FA rule
+      // (isRealPasswordPrompt) to every answer it gives, and puts the rest to
+      // the person.
+      onPasswordRequest: hasPassword ? () => asking.passwordRequest() : null,
+      onUserInfoRequest: hasPassword || serverQuestions
+          ? (request) {
+              // A server that has started asking may wait on something outside
+              // the connection (a push approval): it is given longer, as on
+              // the main isolate (KeyboardInteractiveAnswerer.onServerActive).
+              deadline.relax(kServerQuestionPatience);
+              return asking.userInfoRequest(
                 request.name,
                 [
                   for (final p in request.prompts)
                     (promptText: p.promptText, echo: p.echo),
                 ],
-              )
+                request.instruction,
+              );
+            }
           : null,
       onAuthenticated: () => hooks.log('ssh_auth: authenticated'),
       // SignInNotice.of runs here, where the banner arrives: only its
@@ -199,14 +227,10 @@ class _SshCoreTransport implements WorkerTransport {
 
     // Surface a wrong-credential failure within seconds rather than waiting for
     // the whole connection to time out (mirrors SshService). A cancel at a
-    // banner's link ends it at once (SshPromptCancelled).
+    // banner's link ends it at once (SshPromptCancelled). A server that says
+    // nothing in time ends it with SignInTimedOut, as on the main isolate.
     try {
-      await deadline.wait(
-        links.orCancelled(client.authenticated),
-        onTimeout: () => TimeoutException(
-          'Authentication timed out - server did not respond within ${deadline.limit.inSeconds} seconds.',
-        ),
-      );
+      await deadline.wait(links.orCancelled(client.authenticated));
     } catch (_) {
       client.close();
       rethrow;
@@ -223,6 +247,12 @@ class _SshCoreTransport implements WorkerTransport {
     final shell = await client.shell(
       pty: const SSHPtyConfig(type: 'xterm-256color'),
     );
+    // Closed while the shell opened ([close] found none to close).
+    if (_torn) {
+      shell.close();
+      client.close();
+      return;
+    }
     _shell = shell;
     _connected = true;
     hooks.state(true);

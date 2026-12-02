@@ -76,6 +76,14 @@ final Map<ShortcutAction, ShortcutKey> defaultShortcutBindings = {
     ctrl: true,
     shift: true,
   ),
+  // A Mac's own Cmd+N (no shell is sent Cmd). Elsewhere Ctrl+Shift+N is New
+  // host's, so New window has no key until one is chosen in Settings; the
+  // palette and the tab menu open it.
+  if (defaultTargetPlatform == TargetPlatform.macOS)
+    ShortcutAction.newWindow: ShortcutKey(
+      keyId: LogicalKeyboardKey.keyN.keyId,
+      meta: true,
+    ),
 
   // ── Layout / panes ───────────────────────────────────────────
   ShortcutAction.toggleSidebar: ShortcutKey(
@@ -147,10 +155,23 @@ final Map<ShortcutAction, ShortcutKey> defaultShortcutBindings = {
     ctrl: true,
     shift: true,
   ),
+  // Ctrl+Shift+O: no terminal input either (a terminal sends nothing of its
+  // own for it), so the command window opens from inside the terminal, and
+  // closes from inside the window.
+  ShortcutAction.commandWindow: ShortcutKey(
+    keyId: LogicalKeyboardKey.keyO.keyId,
+    ctrl: true,
+    shift: true,
+  ),
 
   // ── Misc / SFTP ──────────────────────────────────────────────
   ShortcutAction.toggleSftpPanel: ShortcutKey(
     keyId: LogicalKeyboardKey.keyS.keyId,
+    ctrl: true,
+    shift: true,
+  ),
+  ShortcutAction.toggleAiPanel: ShortcutKey(
+    keyId: LogicalKeyboardKey.keyA.keyId,
     ctrl: true,
     shift: true,
   ),

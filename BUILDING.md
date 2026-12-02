@@ -190,7 +190,10 @@ flutter test --no-pub --dart-define=ZEST_ORCHARDS=true
 - The Rust library is built first, so the first run takes minutes.
 - One file: `flutter test --no-pub --dart-define=ZEST_ORCHARDS=true test/<path>_test.dart`.
 - The SSH library: `dart test -x integration` inside `packages/zest_ssh_core`.
-- The native library: `cargo test --features vnc,rdp,mosh` inside `packages/zest_native/rust`.
+- The native library: `cargo test --features vnc,rdp,mosh,sound,script` inside `packages/zest_native/rust` (the
+  features the app's build turns on; `sound` needs ALSA's headers on Linux, `libasound2-dev`).
+- The CI (`.github/workflows/ci.yml`) runs these on every push and pull request: `flutter analyze
+  --no-fatal-infos`, the suite in four shards on Linux, part of it on Windows, and `cargo test`.
 - `flutter analyze` must show no new issue.
 - Never run `dart format` on a directory: format only the files you create.
 - Licences: `dart run tool/licence_check.dart` checks every Dart package and Rust crate the app ships against the

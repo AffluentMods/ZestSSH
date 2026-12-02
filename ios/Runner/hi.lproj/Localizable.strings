@@ -20,3 +20,15 @@
 "Connect via SSH" = "SSH से कनेक्ट करें";
 "Opens ZestSSH and connects to a saved host." = "ZestSSH खोलता है और सहेजे गए होस्ट से कनेक्ट करता है।";
 "Run Snippet" = "स्निपेट चलाएं";
+"Run Workflow" = "Workflow चलाएं";
+"Runs a saved workflow in ZestSSH." = "ZestSSH में सहेजा गया Workflow चलाता है।";
+"Workflow Name" = "Workflow का नाम";
+"The name of a saved workflow" = "सहेजे गए Workflow का नाम";
+"Workflow sent to ZestSSH" = "Workflow ZestSSH को भेजा गया";
+"Run Command on Several Hosts" = "कई होस्ट पर कमांड चलाएं";
+"Runs one command on several saved hosts in ZestSSH." = "ZestSSH में सहेजे गए कई होस्ट पर एक कमांड चलाता है।";
+"Hosts" = "होस्ट";
+"The names of saved hosts, or their ids, separated by commas" = "सहेजे गए होस्ट के नाम या उनकी ID, कॉमा से अलग";
+"All at Once" = "सभी एक साथ";
+"Run on every host at the same time, or one after another" = "हर होस्ट पर एक साथ चलाएं, या एक के बाद एक";
+"Run on Several Hosts" = "कई होस्ट पर चलाएं";

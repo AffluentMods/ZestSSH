@@ -249,7 +249,7 @@ void main() {
         expect(at, greaterThan(0), reason: declaration);
         expect(mac.substring(0, at).trimRight(), endsWith(mark), reason: declaration);
       }
-      expect(read('macos/Runner.xcodeproj/project.pbxproj'), contains('MACOSX_DEPLOYMENT_TARGET = 11.0;'));
+      expect(read('macos/Runner.xcodeproj/project.pbxproj'), contains('MACOSX_DEPLOYMENT_TARGET = 13.0;'));
 
       // A build with no associated domains entitlement has no passkeys here:
       // macOS would refuse it before any sheet, so the app is told so and
@@ -275,7 +275,7 @@ void main() {
       expect(swift, contains('case ASAuthorizationError.Code.canceled.rawValue:\n'
           '      return FlutterError(code: "cancelled"'));
       final delegate = read('ios/Runner/AppDelegate.swift');
-      expect(delegate, contains('passkeys = PasskeyChannel(messenger: controller.binaryMessenger)'));
+      expect(delegate, contains('passkeys = PasskeyChannel(messenger: messenger)'));
       expect(read('ios/Runner/Runner.entitlements'), contains('<string>webcredentials:zestssh.com</string>'));
       // In the Runner target's sources (a file in the folder alone is not
       // compiled): its build file, and that build file in the Sources phase.

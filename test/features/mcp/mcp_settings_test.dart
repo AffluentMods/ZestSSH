@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,10 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/mcp/mcp_scopes.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
+import 'package:zestssh/features/scripting/host_scope.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -21,12 +25,15 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/settings_inline_view.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
+import 'package:zestssh/utils/secret_clipboard.dart';
 
 import '../../visual/shots_util.dart';
+import 'mcp_test_support.dart';
 
 /// Settings > AI apps (4.1, a computer's): the switch, where the server
-/// listens, the port, the token, the setup to copy and what AI apps did;
-/// and the question a command waits on. Pictures with
+/// listens, the port, the person's AI apps (5.0: each with a token of its
+/// own, given once as it is added, its hosts and Remove) and what AI apps
+/// did; and the question a command waits on. Pictures with
 /// `--dart-define=ZEST_SHOTS=true` (build/shots/mcp_*.png). Names are made up.
 
 class _NoOrchards implements OrchardDatabaseStorage {
@@ -60,13 +67,18 @@ void main() {
   final en = lookupAppLocalizations(const Locale('en'));
   final shot = GlobalKey();
 
+  /// [keychain]: what this computer's keychain holds (as 4.x left it where not given: the one token
+  /// every AI app shared).
   Future<ProviderContainer> pump(WidgetTester tester, Widget home,
-      {Size size = const Size(1274, 1500), bool squeezed = true}) async {
+      {Size size = const Size(1274, 1500),
+      bool squeezed = true,
+      Map<String, String>? keychain,
+      FlutterSecureStorage? storage}) async {
     await tester.runAsync(loadShotFonts);
     L10nGlobal.update(en);
     final t = BuiltInThemes.getById('default_dark');
     AppColors.applyTheme(t.colorScheme);
-    FlutterSecureStorage.setMockInitialValues({kMcpTokenKey: 'zmcp_${'x' * 43}'});
+    FlutterSecureStorage.setMockInitialValues({...keychain ?? {kMcpLegacyTokenKey: 'zmcp_${'x' * 43}'}});
     SharedPreferences.setMockInitialValues({kSettingsLastSectionKey: 'ai'});
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -101,6 +113,7 @@ void main() {
       syncHealthClockProvider.overrideWith((ref) => Stream.value(DateTime(2026, 11, 20, 12))),
       mcpServerProvider.overrideWith(_Listening.new),
       isProProvider.overrideWith((ref) => _Plan(squeezed)),
+      if (storage != null) secureStorageProvider.overrideWithValue(storage),
     ]);
     addTearDown(container.dispose);
     await tester.pumpWidget(UncontrolledProviderScope(
@@ -130,7 +143,14 @@ void main() {
     final container = await pump(tester, const SettingsInlineView());
     expect(find.text(en.mcpSwitch), findsOneWidget);
     expect(find.text(en.mcpStatusOff), findsOneWidget);
-    expect(find.byKey(const ValueKey('mcp-copy-claude-code')), findsOneWidget);
+    // The token of before 5.0, kept working as the first AI app, with the word to replace it.
+    final before = container.read(mcpTokensProvider).value!.single;
+    expect(find.text(en.mcpTokenFromBefore), findsOneWidget);
+    expect(find.byKey(ValueKey('mcp-app-from-before-${before.id}')), findsOneWidget);
+    expect(find.text(en.mcpAppFromBeforeNote), findsOneWidget);
+    expect(find.text(en.mcpAppNeverUsed), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-app-add')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-copy-token')), findsNothing, reason: 'a token is given once, as its app is added');
     expect(find.textContaining('sudo systemctl restart nginx'), findsOneWidget);
     expect(find.textContaining(en.mcpActNotDone(en.mcpActRun)), findsOneWidget);
 
@@ -139,6 +159,24 @@ void main() {
     expect(container.read(mcpEnabledProvider), isTrue);
     expect(find.text(en.mcpStatusListening('http://127.0.0.1:47390/mcp')), findsOneWidget);
     if (shotsEnabled) await saveShot(tester, shot, 'mcp_settings');
+    await takeDown(tester);
+  });
+
+  testWidgets('a keychain that refuses the AI apps\' tokens: the list says so with its kind and Retry reads them '
+      'again', (tester) async {
+    final storage = RefusingKeychain()..refusing = true;
+    await pump(tester, const SettingsInlineView(), storage: storage);
+    expect(find.text(en.mcpTokensUnread('StateError')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-apps-empty')), findsNothing, reason: 'not "no AI apps": they were not read');
+
+    storage.refusing = false;
+    await tester.tap(find.byKey(const ValueKey('mcp-apps-retry')));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text(en.mcpTokensUnread('StateError')), findsNothing);
+    expect(find.text(en.mcpTokenFromBefore), findsOneWidget);
     await takeDown(tester);
   });
 
@@ -255,5 +293,149 @@ void main() {
     expect(mcpClaudeCodeCommand('http://127.0.0.1:47390/mcp', 'zmcp_t'),
         'claude mcp add --transport http zestssh http://127.0.0.1:47390/mcp --header "Authorization: Bearer zmcp_t"');
     expect(mcpJsonConfig('http://127.0.0.1:47390/mcp', 'zmcp_t'), contains('"Authorization": "Bearer zmcp_t"'));
+  });
+
+  group('the person\'s AI apps', () {
+    String? clipboard;
+
+    setUp(() {
+      clipboard = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async {
+        switch (call.method) {
+          case 'Clipboard.setData':
+            clipboard = (call.arguments as Map)['text'] as String?;
+            return null;
+          case 'Clipboard.getData':
+            return clipboard == null ? null : <String, Object?>{'text': clipboard};
+        }
+        return null;
+      });
+    });
+
+    tearDown(() async {
+      await SecretClipboard.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+    }
+
+    testWidgets('Add an AI app: named, its token given once to copy (never drawn), then listed with no host until '
+        'chosen', (tester) async {
+      final container = await pump(tester, const SettingsInlineView(), keychain: const {});
+      expect(find.text(en.mcpAppsNone), findsOneWidget);
+      expect(find.text(en.mcpAppsNote), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('mcp-app-add')));
+      await settle(tester);
+      expect(find.text(en.mcpAppAddBody), findsOneWidget);
+      // No name: nothing is made.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect(container.read(mcpTokensProvider).value, isEmpty);
+      expect(find.text(en.mcpAppAddBody), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('mcp-app-name')), ' Claude Desktop on this PC ');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      final app = container.read(mcpTokensProvider).value!.single;
+      expect(app.label, 'Claude Desktop on this PC');
+      expect(find.text(en.mcpAppAddedTitle('Claude Desktop on this PC')), findsOneWidget);
+      expect(find.text(en.mcpAppAddedBody), findsOneWidget);
+      expect(find.textContaining('zmcp_'), findsNothing, reason: 'the token is copied, never drawn');
+      if (shotsEnabled) await saveShot(tester, shot, 'mcp_app_added');
+
+      await tester.tap(find.byKey(const ValueKey('mcp-copy-token')));
+      await settle(tester);
+      final token = clipboard!;
+      expect(token, startsWith('zmcp_'));
+      expect(mcpTokenOf('Bearer $token', [app])?.id, app.id, reason: 'what was copied is that app\'s token');
+      await tester.tap(find.byKey(const ValueKey('mcp-copy-claude-code')));
+      await settle(tester);
+      expect(clipboard, mcpClaudeCodeCommand('http://127.0.0.1:47390/mcp', token));
+      await tester.tap(find.byKey(const ValueKey('mcp-copy-json')));
+      await settle(tester);
+      expect(clipboard, mcpJsonConfig('http://127.0.0.1:47390/mcp', token));
+
+      await tester.tap(find.text(en.done));
+      await settle(tester);
+      expect(find.text(en.mcpAppAddedBody), findsNothing);
+      expect(find.byKey(const ValueKey('mcp-copy-token')), findsNothing, reason: 'it cannot be had again');
+      expect(find.byKey(ValueKey('mcp-app-${app.id}')), findsOneWidget);
+      expect(find.text('Claude Desktop on this PC'), findsOneWidget);
+      expect(find.text(en.mcpAppNeverUsed), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(ValueKey('mcp-scope-words-${app.id}'))).data, en.mcpScopeNone);
+      expect(find.text(en.mcpAppsNone), findsNothing);
+      expect(find.byKey(ValueKey('mcp-app-from-before-${app.id}')), findsNothing);
+      await takeDown(tester);
+    });
+
+    testWidgets('each app: when it last called, its hosts, and Remove, which asks first and forgets its hosts',
+        (tester) async {
+      final container = await pump(tester, const SettingsInlineView(), keychain: {
+        kMcpTokensKey: keptTokens([appToken(kTokenA, 'zmcp_a'), appToken(kTokenB, 'zmcp_b', label: 'Cursor')]),
+      });
+      await container.read(mcpScopesProvider.notifier).set(mcpTokenScopeKey(kTokenA), const HostScope.all());
+      container.read(mcpTokensProvider.notifier).used(kTokenA, DateTime(2026, 11, 24, 9, 5));
+      await settle(tester);
+      final loc = MaterialLocalizations.of(tester.element(find.byKey(const ValueKey('mcp-apps'))));
+      final when = '${loc.formatShortDate(DateTime(2026, 11, 24))} ${loc.formatTimeOfDay(const TimeOfDay(hour: 9, minute: 5))}';
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mcp-app-used-$kTokenA'))).data, en.mcpAppLastUsed(when));
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mcp-app-used-$kTokenB'))).data, en.mcpAppNeverUsed);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mcp-scope-words-$kTokenA'))).data, en.mcpScopeAll);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mcp-scope-words-$kTokenB'))).data, en.mcpScopeNone);
+      if (shotsEnabled) await saveShot(tester, shot, 'mcp_apps');
+
+      // Cancel keeps it.
+      await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
+      await settle(tester);
+      expect(find.text(en.mcpAppRemoveTitle('Claude Code')), findsOneWidget);
+      expect(find.text(en.mcpAppRemoveBody), findsOneWidget);
+      await tester.tap(find.text(en.cancel));
+      await settle(tester);
+      expect(container.read(mcpTokensProvider).value, hasLength(2));
+
+      await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
+      await settle(tester);
+      await tester.tap(find.text(en.mcpAppRemove).last);
+      await settle(tester);
+      expect([for (final a in container.read(mcpTokensProvider).value!) a.id], [kTokenB]);
+      expect(container.read(mcpScopesProvider), isEmpty, reason: 'the hosts chosen for it are forgotten');
+      expect(find.byKey(const ValueKey('mcp-app-$kTokenA')), findsNothing);
+      expect(find.byKey(const ValueKey('mcp-app-$kTokenB')), findsOneWidget);
+      await takeDown(tester);
+    });
+
+    testWidgets('a question names the app by the person\'s own name for it, and says what the app calls itself is '
+        'its own word', (tester) async {
+      await pump(tester, const SizedBox.expand(), size: const Size(1100, 760));
+      final request = McpOpenRequest(
+        caller: const McpCaller(name: 'Claude Code', label: 'Cursor on this PC', tokenId: kTokenB),
+        hostName: 'db-01',
+      );
+      final answer = showMcpRequest(tester.element(find.byType(SizedBox).last), request);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle(
+          const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 20));
+      final shown = en.mcpAppSaysItIs('Cursor on this PC', 'Claude Code');
+      expect(shown, 'Cursor on this PC (says it is Claude Code)');
+      expect(find.text(en.mcpOpenTitle(shown, 'db-01')), findsOneWidget);
+      await tester.tap(find.text(en.mcpDeny));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await answer, isFalse);
+      await takeDown(tester);
+
+      final l10n = en;
+      expect(mcpAppShown(l10n, const McpCaller(label: 'Cursor', tokenId: kTokenB)), 'Cursor');
+      expect(mcpAppShown(l10n, const McpCaller(name: 'cursor')), 'cursor');
+      expect(mcpAppShown(l10n, const McpCaller()), en.mcpUnknownApp);
+      expect(mcpAppShown(l10n, const McpCaller.inApp()), kInAppAiName);
+    });
   });
 }

@@ -12,6 +12,7 @@ import 'package:zest_ssh_core/dartssh2.dart'
 import 'package:zest_native/screen.dart' show ScreenChannel;
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart' show AppDatabase, Connection;
+import 'package:zestssh/features/host_cas/host_cas.dart' show hostCertificateTrustIn;
 import 'package:zestssh/features/hosts/widgets/host_card.dart' show screenCarrierKind;
 import 'package:zestssh/features/hosts/widgets/host_network_overrides_section.dart' show EffectiveTestConfig;
 import 'package:zestssh/features/orchards/certs/team_certificate_login.dart';
@@ -35,6 +36,8 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
+import 'package:zestssh/providers/desktop_providers.dart' show HostCertificateNoticeEvent, hostCertificateNoticeProvider;
 import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/providers/server_question_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
@@ -48,7 +51,7 @@ import 'package:zestssh/services/sftp_error_messages.dart' show sftpStartFailure
 import 'package:zestssh/services/sftp_service.dart' show sftpFirstFolder;
 import 'package:zestssh/services/ssh_auth_prompts.dart';
 import 'package:zestssh/services/ssh_service.dart'
-    show HostKeyNotAccepted, HostKeyRefusal, SSHHostKey, SshService, openSshSocket;
+    show HostKeyNotAccepted, HostKeyRefusal, SSHHostKey, SshService, hostCertificateSettles, openSshSocket;
 import 'package:zestssh/ui/screens/terminal/widgets/server_question_dialog.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/sign_in_link_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -125,7 +128,20 @@ class HostTester {
           port: cfg.port,
           jumpChain: cfg.jumpChain,
           network: cfg.network,
+          proxy: cfg.proxy,
         );
+  }
+
+  /// The way to the host through its proxy (5.0), where it is dialled
+  /// directly and has one: as a session goes.
+  Future<SSHSocket> _directSocket(EffectiveTestConfig cfg, String username) async {
+    final timeout = Duration(seconds: ref.read(connectionTimeoutProvider));
+    final route = cfg.proxy == null
+        ? null
+        : await ref
+            .read(activeSessionsProvider.notifier)
+            .proxyRouteForTest(hostId: hostId, label: cfg.host.trim(), setting: cfg.proxy);
+    return openSshSocket(cfg.host.trim(), cfg.port, timeout, proxy: route, user: username);
   }
 
   /// The team's rules about remote screens in force for a space
@@ -249,8 +265,7 @@ class HostTester {
       // Through the jump hosts on the way, as a session goes: reaching the
       // host is then the nearest of them opening the way to it.
       tunnel = await _tunnelFor(cfg);
-      final socket = tunnel?.socket ??
-          await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
+      final socket = tunnel?.socket ?? await _directSocket(cfg, cfg.username ?? '');
       final tcpMs = stopwatch.elapsedMilliseconds;
       socket.destroy();
 
@@ -363,8 +378,7 @@ class HostTester {
       // Through the jump hosts on the way, each signed in to as a session
       // signs in to it, where a session would go through them.
       tunnel = await _tunnelFor(cfg);
-      final socket =
-          tunnel?.socket ?? await openSshSocket(host, port, Duration(seconds: ref.read(connectionTimeoutProvider)));
+      final socket = tunnel?.socket ?? await _directSocket(cfg, cfg.username ?? '');
       sshSocket = socket;
       final tcpMs = stopwatch.elapsedMilliseconds;
 
@@ -446,6 +460,7 @@ class HostTester {
               port: port,
               managers: ref.read(passwordManagersProvider),
               asker: PromptedAsker(ref.read),
+              deviceTrust: LocalProgramTrust(ref.read(sharedPreferencesProvider)),
             );
           }
         }
@@ -488,6 +503,72 @@ class HostTester {
         withdrawn: questionsWithdrawn.future,
       );
 
+      // The host certificate authorities a session to this host offers and
+      // checks certificates with (5.0): those of the host's space whose
+      // patterns cover the address it is tested at; null where none does.
+      final certificates = await hostCertificateTrustIn(ref.read(databaseProvider), host, port, hostId: hostId);
+
+      // The host's key, and its certificate where it showed one.
+      Future<bool> verifyHostKey(SSHHostKey hk) async {
+        // A certificate that counts settles it, as for a session; of one
+        // that does not, the person (who is watching the test) is told why.
+        if (hostCertificateSettles(hk,
+            whyNot: (check) =>
+                ref.read(hostCertificateNoticeProvider.notifier).state = HostCertificateNoticeEvent.of(host, port, check))) {
+          return true;
+        }
+        // A team's host: the key its vault pinned, where there is one, as
+        // a session goes by it and as an FTPS host's test goes by the
+        // pinned certificate. The pinned key is trusted; any other stops
+        // the test before anything is sent, whoever asks: a pin is replaced
+        // in a connection, which shows both fingerprints. (Without this a
+        // member who had never connected to the host, so with no row of
+        // their own for it, was asked about another key as about a new
+        // host's, and on a yes the test signed in to it: found in a security
+        // review.)
+        final db = ref.read(databaseProvider);
+        final id = hostId;
+        if (db.isOrchard && id != null) {
+          final team = TeamHostKeys(db);
+          final pin = await team.pinFor(host, port, crateId: await team.crateOfHost(id));
+          if (pin != null) {
+            if (pin.matches(hk)) return true;
+            pinnedOther = HostKeyNotAccepted(HostKeyRefusal.pinnedOther,
+                host: host, port: port, crate: await team.crateName(pin.crateId));
+            hostKeyUntrusted = true;
+            return false;
+          }
+        }
+        // verify() returns a record; comparing the record itself to the
+        // enum was always false, so a test against an already-trusted host
+        // was refused as if its key were unknown.
+        // (The Test shows no notice of where a synced key came from: that
+        // is left for the first session, tellsPerson: false.)
+        // Reached through jump hosts, the key is the one trusted on that
+        // way, as a session looks it up.
+        final result =
+            (await knownHostsService.verify(host, port, hk, viaScope: tunnel?.viaScope, tellsPerson: false)).result;
+        if (result == HostKeyVerifyResult.trusted) return true;
+        if (result == HostKeyVerifyResult.newHost) {
+          // Untrusted-but-not-changed: show the fingerprint and let the
+          // user approve it (same trust decision as a real connect) before
+          // any credential is sent. We do NOT persist the trust - a test
+          // is one-shot. This keeps testing a brand-new host possible
+          // while still never sending creds to an unverified server.
+          if (!context.mounted) return false;
+          // With the clock stopped, as a real connect asks: reading a
+          // fingerprint against the server's takes longer than the 8
+          // seconds the server is given, and a test trusted after them
+          // failed as "Auth timed out after 8s" (seen in an emulator
+          // check).
+          final approved = await deadline.whileAsking(() => _confirmHostKey(knownHostsService.getFingerprint(hk)));
+          if (approved) return true;
+        }
+        // New-and-declined, or a CHANGED key (possible MITM): refuse.
+        hostKeyUntrusted = true;
+        return false;
+      }
+
       client = SSHClient(
         socket,
         username: username,
@@ -515,59 +596,16 @@ class HostTester {
         // already-trusted match - a one-shot verify that never persists a
         // TOFU entry. A new or changed key fails the test closed, before
         // auth, so no secret ever reaches an unverified server.
-        onVerifyHostKey: (type, keyBlob) async {
-          final hk = SSHHostKey(type: type, bytes: keyBlob);
-          // A team's host: the key its vault pinned, where there is one, as
-          // a session goes by it and as an FTPS host's test goes by the
-          // pinned certificate. The pinned key is trusted; any other stops
-          // the test before anything is sent, whoever asks: a pin is replaced
-          // in a connection, which shows both fingerprints. (Without this a
-          // member who had never connected to the host, so with no row of
-          // their own for it, was asked about another key as about a new
-          // host's, and on a yes the test signed in to it: found in a security
-          // review.)
-          final db = ref.read(databaseProvider);
-          final id = hostId;
-          if (db.isOrchard && id != null) {
-            final team = TeamHostKeys(db);
-            final pin = await team.pinFor(host, port, crateId: await team.crateOfHost(id));
-            if (pin != null) {
-              if (pin.matches(hk)) return true;
-              pinnedOther = HostKeyNotAccepted(HostKeyRefusal.pinnedOther,
-                  host: host, port: port, crate: await team.crateName(pin.crateId));
-              hostKeyUntrusted = true;
-              return false;
-            }
-          }
-          // verify() returns a record; comparing the record itself to the
-          // enum was always false, so a test against an already-trusted host
-          // was refused as if its key were unknown.
-          // (The Test shows no notice of where a synced key came from: that
-          // is left for the first session, tellsPerson: false.)
-          // Reached through jump hosts, the key is the one trusted on that
-          // way, as a session looks it up.
-          final result =
-              (await knownHostsService.verify(host, port, hk, viaScope: tunnel?.viaScope, tellsPerson: false)).result;
-          if (result == HostKeyVerifyResult.trusted) return true;
-          if (result == HostKeyVerifyResult.newHost) {
-            // Untrusted-but-not-changed: show the fingerprint and let the
-            // user approve it (same trust decision as a real connect) before
-            // any credential is sent. We do NOT persist the trust - a test
-            // is one-shot. This keeps testing a brand-new host possible
-            // while still never sending creds to an unverified server.
-            if (!context.mounted) return false;
-            // With the clock stopped, as a real connect asks: reading a
-            // fingerprint against the server's takes longer than the 8
-            // seconds the server is given, and a test trusted after them
-            // failed as "Auth timed out after 8s" (seen in an emulator
-            // check).
-            final approved = await deadline.whileAsking(() => _confirmHostKey(knownHostsService.getFingerprint(hk)));
-            if (approved) return true;
-          }
-          // New-and-declined, or a CHANGED key (possible MITM): refuse.
-          hostKeyUntrusted = true;
-          return false;
-        },
+        //
+        // A host certificate (5.0) is offered and checked as a session
+        // offers and checks it: with the authorities of the host's space
+        // that cover the address, one that counts settles the key with no
+        // question (a changed one too), and of one that does not the person
+        // is told why, and the key is checked as below.
+        hostCertificates: certificates,
+        onVerifyHostCertificate: (type, keyBlob, certificate) =>
+            verifyHostKey(SSHHostKey(type: type, bytes: keyBlob, certificate: certificate)),
+        onVerifyHostKey: (type, keyBlob) => verifyHostKey(SSHHostKey(type: type, bytes: keyBlob)),
       );
 
       // Bound the auth wait - some servers hang on bad creds rather
@@ -798,6 +836,7 @@ class HostTester {
               port: port,
               managers: ref.read(passwordManagersProvider),
               asker: PromptedAsker(ref.read),
+              deviceTrust: LocalProgramTrust(ref.read(sharedPreferencesProvider)),
             );
           }
         }

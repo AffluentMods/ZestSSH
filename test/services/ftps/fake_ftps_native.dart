@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,7 +13,9 @@ const _ab = 'abababababababababababababababababababababababababababababababab';
 class FakeFtpsNative implements FtpsNative {
   FakeFtpsNative({this.certificateSha = _ab, this.byAuthority = false, this.hash = false});
 
-  final String certificateSha;
+  /// The certificate the server shows; a test changes it to stand for a server whose
+  /// certificate was replaced.
+  String certificateSha;
   final bool byAuthority;
   final bool hash;
 
@@ -29,8 +32,24 @@ class FakeFtpsNative implements FtpsNative {
   /// Makes the next op of this name fail with [error] (once).
   final failNext = <String, Map<String, Object?>>{};
 
+  /// Folders that take no new file (a file in them that is there may be written).
+  final noNewFiles = <String>{};
+
+  /// Keeps one byte fewer of the next write or put than was sent, as a server that lost some.
+  bool shortWrite = false;
+
+  /// While set, every connect waits for it, as a slow server's handshake does.
+  Completer<void>? holdConnect;
+
   /// Breaks off the next get or put after this many bytes, as a dropped connection does.
   int? breakAfter;
+
+  /// Files listed with no size (a server whose listing leaves it out).
+  final noSize = <String>{};
+
+  /// Files whose get never ends by itself: 64 KB at a time until it is cancelled.
+  final endless = <String>{};
+  var _cancelled = false;
 
   @override
   int open() {
@@ -39,7 +58,7 @@ class FakeFtpsNative implements FtpsNative {
   }
 
   @override
-  void cancel(int handle) {}
+  void cancel(int handle) => _cancelled = true;
 
   @override
   int progress(int handle) => moved;
@@ -56,6 +75,14 @@ class FakeFtpsNative implements FtpsNative {
     return i <= 0 ? '/' : path.substring(0, i);
   }
 
+  bool _refusesNew(String path) => !files.containsKey(path) && noNewFiles.contains(_parent(path));
+
+  List<int> _short(List<int> bytes) {
+    if (!shortWrite || bytes.isEmpty) return bytes;
+    shortWrite = false;
+    return bytes.sublist(0, bytes.length - 1);
+  }
+
   String _name(String path) => path.substring(path.lastIndexOf('/') + 1);
 
   Map<String, Object?>? _entry(String path) {
@@ -68,7 +95,7 @@ class FakeFtpsNative implements FtpsNative {
     }
     final f = files[path];
     if (f == null) return null;
-    return {'name': name, 'dir': false, 'link': false, 'size': f.length, 'mtime': 1700000000, 'mode': modes[path] ?? 420, 'target': null};
+    return {'name': name, 'dir': false, 'link': false, 'size': noSize.contains(path) ? 0 : f.length, 'mtime': 1700000000, 'mode': modes[path] ?? 420, 'target': null};
   }
 
   @override
@@ -80,6 +107,7 @@ class FakeFtpsNative implements FtpsNative {
     final path = r['path'] as String?;
     switch (op) {
       case 'connect':
+        await holdConnect?.future;
         final pinned = r['pinned'] as String?;
         final trusted = pinned == certificateSha || (r['allowAuthority'] == true && byAuthority);
         final cert = {'sha256': certificateSha, 'byAuthority': byAuthority, 'der': '30820101'};
@@ -121,6 +149,10 @@ class FakeFtpsNative implements FtpsNative {
         final from = r['from'] as String, to = r['to'] as String;
         if (!files.containsKey(from)) return _err('reply', 'RNFR command failed.', 550);
         files[to] = files.remove(from)!;
+        // The file's permissions go with it; what was under the name before goes.
+        final mode = modes.remove(from);
+        modes.remove(to);
+        if (mode != null) modes[to] = mode;
         return {'ok': null};
       case 'size':
         final f = files[path];
@@ -140,7 +172,8 @@ class FakeFtpsNative implements FtpsNative {
           'ok': {'data': base64Encode(f)},
         };
       case 'write':
-        files[path!] = base64Decode(r['data'] as String);
+        if (_refusesNew(path!)) return _err('reply', 'Permission denied.', 553);
+        files[path] = _short(base64Decode(r['data'] as String));
         return {
           'ok': {'bytes': files[path]!.length},
         };
@@ -150,6 +183,21 @@ class FakeFtpsNative implements FtpsNative {
         if (f == null) return _err('reply', 'Failed to open file.', 550);
         final offset = (r['offset'] as num).toInt();
         final out = File(r['local'] as String);
+        if (endless.contains(remote)) {
+          _cancelled = false;
+          moved = 0;
+          final sink = out.openSync(mode: FileMode.write);
+          try {
+            while (!_cancelled) {
+              sink.writeFromSync(List.filled(64 << 10, 7));
+              moved += 64 << 10;
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+            }
+          } finally {
+            sink.closeSync();
+          }
+          return _err('cancelled', 'cancelled');
+        }
         var rest = f.sublist(offset);
         final cut = breakAfter;
         breakAfter = null;
@@ -164,8 +212,9 @@ class FakeFtpsNative implements FtpsNative {
         };
       case 'put':
         final remote = r['remote'] as String;
+        if (_refusesNew(remote)) return _err('reply', 'Permission denied.', 553);
         final offset = (r['offset'] as num).toInt();
-        final bytes = File(r['local'] as String).readAsBytesSync().sublist(offset);
+        final bytes = _short(File(r['local'] as String).readAsBytesSync().sublist(offset));
         final cut = breakAfter;
         breakAfter = null;
         final sent = cut != null && cut < bytes.length ? bytes.sublist(0, cut) : bytes;

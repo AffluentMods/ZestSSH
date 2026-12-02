@@ -78,17 +78,17 @@ void main() {
         expect(String.fromCharCodes(await fs.readBytes('$dir/sub/notes.txt')), 'second, longer');
 
         // An upload that broke off before a restart of the app goes on from what the server has
-        // (REST then STOR on vsftpd): the first part is in the .zestpart, as a dropped connection
-        // leaves it, and a new source (a new run) sends only the rest.
+        // (REST then STOR on vsftpd): the first part is in the upload's own .zestpart, as a dropped
+        // connection leaves it, and a new source (a new run) sends only the rest.
         const had = 700 * 1024;
         final first = File('${tmp.path}/first.bin')..writeAsBytesSync(bytes.sublist(0, had));
-        await fs.client.upload(first.path, '$dir/sub/resumed.bin.zestpart');
+        await fs.client.upload(first.path, '$dir/sub/resumed.bin.0a1b2c3d.zestpart');
         await FtpsUploadResume().remember(
-          FtpsUploadResume.keyOf(
-              host: host, port: ports[implicit]!, user: 'zestftps', stagedPath: '$dir/sub/resumed.bin.zestpart'),
+          FtpsUploadResume.keyOf(host: host, port: ports[implicit]!, user: 'zestftps', path: '$dir/sub/resumed.bin'),
           localPath: local.path,
           size: bytes.length,
           modified: local.statSync().modified,
+          tag: '0a1b2c3d',
         );
         final later = FtpsPaneFileSource(client: shell.client!, sourceId: 'it-2');
         final seen = <int>[];
@@ -97,7 +97,7 @@ void main() {
         if (seen.isNotEmpty) expect(seen.reduce(min), greaterThanOrEqualTo(had), reason: 'only the rest was sent');
         await fs.downloadFile('$dir/sub/resumed.bin', '${tmp.path}/resumed.bin', bulk: true);
         expect(File('${tmp.path}/resumed.bin').readAsBytesSync(), bytes);
-        expect(await fs.exists('$dir/sub/resumed.bin.zestpart'), isFalse);
+        expect(await fs.exists('$dir/sub/resumed.bin.0a1b2c3d.zestpart'), isFalse);
 
         await fs.rename('$dir/sub/up2.bin', '$dir/sub/moved.bin');
         expect(await fs.exists('$dir/sub/up2.bin'), isFalse);

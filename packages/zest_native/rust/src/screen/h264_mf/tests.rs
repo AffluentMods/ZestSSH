@@ -176,6 +176,41 @@ fn our_rgba_is_the_pipelines_bit_for_bit() {
 }
 
 #[test]
+fn an_odd_width_picture_at_its_own_width_is_copied_and_drawn_whole() {
+    // I420 37 x 19 with the stride the width (the type gave none): chroma rows of 19 bytes, each
+    // with a sample for the last column.
+    let (w, h, stride) = (37u16, 19u16, 37usize);
+    let (cw, ch, cs) = (19usize, 10usize, 19usize);
+    let need = planes_len(true, w, h, stride).unwrap();
+    let byte = |i: usize, k: usize| ((i * 2654435761usize + k * 97) >> 7) as u8;
+    let buffer: Vec<u8> = (0..need).map(|i| byte(i, 1)).collect();
+    let p = split_planes(&buffer, true, w, h, stride).unwrap();
+    assert_eq!((p.luma_stride, p.chroma_stride), (stride, cs));
+    let luma = stride * 19;
+    assert_eq!(p.u[(ch - 1) * cs + cw - 1], buffer[luma + (ch - 1) * cs + cw - 1], "the last chroma sample of U");
+    assert_eq!(p.v[(ch - 1) * cs + cw - 1], buffer[luma + cs * ch + (ch - 1) * cs + cw - 1], "and of V");
+    let mut ours = vec![0u8; 37 * 19 * 4];
+    yuv420_to_rgba(&p, &mut ours);
+    let theirs = Yuv420Frame::new(w, h, p.y.clone(), p.luma_stride, p.u.clone(), p.v.clone(), p.chroma_stride)
+        .unwrap()
+        .to_rgba();
+    assert_eq!(ours, theirs.data());
+
+    // NV12 at an odd stride has no room for the last column's two samples: refused, never a panic.
+    assert!(planes_len(false, w, h, stride).is_err());
+    assert!(split_planes(&buffer, false, w, h, stride).is_err());
+    // At an even stride it is read.
+    let nv12_len = planes_len(false, w, h, 38).unwrap();
+    let nv12: Vec<u8> = (0..nv12_len).map(|i| byte(i, 2)).collect();
+    let p = split_planes(&nv12, false, w, h, 38).unwrap();
+    assert_eq!(p.chroma_stride, cw);
+    assert_eq!(p.u[(ch - 1) * cw + cw - 1], nv12[38 * 19 + (ch - 1) * 38 + 2 * (cw - 1)]);
+    yuv420_to_rgba(&p, &mut ours);
+    // A buffer shorter than the picture is refused.
+    assert!(split_planes(&buffer[..need - 1], true, w, h, stride).is_err());
+}
+
+#[test]
 fn media_foundation_decodes_windows_own_h264_exactly() {
     // 200 x 120: neither side a multiple of 16, so the stream is cropped (coded 208 x 128).
     let dir = scratch("exact");

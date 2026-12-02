@@ -102,25 +102,34 @@ class EternalTerminalService implements ShellService {
 
     AppLogger.info(
         'EternalTerminalService: Connecting to $username@$host (ssh :$port, et :$etPort)');
-    final args = buildArgs();
+    // The key written for this session is removed by disconnect(), which a
+    // session that never started does not get: where the arguments are
+    // refused or the program cannot be started, it is removed here before
+    // the failure is handed on.
+    try {
+      final args = buildArgs();
 
-    if (Platform.isWindows) {
-      _process = await Process.start(
-        windowsSystemProgram('wsl.exe'),
-        windowsArguments(args),
-        mode: ProcessStartMode.normal,
-      );
-    } else {
-      _process = await Process.start(
-        findTool('et') ?? 'et',
-        args,
-        mode: ProcessStartMode.normal,
-        environment: {
-          ...Platform.environment,
-          'PATH': toolPath(),
-          'TERM': 'xterm-256color',
-        },
-      );
+      if (Platform.isWindows) {
+        _process = await Process.start(
+          windowsSystemProgram('wsl.exe'),
+          windowsArguments(args),
+          mode: ProcessStartMode.normal,
+        );
+      } else {
+        _process = await Process.start(
+          findTool('et') ?? 'et',
+          args,
+          mode: ProcessStartMode.normal,
+          environment: {
+            ...Platform.environment,
+            'PATH': toolPath(),
+            'TERM': 'xterm-256color',
+          },
+        );
+      }
+    } catch (_) {
+      await _cleanupTempKeyFile();
+      rethrow;
     }
 
     _isConnected = true;

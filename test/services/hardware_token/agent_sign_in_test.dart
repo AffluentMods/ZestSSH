@@ -334,7 +334,8 @@ void main() {
 }
 
 /// A pipe (on Windows) or a socket that nothing answers on.
-final _noAgent = Platform.isWindows ? r'\\.\pipe\zestssh-test-no-such-agent' : '/nonexistent/zestssh-test-agent.sock';
+final _noAgent =
+    Platform.isWindows ? r'\\.\pipe\zestssh-test-no-such-agent' : '/nonexistent/zestssh-test-no-such-agent.sock';
 
 /// Where the test server's own client key is. (Worked out here and not in
 /// the tests' main: an agent that is played runs in another isolate.)

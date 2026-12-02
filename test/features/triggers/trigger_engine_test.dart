@@ -325,4 +325,116 @@ void main() {
       expect(TriggerWorkBudget().allows(slow), isTrue);
     });
   });
+
+  // No reading of a pattern's shape is known to be complete, and a rule over
+  // its share ran again on every burst: a pattern that took seconds on a line
+  // took them again for as long as such lines came (found in a review). What a
+  // match really takes is measured, and a pattern that takes too long is not
+  // matched again until the app starts again. A clock the test turns by hand.
+  group('a pattern that takes too long is switched off', () {
+    late List<CompiledTrigger> told;
+    setUp(() {
+      TriggerSlowPatterns.debugReset();
+      told = [];
+      TriggerSlowPatterns.onSwitchedOff = told.add;
+    });
+    tearDown(() {
+      TriggerSlowPatterns.onSwitchedOff = null;
+      TriggerSlowPatterns.debugReset();
+    });
+
+    test('one match over the limit: never run again, in this burst or any other, and said once', () {
+      var now = 0;
+      var cost = 0;
+      final budget = TriggerWorkBudget(nowMicros: () => now);
+      final slow = _t('slow.*x', id: 'slow', name: 'From a teammate');
+      final quick = _t('quick', id: 'quick');
+      var ran = 0;
+      void once(TriggerWorkBudget b) => b.run(slow, () {
+            ran++;
+            now += cost;
+          });
+
+      cost = TriggerSlowPatterns.limit.inMicroseconds; // exactly the limit: not over it
+      once(budget);
+      expect(TriggerSlowPatterns.isOff(slow), isFalse);
+      cost = TriggerSlowPatterns.limit.inMicroseconds + 1;
+      once(TriggerWorkBudget(nowMicros: () => now));
+      expect(TriggerSlowPatterns.isOff(slow), isTrue);
+      expect(told.map((t) => t.name), ['From a teammate']);
+
+      // A new burst, a minute later, an hour later: it stays off.
+      for (final later in const [Duration(minutes: 1), Duration(hours: 1)]) {
+        now += later.inMicroseconds;
+        final next = TriggerWorkBudget(nowMicros: () => now);
+        expect(next.allows(slow), isFalse);
+        expect(next.allows(quick), isTrue);
+        expect(matchLine('slow and quick x', [slow, quick], null, budget: next).map((h) => h.trigger.id), ['quick']);
+        expect(matchLine('slow and quick x', [slow, quick], null).map((h) => h.trigger.id), ['quick'], reason: 'with no budget too');
+      }
+      expect(ran, 2);
+      expect(told, hasLength(1), reason: 'said once');
+    });
+
+    test('it is the pattern that is off: for every rule that has it, and not for the same text read another way', () {
+      var now = 0;
+      final budget = TriggerWorkBudget(nowMicros: () => now);
+      budget.run(_t('a.*b', id: 'alert'), () => now += 600000);
+      expect(TriggerSlowPatterns.isOff(_t('a.*b', id: 'a highlight with the same pattern')), isTrue);
+      expect(TriggerSlowPatterns.isOff(_t('a.*b', id: 'case', caseSensitive: true)), isFalse);
+      expect(TriggerSlowPatterns.isOff(_t('(?s)a.*b', id: 'flags')), isFalse);
+      expect(TriggerSlowPatterns.isOff(_t('a.*c', id: 'changed')), isFalse, reason: 'a changed pattern is another pattern');
+      expect(told.map((t) => t.id), ['alert']);
+    });
+
+    test('slow matches that keep coming add up to it; the same matches far apart never do', () {
+      var now = 0;
+      final often = _t('often.*x', id: 'often');
+      final seldom = _t('seldom.*x', id: 'seldom');
+      // 100 ms a match, one every 200 ms: a tenth of the time between comes off,
+      // so each leaves 80 ms owed, and the thirteenth passes a second.
+      var ran = 0;
+      for (var i = 0; i < 40; i++) {
+        final budget = TriggerWorkBudget(nowMicros: () => now);
+        if (budget.allows(often)) {
+          budget.run(often, () => now += 100000);
+          ran++;
+        }
+        now += 100000;
+      }
+      expect(TriggerSlowPatterns.isOff(often), isTrue);
+      expect(ran, inInclusiveRange(10, 14));
+      expect(told.map((t) => t.id), ['often']);
+
+      // The same 100 ms, once every ten seconds: all of it has come off by the next.
+      for (var i = 0; i < 200; i++) {
+        final budget = TriggerWorkBudget(nowMicros: () => now);
+        expect(budget.allows(seldom), isTrue);
+        budget.run(seldom, () => now += 100000);
+        now += const Duration(seconds: 10).inMicroseconds;
+      }
+      expect(TriggerSlowPatterns.isOff(seldom), isFalse);
+    });
+
+    test('a match within its share counts for nothing, however many there are', () {
+      var now = 0;
+      final rule = _t('fine', id: 'fine');
+      for (var i = 0; i < 100000; i++) {
+        TriggerWorkBudget(nowMicros: () => now).run(rule, () => now += TriggerSlowPatterns.slow.inMicroseconds);
+      }
+      expect(TriggerSlowPatterns.isOff(rule), isFalse);
+      expect(told, isEmpty);
+    });
+
+    test('what was switched off before anything listened is told as something does', () {
+      TriggerSlowPatterns.onSwitchedOff = null;
+      var now = 0;
+      TriggerWorkBudget(nowMicros: () => now).run(_t('early.*x', id: 'early'), () => now += 700000);
+      expect(told, isEmpty);
+      TriggerSlowPatterns.onSwitchedOff = told.add;
+      expect(told.map((t) => t.id), ['early']);
+      TriggerSlowPatterns.onSwitchedOff = told.add;
+      expect(told, hasLength(1));
+    });
+  });
 }

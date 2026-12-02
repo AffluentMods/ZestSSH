@@ -49,6 +49,7 @@ abstract final class Routes {
   static const keyboardRow = '/settings/terminal/keyboard-row';
   static const sessionLogs = '/settings/terminal/session-logs';
   static const sftpSettings = '/settings/sftp';
+  static const aiSettings = '/settings/ai';
   static const screenSettings = '/settings/screens';
   static const automationSettings = '/settings/automation';
   static const dataSettings = '/settings/data';
@@ -56,8 +57,11 @@ abstract final class Routes {
   static const appearance = '/appearance';
   static const about = '/about';
   static const knownHosts = '/settings/known-hosts';
+  static const hostCas = '/settings/host-cas';
   static const triggers = '/settings/triggers';
   static const commandHistory = '/settings/command-history';
+  /// The Scripts page on a phone or a tablet (5.0); a computer has it as an Automation tab.
+  static const scripts = '/scripts';
   static const help = '/help';
   static const report = '/report';
   static const tickets = '/tickets';

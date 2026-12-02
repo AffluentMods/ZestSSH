@@ -20,6 +20,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_search_bar.dart';
 import 'package:zestssh/ui/widgets/desktop_drop_target.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/terminal_link_open.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -289,6 +290,11 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       selection: () => ctrl.selection,
       onMenu: (at) {
         if (mounted) showTerminalTouchMenu(context, ref, at, terminal, ctrl, sendTo: widget.sessionId);
+      },
+      // A press held on a link opens it: no menu over its question.
+      linkAt: (at) {
+        final render = _view(paneId, terminal).currentState?.renderTerminal;
+        return render != null && render.getUrlAt(render.globalToLocal(at)) != null;
       },
     );
     _touchHolds[paneId] = (terminal, hold);
@@ -801,7 +807,10 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
     _cursorShown = ref.watch(cursorVisibilityProvider);
     _keyboardLearns = !ref.watch(keyboardIncognitoProvider);
     _compactKeyboard = ref.watch(compactKeyboardProvider);
-    _bindings = isDesktopPlatform ? ref.watch(shortcutBindingsProvider) : null;
+    // The keys Settings binds wherever the computer's shell is in use, a tablet's large screen included,
+    // as its own terminals take them (they were a computer's alone: platform parity audit, November 2026);
+    // a phone's keep their fixed ones.
+    _bindings = usesDesktopShell(context) ? ref.watch(shortcutBindingsProvider) : null;
     final scaler = MediaQuery.textScalerOf(context);
     final key = (style.fontFamily, style.fontSize, scaler);
     if (_cellKey != key) {
@@ -983,6 +992,15 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       // Option (Alt) as Meta, as Settings has it.
       altIsMeta: ref.watch(optionAsMetaProvider),
       enableUrlDetection: true,
+      // A link opens as in the session's own terminal: Ctrl+click (Command
+      // on a Mac) whether or not the program takes the mouse, a long press
+      // on a touch screen, after the same question (openTerminalLink). With
+      // no handler here, a pane underlined its links and opened none.
+      onUrlTap: (url) => openTerminalLink(context, url),
+      // A link a program named for its text (OSC 8): its address beside the
+      // pointer that rests on it, and a link only where the app opens it.
+      linkTooltip: terminalLinkShown,
+      acceptsLink: terminalLinkOpens,
       // A terminal's own keys, as every terminal has them (terminalKeys).
       shortcuts: terminalKeys(
         paste: () => pasteClipboardIntoTerminal(context, ref, terminal, sendTo: widget.sessionId),

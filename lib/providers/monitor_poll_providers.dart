@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/host_cas/host_cas.dart' show HostCas;
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/providers/monitoring_providers.dart';
+import 'package:zestssh/providers/network_providers.dart' show manualNetworkOverrideIdProvider, networksDaoProvider;
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/server_stats_service.dart';
@@ -139,6 +142,22 @@ final trustedHostKeysProvider = StreamProvider<List<KnownHost>>((ref) {
   return ref.watch(knownHostsDaoProvider).watchAll();
 });
 
+/// What decides how a monitored host is reached, besides the host as it is
+/// saved: the networks (with their Reach via hosts), each host's rule for a
+/// network, and the host certificate authorities this device trusts. Server
+/// Monitor connects again the way that holds once any of them changes.
+final monitorRouteNetworksProvider = StreamProvider<List<NetworkRow>>((ref) {
+  return ref.watch(networksDaoProvider).watchAll();
+});
+
+final monitorRouteRulesProvider = StreamProvider<List<HostNetworkOverrideRow>>((ref) {
+  return ref.watch(networksDaoProvider).watchAllOverrides();
+});
+
+final monitorRouteHostCasProvider = StreamProvider<List<HostCaRow>>((ref) {
+  return HostCas(ref.watch(databaseProvider)).watchAll();
+});
+
 /// How many hosts are currently opted in to monitoring.
 final monitoredCountProvider = Provider<int>((ref) {
   return ref.watch(monitoredConnectionsProvider).valueOrNull?.length ?? 0;
@@ -181,22 +200,14 @@ enum _HeldFor { hostKey, signIn }
 /// A host Server Monitor got as far as and could not sign in to, for a
 /// reason no timer changes, as it stood then.
 class _Held {
-  _Held(this.why, Connection c, this.identity, this.status)
-      : host = c.host,
-        port = c.port,
-        identityId = c.identityId,
-        connectViaId = c.connectViaId,
-        compatibilityMode = c.compatibilityMode;
+  _Held(this.why, this.connection, this.identity, this.status);
 
   final _HeldFor why;
-  final String host;
-  final int port;
-  final String? identityId;
-  final String? connectViaId;
 
-  /// Whether it was offered what an old server needs as well: a host that
-  /// the app had nothing in common with may have something with the other.
-  final bool compatibilityMode;
+  /// The host as it was saved then.
+  final Connection connection;
+
+  String? get identityId => connection.identityId;
 
   /// The key or password it signs in with, as it was saved then.
   final Identity? identity;
@@ -204,15 +215,22 @@ class _Held {
   /// What is shown of it while it is held.
   final MonitorHostStatus status;
 
-  /// Whether [c] is still saved as it was: reached at the same place, the
-  /// same way, with the same key or password, and offered the same.
-  bool same(Connection c) =>
-      c.host == host &&
-      c.port == port &&
-      c.identityId == identityId &&
-      c.connectViaId == connectViaId &&
-      c.compatibilityMode == compatibilityMode;
+  /// Whether [c] is still saved as it was ([_reachedTheSame]).
+  bool same(Connection c) => _reachedTheSame(connection, c);
 }
+
+/// Whether [a] and [b] are the same host reached the same way: at the same
+/// address and port, through the same jump host and proxy, with the same key
+/// or password, and offered the same (compatibility mode: a host the app had
+/// nothing in common with may have something with the other). A connection
+/// made for one is not the other's.
+bool _reachedTheSame(Connection a, Connection b) =>
+    a.host == b.host &&
+    a.port == b.port &&
+    a.identityId == b.identityId &&
+    a.connectViaId == b.connectViaId &&
+    a.proxy == b.proxy &&
+    a.compatibilityMode == b.compatibilityMode;
 
 class AgentlessMonitorPoller
     extends StateNotifier<Map<String, MonitorHostStatus>> {
@@ -227,6 +245,11 @@ class AgentlessMonitorPoller
 
   /// One authenticated exec service per pooled host.
   final _pool = <String, SshService>{};
+
+  /// Each pooled host as it was saved when its connection was made: one
+  /// saved differently since (another address, port, jump host, proxy, key)
+  /// is connected to again, and the old connection closed.
+  final _pooledAs = <String, Connection>{};
 
   /// Per-host backoff reconnect timers + attempt counters.
   final _reconnectTimers = <String, Timer>{};
@@ -252,10 +275,20 @@ class AgentlessMonitorPoller
   /// person asking ([retry]); and when Server Monitor is turned off and on.
   final _held = <String, _Held>{};
 
-  /// Bounded connect queue.
+  /// Bounded connect queue. [_connectingIds]: hosts queued or being dialled;
+  /// one being dialled stays in it until its dial has ended, whatever is torn
+  /// down meanwhile, so that it is never dialled twice at once.
   final _connectQueue = Queue<Connection>();
   final _connectingIds = <String>{};
   int _activeConnects = 0;
+
+  /// Counts the changes of the way hosts are reached ([_routesChanged]): a
+  /// dial that began before one is for the way that held then.
+  int _routeGeneration = 0;
+
+  /// Hosts whose check is under way: the next round does not start another
+  /// beside it on the same connection.
+  final _polling = <String>{};
 
   Timer? _pollTimer;
   Timer? _reconcileDebounce;
@@ -287,6 +320,43 @@ class AgentlessMonitorPoller
       final saved = {for (final i in next.valueOrNull ?? const <Identity>[]) i.id: i};
       _release((id, held) => held.why == _HeldFor.signIn && saved[held.identityId] != held.identity);
     });
+    // What changes the way to the hosts: the network chosen by hand, a
+    // network, a host's rule for one, the host certificate authorities.
+    _ref.listen<String?>(manualNetworkOverrideIdProvider, (before, now) {
+      if (before != now) _routesChanged();
+    });
+    void rows<T>(ProviderListenable<AsyncValue<List<T>>> provider) {
+      _ref.listen<AsyncValue<List<T>>>(provider, (before, now) {
+        final was = before?.valueOrNull;
+        final after = now.valueOrNull;
+        if (was != null && after != null && !listEquals(was, after)) _routesChanged();
+      });
+    }
+
+    rows(monitorRouteNetworksProvider);
+    rows(monitorRouteRulesProvider);
+    rows(monitorRouteHostCasProvider);
+  }
+
+  /// The way to the hosts may have changed ([_wire]): a connection made the
+  /// old way (to the address a rule no longer names, through a jump host it
+  /// no longer goes through, to a host now skipped on this network) is
+  /// closed, a dial under way is let go as it ends, and every host is
+  /// connected again, a held one too, the way that holds now. (A pooled
+  /// connection went on being polled the way it was made.)
+  void _routesChanged() {
+    if (!mounted) return;
+    _routeGeneration++;
+    _held.clear();
+    for (final id in _pool.keys.toList()) {
+      unawaited(_disconnectHost(id));
+    }
+    for (final t in _reconnectTimers.values) {
+      t.cancel();
+    }
+    _reconnectTimers.clear();
+    _reconnectAttempts.clear();
+    _scheduleReconcile();
   }
 
   /// Holds [conn] ([_held]), shown as [status].
@@ -440,6 +510,17 @@ class AgentlessMonitorPoller
         continue;
       }
 
+      // Pooled, and saved differently since: its connection is to the host as
+      // it was (another address, another way there, another key). Closed,
+      // and the host is taken as a new one below.
+      final pooledAs = _pooledAs[c.id];
+      if (_pool.containsKey(c.id) && (pooledAs == null || !_reachedTheSame(pooledAs, c))) {
+        await _disconnectHost(c.id);
+        if (!mounted) return;
+        _reconnectTimers.remove(c.id)?.cancel();
+        _reconnectAttempts.remove(c.id);
+      }
+
       // Already pooled → known silent-capable; keep its live status.
       if (_pool.containsKey(c.id)) {
         desired.add(c.id);
@@ -523,6 +604,7 @@ class AgentlessMonitorPoller
     final tryingAgain = _tryingAgain(state[conn.id]);
     _setStatus(conn.id, MonitorHostState.connecting,
         failedWith: tryingAgain.failedWith, signInRefused: tryingAgain.signInRefused);
+    final generation = _routeGeneration;
 
     MonitorExecResult result;
     try {
@@ -535,21 +617,32 @@ class AgentlessMonitorPoller
 
     // If we were torn down / disabled / this host is no longer desired while
     // connecting, drop any client we just opened.
+    // Likewise where the host was saved differently while it was dialled:
+    // what came is for the host as it was, and it is dialled anew as it is.
+    // So where the way to it changed while it was dialled ([_routesChanged]),
+    // and where the host has a connection already (never two, the first of
+    // which nothing would close).
+    final savedNow = _connectionForId(conn.id);
+    final changed = (savedNow != null && !_reachedTheSame(conn, savedNow)) || generation != _routeGeneration;
     if (!mounted ||
         _paused ||
         !_ref.read(agentlessMonitorEnabledProvider) ||
-        !_isStillDesired(conn.id)) {
+        !_isStillDesired(conn.id) ||
+        changed ||
+        _pool.containsKey(conn.id)) {
       if (result.outcome == MonitorExecOutcome.ok) {
         try {
           await result.service!.disconnect();
         } catch (_) {/* best-effort */}
       }
+      if (changed && mounted) _scheduleReconcile();
       return;
     }
 
     switch (result.outcome) {
       case MonitorExecOutcome.ok:
         _pool[conn.id] = result.service!;
+        _pooledAs[conn.id] = conn;
         _reconnectAttempts.remove(conn.id);
         _reconnectTimers.remove(conn.id)?.cancel();
         _setStatus(conn.id, MonitorHostState.monitoring);
@@ -627,7 +720,19 @@ class AgentlessMonitorPoller
     }
   }
 
+  /// One check of [id] at a time: a round that comes while the last one's
+  /// commands still run (a slow host, a short interval) leaves it alone, where
+  /// it started a second set of commands on the same connection beside it.
   Future<void> _pollHost(String id) async {
+    if (_pool[id] == null || !_polling.add(id)) return;
+    try {
+      await _checkHost(id);
+    } finally {
+      _polling.remove(id);
+    }
+  }
+
+  Future<void> _checkHost(String id) async {
     final service = _pool[id];
     if (service == null) return;
 
@@ -635,10 +740,14 @@ class AgentlessMonitorPoller
     try {
       stats = await ServerStatsService.getStats(service.client);
     } catch (e) {
-      await _handlePollFailure(id, e);
+      await _handlePollFailure(id, service, e);
       return;
     }
-    if (!mounted) return;
+    // Taken only from the connection that still is the host's: one closed
+    // meanwhile (the host no longer monitored, saved differently, turned
+    // off) says nothing of the host now, and a host removed meanwhile does
+    // not come back as checked.
+    if (!mounted || !identical(_pool[id], service)) return;
 
     // A dead exec connection makes every stat command fail (getStats swallows
     // per-command errors and returns all-null). Treat an all-null sample as a
@@ -650,7 +759,7 @@ class AgentlessMonitorPoller
         stats.uptime != null ||
         stats.loadAverage != null;
     if (!healthy) {
-      await _handlePollFailure(id, MonitorNoFigures(gl10n.monitorNoFiguresCame));
+      await _handlePollFailure(id, service, MonitorNoFigures(gl10n.monitorNoFiguresCame));
       return;
     }
 
@@ -662,7 +771,11 @@ class AgentlessMonitorPoller
     _setStatus(id, MonitorHostState.ok);
   }
 
-  Future<void> _handlePollFailure(String id, Object failedWith) async {
+  /// A check of [id] over [service] failed: where [service] is still the
+  /// host's connection, it is closed and the failure said; where it is not
+  /// (closed meanwhile), the failure is of a connection that is gone.
+  Future<void> _handlePollFailure(String id, SshService service, Object failedWith) async {
+    if (!mounted || !identical(_pool[id], service)) return;
     await _disconnectHost(id);
     if (!mounted) return;
     _ref.read(serverStatsProvider.notifier).recordSshError(id, failedWith);
@@ -678,6 +791,7 @@ class AgentlessMonitorPoller
   // ── Teardown helpers ────────────────────────────────────────────────
 
   Future<void> _disconnectHost(String id) async {
+    _pooledAs.remove(id);
     final service = _pool.remove(id);
     if (service == null) return;
     try {
@@ -698,8 +812,15 @@ class AgentlessMonitorPoller
     }
     _reconnectTimers.clear();
     _reconnectAttempts.clear();
+    // What waits its turn is not dialled. A dial under way is not let go of
+    // here: it stays counted ([_connectingIds]) until it ends, and ends by
+    // closing what it made where it is no longer wanted. Forgotten, a resume
+    // before it ended dialled the host a second time, and the first
+    // connection, replaced in the pool by the second, was never closed.
+    for (final c in _connectQueue) {
+      _connectingIds.remove(c.id);
+    }
     _connectQueue.clear();
-    _connectingIds.clear();
   }
 
   // ── Small helpers ───────────────────────────────────────────────────
@@ -796,6 +917,7 @@ class AgentlessMonitorPoller
       } catch (_) {}
     }
     _pool.clear();
+    _pooledAs.clear();
     super.dispose();
   }
 }

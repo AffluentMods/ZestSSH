@@ -295,6 +295,86 @@ void main() {
       expect(on.notes, [(ShareNote.askedKeyboard, 'uid-kit')]);
     });
 
+    test('"ready" said over and over by someone watching: no screen for each, one afresh when the rate allows',
+        () async {
+      final w = World();
+      addTearDown(w.dispose);
+      await w.share(['uid-sam']);
+      final rogue = Rogue(w, 'uid-sam');
+      await rogue.connect();
+      expect((await rogue.join(await w.invitationOf('uid-sam', sam), sam))[0], ShareWire.accept);
+      await rogue.say(const ShareReady());
+      expect(w.terminal.snapshots, 1);
+      w.notes.clear();
+      final lane = w.relay.laneOf('uid-sam')!;
+      final frames = framesTo(w.relay, lane);
+      // The clock stands still: the rate gives nothing back meanwhile.
+      for (var i = 0; i < 40; i++) {
+        await rogue.say(const ShareReady());
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      // At most one each time the catch-up looks (every 250 ms), never one for each.
+      expect(w.terminal.snapshots, lessThanOrEqualTo(4), reason: 'not a screen for every "ready"');
+      expect(framesTo(w.relay, lane) - frames, lessThan(20));
+      expect(w.notes, isEmpty, reason: 'not "joined" again');
+      expect(w.guest('uid-sam').state, ShareGuestState.watching);
+    });
+
+    test('joins: a few in a row are answered, a flood is not looked at, and one more is allowed after a while',
+        () async {
+      final w = World();
+      addTearDown(w.dispose);
+      await w.share(['uid-sam']);
+      final rogue = Rogue(w, 'uid-sam');
+      await rogue.connect();
+      final invitation = await w.invitationOf('uid-sam', sam);
+      Future<Uint8List> signed() async {
+        final viewerKeys = await ShareViewerKeys.generate(invitation.invitation.offer!);
+        final join = await SignedShareJoin.sign(
+            ShareJoinRequest(
+                shareId: shareId,
+                viewerUid: 'uid-sam',
+                viewerKeyVersion: sam.version,
+                invitationDigest: invitation.digest,
+                join: viewerKeys.join),
+            sam);
+        return join.wire;
+      }
+
+      final joins = [for (var i = 0; i < 12; i++) await signed()];
+      final before = rogue.heard.length;
+      for (final wire in joins) {
+        rogue.link.send(Uint8List.fromList([ShareWire.join, ...wire]));
+      }
+      await settle(400);
+      final answered = rogue.heard.length - before;
+      expect(answered, ShareHostController.joinBurst, reason: 'the rest were not looked at');
+      expect(rogue.heard.skip(before).every((a) => a[0] == ShareWire.accept), isTrue);
+
+      // After a while, one more.
+      w.clock = w.clock.add(ShareHostController.joinEvery);
+      rogue.link.send(Uint8List.fromList([ShareWire.join, ...await signed()]));
+      await settle(200);
+      expect(rogue.heard.length - before, ShareHostController.joinBurst + 1);
+    });
+
+    test('the same ack said again and again while frames are out: the gap is shown once for that count', () async {
+      final w = World();
+      addTearDown(w.dispose);
+      await w.share(['uid-sam']);
+      final rogue = Rogue(w, 'uid-sam');
+      await rogue.connect();
+      expect((await rogue.join(await w.invitationOf('uid-sam', sam), sam))[0], ShareWire.accept);
+      await rogue.say(const ShareReady());
+      final lane = w.relay.laneOf('uid-sam')!;
+      final frames = framesTo(w.relay, lane);
+      for (var i = 0; i < 30; i++) {
+        await rogue.say(const ShareAck(0));
+      }
+      await settle();
+      expect(framesTo(w.relay, lane) - frames, 1);
+    });
+
     test('someone who says they leave gives the keyboard back, whatever their line does', () async {
       final w = World();
       addTearDown(w.dispose);

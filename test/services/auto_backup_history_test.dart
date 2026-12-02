@@ -95,6 +95,36 @@ void main() {
       expect(after.take(6), week.skip(1));
     });
 
+    test('each is named with who made it: this device and profile, the same every time, '
+        'another profile (its own device id) another; the id itself is not in the name', () async {
+      final backups = _Backups(dir, now: () => now);
+      await daily(backups);
+      now = now.add(const Duration(hours: 2));
+      await onChange(backups);
+      final maker = AutoBackupKind.makerOf(names(AutoBackupKind.scheduled).single);
+      expect(maker, matches(RegExp(r'^[0-9a-f]{8}$')));
+      expect(AutoBackupKind.makerOf(names(AutoBackupKind.onChange).single), maker);
+      final deviceId = (await storage.read(key: 'device_id'))!;
+      expect(names(AutoBackupKind.scheduled).single, isNot(contains(deviceId)));
+      expect(await AutoBackupService.makerId(storage), maker, reason: 'kept, not made anew');
+
+      FlutterSecureStorage.setMockInitialValues({'device_id': 'android_5e6f7a8b'});
+      expect(await AutoBackupService.makerId(const FlutterSecureStorage()), isNot(maker));
+    });
+
+    test('this folder rotates older names with no maker and newer ones with it as one row, by time', () async {
+      // Seven made by an older version (2026-10-21 to 2026-10-27), then one now.
+      for (var d = 1; d <= 7; d++) {
+        File(p(dir, 'zestssh_auto_2026-10-2${d}T09-00-00.zest')).writeAsBytesSync(_whole());
+      }
+      final backups = _Backups(dir, now: () => now);
+      await daily(backups);
+      final kept = names(AutoBackupKind.scheduled);
+      expect(kept, hasLength(7));
+      expect(kept.where((n) => AutoBackupKind.makerOf(n) != null), hasLength(1), reason: 'the newest, just made');
+      expect(kept, isNot(contains('zestssh_auto_2026-10-21T09-00-00.zest')), reason: 'the oldest by time went');
+    });
+
     test('backups on a change never delete a scheduled one, nor one the person made', () async {
       File(p(dir, 'zestssh_auto_2026-10-01T09-00-00.zest')).writeAsBytesSync(_whole());
       File(p(dir, 'zestssh_backup_2026-10-01T09-00-00.zest')).writeAsBytesSync(_whole());
@@ -196,6 +226,38 @@ void main() {
       now = now.add(const Duration(hours: 1));
       expect((await leave(failing, changed: false)).$1.status, AutoBackupStatus.failed);
     });
+
+    // Found in a review: after a backup on a change failed, the change was
+    // forgotten, and it waited for another edit or the next daily or weekly
+    // backup.
+    test('a change whose backup failed is backed up after the hour, with no other edit', () async {
+      await settings.setAutoBackupInterval('weekly');
+      await settings.setLastAutoBackupTime(now);
+      final backups = _Backups(dir, now: () => now, fail: true);
+      var dirty = true;
+      Future<AutoBackupOutcome> leaveNow() => AutoBackupService.onLeaving(
+          changed: dirty,
+          taken: () => dirty = false,
+          backupService: backups,
+          settings: settings,
+          secureStorage: storage);
+
+      expect((await leaveNow()).status, AutoBackupStatus.failed);
+      backups.fail = false;
+
+      now = now.add(const Duration(minutes: 20));
+      expect((await leaveNow()).status, AutoBackupStatus.idle, reason: 'the hour between two backups still holds');
+      expect(backups.exported, hasLength(1));
+
+      now = now.add(const Duration(hours: 2));
+      expect((await leaveNow()).status, AutoBackupStatus.made, reason: 'the change is in no backup yet');
+      expect(backups.exported, hasLength(2));
+      expect(names(AutoBackupKind.onChange), hasLength(1));
+
+      now = now.add(const Duration(hours: 2));
+      expect((await leaveNow()).status, AutoBackupStatus.idle, reason: 'once made, nothing waits');
+      expect(backups.exported, hasLength(2));
+    });
   });
 
   group('the only good backup is never the one deleted', () {
@@ -276,7 +338,7 @@ class _Backups implements BackupService {
 
   final Directory dir;
   final DateTime Function() now;
-  final bool fail;
+  bool fail;
   final List<String> exported = [];
 
   @override

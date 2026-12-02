@@ -32,6 +32,12 @@ class ConnectionGroups extends Table {
   /// release icon tree-shaker stays happy - see folder_icon_catalog.dart.
   IntColumn get iconCodePoint => integer().nullable()();
 
+  /// The group's session log for its hosts (5.0, v63): JSON read by
+  /// `HostLogSetting`, used by each host of the group that has none of its
+  /// own. NULL on every group that never had one and then left out of what
+  /// syncs; stays on the device in a team's record. Nullable and additive.
+  TextColumn get sessionLog => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 }

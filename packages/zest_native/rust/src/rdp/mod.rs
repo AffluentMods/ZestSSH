@@ -159,16 +159,64 @@ impl std::fmt::Display for TlsFailure {
 /// inside TLS. The sign-in asks for this value and only [hold_credentials] makes one, so a
 /// session cannot be written that leaves the step out. (Found by the test
 /// `a_server_that_picks_rdp_without_tls_is_refused_and_told_nothing`.)
-pub struct HeldCredentials(Credentials);
+///
+/// It also knows whether the password would go outside CredSSP (the settings ask for no
+/// CredSSP and there is a password: [Nla::HostSecret]). Such a password is for one server alone,
+/// the one whose certificate was pinned, so [Secured::sign_in] sends it nowhere else.
+///
+/// While it is held here the password is this crate's copy, and it is wiped when this goes
+/// without having been given to the connector (TLS failed, the certificate was not the trusted
+/// one, the guard said no). Once given, the copy is IronRDP's, which keeps it as a plain String
+/// (as sspi keeps the ones CredSSP makes).
+pub struct HeldCredentials {
+    credentials: Credentials,
+    only_to_the_pinned: bool,
+}
+
+impl HeldCredentials {
+    /// The credentials, taken out: what is left holds no password.
+    fn take(&mut self) -> Credentials {
+        let nobody = Credentials::UsernamePassword { username: String::new(), password: String::new() };
+        std::mem::replace(&mut self.credentials, nobody)
+    }
+}
+
+impl Drop for HeldCredentials {
+    fn drop(&mut self) {
+        use zeroize::Zeroize as _;
+        if let Credentials::UsernamePassword { password, .. } = &mut self.credentials {
+            // The whole buffer, its spare capacity too.
+            password.zeroize();
+        }
+    }
+}
 
 /// Takes the credentials out of `config`, for [Secured::sign_in] to put back.
 pub fn hold_credentials(config: &mut Config) -> HeldCredentials {
     let nobody = Credentials::UsernamePassword { username: String::new(), password: String::new() };
-    HeldCredentials(std::mem::replace(&mut config.credentials, nobody))
+    let credentials = std::mem::replace(&mut config.credentials, nobody);
+    let has_password = match &credentials {
+        Credentials::UsernamePassword { password, .. } => !password.is_empty(),
+        _ => true,
+    };
+    HeldCredentials { credentials, only_to_the_pinned: !config.enable_credssp && has_password }
 }
 
-fn give_back(connector: &mut ClientConnector, held: HeldCredentials) {
-    connector.config.credentials = held.0;
+impl HeldCredentials {
+    /// Whether these may be given to the server TLS came up with (`facts`). A password that
+    /// CredSSP does not carry (the ZestSSH Host's one-time secret) is sent only where the
+    /// certificate was the very one that was pinned: with no pin, or with any certificate
+    /// taken (the probe's first use), nothing of it leaves.
+    fn may_go_to(&self, facts: &TlsFacts) -> ConnectorResult<()> {
+        if self.only_to_the_pinned && !facts.pinned {
+            return Err(general_err!("a password outside NLA goes only to a pinned certificate"));
+        }
+        Ok(())
+    }
+}
+
+fn give_back(connector: &mut ClientConnector, mut held: HeldCredentials) {
+    connector.config.credentials = held.take();
 }
 
 /// A stream TLS has come up on, with what TLS settled.
@@ -229,6 +277,7 @@ where
         server_name: &str,
     ) -> ConnectorResult<SignedIn<T>> {
         let Secured { mut framed, facts } = self;
+        credentials.may_go_to(&facts)?;
         give_back(&mut connector, credentials);
         let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
         let nla = connector.should_perform_credssp();
@@ -458,6 +507,14 @@ pub enum Nla {
     /// Whatever the server picks, the password in the Client Info PDU where it picks TLS alone:
     /// the developer probe's way, for measuring against any test server. Never a session's.
     Offered,
+    /// The ZestSSH Host's own screen server (5.0, the Host's version B): TLS alone is asked
+    /// for, and the password goes in the Client Info PDU, inside that TLS. It is the Host's
+    /// one-time secret, which the app read through SSH from the same administrators-only file
+    /// as the certificate's fingerprint: the certificate must be the pinned one before anything
+    /// of it is sent ([Secured::sign_in] refuses otherwise), so no server but the one that
+    /// wrote the file is told it, and a secret is good for one sign-in. Never for a server the
+    /// person named: there a password outside CredSSP proves nothing about who receives it.
+    HostSecret,
 }
 
 /// IronRDP's settings for a session: TLS always (never Standard RDP Security), NLA as `nla`
@@ -472,8 +529,13 @@ pub fn connector_config(
     nla: Nla,
 ) -> Config {
     // Without NLA the password is not the app's to send: it would reach a server that has
-    // proved nothing but its certificate.
-    let password = if nla == Nla::Without { String::new() } else { password };
+    // proved nothing but its certificate. The copy given here is wiped, not only let go.
+    let password = if nla == Nla::Without {
+        drop(zeroize::Zeroizing::new(password));
+        String::new()
+    } else {
+        password
+    };
     // RemoteFX (IronRDP's only surface command codec without its qoi features) at 32 bits a
     // pixel; lossless bitmap compression otherwise (no colour subsampling asked for).
     let bitmap = match graphics {
@@ -496,7 +558,7 @@ pub fn connector_config(
         // What the connection request asks for ([Nla]); never Standard RDP Security. Either
         // way the connection is inside TLS: CredSSP runs on top of it.
         enable_tls: nla != Nla::Required,
-        enable_credssp: nla != Nla::Without,
+        enable_credssp: matches!(nla, Nla::Required | Nla::Offered),
         enable_standard_rdp_security: false,
         credentials: Credentials::UsernamePassword { username, password },
         domain,
@@ -519,8 +581,10 @@ pub fn connector_config(
         hardware_id: None,
         request_data: None,
         // The password in the Client Info PDU, inside TLS: after NLA (Windows signs the person
-        // in with what CredSSP already checked), or for the probe; never without NLA.
-        autologon: nla != Nla::Without,
+        // in with what CredSSP already checked), or for the probe; never without NLA. (The
+        // ZestSSH Host reads its one-time secret from that PDU without the flag, which asks a
+        // Windows server to sign a person in.)
+        autologon: matches!(nla, Nla::Required | Nla::Offered),
         enable_audio_playback: false,
         enable_audio_capture: false,
         performance_flags: PerformanceFlags::default(),
@@ -602,6 +666,82 @@ mod tests {
         assert!(!without.autologon);
         let offered = with(Nla::Offered);
         assert!(offered.enable_tls && offered.enable_credssp && offered.autologon);
+    }
+
+    // The ZestSSH Host's own server: TLS alone, the one-time secret as the password, and no
+    // request to sign a person in.
+    #[test]
+    fn the_hosts_way_asks_for_tls_alone_and_keeps_the_secret_for_the_client_info() {
+        let config =
+            connector_config(800, 600, "zestssh".into(), "a-secret".into(), None, Graphics::RemoteFx, Nla::HostSecret);
+        assert!(config.enable_tls && !config.enable_credssp && !config.enable_standard_rdp_security);
+        assert!(!config.autologon);
+        match &config.credentials {
+            Credentials::UsernamePassword { username, password } => {
+                assert_eq!((username.as_str(), password.as_str()), ("zestssh", "a-secret"))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // The password is this crate's copy while it is held for TLS: given to the connector it is
+    // taken out whole, and what is left to wipe holds none of it.
+    #[test]
+    fn held_credentials_hand_the_password_over_whole_and_keep_none() {
+        let mut config = connector_config(800, 600, "alex".into(), "hunter2".into(), None, Graphics::Gfx, Nla::Required);
+        let mut held = hold_credentials(&mut config);
+        assert!(matches!(&config.credentials, Credentials::UsernamePassword { username, password } if username.is_empty() && password.is_empty()));
+        assert!(matches!(&held.credentials, Credentials::UsernamePassword { password, .. } if password == "hunter2"));
+        let given = held.take();
+        assert!(matches!(&given, Credentials::UsernamePassword { username, password } if username == "alex" && password == "hunter2"));
+        assert!(matches!(&held.credentials, Credentials::UsernamePassword { username, password } if username.is_empty() && password.is_empty()));
+        // Without NLA the password given is not kept in the settings at all.
+        let config = connector_config(800, 600, "alex".into(), "hunter2".into(), None, Graphics::Gfx, Nla::Without);
+        assert!(matches!(&config.credentials, Credentials::UsernamePassword { password, .. } if password.is_empty()));
+    }
+
+    // Which held credentials are for the pinned certificate alone: a password that would go
+    // outside CredSSP. With NLA the password is CredSSP's; without NLA there is none.
+    #[test]
+    fn a_password_outside_credssp_is_marked_for_the_pinned_certificate_alone() {
+        let held = |nla, password: &str| {
+            let mut config = connector_config(800, 600, "alex".into(), password.into(), None, Graphics::Gfx, nla);
+            hold_credentials(&mut config).only_to_the_pinned
+        };
+        assert!(held(Nla::HostSecret, "a-secret"));
+        assert!(!held(Nla::HostSecret, ""), "nothing to keep");
+        assert!(!held(Nla::Required, "hunter2"));
+        assert!(!held(Nla::Without, "hunter2"), "without NLA no password is held at all");
+        assert!(!held(Nla::Offered, "hunter2"), "the probe's way, which takes any certificate on purpose");
+    }
+
+    // The guard itself: the Host's secret is not given to a server whose certificate was not
+    // the pinned one, and the sign-in asks the guard before the connector is handed anything.
+    #[test]
+    fn the_secret_goes_only_where_the_certificate_was_the_pinned_one() {
+        let facts = |pinned| TlsFacts {
+            protocol: "TLSv1_3".into(),
+            cipher_suite: String::new(),
+            cert_sha256: [7; 32],
+            public_key: vec![7; 32],
+            pinned,
+        };
+        let held = |nla| {
+            let mut config = connector_config(800, 600, "zestssh".into(), "a-secret".into(), None, Graphics::RemoteFx, nla);
+            hold_credentials(&mut config)
+        };
+        let refused = held(Nla::HostSecret).may_go_to(&facts(false)).expect_err("sent to a certificate nobody pinned");
+        assert!(format!("{refused:?}").contains("pinned certificate"), "{refused:?}");
+        assert!(held(Nla::HostSecret).may_go_to(&facts(true)).is_ok());
+        // With NLA the password is CredSSP's, which checks the server itself.
+        assert!(held(Nla::Required).may_go_to(&facts(false)).is_ok());
+        // And the sign-in asks first: nothing is given back before the guard.
+        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rdp/mod.rs")).unwrap();
+        let text = text.replace("\r\n", "\n");
+        let sign_in = text.split("pub async fn sign_in(").nth(1).expect("sign_in");
+        let guard = sign_in.find("credentials.may_go_to(&facts)?;").expect("the guard is asked in sign_in");
+        let given = sign_in.find("give_back(&mut connector, credentials);").expect("give_back");
+        assert!(guard < given, "the credentials are given back before the guard is asked");
     }
 
     #[test]

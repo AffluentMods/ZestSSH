@@ -214,6 +214,10 @@ void main() {
       OnboardingScreen.debugOpenPage = (page) async => opened.add(page);
       await _pump(tester, const OnboardingScreen());
       expect(tester.getSemantics(_key('welcome-what-is-juiced')), isSemantics(isLink: true));
+      // (Juiced's full name makes the foot a line longer: in the test's
+      // block font the link is below the fold, a scroll away.)
+      await tester.ensureVisible(_key('welcome-what-is-juiced'));
+      await tester.pumpAndSettle();
       await tester.tap(_key('welcome-what-is-juiced'));
       await tester.pump();
       expect(opened, [Uri.parse('https://zestssh.com/pricing/plans')]);

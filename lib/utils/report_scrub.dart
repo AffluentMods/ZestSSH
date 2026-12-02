@@ -452,9 +452,11 @@ abstract final class ReportScrub {
     return _kinds.contains(kind) ? '<file>.$kind' : '<name>';
   }
 
-  // A file named by itself, with no folder before it.
+  // A file named by itself, with no folder before it. Its name is 255 characters at most, as a file
+  // system's is: unbounded, a long word with no dot was read again from each of its characters, in time
+  // its length squared (a megabyte froze Copy details: a security review).
   static final RegExp _fileName = RegExp(
-    r'''(?<![A-Za-z0-9._<>/\\-])([^\s\\/:*?"'<>|,;()\[\]{}=]+)\.([A-Za-z0-9]{2,5})(?![A-Za-z0-9._-])''',
+    r'''(?<![A-Za-z0-9._<>/\\-])([^\s\\/:*?"'<>|,;()\[\]{}=]{1,255})\.([A-Za-z0-9]{2,5})(?![A-Za-z0-9._-])''',
   );
 
   static String _bareFile(Match m, String Function(String) keep) {

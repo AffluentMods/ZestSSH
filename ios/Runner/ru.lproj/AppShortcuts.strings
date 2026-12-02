@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "Подключиться к серверу в ${applicationName}";
 "SSH connect with ${applicationName}" = "Подключиться по SSH в ${applicationName}";
 "Open SSH connection with ${applicationName}" = "Открыть SSH-подключение в ${applicationName}";
+"Run workflow with ${applicationName}" = "Запустить рабочий процесс в ${applicationName}";
+"Run a saved workflow with ${applicationName}" = "Запустить сохранённый рабочий процесс в ${applicationName}";
+"Run command on several servers with ${applicationName}" = "Выполнить команду на нескольких серверах в ${applicationName}";
+"Run batch command with ${applicationName}" = "Выполнить пакетную команду в ${applicationName}";

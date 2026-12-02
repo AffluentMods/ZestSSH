@@ -5,6 +5,8 @@ import 'package:drift/drift.dart' show DriftSqlType, GeneratedColumn, Table, Tab
 import 'package:zestssh/core/models/host_icon_limits.dart';
 import 'package:zestssh/core/models/shared_pins.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/utils/type_name.dart';
@@ -71,7 +73,10 @@ class OrchardItemStore {
   /// set on a VNC host only; a team host's shared SFTP bookmarks, 4.0, set
   /// only where a member shared one). A record that leaves one out clears it.
   static const writtenOnlyWhenSet = <String, Set<String>>{
-    'connections': {'screen_options', 'shared_pins', 'local_program'},
+    // Logon actions (5.0) as well.
+    'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions'},
+    // A network rule's proxy (5.0).
+    'host_network_overrides': {'proxy'},
   };
 
   /// Whether the item's main row exists.
@@ -127,6 +132,7 @@ class OrchardItemStore {
     String key, {
     required Map<String, Object?>? data,
     required int editedAt,
+    String? crateId,
   }) async {
     final tables = _tables(kind);
     if (data == null) {
@@ -196,6 +202,37 @@ class OrchardItemStore {
       // anything else is dropped and the host kept.
       if (host.containsKey('shared_pins')) {
         host['shared_pins'] = sanitizeSharedPinsJson(host['shared_pins']);
+      }
+      // A proxy (5.0), the host's and each network rule's, as a team's may
+      // be: an HTTP or a SOCKS5 proxy with no sign-in. A proxy command is
+      // never a team's (it would run a program on every member's device),
+      // and a sign-in would send a team key's password to an address that
+      // is not the host's.
+      if (host.containsKey('proxy')) host['proxy'] = ProxySetting.forTeam(host['proxy']);
+      for (final rule in checked['host_network_overrides'] ?? const <Map<String, Object?>>[]) {
+        if (rule.containsKey('proxy')) rule['proxy'] = ProxySetting.forTeam(rule['proxy']);
+      }
+      // Logon actions (5.0), as a team's host may carry them: steps that
+      // wait, type a text or press Enter, never one that types a saved
+      // password (a record would have every member's device type one into
+      // wherever it says), nor the tick that lets one go over Telnet. Each
+      // member's device asks before they first run there, and after a change.
+      if (host.containsKey('logon_actions')) host['logon_actions'] = LogonActions.forTeam(host['logon_actions']);
+    }
+    // A network's "Reach via" host (bring_up_vpn) is a way to the hosts of
+    // its own vault [crateId]: one that names a host this device holds in
+    // another vault is cleared and the network kept. (One not here yet may
+    // come later in the same sync; a connection uses it only while the
+    // network, the host and it are in one vault, ConnectionResolver.)
+    if (kind == 'network' && crateId != null) {
+      final network = checked[tables.first]!.single;
+      final via = network['bring_up_vpn'];
+      if (via is String) {
+        final placed = await _db.customSelect(
+          'SELECT crate_id FROM crate_items_meta WHERE kind = ? AND item_key = ? LIMIT 1',
+          variables: [const Variable<String>('host'), Variable<String>(via)],
+        ).getSingleOrNull();
+        if (placed != null && placed.data['crate_id'] != crateId) network['bring_up_vpn'] = null;
       }
     }
 

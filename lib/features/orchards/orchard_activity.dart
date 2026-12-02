@@ -11,7 +11,13 @@ part of 'orchard_service.dart';
 // is noted, and what was waiting is dropped.
 
 /// What a member did with a Crate's item, as their team records it.
-enum ActivityKind { reveal, copy, export, connect }
+/// [logStopped]: a session to the host went on while its team log stopped
+/// taking what it showed (the event's [ActivityEvent.why] says why).
+/// [pinned]: a host key or certificate was pinned for everyone in a Crate,
+/// new or in place of the one pinned before (the item is the pin; its name
+/// the address it is for). Versions before it show such an event as one
+/// they cannot read.
+enum ActivityKind { reveal, copy, export, connect, logStopped, pinned }
 
 /// Where an Orchard's database keeps what this device did and has not sent.
 const String _activityQueue = 'activity.queue';
@@ -32,6 +38,7 @@ class ActivityEvent {
     this.itemKind,
     this.itemKey,
     this.name,
+    this.why,
   });
 
   /// The member who did it.
@@ -47,6 +54,9 @@ class ActivityEvent {
   final String? itemKey;
   final String? name;
 
+  /// Why, for a [ActivityKind.logStopped]: a TeamLogStopReason's code.
+  final String? why;
+
   Map<String, Object?> toJson() => {
         'v': 1,
         'uid': uid,
@@ -56,6 +66,7 @@ class ActivityEvent {
         'item_kind': ?itemKind,
         'item': ?itemKey,
         'name': ?name,
+        'why': ?why,
       };
 
   /// Read back from [toJson]'s JSON; null for anything else.
@@ -73,6 +84,7 @@ class ActivityEvent {
       itemKind: text('item_kind'),
       itemKey: text('item'),
       name: text('name'),
+      why: text('why'),
     );
   }
 }
@@ -126,6 +138,7 @@ extension OrchardActivity on OrchardService {
     String? itemKind,
     String? itemKey,
     String? name,
+    String? why,
   }) async {
     try {
       final me = await author();
@@ -147,6 +160,7 @@ extension OrchardActivity on OrchardService {
             : trimmed.length > _activityNameMax
                 ? trimmed.substring(0, _activityNameMax)
                 : trimmed,
+        why: why,
       ).toJson());
       while (queued.length > _activityQueueMax) {
         queued.removeAt(0);

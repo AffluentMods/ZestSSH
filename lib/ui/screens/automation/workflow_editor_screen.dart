@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,14 +7,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/automation/state/workflow_edit_controller.dart'
+    show defaultStepTimeout, kStepTypeOrder, stepTypeIcon, stepTypeLabel;
 import 'package:zestssh/features/automation/widgets/step_targets_dialog.dart' show manyTargetsWords;
+import 'package:zestssh/features/automation/widgets/workflow_events_section.dart';
+import 'package:zestssh/features/scripting/script_service.dart' show savedScriptsProvider, scriptMarksProvider;
+import 'package:zestssh/features/scripting/widgets/script_step_plan.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/models/workflow.dart';
 import 'package:zestssh/providers/connection_providers.dart';
+import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' show noCommandReason;
 import 'package:zestssh/providers/workflow_provider.dart';
+import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/desktop_dimensions.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -64,6 +73,15 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
   bool _notifyOnSuccess = false;
   bool _isEditing = false;
 
+  /// The events that start it by itself (Starts when).
+  List<WorkflowEventTrigger> _onEvents = const [];
+
+  /// A save is going: a second press of Save waits for it (it added a second workflow).
+  bool _saving = false;
+
+  /// Whether the workflow is on in the list now (a new one is).
+  bool _workflowOn = true;
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +93,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     _steps = wf != null ? List.of(wf.steps) : [];
     _notifyOnFailure = wf?.notifyOnFailure ?? true;
     _notifyOnSuccess = wf?.notifyOnSuccess ?? false;
+    _onEvents = wf?.onEvents ?? const [];
   }
 
   @override
@@ -93,30 +112,43 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     }
 
     final notifier = ref.read(workflowsProvider.notifier);
-
-    if (_isEditing) {
-      final updated = widget.workflow!.copyWith(
-        name: name,
-        description: _descriptionController.text.trim().isNotEmpty
-            ? _descriptionController.text.trim()
-            : null,
-        steps: _steps,
-        notifyOnFailure: _notifyOnFailure,
-        notifyOnSuccess: _notifyOnSuccess,
-      );
-      await notifier.updateWorkflow(updated);
-    } else {
-      final workflow = Workflow.create(
-        name: name,
-        description: _descriptionController.text.trim().isNotEmpty
-            ? _descriptionController.text.trim()
-            : null,
-      ).copyWith(
-        steps: _steps,
-        notifyOnFailure: _notifyOnFailure,
-        notifyOnSuccess: _notifyOnSuccess,
-      );
-      await notifier.addWorkflow(workflow);
+    if (_saving) return;
+    _saving = true;
+    try {
+      if (_isEditing) {
+        // Over the workflow as the list has it now (its on/off switch and its last run may have
+        // changed since this page opened), not the copy the page was opened with.
+        final current = notifier.getById(widget.workflow!.id) ?? widget.workflow!;
+        final updated = current.copyWith(
+          name: name,
+          description: _descriptionController.text.trim().isNotEmpty
+              ? _descriptionController.text.trim()
+              : null,
+          steps: _steps,
+          notifyOnFailure: _notifyOnFailure,
+          notifyOnSuccess: _notifyOnSuccess,
+          onEvents: _onEvents,
+        );
+        await notifier.updateWorkflow(updated);
+      } else {
+        final workflow = Workflow.create(
+          name: name,
+          description: _descriptionController.text.trim().isNotEmpty
+              ? _descriptionController.text.trim()
+              : null,
+        ).copyWith(
+          steps: _steps,
+          notifyOnFailure: _notifyOnFailure,
+          notifyOnSuccess: _notifyOnSuccess,
+          onEvents: _onEvents,
+        );
+        await notifier.addWorkflow(workflow);
+      }
+    } catch (e) {
+      if (mounted) showTopSnackBar(context, l10n.workflowNotSaved, isError: true, details: '$e');
+      return;
+    } finally {
+      _saving = false;
     }
 
     if (!mounted) return;
@@ -142,12 +174,23 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
       _steps.add(WorkflowStep(
         id: const Uuid().v4(),
         type: type,
-        timeoutSeconds: type == WorkflowStepType.delay ? 5 : 30,
+        timeoutSeconds: switch (type) {
+          WorkflowStepType.delay => 5,
+          // A script's time, as one run from the palette has.
+          WorkflowStepType.script => 300,
+          _ => 30,
+        },
       ));
     });
   }
 
   void _editStep(int index) {
+    // A step a newer version made has nothing to change here: it is kept as
+    // it is, and says so.
+    if (_steps[index].needsNewerVersion) {
+      showTopSnackBar(context, AppLocalizations.of(context)!.wfStepNewerNote);
+      return;
+    }
     _showStepEditorDialog(index);
   }
 
@@ -170,6 +213,22 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     final title = _isEditing
         ? l10n.wfEditEditTitle(widget.workflow!.name)
         : l10n.wfEditNewTitle;
+    // An event of this workflow turned off elsewhere (the list's mark, a trigger past its limit)
+    // is off in the form too, so Save does not turn it back on.
+    ref.listen<List<Workflow>>(workflowsProvider, (before, next) {
+      final id = widget.workflow?.id;
+      if (id == null) return;
+      final was = (before ?? const <Workflow>[]).where((w) => w.id == id).firstOrNull ?? widget.workflow!;
+      final now = next.where((w) => w.id == id).firstOrNull;
+      if (now == null) return;
+      final merged = WorkflowEventTrigger.withTurnedOff(_onEvents, before: was.onEvents, now: now.onEvents);
+      if (!identical(merged, _onEvents)) setState(() => _onEvents = merged);
+    });
+    // (Watched here: the form's body is built during layout.)
+    final edited = widget.workflow;
+    _workflowOn = edited == null
+        ? true
+        : (ref.watch(workflowsProvider).where((w) => w.id == edited.id).firstOrNull?.enabled ?? edited.enabled);
 
     // Centred max-width on wide screens so the form doesn't sprawl
     // across an ultra-wide automation panel.  Same pattern as the
@@ -312,6 +371,14 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
             ),
             const SizedBox(height: 32),
 
+            // ── Starts when: the events that start it by itself ──
+            WorkflowEventsSection(
+              triggers: _onEvents,
+              onChanged: (events) => setState(() => _onEvents = events),
+              workflowOn: _workflowOn,
+            ),
+            const SizedBox(height: 24),
+
             // ── Trigger URL card (saved workflows only) ──
             if (_isEditing) ...[
               Divider(color: AppColors.divider),
@@ -440,6 +507,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
         for (final (type, icon, label, detail) in [
           (WorkflowStepType.execute, LucideIcons.terminal, l10n.wfEditOptExecuteLabel, l10n.wfEditOptExecuteSubtitle),
           (WorkflowStepType.snippet, LucideIcons.code, l10n.wfEditOptSnippetLabel, l10n.wfEditOptSnippetSubtitle),
+          (WorkflowStepType.script, LucideIcons.fileCode, l10n.wfStepTypeScript, l10n.wfEditOptScriptSubtitle),
           (WorkflowStepType.delay, LucideIcons.timer, l10n.wfEditOptDelayLabel, l10n.wfEditOptDelaySubtitle),
           (WorkflowStepType.notify, LucideIcons.bell, l10n.wfEditOptNotifyLabel, l10n.wfEditOptNotifySubtitle),
         ])
@@ -447,6 +515,11 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
       ],
     ).then((type) {
       if (type == null || !mounted) return;
+      // Scripts are Squeezed's: the upgrade page, as everywhere.
+      if (type == WorkflowStepType.script && !ref.read(isProProvider)) {
+        unawaited(context.push<void>(Routes.upgrade));
+        return;
+      }
       _addStep(type);
       _editStep(_steps.length - 1);
     });
@@ -812,6 +885,10 @@ class _TimelineStepCard extends StatelessWidget {
         return LucideIcons.timer;
       case WorkflowStepType.notify:
         return LucideIcons.bell;
+      case WorkflowStepType.script:
+        return LucideIcons.fileCode;
+      case WorkflowStepType.newer:
+        return LucideIcons.arrowUpCircle;
     }
   }
 
@@ -825,6 +902,10 @@ class _TimelineStepCard extends StatelessWidget {
         return AppColors.warning;
       case WorkflowStepType.notify:
         return AppColors.success;
+      case WorkflowStepType.script:
+        return AppColors.cloudSync;
+      case WorkflowStepType.newer:
+        return AppColors.onSurfaceDim;
     }
   }
 
@@ -869,6 +950,11 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
   late StepFailureAction _failureAction;
   String? _gotoStepId;
 
+  // A Script step's script, and what was said yes to when its plan was looked at.
+  String? _scriptId;
+  String? _scriptName;
+  ScriptStepApproval? _scriptApproval;
+
   @override
   void initState() {
     super.initState();
@@ -885,6 +971,39 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
     _timeoutSeconds = widget.step.timeoutSeconds.toDouble();
     _failureAction = widget.step.onFailure;
     _gotoStepId = widget.step.gotoStepId;
+    _scriptId = widget.step.scriptId;
+    _scriptName = widget.step.scriptName;
+    _scriptApproval = widget.step.scriptApproval;
+  }
+
+  /// The step made a [type] of step: a Script only with Squeezed (else the
+  /// upgrade page, and it stays as it was). A script's time is minutes and a
+  /// command's seconds: to or from a Script, the one it had is kept where it
+  /// was set to something of its own (as the computer's editor has it).
+  void _setType(WorkflowStepType? type) {
+    if (type == null || type == _type) return;
+    if (type == WorkflowStepType.script && !ref.read(isProProvider)) {
+      unawaited(context.push<void>(Routes.upgrade));
+      return;
+    }
+    setState(() {
+      if ((type == WorkflowStepType.script || _type == WorkflowStepType.script) &&
+          _timeoutSeconds.round() == defaultStepTimeout(_type)) {
+        _timeoutSeconds = defaultStepTimeout(type).toDouble();
+      }
+      _type = type;
+    });
+  }
+
+  /// [script]'s plan; Approve takes it for the step.
+  Future<void> _lookAtPlan(SavedScript script) async {
+    final approval = await lookAtScriptStepPlan(context, script);
+    if (approval == null || !mounted) return;
+    setState(() {
+      _scriptId = script.id;
+      _scriptName = script.name;
+      _scriptApproval = approval;
+    });
   }
 
   @override
@@ -906,13 +1025,21 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
           ? _messageController.text
           : _commandController.text,
       snippetName: _selectedSnippetName,
+      scriptId: _scriptId,
+      scriptName: _scriptName,
+      scriptApproval: _scriptApproval,
       timeoutSeconds: _timeoutSeconds.round(),
       onFailure: _failureAction,
       gotoStepId: _failureAction == StepFailureAction.gotoStep
           ? _gotoStepId
           : null,
     );
-    widget.onSave(updated);
+    // Made another kind, it keeps nothing of a script (as the computer's
+    // editor saves it): a step changed back is picked and looked at anew.
+    widget.onSave(_type == WorkflowStepType.script || updated.scriptId == null
+        ? updated
+        : WorkflowStep.fromJson(
+            updated.toJson()..remove('scriptId')..remove('scriptName')..remove('scriptApproval')));
     Navigator.of(context).pop();
   }
 
@@ -938,54 +1065,17 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Type selector ──
-          SegmentedButton<WorkflowStepType>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: WorkflowStepType.execute,
-                icon: const Icon(LucideIcons.terminal, size: 18),
-                label: Text(l10n.wfEditSegCmd,
-                    style: const TextStyle(fontSize: 11)),
-              ),
-              ButtonSegment(
-                value: WorkflowStepType.snippet,
-                icon: const Icon(LucideIcons.code, size: 18),
-                label: Text(l10n.wfEditSegSnip,
-                    style: const TextStyle(fontSize: 11)),
-              ),
-              ButtonSegment(
-                value: WorkflowStepType.delay,
-                icon: const Icon(LucideIcons.timer, size: 18),
-                label: Text(l10n.wfEditSegWait,
-                    style: const TextStyle(fontSize: 11)),
-              ),
-              ButtonSegment(
-                value: WorkflowStepType.notify,
-                icon: const Icon(LucideIcons.bell, size: 18),
-                label: Text(l10n.wfEditSegAlert,
-                    style: const TextStyle(fontSize: 11)),
-              ),
+          // ── Type selector ── (5.0, step 5: the five kinds a step can be, a
+          // Script among them, as the computer's editor lists them; a list
+          // rather than five segments, which no phone has room for in every
+          // language)
+          ZestSelect<WorkflowStepType>(
+            key: const ValueKey('wf-step-type'),
+            value: _type,
+            items: [
+              for (final t in kStepTypeOrder) ZestSelectItem(t, stepTypeLabel(l10n, t), icon: stepTypeIcon(t)),
             ],
-            selected: {_type},
-            onSelectionChanged: (selected) {
-              setState(() => _type = selected.first);
-            },
-            style: ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              foregroundColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return Colors.white;
-                }
-                return AppColors.onSurfaceDim;
-              }),
-              backgroundColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return AppColors.orange;
-                }
-                return AppColors.surfaceLight;
-              }),
-            ),
+            onChanged: _setType,
           ),
           const SizedBox(height: 16),
 
@@ -1048,6 +1138,14 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
                   setState(() => _selectedSnippetName = name),
             ),
           ],
+
+          if (_type == WorkflowStepType.script)
+            _ScriptPicker(
+              scriptId: _scriptId,
+              scriptName: _scriptName,
+              approval: _scriptApproval,
+              onPicked: _lookAtPlan,
+            ),
 
           if (_type == WorkflowStepType.delay) ...[
             // Duration picker (reuse timeout slider)
@@ -1284,6 +1382,84 @@ class _SnippetPicker extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+// ── Script picker ───────────────────────────────────────────────
+
+/// A Script step's script: picked from the person's kept scripts, each pick shown as its plan
+/// first ([onPicked]: Approve takes it), and where the script changed since its plan was approved,
+/// that said, with Look at the plan; so is a tick letting flagged commands run when nobody is there.
+class _ScriptPicker extends ConsumerWidget {
+  const _ScriptPicker({
+    required this.scriptId,
+    required this.scriptName,
+    required this.approval,
+    required this.onPicked,
+  });
+
+  final String? scriptId;
+  final String? scriptName;
+  final ScriptStepApproval? approval;
+  final Future<void> Function(SavedScript script) onPicked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final kept = ref.watch(savedScriptsProvider);
+    final scripts = kept.valueOrNull ?? const <SavedScript>[];
+    final current = scripts.where((s) => s.id == scriptId).firstOrNull;
+    final mark = ref.watch(scriptMarksProvider)[scriptId];
+    final note = TextStyle(color: AppColors.onSurfaceDim, fontSize: 12, height: 1.4);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 6),
+        ZestSelect<String>(
+          key: const ValueKey('wf-script-select'),
+          value: current?.id,
+          hint: scriptName ?? l10n.wfScriptChoose,
+          items: [for (final s in scripts) ZestSelectItem(s.id, s.name)],
+          onChanged: (id) {
+            final chosen = scripts.where((s) => s.id == id).firstOrNull;
+            if (chosen != null) onPicked(chosen);
+          },
+        ),
+        if (kept.hasValue && scripts.isEmpty && scriptId == null) ...[
+          const SizedBox(height: 8),
+          Text(l10n.wfScriptNoneYet, style: note),
+        ] else if (kept.hasValue && scriptId != null && current == null) ...[
+          const SizedBox(height: 8),
+          Text(l10n.wfScriptMissing(scriptName ?? ''), style: note),
+        ] else if (current != null && mark != null && approval?.source != mark) ...[
+          const SizedBox(height: 8),
+          Text(l10n.wfScriptPlanChanged, style: note.copyWith(color: AppColors.warning)),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              key: const ValueKey('wf-script-look'),
+              onPressed: () => onPicked(current),
+              child: Text(l10n.wfScriptLookAtPlan),
+            ),
+          ),
+        ] else if (current != null) ...[
+          if (approval?.flaggedAllowed == true) ...[
+            const SizedBox(height: 8),
+            Text(l10n.wfScriptFlaggedAllowedNote,
+                key: const ValueKey('wf-script-flagged-allowed'), style: note.copyWith(color: AppColors.warning)),
+          ],
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              key: const ValueKey('wf-script-look-again'),
+              onPressed: () => onPicked(current),
+              child: Text(l10n.wfScriptLookAtPlan),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

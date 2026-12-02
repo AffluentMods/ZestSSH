@@ -18,6 +18,7 @@ import 'package:zestssh/services/sync_service.dart';
 import 'package:cryptography/cryptography.dart';
 
 import '../../helpers/soft_passkeys.dart';
+import '../../helpers/contract_sign_in.dart';
 
 /// Two-step sign-in with passkeys (3.3) against the REAL server routes
 /// (ZestSSH Cloud's routes/two_step.js, routes/passkeys.js,
@@ -84,9 +85,7 @@ void main() {
 
   /// A computer signs in the way the website does it for the app.
   Future<String> desktopSignIn(String uid, {bool secondStep = false}) async {
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'id_token': firebaseToken(uid, secondStep: secondStep)}));
+    final r = await contractSignIn(client, base, firebaseToken(uid, secondStep: secondStep));
     expect(r.statusCode, 200, reason: r.body);
     return (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
   }
@@ -186,9 +185,7 @@ void main() {
     await phone.addPasskey(response: await soft.create(await phone.passkeyOptions()), name: 'Passkey');
 
     Future<String> signedInAWhileAgo() async {
-      final r = await client.post(Uri.parse('$base/auth/session'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'id_token': 'fb:$uid:${now() - 1200}:${now()}:2fa'}));
+      final r = await contractSignIn(client, base, 'fb:$uid:${now() - 1200}:${now()}:2fa');
       expect(r.statusCode, 200, reason: r.body);
       return (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
     }

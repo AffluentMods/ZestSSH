@@ -26,7 +26,12 @@ const _allowed = <String, String>{
   'lib/features/orchards/export/event_exporter.dart|': "events sent to a team's own collector",
   'lib/services/ssh_service.dart|Failed to start ': "the SSH core's own words, matched, not shown",
   'lib/services/desktop_auth_server.dart|': 'the pages a browser shows a developer when a sign-in breaks',
-  'lib/features/mcp/mcp_service.dart|': "the MCP tools' names and words, read by the person's AI model, not shown",
+  'lib/features/ai/widgets/ai_settings_parts.dart|uptime && ps':
+      'a made-up shell command on the AI page the free plan sees: a command, not words, the same in every language',
+  'lib/features/scripting/script_api.dart|':
+      "the API's table, its MCP tools' names and words with it (5.0, step 4), read by the person's AI model, not shown",
+  'lib/features/scripting/script_runner.dart|':
+      "a script run's result, for the script's author and their AI model (5.0, step 1: not shown anywhere yet)",
   'lib/ui/windows/editor_window.dart|ZestSSH Editor': "a window of its own's name for the system",
   'lib/ui/screens/desktop/widgets/cert_import_dialog.dart|ssh-ed25519-cert-v01': 'a certificate, as an example',
   'lib/ui/screens/import/ssh_config_import_screen.dart|Host myserver': 'an SSH config, as an example',
@@ -36,8 +41,6 @@ const _allowed = <String, String>{
   'lib/features/cloud_import/ui/import_hosts_dialog.dart|Termius': 'a name',
   'lib/features/cloud_import/ui/import_hosts_dialog.dart|Remmina': 'a name',
   'lib/ui/screens/desktop/widgets/hardware_token_dialog.dart|Bitwarden': 'a name',
-  'lib/ui/screens/purchase/desktop_upgrade_view.dart|Squeezed': 'a name',
-  'lib/ui/screens/purchase/desktop_upgrade_view.dart|Juiced': 'a name',
   'lib/ui/screens/settings/about_screen.dart|Discord': 'a name',
   'lib/ui/screens/settings/settings_screen.dart|Nextcloud': 'a name, the label a new place is given',
 };

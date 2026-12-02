@@ -65,9 +65,18 @@ void main() {
       final paste = jsonDecode(const ScreenOptions(clipboardOnPaste: true).encode()) as Map<String, dynamic>;
       expect(paste['clipboard_send'], 'paste');
       expect(ScreenOptions.decode(jsonEncode(paste)).clipboardOnPaste, isTrue);
-      // An existing host saved again keeps its choice, said out now.
-      final focus = jsonDecode(ScreenOptions.decode('{"v":1}').encode()) as Map<String, dynamic>;
+      // An existing host saved again still says nothing (and sends as it did): "focus" is written
+      // only where it was chosen, so options nobody chose it for never say it.
+      final before = ScreenOptions.decode('{"v":1}');
+      expect(before.saysWhenClipboardIsSent, isFalse);
+      expect((jsonDecode(before.encode()) as Map<String, dynamic>).containsKey('clipboard_send'), isFalse);
+      expect(ScreenOptions.decode(before.encode()).clipboardOnPaste, isFalse);
+      final focus = jsonDecode(before.copyWith(clipboardOnPaste: false).encode()) as Map<String, dynamic>;
       expect(focus['clipboard_send'], 'focus');
+      expect(ScreenOptions.decode(jsonEncode(focus)).saysWhenClipboardIsSent, isTrue);
+      expect(const ScreenOptions().saysWhenClipboardIsSent, isFalse);
+      expect((jsonDecode(const ScreenOptions(zestHost: true).encode()) as Map<String, dynamic>).containsKey('clipboard_send'),
+          isFalse);
       expect(ScreenOptions.decode('{"clipboard_send":"anything else"}').clipboardOnPaste, isFalse);
       expect(const ScreenOptions().copyWith(clipboardOnPaste: true).clipboardOnPaste, isTrue);
       expect(const ScreenOptions(clipboardOnPaste: true).copyWith(viewOnly: true).clipboardOnPaste, isTrue);

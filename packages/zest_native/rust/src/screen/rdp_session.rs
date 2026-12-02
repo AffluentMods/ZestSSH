@@ -530,8 +530,13 @@ enum Step<P> {
     Tick,
 }
 
-async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifier) -> Result<(), Closed> {
+async fn session_loop(session: &Session, mut request: OpenRequest, notifier: Notifier) -> Result<(), Closed> {
     let pipe = &session.pipe;
+    // The request lives as long as the session; its passwords must not. Each is taken out here
+    // and wiped as soon as its handshake has its copy (the PC's below, the gateway's once the
+    // gateway's sign-in is over).
+    let password = request.password.take();
+    let gateway = request.rdp_gateway.take();
     let pin = request.tls_pin.as_deref().map(parse_sha256).transpose().map_err(|e| Closed::new(CloseReason::Internal, e))?;
     let server_name = request.server_name.clone().unwrap_or_else(|| "localhost".to_owned());
     // One screen as the display control channel would take it (200 to 8192, the width even,
@@ -552,17 +557,33 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
     let started = now_us();
 
     let graphics = crate::rdp::Graphics::parse(request.rdp_graphics.as_deref()).map_err(|e| Closed::new(CloseReason::Internal, e))?;
-    // NLA or nothing, unless the host says without (then TLS alone, and no password sent).
-    let nla = if request.rdp_nla == Some(false) { crate::rdp::Nla::Without } else { crate::rdp::Nla::Required };
+    // NLA or nothing, unless the host says without (then TLS alone, and no password sent). The
+    // ZestSSH Host's own server is the one case of a password with TLS alone: its one-time
+    // secret, for the certificate its connect file names and no other. With no fingerprint to
+    // hold the server to there is no session: nothing is sent, not even the connection request.
+    let host_secret = request.rdp_host_secret == Some(true);
+    if host_secret && pin.is_none() {
+        return Err(Closed::new(CloseReason::Internal, "the ZestSSH Host's sign-in needs its certificate's fingerprint".to_owned()));
+    }
+    let nla = if host_secret {
+        crate::rdp::Nla::HostSecret
+    } else if request.rdp_nla == Some(false) {
+        crate::rdp::Nla::Without
+    } else {
+        crate::rdp::Nla::Required
+    };
     let mut config = crate::rdp::connector_config(
         width,
         height,
         request.username.clone().unwrap_or_default(),
-        request.password.as_deref().map(str::to_owned).unwrap_or_default(),
+        password.as_deref().map(str::to_owned).unwrap_or_default(),
         request.domain.clone(),
         graphics,
         nla,
     );
+    // The settings have their copy (held out of the connector until TLS is up, wiped if it never
+    // gets there): this one is wiped now.
+    drop(password);
     // Several displays: the desktop is the rectangle around them, and each is named. A scale
     // goes with the first.
     config.monitor_layout = layout.monitor_data();
@@ -620,7 +641,7 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
 
     let start = Start { server_name, credentials, layout, limits, started, graphics, h264, stats, relative_asked, sound, sound_said };
     let stream = DartStream::new(session.pipe.clone(), notifier);
-    let Some(gateway) = &request.rdp_gateway else {
+    let Some(gateway) = gateway else {
         #[cfg(fuzzing)]
         if request.fuzz_as_if_tls {
             return connect_on(session, stream, connector, start, pin, true, notifier).await;
@@ -629,7 +650,10 @@ async fn session_loop(session: &Session, request: OpenRequest, notifier: Notifie
     };
     // Through an RD Gateway: the pipe goes to the gateway, and the connection to the PC runs
     // inside its channel, its own TLS and the PC's pin as on any other way there.
-    let (tunnel, gateway_end) = super::rdp_gateway::open(stream, gateway).await.map_err(|e| match e.reason {
+    let opened = super::rdp_gateway::open(stream, &gateway).await;
+    // The gateway's sign-in is over, one way or the other: its password is wiped.
+    drop(gateway);
+    let (tunnel, gateway_end) = opened.map_err(|e| match e.reason {
         CloseReason::Network | CloseReason::ServerClosed if pipe.transport_end().is_some() => io_closed("the gateway", &e.message, pipe),
         _ => e,
     })?;
@@ -992,16 +1016,15 @@ where
             }
         };
         // The server's clipboard text that came with this step, to the app (which decides what
-        // becomes of it), and a text too long to take, said once for each.
+        // becomes of it), and a text too long to take, said where it was the answer the app
+        // had asked for: a server's long messages nobody asked for are not each an event (a
+        // few bytes each, and every event is a message on Dart's UI isolate and a notice).
         if clipboard_channel.is_some() {
             if let Some(text) = stage.get_svc_processor_mut::<Clipboard>().and_then(Clipboard::take) {
                 notifier.bytes(event::CLIPBOARD, 0, text.into_bytes());
             }
             let too_long = guard.take_dropped();
-            if too_long > 0 {
-                if let Some(clip) = stage.get_svc_processor_mut::<Clipboard>() {
-                    clip.lost();
-                }
+            if too_long > 0 && stage.get_svc_processor_mut::<Clipboard>().is_some_and(Clipboard::lost) {
                 notifier.json(event::INFO, serde_json::json!({ "clipboard_too_long": too_long, "at_us": now_us() }));
             }
         }
@@ -1947,6 +1970,225 @@ mod tests {
         let (closed, sent) = closed_after_as(REQUEST_WITHOUT_NLA, &confirm(2));
         assert_eq!(closed["reason"], "protocol", "{closed}");
         only_the_connection_request(&sent);
+    }
+
+    /// A ZestSSH Host's screen: its one-time secret, and the fingerprint its connect file gave.
+    const REQUEST_HOST: &str = r#"{"kind":"rdp","username":"zestssh","password":"hunter2-secret","server_name":"127.0.0.1","width":800,"height":600,"rdp_h264":"off","rdp_host_secret":true,"tls_pin":"1111111111111111111111111111111111111111111111111111111111111111"}"#;
+
+    /// The same with no fingerprint.
+    const REQUEST_HOST_NO_PIN: &str = r#"{"kind":"rdp","username":"zestssh","password":"hunter2-secret","server_name":"127.0.0.1","width":800,"height":600,"rdp_h264":"off","rdp_host_secret":true}"#;
+
+    // The ZestSSH Host's own server (the Host's version B): TLS alone is asked for, and the
+    // one-time secret is told to nobody before TLS is up on the pinned certificate.
+    #[test]
+    fn a_zestssh_host_is_asked_for_tls_alone_and_its_secret_does_not_leave_before_tls() {
+        const SSL: u32 = 1;
+        // The server says it wants NLA: the connection request is all that left, and it names
+        // neither the account nor the secret.
+        let (closed, sent) = closed_after_as(REQUEST_HOST, &failure(5));
+        assert_eq!(asked_for(&sent), SSL, "{sent:02x?}");
+        assert_eq!(closed["reason"], "protocol", "{closed}");
+        only_the_connection_request(&sent);
+        assert!(!has(&sent, "zestssh"), "the account left before TLS: {sent:02x?}");
+        // NLA picked though TLS alone was asked for: not what was asked.
+        let (closed, sent) = closed_after_as(REQUEST_HOST, &confirm(2));
+        assert_eq!(closed["reason"], "protocol", "{closed}");
+        only_the_connection_request(&sent);
+    }
+
+    // With no fingerprint to hold the Host's server to there is no session at all: not a byte
+    // is sent (a certificate nobody named would otherwise be asked about, and the secret would
+    // wait on that answer).
+    #[test]
+    fn a_zestssh_host_with_no_fingerprint_is_not_connected_to() {
+        let (closed, sent) = closed_after_as(REQUEST_HOST_NO_PIN, &confirm(1));
+        assert_eq!(closed["reason"], "internal", "{closed}");
+        assert!(closed.to_string().contains("fingerprint"), "{closed}");
+        assert!(sent.is_empty(), "something was sent: {sent:02x?}");
+    }
+
+    /// What the engine-against-a-Host run below is told, by session: the bytes for the server go to
+    /// its writer; CONNECTED, FRAME and CLOSED are noted.
+    #[derive(Default)]
+    struct HostRun {
+        to_server: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+        connected: Option<String>,
+        frames: u32,
+        closed: Option<String>,
+    }
+
+    fn host_runs() -> &'static (std::sync::Mutex<std::collections::HashMap<u64, HostRun>>, std::sync::Condvar) {
+        static R: std::sync::OnceLock<(std::sync::Mutex<std::collections::HashMap<u64, HostRun>>, std::sync::Condvar)> =
+            std::sync::OnceLock::new();
+        R.get_or_init(Default::default)
+    }
+
+    extern "C" fn on_host_event(handle: u64, kind: u32, _: i64, data: *mut u8, len: usize) {
+        let bytes = if data.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: the session's bytes, freed once.
+            let b = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+            unsafe { crate::screen::free_bytes(data, len) };
+            b
+        };
+        let (m, c) = host_runs();
+        let mut runs = m.held();
+        let run = runs.entry(handle).or_default();
+        match kind {
+            crate::screen::event::SEND => {
+                if let Some(to) = &run.to_server {
+                    let _ = to.send(bytes);
+                }
+            }
+            crate::screen::event::CONNECTED => run.connected = Some(String::from_utf8_lossy(&bytes).into_owned()),
+            crate::screen::event::FRAME => run.frames += 1,
+            crate::screen::event::CLOSED => run.closed = Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => {}
+        }
+        c.notify_all();
+    }
+
+    /// The app's engine connected to [port] on this computer as the app connects to a ZestSSH Host's
+    /// screen, with [pin] and [secret]: what it said by the time [until] held or 30 seconds went by.
+    fn engine_to_host(port: u16, pin: &str, secret: &str, until: impl Fn(&HostRun) -> bool) -> (u64, HostRun) {
+        use std::io::{Read as _, Write as _};
+        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the Host's server is not listening");
+        let request = serde_json::json!({
+            "kind": "rdp",
+            "username": "zestssh",
+            "password": secret,
+            "server_name": "127.0.0.1",
+            "width": 1024,
+            "height": 768,
+            "rdp_h264": "off",
+            "rdp_graphics": "remotefx",
+            "rdp_host_secret": true,
+            "tls_pin": pin,
+        })
+        .to_string();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        // The writer is in place before the session starts: its connection request is the first SEND.
+        let handle = {
+            let (m, _) = host_runs();
+            let mut runs = m.held();
+            let handle = crate::screen::open(&request, on_host_event).unwrap();
+            runs.entry(handle).or_default().to_server = Some(tx);
+            handle
+        };
+        let mut writer = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for bytes in rx {
+                if writer.write_all(&bytes).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut reader = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => {
+                        if let Some(s) = crate::screen::session(handle) {
+                            s.pipe.end();
+                        }
+                        break;
+                    }
+                    Ok(n) => {
+                        let Some(s) = crate::screen::session(handle) else { break };
+                        s.pipe.feed(&buf[..n]);
+                    }
+                }
+            }
+        });
+        let (m, c) = host_runs();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut runs = m.held();
+        loop {
+            let run = runs.get(&handle).unwrap();
+            if until(run) || run.closed.is_some() {
+                break;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            runs = c.wait_timeout(runs, left).unwrap().0;
+        }
+        let run = runs.remove(&handle).unwrap();
+        drop(runs);
+        crate::screen::close(handle);
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        (handle, run)
+    }
+
+    /// The Host's connect file, read as the app reads it: a port, 64 hex digits and 64 hex digits.
+    fn read_connect_file(path: &str) -> (u16, String, String) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let json: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(json["zestsshHostRdp"], 1);
+        let hex = |k: &str| {
+            let v = json[k].as_str().unwrap().to_owned();
+            assert!(v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()), "{k}");
+            v
+        };
+        (json["port"].as_u64().unwrap() as u16, hex("certificateSha256"), hex("secret"))
+    }
+
+    // The app's own engine against the ZestSSH Host's own server (the Host's version B), on this
+    // computer: host/rdp's example made_up_screen (no screen captured, nothing typed), started with
+    //
+    //   host/rdp/target/release/examples/made_up_screen.exe 3399 <file> 120
+    //
+    // and this test run with ZS_HOST_CONNECT=<file>. Ignored in a plain run: it needs that server.
+    #[test]
+    #[ignore]
+    fn the_engine_against_a_zestssh_host() {
+        let Ok(file) = std::env::var("ZS_HOST_CONNECT") else {
+            eprintln!("set ZS_HOST_CONNECT to a running made_up_screen's connect file");
+            return;
+        };
+        // With the right fingerprint and secret: connected, its certificate the pinned one, and the
+        // made-up screen's pictures come.
+        let (port, pin, secret) = read_connect_file(&file);
+        let (_, run) = engine_to_host(port, &pin, &secret, |r| r.frames >= 1);
+        assert!(run.closed.is_none(), "closed: {:?}", run.closed);
+        let connected: serde_json::Value = serde_json::from_str(run.connected.as_deref().expect("never connected")).unwrap();
+        assert_eq!(connected["width"], 640, "{connected}");
+        assert_eq!(connected["height"], 480, "{connected}");
+        assert_eq!(connected["tls"]["cert_sha256"].as_str().unwrap().replace(':', "").to_lowercase(), pin, "{connected}");
+        // (FRAME comes once until the app takes the picture, which this test does not.)
+        assert!(run.frames >= 1, "pictures: {}", run.frames);
+
+        // The secret is used up: the file holds the next one now, and the one used opens nothing.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (_, pin_again, next) = read_connect_file(&file);
+        assert_eq!(pin_again, pin, "the certificate is the service's for as long as it runs");
+        assert_ne!(next, secret, "a new secret for the next viewer");
+        // (With TLS alone the server checks the secret once the connection sequence is through, then
+        // ends the connection before a picture: so the engine may say it connected a moment before it
+        // ends. What holds is that no picture comes and the session ends.)
+        let (_, used) = engine_to_host(port, &pin, &secret, |r| r.closed.is_some());
+        assert_eq!(used.frames, 0, "a picture came with a used secret");
+        let closed: serde_json::Value = serde_json::from_str(used.closed.as_deref().expect("not ended")).unwrap();
+        eprintln!("a used secret: {closed} (connected first: {})", used.connected.is_some());
+        let (_, _, unchanged) = read_connect_file(&file);
+        assert_eq!(unchanged, next, "a refused sign-in makes no new secret");
+
+        // Another fingerprint: refused at TLS, before the secret is given.
+        let wrong = "0".repeat(64);
+        let (_, other) = engine_to_host(port, &wrong, &next, |r| r.closed.is_some());
+        assert!(other.connected.is_none());
+        assert_eq!(other.frames, 0);
+        let closed: serde_json::Value = serde_json::from_str(other.closed.as_deref().expect("no end")).unwrap();
+        assert_eq!(closed["reason"], "certificate", "{closed}");
+        let (_, _, still) = read_connect_file(&file);
+        assert_eq!(still, next, "the secret was not taken: it never reached the server");
+
+        // And the next secret lets the next viewer in.
+        let (_, again) = engine_to_host(port, &pin, &next, |r| r.frames >= 1);
+        assert!(again.closed.is_none() && again.connected.is_some(), "{:?}", again.closed);
     }
 
     #[test]

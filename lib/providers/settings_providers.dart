@@ -316,6 +316,12 @@ final tmuxAutoDetectProvider = StateProvider<bool>((ref) {
   return ref.read(settingsServiceProvider).tmuxAutoDetect;
 });
 
+/// Offer the files when a program on the host runs sz or rz in a terminal
+/// (ZMODEM, 5.0); off, its output shows as text.
+final zmodemDetectProvider = StateProvider<bool>((ref) {
+  return ref.read(settingsServiceProvider).zmodemDetect;
+});
+
 /// Mosh hosts open with the mosh program installed on this computer instead
 /// of the built-in client (4.0; offered on a Mac and Linux only).
 final moshSystemClientProvider = StateProvider<bool>((ref) {
@@ -343,6 +349,12 @@ final sessionLogDirectoryProvider = StateProvider<String>((ref) {
 /// Prefix each logged line with the time it arrived.
 final sessionLogTimestampsProvider = StateProvider<bool>((ref) {
   return ref.read(settingsServiceProvider).sessionLogTimestamps;
+});
+
+/// The folders this device chose for hosts' and groups' own session logs
+/// (5.0), by `host:<id>` or `group:<id>`: this device's, never synced.
+final sessionLogFoldersProvider = StateProvider<Map<String, String>>((ref) {
+  return ref.read(settingsServiceProvider).sessionLogFolders;
 });
 
 /// The folder session logs actually land in: the configured one when it is
@@ -736,6 +748,12 @@ class SettingsUpdater {
     _nudgeSync('tmux_auto_detect');
   }
 
+  /// Not synced (it is not among the settings sync carries).
+  Future<void> setZmodemDetect(bool on) async {
+    await _ref.read(settingsServiceProvider).setZmodemDetect(on);
+    _ref.read(zmodemDetectProvider.notifier).state = on;
+  }
+
   /// This computer's own choice (not synced: whether the mosh program is
   /// installed is this computer's).
   Future<void> setMoshSystemClient(bool on) async {
@@ -764,6 +782,14 @@ class SettingsUpdater {
   Future<void> setSessionLogTimestamps(bool enabled) async {
     await _ref.read(settingsServiceProvider).setSessionLogTimestamps(enabled);
     _ref.read(sessionLogTimestampsProvider.notifier).state = enabled;
+  }
+
+  /// The folder of a host's or a group's own session logs on this device
+  /// (5.0); an empty [path] goes back to the app-wide folder.
+  Future<void> setSessionLogFolder(String scope, String path) async {
+    final service = _ref.read(settingsServiceProvider);
+    await service.setSessionLogFolder(scope, path);
+    _ref.read(sessionLogFoldersProvider.notifier).state = service.sessionLogFolders;
   }
 
   /// (This device's own: not sent to the person's other devices.)

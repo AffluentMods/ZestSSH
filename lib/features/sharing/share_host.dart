@@ -161,8 +161,18 @@ class _Guest {
   Future<void> inbound = Future.value();
   Future<void> outbound = Future.value();
 
-  /// Joins already answered (their hashes): a repeat is refused.
+  /// Joins already answered (their hashes, the newest
+  /// [ShareHostController.joinsKept]): a repeat is refused.
   final joins = <String>{};
+
+  /// Joins they may still send now ([ShareHostController.joinBurst] at
+  /// most, one more each [ShareHostController.joinEvery]), and when that was
+  /// last worked out.
+  double joinAllowance = ShareHostController.joinBurst.toDouble();
+  DateTime joinAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The ack count the "frames are not arriving" frame was last sent for.
+  int stuckTold = -1;
 
   void disconnect() {
     lane = 0;
@@ -222,6 +232,18 @@ class ShareHostController extends ChangeNotifier {
   /// every device to a limit of its own.
   static const int outputRate = 256 * 1024;
   static const int outputBurst = 768 * 1024;
+
+  /// Joins one invited person may send in a row, and how often one more is
+  /// allowed after that. Each well-formed new one costs this device a look at
+  /// the team's record, a signature check and a key agreement; one past the
+  /// allowance is not answered (a viewer asks again after its own wait,
+  /// longer than this). The burst is more than the tries a viewer makes in a
+  /// row before it gives up (ShareViewerController.maxAttempts).
+  static const int joinBurst = 6;
+  static const Duration joinEvery = Duration(seconds: 5);
+
+  /// How many answered joins are remembered per person to refuse a repeat.
+  static const int joinsKept = 64;
 
   /// Output that arrives within this long goes out as one frame.
   static const Duration gather = Duration(milliseconds: 16);
@@ -785,6 +807,17 @@ class ShareHostController extends ChangeNotifier {
   void _refuse(int lane, ShareRefusal why) =>
       _link.send(Uint8List.fromList([ShareWire.refuse, why.index]), lane: lane);
 
+  /// Whether [g] may send a join now ([joinBurst], [joinEvery]); takes one.
+  bool _mayJoin(_Guest g) {
+    final now = _now();
+    final gained = now.difference(g.joinAt).inMicroseconds / joinEvery.inMicroseconds;
+    g.joinAllowance = min(joinBurst.toDouble(), g.joinAllowance + (gained < 0 ? 0 : gained));
+    g.joinAt = now;
+    if (g.joinAllowance < 1) return false;
+    g.joinAllowance -= 1;
+    return true;
+  }
+
   Future<void> _join(_Guest g, int lane, Uint8List wire) async {
     final SignedShareJoin join;
     try {
@@ -800,6 +833,9 @@ class ShareHostController extends ChangeNotifier {
       _refuse(lane, ShareRefusal.notAccepted);
       return;
     }
+    // What follows is the costly part. Past the allowance: not looked at,
+    // not answered.
+    if (!_mayJoin(g)) return;
     // Who they are, by the keys this device has for them, and whether they
     // can still open the Crate, by the record as it is now.
     final record = await _record();
@@ -838,6 +874,10 @@ class ShareHostController extends ChangeNotifier {
     }
     if (_ended || g.lane != lane) return;
     g.joins.add(id);
+    // The oldest go first (a set keeps the order things were added in).
+    while (g.joins.length > joinsKept) {
+      g.joins.remove(g.joins.first);
+    }
     if (_holder == g.party.uid) _setHolder(null);
     g
       ..channel = channel
@@ -848,6 +888,7 @@ class ShareHostController extends ChangeNotifier {
       ..acked = 0
       ..inFlight = 0
       ..lastAck = -1
+      ..stuckTold = -1
       ..outbound = Future.value();
     g.unacked.clear();
     _link.send(Uint8List.fromList([ShareWire.accept, ...nonce, ...digest.bytes]), lane: lane);
@@ -857,9 +898,16 @@ class ShareHostController extends ChangeNotifier {
   void _said(_Guest g, ShareMessage message) {
     switch (message) {
       case ShareReady():
-        final first = !g.live;
+        // Once more from someone already watching: they get the screen
+        // afresh as one who fell behind does, when what is on its way to them
+        // and the rate allow, not one screen for every "ready" (each is a
+        // walk of the terminal and a screen sealed and queued).
+        if (g.live) {
+          if (!g.behind) _fellBehind(g);
+          return;
+        }
         _sendScreen(g);
-        if (first) onNote?.call(ShareNote.joined, g.party.uid);
+        onNote?.call(ShareNote.joined, g.party.uid);
         notifyListeners();
       case ShareInput(:final bytes):
         // Only from the one who has the keyboard; anyone else's is dropped.
@@ -897,7 +945,12 @@ class ShareHostController extends ChangeNotifier {
           g.acked++;
         }
         if (g.behind) _resync();
-        if (stuck && g.live) _post(g, ShareKeyboardState(_keyboardFor(g)));
+        // Once for each count: the same ack said again and again is not a
+        // frame each time.
+        if (stuck && g.live && g.stuckTold != received) {
+          g.stuckTold = received;
+          _post(g, ShareKeyboardState(_keyboardFor(g)));
+        }
       case ShareScreen() || ShareOutput() || ShareResize() || ShareKeyboardState() || ShareEnd():
         break; // only the host says these; decode refuses them from a viewer
     }

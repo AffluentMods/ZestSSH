@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:zestssh/database/database.dart' show kHostKeyKind;
+import 'package:zestssh/database/database.dart' show kHostCaKind, kHostKeyKind;
 import 'package:zestssh/features/orchards/guardrails.dart' show ItemRules;
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart';
@@ -42,6 +42,7 @@ IconData crateItemIcon(String kind) => switch (kind) {
       'network' => LucideIcons.network,
       'trigger' => LucideIcons.zap,
       kHostKeyKind => LucideIcons.shieldCheck,
+      kHostCaKind => LucideIcons.badgeCheck,
       _ => LucideIcons.package,
     };
 

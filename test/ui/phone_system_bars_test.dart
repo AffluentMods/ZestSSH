@@ -133,9 +133,8 @@ void main() {
 /// Files with a Scaffold, no AppBar and no SafeArea, and why that is safe on a phone
 /// (looked at 4 Nov 2026, with the routes and pushes that reach each).
 const _lookedAt = <String, String>{
-  'main.dart': 'the pop-out windows of a computer (_StandaloneDetachedWindow, _StandaloneEditorWindow)',
-  'ui/screens/desktop/detached_terminal_window.dart': 'a computer\'s pop-out terminal window',
   'features/screens/window/screen_window_app.dart': 'a computer\'s window of its own for a remote screen',
+  'features/terminal_windows/terminal_window_app.dart': 'a computer\'s window of its own for terminals',
   'ui/screens/error/moving_data_screen.dart':
       'centred words with no bars, shown while data moves into profiles, which computers alone have',
   'ui/screens/import/putty_import_screen.dart':

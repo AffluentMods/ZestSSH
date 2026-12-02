@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zestssh/database/database.dart' show AppDatabase;
 import 'package:zestssh/services/account/local_data_wiper.dart';
 import 'package:zestssh/services/profiles/active_profile.dart';
 import 'package:zestssh/services/store_handover.dart';
@@ -61,12 +62,15 @@ void main() {
     }
   });
 
-  test('on a phone it is what it always was', () async {
-    final targets = await WipeTargets.onThisDevice(handover: handover);
+  test('on a phone it is what it always was, and a database Reset set aside', () async {
+    final database = Directory(p.join(root.path, 'support'));
+    final targets = await WipeTargets.onThisDevice(handover: handover, databaseFolder: database);
     final docs = p.join(root.path, 'docs');
     expect(targets.ownedDirectories.map((d) => p.normalize(d.path)), [
       p.join(docs, 'ZestSSH', 'session-logs'),
       p.join(docs, 'ZestSSH', 'transcripts'),
+      // Every host and key of before the reset, which the key a wipe keeps opens.
+      p.join(database.path, AppDatabase.resetAsideFolder),
     ]);
     expect(targets.ownedFiles.any((set) => set.matches('zestssh_logs_1.txt')), isTrue);
   });

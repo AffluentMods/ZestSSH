@@ -201,16 +201,22 @@ class TerminalController with ChangeNotifier {
   /// Creates a new highlight on the terminal from [p1] to [p2] with the given
   /// [color]. The highlight will be removed when the returned object is
   /// disposed.
+  ///
+  /// With a [style], the text under it is drawn that way too (a foreground
+  /// colour, bold, underline, reversed), under the [color] laid over it; a
+  /// [color] with no opacity lays nothing over it.
   TerminalHighlight highlight({
     required CellAnchor p1,
     required CellAnchor p2,
     required Color color,
+    TerminalHighlightStyle? style,
   }) {
     final highlight = TerminalHighlight(
       this,
       p1: p1,
       p2: p2,
       color: color,
+      style: style == null || style.isEmpty ? null : style,
     );
 
     _highlights.add(highlight);
@@ -234,11 +240,15 @@ class TerminalHighlight with Disposable {
 
   final Color color;
 
+  /// How the text under it is drawn, beyond [color]; null for as it is.
+  final TerminalHighlightStyle? style;
+
   TerminalHighlight(
     this.owner, {
     required this.p1,
     required this.p2,
     required this.color,
+    this.style,
   });
 
   /// Returns the range of the highlight. May be null if the anchors that
@@ -249,4 +259,52 @@ class TerminalHighlight with Disposable {
     }
     return BufferRangeLine(p1.offset, p2.offset);
   }
+}
+
+/// How a highlight draws the text it covers ([TerminalController.highlight]):
+/// in a [foreground] colour, bold, underlined, or reversed (its foreground and
+/// background swapped, as SGR 7 does). A [foreground] too close to the cell's
+/// background to read is moved toward the theme's foreground until it reads
+/// ([TerminalPainter.readableOn]).
+@immutable
+class TerminalHighlightStyle {
+  const TerminalHighlightStyle({
+    this.foreground,
+    this.bold = false,
+    this.underline = false,
+    this.reverse = false,
+  });
+
+  final Color? foreground;
+  final bool bold;
+  final bool underline;
+  final bool reverse;
+
+  /// Whether it changes nothing.
+  bool get isEmpty => foreground == null && !bold && !underline && !reverse;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TerminalHighlightStyle &&
+      other.foreground == foreground &&
+      other.bold == bold &&
+      other.underline == underline &&
+      other.reverse == reverse;
+
+  @override
+  int get hashCode => Object.hash(foreground, bold, underline, reverse);
+}
+
+/// The cells [start] (inclusive) to [end] (exclusive, null for the end of the
+/// line) of one line drawn in [style]: what the view hands the painter for
+/// each line it paints.
+@immutable
+class TerminalCellStyle {
+  const TerminalCellStyle(this.start, this.end, this.style);
+
+  final int start;
+  final int? end;
+  final TerminalHighlightStyle style;
+
+  bool covers(int cell) => cell >= start && (end == null || cell < end!);
 }

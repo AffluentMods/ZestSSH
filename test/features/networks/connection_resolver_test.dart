@@ -1,3 +1,4 @@
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -113,6 +114,7 @@ HostNetworkOverride _override({
 }
 
 void main() {
+  _teamReachVia();
   group('ConnectionResolver.mergeFromInputs (pure)', () {
     test('no override → uses base host config', () {
       final host = _conn(
@@ -624,6 +626,48 @@ void main() {
 //
 // The dao/repo classes are concrete; we use noSuchMethod to pin the
 // surface area we actually need without dragging in a real database.
+
+void _teamReachVia() {
+  // In a team's space a network's "Reach via" host carries only the hosts
+  // of the network's own vault: whoever may add a network in one vault
+  // would otherwise route every other vault's hosts through a server of
+  // theirs.
+  test("in a team, a network's Reach via host carries only hosts of the network's vault", () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: true);
+    addTearDown(db.close);
+    Future<void> place(String kind, String key, String crate) => db.customStatement(
+        'INSERT INTO crate_items_meta (kind, item_key, crate_id) VALUES (?, ?, ?)', [kind, key, crate]);
+    await place('network', 'office', 'shared');
+    await place('host', 'jump', 'shared');
+    await place('host', 'mine', 'shared');
+    await place('host', 'prod', 'production');
+    final connections = _FakeConnections({
+      'jump': _conn(id: 'jump', host: '192.168.10.5'),
+      'mine': _conn(id: 'mine', host: '192.168.10.6'),
+      'prod': _conn(id: 'prod', host: '192.168.20.10'),
+      'stray': _conn(id: 'stray', host: '192.168.20.11'),
+    });
+    final office = _net(id: 'office', name: 'Office', bringUpVpn: 'jump');
+    ConnectionResolver resolver({AppDatabase? database}) => ConnectionResolver(
+          connections: connections,
+          identities: _FakeIdentities(const {}),
+          overrides: _FakeOverridesRepo(const []),
+          networks: _FakeNetworkRepo([office]),
+          detector: _FakeDetector(office),
+          manualOverride: ValueNotifier<String?>(null),
+          database: database,
+        );
+    final team = resolver(database: db);
+    expect((await team.resolve('mine')).jumpChain, ['jump'], reason: 'a host of the same vault');
+    expect((await team.resolve('prod')).jumpChain, isEmpty, reason: 'a host of another vault goes its own way');
+    expect((await team.resolve('stray')).jumpChain, isEmpty, reason: 'a host placed in no vault here');
+    // The Reach via host itself in another vault carries none.
+    await db.customStatement("UPDATE crate_items_meta SET crate_id = 'production' WHERE item_key = 'jump'");
+    expect((await team.resolve('mine')).jumpChain, isEmpty);
+    // In your Tree, as before.
+    expect((await resolver().resolve('prod')).jumpChain, ['jump']);
+  });
+}
 
 class _FakeConnections implements ConnectionsDao {
   _FakeConnections(this._byId);

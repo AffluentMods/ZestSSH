@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -33,7 +34,8 @@ void main() {
   const windows = MethodChannel('mixin.one/flutter_multi_window');
 
   /// The editor opened over a page, with [answer] for opening a window.
-  Future<List<Map<String, dynamic>>> open(WidgetTester tester, {required Object? Function() answer}) async {
+  Future<List<Map<String, dynamic>>> open(WidgetTester tester,
+      {required Object? Function() answer, Future<void> Function(String content)? onSave}) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -61,7 +63,7 @@ void main() {
                     fileName: 'notes.txt',
                     initialContent: 'alpha',
                     popOutEnabled: true,
-                    onSave: (_) async {},
+                    onSave: onSave ?? (_) async {},
                   ),
                 )),
                 child: const Text('Open the file'),
@@ -95,6 +97,35 @@ void main() {
     expect(find.byType(TextEditorScreen), findsNothing);
     expect(find.text('Open the file'), findsOneWidget);
     forget(made);
+  });
+
+  // Moved while a save was under way: the window was handed the text as it
+  // was before the save (counted unsaved, against the file as it was), and
+  // the save ended on a tab already let go.
+  testWidgets('a move asked for while a save is under way waits for it, and hands on the text as saved', (tester) async {
+    final upload = Completer<void>();
+    final saved = <String>[];
+    final made = await open(tester, answer: () => 7, onSave: (content) async {
+      await upload.future;
+      saved.add(content);
+    });
+    await tester.tap(find.byKey(const ValueKey('editor-save')));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Open in a separate window'));
+    await tester.pump();
+    await tester.pump();
+    expect(made, isEmpty, reason: 'the tab was handed on while its save was still under way');
+    upload.complete();
+    await tester.pumpAndSettle();
+    expect(saved, ['alpha beta']);
+    expect(made, hasLength(1));
+    final tab = EditorWindows.instance.bridge(made.single['editKey'] as String)!.pending!;
+    expect(tab.text, 'alpha beta');
+    expect(tab.savedText, 'alpha beta', reason: 'what the save wrote is saved in the window that has it now');
+    expect(find.byType(TextEditorScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+    forget(made);
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('a window that does not open leaves the editor here, its text kept, and asks nothing',

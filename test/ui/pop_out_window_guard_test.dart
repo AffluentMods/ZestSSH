@@ -89,4 +89,14 @@ void main() {
     await tester.pump();
     expect(activity, 1, reason: 'a burst of input is one message');
   });
+
+  testWidgets('input on the cover while locked is not reported: nobody is working in the window', (tester) async {
+    await pump(tester);
+    locked.value = true;
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('pop-out-locked')), warnIfMissed: false);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(activity, 0);
+  });
 }

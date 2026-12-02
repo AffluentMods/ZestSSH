@@ -36,6 +36,7 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/cloud_reach_banner.dart';
 import 'package:zestssh/providers/update_providers.dart';
+import 'package:zestssh/services/background_update.dart' show BackgroundReady, sameRelease;
 import 'package:zestssh/l10n/list_names.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/utils/number_in_phrase.dart';
@@ -839,8 +840,15 @@ class _StatusBarVersionItemState extends ConsumerState<StatusBarVersionItem> {
     if (update != null) {
       final accent =
           update.critical ? AppColors.v3Warning : AppColors.v3AccentInk;
+      // Downloaded in the background: it says so, and installs at quit.
+      final background = ref.watch(backgroundUpdateProvider);
+      final ready = background is BackgroundReady && sameRelease(background.info, update) ? background : null;
       return Tooltip(
-        message: update.critical
+        message: ready != null
+            ? (ready.atQuit
+                ? l10n.appUpdateReadyTooltip(ready.info.version)
+                : l10n.appUpdateReadyAdminTooltip(ready.info.version))
+            : update.critical
             ? l10n.desktopStatusUpdateCriticalTooltip(update.version)
             : l10n.desktopStatusUpdateAvailableTooltip(update.version),
         child: MouseRegion(
@@ -859,6 +867,15 @@ class _StatusBarVersionItemState extends ConsumerState<StatusBarVersionItem> {
                     size: DesktopDimensions.statusBarIconSize,
                     color: accent,
                   ),
+                  if (ready != null) ...[
+                    const SizedBox(width: 3),
+                    Container(
+                      key: const ValueKey('status-bar-update-ready'),
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(color: AppColors.v3AccentPrimary, shape: BoxShape.circle),
+                    ),
+                  ],
                   const SizedBox(width: 4),
                   Text(
                     'v$appVersion',

@@ -231,6 +231,13 @@ class _TerminalSettingsScreenState
                   onChanged: (v) => updater.setTmuxAutoDetect(v),
                 ),
                 SwitchListTile(
+                  key: const ValueKey('settings-zmodem'),
+                  title: FoldedHelpTitle(setting: l10n.settingsZmodem, help: l10n.settingsZmodemDesc),
+                  secondary: const PhoneIconTile(LucideIcons.arrowDownUp),
+                  value: ref.watch(zmodemDetectProvider),
+                  onChanged: (v) => updater.setZmodemDetect(v),
+                ),
+                SwitchListTile(
                   title: FoldedHelpTitle(setting: l10n.settingsOsc52Clipboard, help: l10n.settingsOsc52ClipboardDesc),
                   secondary: const PhoneIconTile(LucideIcons.clipboardPaste),
                   value: ref.watch(osc52ClipboardProvider),

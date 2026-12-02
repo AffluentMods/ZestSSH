@@ -2,28 +2,49 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show Hmac, sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_server.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
+
+import 'mcp_test_support.dart';
 
 /// Who may reach ZestSSH's MCP server (4.1): this computer only (127.0.0.1),
-/// only with the token, and never a web page (an Origin of another site, a
-/// Host that is not this computer's loopback, a cross-site fetch). A body
-/// that is slow to come and requests past the limit are not held.
+/// only with the token of an AI app the person added (5.0, a token per app:
+/// the token says which app calls), and never a web page (an Origin of
+/// another site, a Host that is not this computer's loopback, a cross-site
+/// fetch). A body that is slow to come and requests past the limit are not
+/// held.
 void main() {
   const token = 'zmcp_test-token-123';
+  const tokenB = 'zmcp_another-app-456';
+  // The person's AI apps as they are now: the server asks at every request.
+  var apps = <McpAppToken>[];
+  final used = <String>[];
   late McpServer server;
   late HttpClient client;
 
   setUp(() async {
+    apps = [appToken(kTokenA, token)];
+    used.clear();
     server = McpServer(
       protocol: McpProtocol(
         serverName: 'ZestSSH',
         serverVersion: '4.1.0',
         instructions: '',
-        tools: () => const [],
+        tools: () => [
+          McpTool(
+            name: 'who',
+            title: 'Who',
+            description: 'Says who called.',
+            inputSchema: const {'type': 'object'},
+            run: (_, caller) async => McpToolResult('${caller.tokenId}|${caller.label}|${caller.name}'),
+          ),
+        ],
       ),
-      token: token,
+      tokens: () => apps,
+      onUsed: (app) => used.add(app.id),
       port: 0,
     );
     await server.start();
@@ -67,6 +88,63 @@ void main() {
     expect(jsonDecode(body)['result'], {});
   });
 
+  /// What the tool `who` says of a call with [auth] that names itself [name]: the status, and the
+  /// caller the tool was handed (its token's id, the person's label for it, the name it gave).
+  Future<(int, String?)> who(String auth, {String name = 'Claude Code'}) async {
+    final (status, body) = await send(
+      auth: auth,
+      headers: {'mcp-protocol-version': kMcpStatelessVersion, 'mcp-method': 'tools/call', 'mcp-name': 'who'},
+      body: jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {
+          'name': 'who',
+          'arguments': <String, Object?>{},
+          '_meta': {
+            'io.modelcontextprotocol/protocolVersion': kMcpStatelessVersion,
+            'io.modelcontextprotocol/clientCapabilities': <String, Object?>{},
+            'io.modelcontextprotocol/clientInfo': {'name': name},
+          },
+        },
+      }),
+    );
+    if (status != 200) return (status, null);
+    return (status, (((jsonDecode(body) as Map)['result'] as Map)['content'] as List).first['text'] as String);
+  }
+
+  test('an app is its token: the call is told which token it came with and the person\'s name for it, whatever '
+      'the app calls itself', () async {
+    apps = [appToken(kTokenA, token), appToken(kTokenB, tokenB, label: 'Cursor on this PC')];
+    expect(await who('Bearer $token'), (200, '$kTokenA|Claude Code|Claude Code'));
+    // The other app, giving the first one's name: still the other app.
+    expect(await who('Bearer $tokenB'), (200, '$kTokenB|Cursor on this PC|Claude Code'));
+    expect(used, [kTokenA, kTokenB]);
+  });
+
+  test('a removed app\'s token is refused (401) at its next call and the other still works; one added is served: '
+      'no restart', () async {
+    apps = [appToken(kTokenA, token), appToken(kTokenB, tokenB, label: 'Cursor')];
+    expect((await who('Bearer $token')).$1, 200);
+    expect((await who('Bearer $tokenB')).$1, 200);
+    apps = [apps.last];
+    expect((await who('Bearer $token')).$1, 401);
+    expect((await who('Bearer $tokenB')).$1, 200);
+    const tokenC = 'zmcp_a-third-app-789';
+    expect((await who('Bearer $tokenC')).$1, 401);
+    apps = [...apps, appToken('cccccccccccccccc', tokenC, label: 'Codex')];
+    expect(await who('Bearer $tokenC'), (200, 'cccccccccccccccc|Codex|Claude Code'));
+    expect(used, [kTokenA, kTokenB, kTokenB, 'cccccccccccccccc'], reason: 'a refused request used no token');
+    expect(server.isRunning, isTrue);
+  });
+
+  test('with no AI app added, nothing is served', () async {
+    apps = [];
+    expect((await send()).$1, 401);
+    expect((await send(auth: 'Bearer ')).$1, 401);
+    expect(used, isEmpty);
+  });
+
   test('no token, a wrong one, or one cut short: 401', () async {
     expect((await send(auth: null)).$1, 401);
     expect((await send(auth: 'Bearer nope')).$1, 401);
@@ -107,9 +185,9 @@ void main() {
     expect(mcpOriginIsLocal(null), isTrue);
     expect(mcpOriginIsLocal('http://127.0.0.1:8080'), isTrue);
     expect(mcpOriginIsLocal('file://'), isFalse);
-    expect(mcpTokenMatches('bearer $token', token), isTrue);
-    expect(mcpTokenMatches('Bearer ${token}x', token), isFalse);
-    expect(mcpTokenMatches('Bearer anything', ''), isFalse);
+    expect(mcpTokenOf('bearer $token', apps)?.id, kTokenA);
+    expect(mcpTokenOf('Bearer ${token}x', apps), isNull);
+    expect(mcpTokenOf('Bearer anything', const []), isNull);
     expect(newMcpToken(), startsWith('zmcp_'));
     expect(newMcpToken(), isNot(newMcpToken()));
     expect(newMcpToken().length, greaterThan(40));
@@ -134,7 +212,7 @@ void main() {
   test('a body that does not all arrive in time: 408, and the connection closed', () async {
     final slow = McpServer(
       protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
-      token: token,
+      tokens: () => apps,
       port: 0,
       bodyTimeout: const Duration(milliseconds: 300),
     );
@@ -171,7 +249,7 @@ void main() {
           ),
         ],
       ),
-      token: token,
+      tokens: () => apps,
       port: 0,
       maxRequests: 2,
     );
@@ -207,10 +285,111 @@ void main() {
     expect(await call(), 200, reason: 'served again once the others are done');
   });
 
+  test('a request that is refused takes none of the places: the person\'s apps are served while requests with no '
+      'token hang, and past a few of those the next is refused at once', () async {
+    final held = McpServer(
+      protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
+      tokens: () => apps,
+      port: 0,
+      maxRequests: 2,
+      bodyTimeout: const Duration(seconds: 4),
+    );
+    await held.start();
+    addTearDown(held.stop);
+    // Requests that say a body is coming and send none: no token, a wrong one, another path.
+    final hanging = <Socket>[];
+    addTearDown(() {
+      for (final s in hanging) {
+        s.destroy();
+      }
+    });
+    for (final head in ['POST /mcp', 'POST /mcp', 'POST /other']) {
+      final s = await Socket.connect(InternetAddress.loopbackIPv4, held.boundPort!);
+      s.write('$head HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 100000\r\n\r\n');
+      await s.flush();
+      hanging.add(s);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final c = HttpClient();
+    addTearDown(() => c.close(force: true));
+    final req = await c.postUrl(Uri.parse('http://127.0.0.1:${held.boundPort}/mcp'));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    req.headers.contentType = ContentType.json;
+    req.write('{"jsonrpc":"2.0","id":1,"method":"ping"}');
+    final res = await req.close();
+    await res.drain<void>();
+    expect(res.statusCode, 200, reason: 'an app with its token is served whatever the others do');
+    // More refused requests than are waited for: answered at once, the connection closed.
+    final watch = Stopwatch()..start();
+    final answer = await raw(
+      held.boundPort!,
+      'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100000\r\n\r\n',
+      wait: const Duration(seconds: 3),
+    );
+    expect(answer, startsWith('HTTP/1.1 401'));
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)), reason: 'its body is not waited for');
+  });
+
+  test('the proof that this is ZestSSH, asked with no token: an HMAC of the nonce and the port under each kept '
+      'hash, which a program without them cannot give; never to a web page; a nonce not of its shape refused',
+      () async {
+    apps = [appToken(kTokenA, token), appToken(kTokenB, tokenB)];
+    final nonce = 'ab' * 32;
+    Future<(int, Map<String, Object?>?)> prove(String query, {Map<String, String> headers = const {}}) async {
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:${server.boundPort}$kMcpProofPath?$query'));
+      headers.forEach(req.headers.set);
+      final res = await req.close();
+      final text = await res.transform(utf8.decoder).join();
+      return (res.statusCode, res.statusCode == 200 ? jsonDecode(text) as Map<String, Object?> : null);
+    }
+
+    final (status, json) = await prove('nonce=$nonce');
+    expect(status, 200);
+    String expected(String forToken) => Hmac(sha256, utf8.encode(mcpTokenHash(forToken)))
+        .convert(utf8.encode('$kMcpProofLabel\n127.0.0.1:${server.boundPort}\n$nonce'))
+        .toString();
+    expect(json!['proofs'], unorderedEquals([expected(token), expected(tokenB)]));
+    expect(json['proofs'], isNot(contains(expected('zmcp_a-guess'))));
+    expect(used, isEmpty, reason: 'no token came: no app called');
+
+    expect((await prove('nonce=$nonce', headers: {'origin': 'https://example.com'})).$1, 403);
+    expect((await prove('nonce=$nonce', headers: {'host': 'example.com'})).$1, 403);
+    expect((await prove('nonce=short')).$1, 400);
+    expect((await prove('')).$1, 400);
+    final (post, _) = await send(path: kMcpProofPath, auth: null);
+    expect(post, 405);
+  });
+
+  test('ZestSSH\'s own bridge (tool/mcpb) takes this server\'s proof, and only then sends its token', () async {
+    final node = Platform.isWindows ? 'node.exe' : 'node';
+    try {
+      await Process.run(node, ['--version']);
+    } on ProcessException {
+      markTestSkipped('Node is not installed: the bridge is tested in tool/mcpb/test/bridge_proof_test.mjs');
+      return;
+    }
+    final bridge = await Process.start(node, ['tool/mcpb/bundle/server/index.js'],
+        environment: {'ZESTSSH_TOKEN': token, 'ZESTSSH_PORT': '${server.boundPort}'});
+    addTearDown(bridge.kill);
+    unawaited(bridge.stderr.drain<void>());
+    final lines = bridge.stdout.transform(utf8.decoder).transform(const LineSplitter());
+    bridge.stdin.writeln(jsonEncode({
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'tools/call',
+      'params': {'name': 'who', 'arguments': <String, Object?>{}},
+    }));
+    await bridge.stdin.flush();
+    final reply = jsonDecode(await lines.first.timeout(const Duration(seconds: 15))) as Map<String, Object?>;
+    final text = (((reply['result'] as Map)['content'] as List).first as Map)['text'];
+    expect(text, startsWith('$kTokenA|'), reason: 'the bridge proved this server and was served with its token');
+    expect(used, [kTokenA]);
+  });
+
   test('a port in use: start throws, so Settings can say so', () async {
     final other = McpServer(
       protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
-      token: token,
+      tokens: () => apps,
       port: server.boundPort!,
     );
     await expectLater(other.start(), throwsA(isA<SocketException>()));

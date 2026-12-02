@@ -302,7 +302,13 @@ class _AutomationWorkflowsViewState
 
   // ── Persistence ────────────────────────────────────────────────────
 
-  Future<bool> _save() async {
+  /// The save going now: a second press of Save while it goes gets its answer and saves nothing
+  /// more (a new workflow got a new id at each press until the first had saved: two were added).
+  Future<bool>? _saving;
+
+  Future<bool> _save() => _saving ??= _saveOnce().whenComplete(() => _saving = null);
+
+  Future<bool> _saveOnce() async {
     final l10n = AppLocalizations.of(context)!;
     final nameErr = _controller.validateName(l10n);
     if (nameErr != null) {
@@ -407,6 +413,8 @@ class _AutomationWorkflowsViewState
     // Its variables, and its risky commands: asked before anything runs.
     final ready = await workflowReadyToRun(context, runnable);
     if (ready == null || !mounted) return;
+    // A Script step's plan looked at again: what it kept, here too.
+    _controller.notePlansSeen(ready);
 
     final service = ref.read(workflowServiceProvider);
     final ran = _ranAs = _RanAs(id);
@@ -489,6 +497,12 @@ class _AutomationWorkflowsViewState
     _reconcileSelection();
     // The page head's New workflow.
     ref.listen<int>(automationNewWorkflowProvider, (_, _) => _createNew(narrow: _narrow));
+    // The events of the workflow open here, turned off in the list or for starting too often.
+    ref.listen<List<Workflow>>(workflowsProvider, (_, next) {
+      final id = _controller.original?.id;
+      final now = next.where((w) => w.id == id).firstOrNull;
+      if (now != null) _controller.eventsNow(now.onEvents);
+    });
     // The redundant ZestPageHeader ("Automation" + "N workflows, M scheduled")
     // was removed here: the outer AutomationView already renders the
     // "Automation" title, engine toggle and tab bar, so a second big title was

@@ -57,16 +57,6 @@ class ForegroundService {
     }
   }
 
-  /// Update the notification to reflect the current connection count.
-  static Future<void> updateCount(int count) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod('updateCount', {'count': count});
-    } catch (e) {
-      AppLogger.error('Failed to update foreground service count', e);
-    }
-  }
-
   /// Stop the foreground service (no active connections remaining).
   static Future<void> stop() async {
     debugCalls?.call('stopService', const {});

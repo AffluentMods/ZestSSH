@@ -5,7 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:zestssh/services/account/device_approvals.dart';
-import 'package:zestssh/services/account/device_sessions.dart';
+import 'package:zestssh/services/account/device_sessions.dart';
+import '../../helpers/contract_sign_in.dart';
 
 /// Approving a new device, the app's client against the REAL server routes
 /// (ZestSSH Cloud's routes/device_approvals.js) on a real Postgres (3.0):
@@ -42,8 +43,7 @@ void main() {
     final firebase = 'fb:$uid:${now()}:${now()}';
     final phoneSession = await DeviceSessionsApi(client: client, baseUrl: base, bearer: () async => firebase)
         .register(const DeviceLabels(platform: 'android'));
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'}, body: jsonEncode({'id_token': firebase}));
+    final r = await contractSignIn(client, base, firebase);
     expect(r.statusCode, 200, reason: r.body);
     final desktopToken = (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
     return (

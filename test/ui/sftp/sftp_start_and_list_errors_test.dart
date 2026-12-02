@@ -2,28 +2,21 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
-import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/sftp_error_messages.dart';
-import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/ui/screens/sftp/session_ready.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
-import 'package:zestssh/ui/widgets/error_details_panel.dart';
 import 'package:zestssh/utils/error_translator.dart' as translator show ConnectionError, saidByApp;
 
-/// SFTP that could not be started, a session that never became ready for a
-/// file pane, and a phone's folder that could not be listed say why in the
-/// app's language, with their details (3.0). They said
-/// "SFTP error:" or "Failed to initialize SFTP:" and the raw error, English
-/// made up on the spot ("Session vanished"), or a guess from words in the
-/// raw error; and a phone's Retry after its home folder was not found listed
-/// "/" instead.
+/// SFTP that could not be started and a session that never became ready for
+/// a file pane say why in the app's language, with their details (3.0). They
+/// said "SFTP error:" or "Failed to initialize SFTP:" and the raw error,
+/// English made up on the spot ("Session vanished"), or a guess from words in
+/// the raw error. (A folder that could not be listed, and its Retry, are in
+/// pane_failures_test.dart: a phone's files are the panes too.)
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
   setUp(() => L10nGlobal.update(en));
@@ -181,95 +174,4 @@ void main() {
       expect((await notReady(() => connecting, timeout: Duration.zero)).said, de.sftpSessionNotConnectedYet);
     });
   });
-
-  group('a phone\'s folder', () {
-    late SharedPreferences prefs;
-    setUp(() async {
-      SharedPreferences.setMockInitialValues({});
-      prefs = await SharedPreferences.getInstance();
-    });
-
-    Future<void> open(WidgetTester tester, _Sftp sftp) async {
-      await tester.pumpWidget(ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: SftpBrowserScreen(key: ObjectKey(sftp), sftp: sftp, connectionLabel: 'web-01'),
-        ),
-      ));
-      await tester.pump();
-      await tester.pump();
-    }
-
-    String said(WidgetTester tester) =>
-        tester.widget<Text>(find.byKey(const ValueKey('sftp-browser-error'))).data!;
-
-    testWidgets('a home folder not found says why, and Retry looks for it again', (tester) async {
-      final sftp = _Sftp()..homeErrors.add(SftpStatusError(SftpStatusCode.permissionDenied, 'Permission denied'));
-      await open(tester, sftp);
-      expect(said(tester), "Permission denied: your account can't open \"Home\" on the server.");
-      final report = tester.widget<ErrorDetailsPanel>(find.byType(ErrorDetailsPanel)).report;
-      expect(report, contains('Where: Files: finding the home folder\n'));
-      expect(report, contains('Error: '));
-      expect(sftp.listed, isEmpty);
-
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
-      expect(sftp.homeAsked, 2);
-      expect(sftp.listed, ['/home/demo']);
-      expect(find.byKey(const ValueKey('sftp-browser-error')), findsNothing);
-      expect(find.byType(ErrorDetailsPanel), findsNothing);
-    });
-
-    testWidgets('a folder not listed says why about it, with its report; Retry lists it again', (tester) async {
-      final sftp = _Sftp()..listErrors.add(const SocketException('Connection reset by peer'));
-      await open(tester, sftp);
-      expect(said(tester), 'The connection to the server was lost.');
-      final report = tester.widget<ErrorDetailsPanel>(find.byType(ErrorDetailsPanel)).report;
-      expect(report, contains('What: The connection to the server was lost.\n'));
-      expect(report, contains('Where: Files: listing a folder\n'));
-      expect(report, isNot(contains('/home/demo')));
-
-      final denied = _Sftp()..listErrors.add(SftpStatusError(SftpStatusCode.permissionDenied, 'Permission denied'));
-      await open(tester, denied);
-      expect(said(tester), "Permission denied: your account can't open \"demo\" on the server.");
-      final deniedReport = tester.widget<ErrorDetailsPanel>(find.byType(ErrorDetailsPanel)).report;
-      expect(deniedReport, contains("What: Permission denied: your account can't open the item on the server.\n"));
-      expect(deniedReport, isNot(contains('demo')));
-
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
-      expect(denied.homeAsked, 1);
-      expect(denied.listed, ['/home/demo', '/home/demo']);
-      expect(find.byKey(const ValueKey('sftp-browser-error')), findsNothing);
-    });
-  });
-}
-
-/// An SFTP connection whose home folder and listings fail as told, once each.
-class _Sftp implements SftpService {
-  final List<Object> homeErrors = [];
-  final List<Object> listErrors = [];
-  int homeAsked = 0;
-  final List<String> listed = [];
-
-  @override
-  Future<String> getHomeDirectory() async {
-    homeAsked++;
-    if (homeErrors.isNotEmpty) throw homeErrors.removeAt(0);
-    return '/home/demo';
-  }
-
-  @override
-  Future<List<SftpEntry>> listDirectory(String path) async {
-    listed.add(path);
-    if (listErrors.isNotEmpty) throw listErrors.removeAt(0);
-    return const [];
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('not in this test');
 }

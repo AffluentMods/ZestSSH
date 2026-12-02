@@ -169,8 +169,9 @@ List<String> templateStepLines(WorkflowTemplate template, AppLocalizations l10n)
         WorkflowStepType.snippet => snippet?.command ?? s.snippetName ?? '',
         WorkflowStepType.execute => (s.command ?? '').split('\n').first,
         WorkflowStepType.notify => l10n.autoTplStepNotify(s.command ?? ''),
-        // No template waits; a label is all a wait would say.
-        WorkflowStepType.delay => s.label ?? '',
+        // No template waits, runs a script or is of a newer kind; a label is
+        // all those would say.
+        WorkflowStepType.delay || WorkflowStepType.script || WorkflowStepType.newer => s.label ?? '',
       },
   ]..removeWhere((line) => line.isEmpty);
 }

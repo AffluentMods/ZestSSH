@@ -48,6 +48,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
   }
 
+  testWidgets('review: a draft whose only change is line endings is recovered', (tester) async {
+    final drafts = _Drafts();
+    final file = FakeEditorSource('/settings.ini', text: 'setting=1\n');
+    drafts.kept[file.identity] = EditorDraft(text: 'setting=1\n', encoding: 'utf8', lineBreak: 'crlf',
+        baseHash: sha256Of(file.bytes), keptAt: DateTime.now());
+    await open(tester, drafts, file);
+    expect(find.byKey(const ValueKey('editor-unsaved')), findsOneWidget);
+    expect(drafts.kept.containsKey(file.identity), isTrue);
+  });
+
   testWidgets('a change is kept as a draft a few seconds later, with what it is written in and the file it was typed over', (tester) async {
     final drafts = _Drafts();
     final f = FakeEditorSource('/etc/postgresql/16/main/postgresql.conf', hostLabel: 'db-primary', text: 'port = 5432\n');

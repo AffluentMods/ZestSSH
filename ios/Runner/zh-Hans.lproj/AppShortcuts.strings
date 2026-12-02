@@ -8,3 +8,7 @@
 "Connect to server with ${applicationName}" = "用${applicationName}连接服务器";
 "SSH connect with ${applicationName}" = "用${applicationName}进行 SSH 连接";
 "Open SSH connection with ${applicationName}" = "用${applicationName}打开 SSH 连接";
+"Run workflow with ${applicationName}" = "用${applicationName}运行工作流";
+"Run a saved workflow with ${applicationName}" = "用${applicationName}运行已保存的工作流";
+"Run command on several servers with ${applicationName}" = "用${applicationName}在多台服务器上运行命令";
+"Run batch command with ${applicationName}" = "用${applicationName}运行批量命令";

@@ -1,0 +1,108 @@
+ZestSSH's copy of rquickjs-sys (this folder) is a fork of the crate as published.
+
+  rquickjs-sys 0.14.0, https://github.com/DelSkayn/rquickjs (sys)
+  Copyright (c) 2020 Mees Delzenne, Copyright (c) 2025 Rquickjs Contributors
+  Licensed under the MIT license: LICENSE beside this file is the rquickjs project's own (the
+  published crate carries none of its own).
+
+  It carries QuickJS-ng 0.18.0 (quickjs/), https://github.com/quickjs-ng/quickjs
+  Copyright (c) 2017-2026 Fabrice Bellard, Copyright (c) 2017-2024 Charlie Gordon,
+  Copyright (c) 2023-2026 Ben Noordhuis, Copyright (c) 2023-2026 Saul Ibarra Corretge
+  Licensed under the MIT license: LICENSE-QUICKJS beside this file is quickjs/LICENSE.
+
+Forked on 22 November 2026 by Affluent Labs LLC for ZestSSH (5.0, scripting: the cargo feature
+`script` of zest_native), and used in place of the crates.io package through [patch.crates-io] in
+zest_native's Cargo.toml. What came from the crate stays under its licence; our change follows this
+folder's licence too (MIT).
+
+What changed against 0.14.0, and nothing else:
+
+  - quickjs/ (24 November 2026, after a security review): QuickJS-ng 0.18.0
+    as published, in place of the copy the crate bundles (a commit between 0.16.2 and 0.18.0). The
+    crate's copy let a five-line script end the whole app: a WeakMap holding a symbol as a key and
+    as a value made the engine call abort() as the runtime was freed (quickjs-ng #1844). 0.18.0 also
+    ends a leak in JSON.stringify and an endless loop when memory ran out in unicode_script. Its API
+    differs from the crate's bindings in three places, each followed here:
+      - JSValueUnion's int32 became uint64, written whole (the value in its low 32 bits): the
+        union in src/bindings (the targets that have one; 32-bit ones box values in a double) and
+        src/inlines/ptr_64.rs (JS_VALUE_GET_INT, JS_VALUE_GET_BOOL, JS_MKVAL) follow it;
+      - the interrupt handler is given the JSContext in place of the JSRuntime: the bindings keep
+        the old type, as rquickjs-core's handler ignores that argument and both are pointers (and
+        its type is what rquickjs-core 0.14 compiles against);
+      - JS_LoadModule gained the import's attributes: quickjs.c and quickjs.h keep the three
+        arguments rquickjs 0.14 passes, with none (nothing in quickjs.c calls it, and ZestSSH loads
+        no modules). Marked "ZestSSH".
+    The functions 0.18 added have no bindings; nothing here uses them.
+    Checked on 24 November 2026 against 0.18.0's own quickjs.h (a security review), by
+    text, as no bindgen or libclang was at hand: in each of the twelve files of src/bindings, every
+    one of the 260 functions has the header's parameter and return types (sizes and pointers
+    included), and every struct (JSValue, JSMallocFunctions, JSMemoryUsage, JSPropertyEnum,
+    JSPropertyDescriptor, JSClassDef, JSClassExoticMethods, JSEvalOptions, JSSABTab,
+    JSCFunctionListEntry and its union) and every callback type has the header's fields and
+    parameters, but for the interrupt handler's first argument noted above. Still to do: bindgen run
+    on 0.18.0's header in CI, its output diffed with these files, so that a later update is checked
+    the same way by machine.
+
+  - src/bindings: the crate ships Rust bindings for some targets only, and none for Android or iOS
+    (the `bindgen` feature generates them at build time, which needs libclang on every machine that
+    builds the app). Six files were added, each a copy of the bundled bindings of the same CPU and
+    the same C ABI, with a line at its top that says so: aarch64-linux-android.rs and
+    x86_64-linux-android.rs from the 64-bit Linux ones (aarch64-unknown-linux-gnu.rs and
+    x86_64-unknown-linux-gnu.rs, which are identical to each other), armv7-linux-androideabi.rs from
+    armv7-unknown-linux-gnueabihf.rs (the crate's armv7-unknown-linux-gnueabi.rs is of an older
+    QuickJS, and was not used), aarch64-apple-ios.rs and aarch64-apple-ios-sim.rs from
+    aarch64-apple-darwin.rs, x86_64-apple-ios.rs from x86_64-apple-darwin.rs. The bindings hold no
+    va_list and no long double, the only C types whose layout differs between these pairs, and
+    they carry bindgen's compile-time checks of every struct's size and alignment. The Android
+    bindings were checked on the x86_64 emulator by zest_native's script tests (see
+    packages/zest_native/rust/src/script).
+  - quickjs/quickjs.c (23 November 2026, after a security review): the string searches are naive
+    (n times m characters compared) and never asked QuickJS's interrupt handler, so a script that
+    was stopped, or ran past its time, could not end inside one (zest_native's Stop and time limit
+    are that handler). They now ask it about every 65,536 characters compared, as bytecode does,
+    and end with QuickJS's own "interrupted" error where it says to stop. Added: the macro
+    ZEST_SEARCH_POLL and the function zest_search_work. Changed: string_indexof (it takes the
+    context, and gives -2 when interrupted), js_string_indexOf (indexOf, lastIndexOf),
+    js_string_includes (includes, startsWith, endsWith), and the two callers of string_indexof,
+    js_string_replace (replace, replaceAll) and js_string_split. And the same day, after a second
+    review: the generic path (an array-like's element, not a fast array's) of JS_TryGetPropertyInt64
+    and JS_GetPropertyInt64 asks the handler too (js_poll_interrupts), so the loops over a length
+    the script sets with no memory behind it ({ length: 2 ** 40 }, new Array(2 ** 32 - 1)) end at
+    Stop and the time limit: join and toString, reverse, sort's first loop, JS_CopySubArray
+    (copyWithin, unshift, shift, splice), JS_FlattenIntoArray (flat, flatMap), concat of a spreadable
+    array-like, JSON.stringify of a sparse array, and the rest that read elements this way.
+    And after a security review, carried onto 0.18.0 with the
+    rest: the writes and deletes of an element by its index (JS_SetPropertyInt64,
+    JS_DefinePropertyValueInt64, JS_DeletePropertyInt64) ask the handler too, so fill over an
+    object whose prototype is a typed array (a write there stores nothing, so the loop costs no
+    memory) ends at Stop and the time limit. Each change is marked "ZestSSH" in a comment. Nothing else in quickjs/ was changed.
+  - quickjs/ (26 November 2026, after a review of 5.0): Stop and the time limit were seen only when
+    the interrupt handler was next asked, once in 10,000 jumps and calls however long each took (a
+    loop of calls on a large string ran for minutes past both), and two native loops never asked it.
+    Changed: JS_INTERRUPT_COUNTER_INIT is 100 (was 10000); JSRuntime holds two byte pointers,
+    zest_stop_now and zest_time_up, set by the new JS_SetZestPollFlags (declared in quickjs.h) and
+    read by js_poll_interrupts, which asks the handler at once while either byte is not zero
+    (zest_native sets one at Stop and the other from a thread when the run's time is up); the Proxy
+    ownKeys trap's duplicate check and its check of the target's keys (js_proxy_get_own_property_names,
+    each key against all before it) ask the handler at every key; js_string_normalize throws
+    "out of memory" where unicode_normalize failed (it returned an exception with no value).
+    libunicode.c: sort_cc sorts a run of more than ZEST_SORT_CC_INSERTION_MAX (32) combining marks
+    with zest_sort_cc_run, a stable counting sort by combining class in time as long as the run (the
+    insertion sort took time squared on a run out of order, with no poll: String.prototype.normalize
+    and localeCompare of a few megabytes held a run for hours); a shorter run is sorted as before.
+    sort_cc takes the allocator and returns -1 where memory ran out, which unicode_normalize gives
+    as its failure. Each change is marked "ZestSSH".
+  - build.rs (the same day): one line, `cargo:rerun-if-changed=quickjs`, so that a change to the C
+    sources compiles them again (the crate's build script names only environment variables, so a
+    build kept the C it had compiled before).
+  - Left out, as no build of ZestSSH compiles them: the bindings of the other targets, the WASI
+    C library (vendor/wasi-libc, for wasm32-wasi targets only), and of quickjs/ the tests, the
+    documentation, the examples, quickjs-libc (its file system, processes and timers) and the
+    command-line tools. build.rs, src/lib.rs, src/inlines and the sources build.rs compiles are as
+    published, but for the two changes above.
+
+When rquickjs is raised: copy the six bindings files again from the new crate (and check that their
+pairs are still identical where this says they are), take the QuickJS-ng it bundles or a newer one
+(compare its quickjs.h with the bindings, as above), apply the quickjs.c changes again (or drop those
+QuickJS-ng has come to make itself), and run zest_native's script tests on Windows, Linux and the
+Android emulator.

@@ -17,6 +17,7 @@ import '../state/workflow_run_controller.dart';
 import 'package:zestssh/ui/widgets/tab_focus_traversal.dart';
 import 'run_output_drawer.dart';
 import 'step_card.dart';
+import 'workflow_events_section.dart';
 
 /// The right-hand detail pane of the 1.7 Automation master/detail. Composes a
 /// [ZestDetailScaffold] (sticky footer, dirty dot, close X) with the workflow
@@ -227,6 +228,15 @@ class _WorkflowForm extends StatelessWidget {
           Text(
             controller.runsFromOutside ? l10n.autoRunFromOutsideHelp : l10n.autoRunManuallyHelp,
             style: TextStyle(fontSize: 12, height: 1.45, color: ZestTokens.textTertiary),
+          ),
+          const SizedBox(height: 24),
+
+          // ── Starts when ──
+          // The events that start it by itself, none until its person turns one on.
+          WorkflowEventsSection(
+            triggers: controller.onEvents,
+            onChanged: controller.setOnEvents,
+            workflowOn: controller.runsFromOutside,
           ),
           const SizedBox(height: 24),
 

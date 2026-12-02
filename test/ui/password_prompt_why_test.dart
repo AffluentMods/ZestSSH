@@ -167,4 +167,36 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets('the account of a remote screen asked for: "Save for this host", not ticked; a saved password refused: '
+      '"Save this password" ticked, and the answer says so', (tester) async {
+    final account = PasswordPromptRequest(
+        host: 'office-pc', username: '', askUsername: true, completer: Completer<PasswordPromptResult?>());
+    await open(tester, account);
+    expect(find.text(en.passwordPromptSaveForHost), findsOneWidget);
+    expect(find.text(en.passwordPromptSaveToIdentity), findsNothing);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+    await tester.tap(find.text(en.cancel));
+    await tester.pumpAndSettle();
+
+    final refused = PasswordPromptRequest(
+        host: 'desk', username: '', saveByDefault: true, completer: Completer<PasswordPromptResult?>());
+    await open(tester, refused);
+    expect(find.text(en.passwordPromptSaveToIdentity), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.enterText(find.byType(TextField), 'new-pass');
+    await tester.tap(find.text(en.commonConnect));
+    await tester.pumpAndSettle();
+    expect((await refused.completer.future)?.saveToIdentity, isTrue);
+
+    // Nowhere to keep it: nothing offered, nothing ticked.
+    final quick = PasswordPromptRequest(
+        host: 'desk', username: '', offerSave: false, saveByDefault: true, completer: Completer<PasswordPromptResult?>());
+    await open(tester, quick);
+    expect(find.byType(Checkbox), findsNothing);
+    await tester.enterText(find.byType(TextField), 'p');
+    await tester.tap(find.text(en.commonConnect));
+    await tester.pumpAndSettle();
+    expect((await quick.completer.future)?.saveToIdentity, isFalse);
+  });
 }

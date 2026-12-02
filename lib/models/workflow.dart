@@ -17,7 +17,16 @@ enum WorkflowStepType {
   delay('delay', 'Delay'),
 
   /// Fire a local notification with the previous step's output.
-  notify('notify', 'Notify');
+  notify('notify', 'Notify'),
+
+  /// Run one of the person's kept scripts, by its id (5.0).
+  script('script', 'Run Script'),
+
+  /// A step of a kind a newer version of ZestSSH made: kept as it was written
+  /// ([WorkflowStep.kept]), said to need a newer version, and never run. A
+  /// workflow with one does not run at all ([Workflow.needsNewerVersion]): run
+  /// without it, it would be another workflow than the one its person made.
+  newer('', 'Needs a newer version');
 
   const WorkflowStepType(this.key, this.englishName);
 
@@ -28,10 +37,13 @@ enum WorkflowStepType {
   /// in English, whatever the language).
   final String englishName;
 
+  /// The kind [key] names; [newer] for one this version does not know (it
+  /// was taken for a Command step with no command, which a save here then kept
+  /// as that: the step its newer version made was lost).
   static WorkflowStepType fromKey(String key) {
     return WorkflowStepType.values.firstWhere(
-      (e) => e.key == key,
-      orElse: () => WorkflowStepType.execute,
+      (e) => e.key == key && e != newer,
+      orElse: () => WorkflowStepType.newer,
     );
   }
 }
@@ -89,6 +101,96 @@ enum WorkflowOsFamily {
 // ── WorkflowStep ──────────────────────────────────────────────────
 
 /// A single step in a workflow.
+/// What a person said yes to for a workflow's Script step (5.0, steps 4 and
+/// 5), when they looked at its plan: the script's text then, its plan, when,
+/// on which device, and whether the commands it flags may run when nobody is
+/// there. A schedule, a link or another app runs the step only while the
+/// script is still that text; edited since, none of it counts (the tick with
+/// it) until its person looks at the new plan.
+class ScriptStepApproval {
+  const ScriptStepApproval({
+    required this.source,
+    this.plan,
+    this.at,
+    this.device,
+    this.flaggedAllowed = false,
+    this.steps,
+    this.sequence,
+    this.ticked = const [],
+    this.varies = false,
+  });
+
+  /// The script's text (scriptSourceMark).
+  final String source;
+
+  /// Its plan as the person read it (ScriptPlan.mark).
+  final String? plan;
+
+  /// When they said yes.
+  final DateTime? at;
+
+  /// The device they said yes on, by its name (as known hosts name one).
+  final String? device;
+
+  /// "Let these run when nobody is there" was ticked: what the plan listed as
+  /// flagged may run with nobody there. Not ticked, it is refused then.
+  final bool flaggedAllowed;
+
+  /// The marks of the steps the plan showed (ScriptPlanStep.mark): with nobody there, a run sends
+  /// only these (a security review). Null for an approval from before them: with
+  /// nobody there it does not run until its plan is looked at again.
+  final List<String>? steps;
+
+  /// What the plan types, in order, on each host, as one mark (ScriptPlan.sequenceMark): a run
+  /// whose plan types anything else, leaves a piece of it out or types its pieces in another order
+  /// does not run until the plan is looked at again, unless [varies]. Null for an approval from
+  /// before it was kept: its plan is looked at again first.
+  final String? sequence;
+
+  /// The marks of the flagged steps (and those with editing keys) that the tick let run, each with
+  /// what its line held before it (ScriptPlanStep.tickMark): those alone, not whatever else is
+  /// flagged.
+  final List<String> ticked;
+
+  /// "Its commands change from run to run: let it run when nobody is there" was ticked: a run with
+  /// nobody there may send steps the plan did not show, on its hosts, flagged ones only as [ticked].
+  final bool varies;
+
+  Map<String, dynamic> toJson() => {
+        'source': source,
+        if (plan != null) 'plan': plan,
+        if (at != null) 'at': at!.toUtc().toIso8601String(),
+        if (device != null) 'device': device,
+        if (flaggedAllowed) 'flaggedAllowed': true,
+        if (steps != null) 'steps': steps,
+        if (sequence != null) 'sequence': sequence,
+        if (ticked.isNotEmpty) 'ticked': ticked,
+        if (varies) 'varies': true,
+      };
+
+  /// Null where [json] is not one: a missing or broken entry is no approval.
+  static ScriptStepApproval? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final source = json['source'];
+    if (source is! String || source.isEmpty) return null;
+    final plan = json['plan'];
+    final at = json['at'];
+    final device = json['device'];
+    List<String>? marks(Object? list) => list is List ? [for (final m in list) if (m is String) m] : null;
+    return ScriptStepApproval(
+      source: source,
+      plan: plan is String ? plan : null,
+      at: at is String ? DateTime.tryParse(at) : null,
+      device: device is String ? device : null,
+      flaggedAllowed: json['flaggedAllowed'] == true,
+      steps: marks(json['steps']),
+      sequence: json['sequence'] is String ? json['sequence'] as String : null,
+      ticked: marks(json['ticked']) ?? const [],
+      varies: json['varies'] == true,
+    );
+  }
+}
+
 class WorkflowStep {
   final String id;
   final WorkflowStepType type;
@@ -161,6 +263,25 @@ class WorkflowStep {
   /// by [WorkflowOsFamily]'s name. Empty for one command everywhere.
   final Map<String, String> commandsByOs;
 
+  // ── Script steps (5.0, ADDITIVE JSON as above) ──
+
+  /// The kept script a Script step runs (its id: a rename does not lose it).
+  final String? scriptId;
+
+  /// Its name when it was picked: what the step is called where the script is
+  /// not at hand (a list of steps). The run goes by [scriptId].
+  final String? scriptName;
+
+  /// What the person said yes to when they looked at the script's plan
+  /// ([ScriptStepApproval]): a schedule, a link or another app runs the step
+  /// only while the script is still that text. Edited since, it waits for its
+  /// person to look at the new plan once.
+  final ScriptStepApproval? scriptApproval;
+
+  /// A [WorkflowStepType.newer] step as it was written, written back as it is:
+  /// saving the workflow here loses nothing of it.
+  final Map<String, dynamic>? kept;
+
   const WorkflowStep({
     required this.id,
     required this.type,
@@ -180,9 +301,17 @@ class WorkflowStep {
     this.targetGroupId,
     this.targetAll = false,
     this.commandsByOs = const {},
+    this.scriptId,
+    this.scriptName,
+    this.scriptApproval,
+    this.kept,
   });
 
-  /// Whether it runs on a host at all: a wait or a notice does not.
+  /// Whether it is of a kind only a newer version of ZestSSH runs.
+  bool get needsNewerVersion => type == WorkflowStepType.newer;
+
+  /// Whether it runs on a host at all: a wait or a notice does not (nor a
+  /// script, which opens the hosts it names itself).
   bool get usesHosts => type == WorkflowStepType.execute || type == WorkflowStepType.snippet;
 
   /// Whether it is set to run on more than the one host [connectionId] says.
@@ -207,6 +336,10 @@ class WorkflowStep {
         disabled: disabled,
         targetIds: hosts.length == 1 ? const [] : hosts,
         commandsByOs: commandsByOs,
+        scriptId: scriptId,
+        scriptName: scriptName,
+        scriptApproval: scriptApproval,
+        kept: kept,
       );
 
   WorkflowStep copyWith({
@@ -228,6 +361,9 @@ class WorkflowStep {
     String? targetGroupId,
     bool? targetAll,
     Map<String, String>? commandsByOs,
+    String? scriptId,
+    String? scriptName,
+    ScriptStepApproval? scriptApproval,
   }) {
     return WorkflowStep(
       id: id ?? this.id,
@@ -248,10 +384,22 @@ class WorkflowStep {
       targetGroupId: targetGroupId ?? this.targetGroupId,
       targetAll: targetAll ?? this.targetAll,
       commandsByOs: commandsByOs ?? this.commandsByOs,
+      scriptId: scriptId ?? this.scriptId,
+      scriptName: scriptName ?? this.scriptName,
+      scriptApproval: scriptApproval ?? this.scriptApproval,
+      // A step of a newer kind stays that step, whatever is changed of it here.
+      kept: kept,
     );
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson() => kept != null
+      ? {
+          // As it was written; whether it is on is all this version changes of it.
+          for (final e in kept!.entries)
+            if (e.key != 'disabled') e.key: e.value,
+          if (disabled) 'disabled': true,
+        }
+      : {
         'id': id,
         'type': type.key,
         // Only emit a label when the user set one, so unlabeled steps keep a
@@ -274,12 +422,28 @@ class WorkflowStep {
         if (targetGroupId != null) 'targetGroupId': targetGroupId,
         if (targetAll) 'targetAll': targetAll,
         if (commandsByOs.isNotEmpty) 'commandsByOs': commandsByOs,
+        if (scriptId != null) 'scriptId': scriptId,
+        if (scriptName != null) 'scriptName': scriptName,
+        if (scriptApproval != null) 'scriptApproval': scriptApproval!.toJson(),
       };
 
   factory WorkflowStep.fromJson(Map<String, dynamic> json) {
+    final type = WorkflowStepType.fromKey(json['type'] is String ? json['type'] as String : '');
+    if (type == WorkflowStepType.newer) {
+      // What a list of steps shows and whether it is on are read; the rest is
+      // kept whole for the version that made it.
+      final label = json['label'];
+      return WorkflowStep(
+        id: json['id'] as String,
+        type: type,
+        label: label is String ? label : null,
+        disabled: json['disabled'] == true,
+        kept: Map<String, dynamic>.of(json),
+      );
+    }
     return WorkflowStep(
       id: json['id'] as String,
-      type: WorkflowStepType.fromKey(json['type'] as String),
+      type: type,
       label: json['label'] as String?,
       connectionId: json['connectionId'] as String?,
       command: json['command'] as String?,
@@ -299,6 +463,9 @@ class WorkflowStep {
       targetGroupId: json['targetGroupId'] as String?,
       targetAll: json['targetAll'] as bool? ?? false,
       commandsByOs: (json['commandsByOs'] as Map<String, dynamic>?)?.map((k, v) => MapEntry(k, v as String)) ?? const {},
+      scriptId: json['scriptId'] as String?,
+      scriptName: json['scriptName'] as String?,
+      scriptApproval: ScriptStepApproval.fromJson(json['scriptApproval']),
     );
   }
 
@@ -317,11 +484,152 @@ class WorkflowStep {
         return gl10n.wfStepWait(timeoutSeconds);
       case WorkflowStepType.notify:
         return command ?? gl10n.wfStepSendNotification;
+      case WorkflowStepType.script:
+        return scriptName ?? gl10n.wfStepUnknownScript;
+      case WorkflowStepType.newer:
+        return gl10n.wfStepNeedsNewerVersion;
     }
   }
 }
 
 // ── Workflow ──────────────────────────────────────────────────────
+
+/// What can start a workflow by itself besides a schedule, a link or another app (5.0, step 5.5):
+/// something this device saw. A run it starts is a run with nobody there.
+enum WorkflowEvent {
+  hostConnected('host_connected'),
+  sessionClosed('session_closed'),
+  commandFailed('command_failed'),
+  scheduledTaskFailed('scheduled_task_failed'),
+  backupOrSyncFailed('backup_or_sync_failed'),
+  monitorAlert('monitor_alert');
+
+  const WorkflowEvent(this.key);
+
+  /// Its name in what is kept, and in a run's {{event.kind}}.
+  final String key;
+
+  static WorkflowEvent? fromKey(Object? key) => values.where((e) => e.key == key).firstOrNull;
+
+  /// It is of a host: a trigger may watch some hosts or groups.
+  bool get ofAHost => this == hostConnected || this == sessionClosed || this == commandFailed || this == monitorAlert;
+}
+
+/// How many runs one trigger may start in an hour: past it, it is turned off, with a notice.
+const kWorkflowEventMaxPerHour = 6;
+
+/// A workflow's run on an event (5.0, step 5.5): the event, and where it is of a host, the hosts or
+/// groups watched (none: every host of the person's own).
+class WorkflowEventTrigger {
+  const WorkflowEventTrigger({
+    required this.event,
+    this.hostIds = const [],
+    this.groupIds = const [],
+    this.enabled = true,
+    this.maxPerHour = kWorkflowEventMaxPerHour,
+  });
+
+  final WorkflowEvent event;
+  final List<String> hostIds;
+  final List<String> groupIds;
+  final bool enabled;
+  final int maxPerHour;
+
+  WorkflowEventTrigger copyWith({bool? enabled, List<String>? hostIds, List<String>? groupIds}) => WorkflowEventTrigger(
+      event: event,
+      hostIds: hostIds ?? this.hostIds,
+      groupIds: groupIds ?? this.groupIds,
+      enabled: enabled ?? this.enabled,
+      maxPerHour: maxPerHour);
+
+  /// It watches some hosts or groups only (or has a limit of its own): unticked in the editor, it is
+  /// kept, off, so that choice is not lost.
+  bool get hasChoices => hostIds.isNotEmpty || groupIds.isNotEmpty || maxPerHour != kWorkflowEventMaxPerHour;
+
+  /// Whether [triggers] start a run on [event] now.
+  static bool startsOn(List<WorkflowEventTrigger> triggers, WorkflowEvent event) =>
+      triggers.any((t) => t.event == event && t.enabled);
+
+  /// [triggers] with [event] ticked or unticked, as the workflow's editor does it: ticked, every
+  /// trigger of the event is on (a new one, for every host, where there was none); unticked, a
+  /// plain one goes and one with choices of its own stays, off.
+  static List<WorkflowEventTrigger> ticked(List<WorkflowEventTrigger> triggers, WorkflowEvent event, bool on) {
+    if (on) {
+      if (!triggers.any((t) => t.event == event)) return [...triggers, WorkflowEventTrigger(event: event)];
+      return [for (final t in triggers) t.event == event ? t.copyWith(enabled: true) : t];
+    }
+    return [
+      for (final t in triggers)
+        if (t.event != event) t else if (t.hasChoices) t.copyWith(enabled: false),
+    ];
+  }
+
+  /// [form]'s triggers with those turned off whose event the workflow as kept [now] has off and had
+  /// on [before]: an event turned off elsewhere while an editor is open (the list's mark, a trigger
+  /// past its limit) is off in the editor too, and its Save does not turn it back on. What the
+  /// editor ticked meanwhile stays.
+  static List<WorkflowEventTrigger> withTurnedOff(
+    List<WorkflowEventTrigger> form, {
+    required List<WorkflowEventTrigger> before,
+    required List<WorkflowEventTrigger> now,
+  }) {
+    final turnedOff = {
+      for (final e in WorkflowEvent.values)
+        if (startsOn(before, e) && !startsOn(now, e)) e,
+    };
+    if (turnedOff.isEmpty) return form;
+    return [for (final t in form) turnedOff.contains(t.event) ? t.copyWith(enabled: false) : t];
+  }
+
+  /// [triggers] with the hosts and groups set that [event]'s first trigger that is on watches (none
+  /// of either: every host).
+  static List<WorkflowEventTrigger> watching(
+    List<WorkflowEventTrigger> triggers,
+    WorkflowEvent event, {
+    List<String> hostIds = const [],
+    List<String> groupIds = const [],
+  }) {
+    final at = triggers.indexWhere((t) => t.event == event && t.enabled);
+    return [
+      for (final (i, t) in triggers.indexed) i == at ? t.copyWith(hostIds: hostIds, groupIds: groupIds) : t,
+    ];
+  }
+
+  Map<String, dynamic> toJson() => {
+        'event': event.key,
+        if (hostIds.isNotEmpty) 'hostIds': hostIds,
+        if (groupIds.isNotEmpty) 'groupIds': groupIds,
+        if (!enabled) 'enabled': false,
+        if (maxPerHour != kWorkflowEventMaxPerHour) 'maxPerHour': maxPerHour,
+      };
+
+  /// Null where [json] is not one this version knows.
+  static WorkflowEventTrigger? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final event = WorkflowEvent.fromKey(json['event']);
+    if (event == null) return null;
+    List<String> ids(Object? v) => [for (final i in (v is List ? v : const [])) if (i is String && i.isNotEmpty) i];
+    final max = json['maxPerHour'];
+    return WorkflowEventTrigger(
+      event: event,
+      hostIds: ids(json['hostIds']),
+      groupIds: ids(json['groupIds']),
+      enabled: json['enabled'] != false,
+      maxPerHour: max is int && max >= 1 && max <= 60 ? max : kWorkflowEventMaxPerHour,
+    );
+  }
+
+  static List<WorkflowEventTrigger> listFromJson(String? text) {
+    if (text == null || text.isEmpty) return const [];
+    try {
+      final list = jsonDecode(text);
+      if (list is! List) return const [];
+      return [for (final j in list) ?WorkflowEventTrigger.fromJson(j)];
+    } catch (_) {
+      return const [];
+    }
+  }
+}
 
 /// A workflow is a named sequence of steps that execute on servers.
 class Workflow {
@@ -345,6 +653,13 @@ class Workflow {
   /// Send a local notification when the workflow completes successfully.
   final bool notifyOnSuccess;
 
+  /// The events that start it (5.0, step 5.5).
+  final List<WorkflowEventTrigger> onEvents;
+
+  /// Whether a step of it that is on is of a kind only a newer version of
+  /// ZestSSH runs: then it does not run here at all.
+  bool get needsNewerVersion => steps.any((s) => s.needsNewerVersion && !s.disabled);
+
   const Workflow({
     required this.id,
     required this.name,
@@ -356,6 +671,7 @@ class Workflow {
     this.lastRunAt,
     this.notifyOnFailure = true,
     this.notifyOnSuccess = false,
+    this.onEvents = const [],
   });
 
   /// Create a new empty workflow with a generated UUID.
@@ -383,6 +699,7 @@ class Workflow {
     DateTime? lastRunAt,
     bool? notifyOnFailure,
     bool? notifyOnSuccess,
+    List<WorkflowEventTrigger>? onEvents,
   }) {
     return Workflow(
       id: id ?? this.id,
@@ -395,6 +712,7 @@ class Workflow {
       lastRunAt: lastRunAt ?? this.lastRunAt,
       notifyOnFailure: notifyOnFailure ?? this.notifyOnFailure,
       notifyOnSuccess: notifyOnSuccess ?? this.notifyOnSuccess,
+      onEvents: onEvents ?? this.onEvents,
     );
   }
 
@@ -409,6 +727,7 @@ class Workflow {
         'lastRunAt': lastRunAt?.toIso8601String(),
         'notifyOnFailure': notifyOnFailure,
         'notifyOnSuccess': notifyOnSuccess,
+        if (onEvents.isNotEmpty) 'onEvents': [for (final t in onEvents) t.toJson()],
       };
 
   factory Workflow.fromJson(Map<String, dynamic> json) {
@@ -427,6 +746,7 @@ class Workflow {
           : null,
       notifyOnFailure: json['notifyOnFailure'] as bool? ?? true,
       notifyOnSuccess: json['notifyOnSuccess'] as bool? ?? false,
+      onEvents: [for (final t in (json['onEvents'] is List ? json['onEvents'] as List : const [])) ?WorkflowEventTrigger.fromJson(t)],
     );
   }
 

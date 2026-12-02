@@ -39,6 +39,14 @@ pub const MAX_POINTER_SIDE: u16 = 384;
 /// server named, each with its own shape.
 pub const POINTER_CACHE_SIZE: u16 = 32;
 
+/// ZestSSH: how many times the picture's pixels the bitmaps of one PDU may come to in all, each
+/// rectangle counted as the bitmap it names (`width * height`: what decoding it costs, before a
+/// pixel is drawn). A server's rectangles lie beside each other, so a real update comes to the
+/// picture once at most. Without a ceiling one update of 65,535 rectangles, each the whole
+/// screen in 18 bytes with no data (an empty RLE stream is a valid picture of zeros), was
+/// minutes of filling and painting inside one call, which the application cannot stop.
+pub const MAX_BITMAP_COVER: u64 = 4;
+
 /// ZestSSH: whether a pointer shape of this size may be decoded and kept at this place.
 fn pointer_fits(cache_index: u16, width: u16, height: u16) -> bool {
     cache_index < POINTER_CACHE_SIZE && width <= MAX_POINTER_SIDE && height <= MAX_POINTER_SIDE
@@ -163,6 +171,8 @@ pub struct Processor {
     /// repeatedly triggering redraw traffic.
     bitmap_recovery_requested: bool,
     bitmap_recovery_pending: bool,
+    /// ZestSSH: the pixels of the bitmaps of the PDU being read ([MAX_BITMAP_COVER]).
+    bitmap_pixels: u64,
     #[cfg(feature = "qoiz")]
     qoiz_decompressor: qoiz::Decompressor,
 }
@@ -201,6 +211,9 @@ impl Processor {
         }
 
         let mut input = ReadCursor::new(input);
+
+        // ZestSSH: the count is for all the bitmap updates of this PDU together.
+        self.bitmap_pixels = 0;
 
         let header = decode_cursor::<FastPathHeader>(&mut input).map_err(SessionError::decode)?;
         trace!(fast_path_header = ?header, "Received Fast-Path packet");
@@ -283,7 +296,7 @@ impl Processor {
             }
             Ok(FastPathUpdate::Bitmap(bitmap_update)) => {
                 trace!("Received bitmap update");
-                let updates = self.process_bitmap_update(image, bitmap_update)?;
+                let updates = self.bitmap_update(image, bitmap_update)?;
                 processor_updates.extend(updates);
             }
             Ok(FastPathUpdate::Pointer(update)) => {
@@ -373,13 +386,27 @@ impl Processor {
     }
 
     /// Process a bitmap update, shared between fast-path and slow-path pipelines.
+    ///
+    /// ZestSSH: a slow-path PDU carries one bitmap update, so its count for [MAX_BITMAP_COVER]
+    /// starts here; a fast-path PDU's starts in [Processor::process], for all its updates.
     pub fn process_bitmap_update(
+        &mut self,
+        image: &mut DecodedImage,
+        bitmap_update: BitmapUpdateData<'_>,
+    ) -> SessionResult<Vec<UpdateKind>> {
+        self.bitmap_pixels = 0;
+        self.bitmap_update(image, bitmap_update)
+    }
+
+    fn bitmap_update(
         &mut self,
         image: &mut DecodedImage,
         bitmap_update: BitmapUpdateData<'_>,
     ) -> SessionResult<Vec<UpdateKind>> {
         let mut buf = Vec::new();
         let mut update_kind = UpdateKind::None;
+        // ZestSSH: see [MAX_BITMAP_COVER].
+        let most_pixels = MAX_BITMAP_COVER * u64::from(image.width()) * u64::from(image.height());
 
         for update in bitmap_update.rectangles {
             trace!("{update:?}");
@@ -389,6 +416,14 @@ impl Processor {
                 self.request_bitmap_recovery();
                 continue;
             };
+            // ZestSSH: counted before the bitmap is decoded.
+            self.bitmap_pixels += u64::from(update.width) * u64::from(update.height);
+            if self.bitmap_pixels > most_pixels {
+                return Err(reason_err!(
+                    "Fast-Path",
+                    "the server's bitmaps cover the screen more than {MAX_BITMAP_COVER} times in one message"
+                ));
+            }
             buf.clear();
 
             let apply_bitmap =
@@ -972,6 +1007,7 @@ impl ProcessorBuilder {
             palette: Palette::system_default(),
             bitmap_recovery_requested: false,
             bitmap_recovery_pending: false,
+            bitmap_pixels: 0,
             #[cfg(feature = "qoiz")]
             qoiz_decompressor: qoiz::Decompressor::default(),
         }

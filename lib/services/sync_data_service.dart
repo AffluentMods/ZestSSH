@@ -4,7 +4,17 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/drift.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/features/button_bar/button_bar.dart' show ButtonBarScope, sanitizeButtons;
+import 'package:zestssh/features/highlights/highlight_sets.dart'
+    show decodeHighlightRules, decodeHighlightScopes, encodeHighlightRules, encodeHighlightScopes, kHighlightSetNameMax;
+import 'package:zestssh/features/highlights/highlight_style.dart' show TriggerHighlightStyle;
+import 'package:zestssh/features/triggers/trigger_action.dart' show TriggerAct;
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/logon_actions/logon_actions.dart';
+import 'package:zestssh/features/session_logs/host_log_setting.dart';
+import 'package:zestssh/features/scripting/saved_scripts.dart';
+import 'package:zestssh/features/scripting/host_scope.dart' show HostScope;
 import 'package:zestssh/core/models/host_icon_color.dart';
 import 'package:zestssh/core/models/host_icon_limits.dart';
 import 'package:zestssh/features/cloud_import/cloud_plan.dart';
@@ -273,6 +283,45 @@ Value<String?> _localProgramFrom(Map<dynamic, dynamic> map, String protocol) =>
         ? const Value.absent()
         : Value(_localProgramOpt(map['localProgram'], protocol));
 
+/// A host's or a network rule's proxy as a row from the blob ([map]) writes
+/// it over the one here (5.0). A version before 5.0 does not know the field
+/// and sends the row without it: the key missing is no word on the proxy,
+/// which stays as it is here (absent). A value is kept as what
+/// `ProxySetting` reads from it, and one it cannot read (of a kind a later
+/// version made) as it came, so the host is refused here rather than dialled
+/// directly ([ProxySetting.keepFromOutside]). A proxy taken away
+/// travels as `{"type":"none"}` (or `inherit`), never as a missing key.
+Value<String?> _proxyFrom(Map<dynamic, dynamic> map) =>
+    map.containsKey('proxy') ? Value(ProxySetting.keepFromOutside(map['proxy'])) : const Value.absent();
+
+/// A host's logon actions as a row from the blob ([map]) writes them over
+/// those here (5.0). A version before 5.0 sends the row without the key: no
+/// word on them, which stay as they are here (absent). Null takes them away;
+/// a value is kept only as `LogonActions` reads it. One this version cannot
+/// read (a later format, a step it does not know) leaves those here as they
+/// are too: dropped, steps after it would type into the wrong prompt, and
+/// written as nothing, it would take away what this device runs.
+Value<String?> _logonActionsFrom(Map<dynamic, dynamic> map) {
+  if (!map.containsKey('logonActions')) return const Value.absent();
+  final v = map['logonActions'];
+  if (v == null) return const Value(null);
+  final kept = LogonActions.sanitize(v);
+  return kept == null ? const Value.absent() : Value(kept);
+}
+
+/// A host's or a group's session log (5.0) as a row from the blob ([map])
+/// writes it over the one here. A version before 5.0 sends the row without
+/// the key: no word on it, which stays as it is here (absent). Null takes it
+/// away; a value is kept only as `HostLogSetting` reads it, and one this
+/// version cannot read leaves the one here as it is.
+Value<String?> _sessionLogFrom(Map<dynamic, dynamic> map) {
+  if (!map.containsKey('sessionLog')) return const Value.absent();
+  final v = map['sessionLog'];
+  if (v == null) return const Value(null);
+  final kept = HostLogSetting.sanitize(v);
+  return kept == null ? const Value.absent() : Value(kept);
+}
+
 String? _capTextOpt(dynamic v, int maxLen) {
   final s = _strOpt(v);
   return s == null ? null : _capText(s, maxLen);
@@ -395,6 +444,9 @@ class SyncDataService {
   /// itself never leaves secure storage.
   static String contentFingerprint(
       Map<String, dynamic> data, List<int> keyBytes) {
+    // What 5.0 added to rows older versions carry too, in its rows: the same
+    // content is the same fingerprint however it travelled ([rowExtrasKey]).
+    data = withRowExtrasJoined(data);
     const keys = [
       'connections',
       // FTPS hosts (3.4), beside the others ([gatherAll]).
@@ -447,10 +499,19 @@ class SyncDataService {
       // A host's other accounts (v22), `{connectionId: [identityIds in order]}`:
       // the same, for a change of accounts only.
       'host_accounts',
+      // Scripts (5.0), only while there is one, as remote screens: a person
+      // with none keeps the fingerprint they had, and the update pushes
+      // nothing by itself.
+      scriptsKey,
+      // Button bars (5.0), the same: only while there is one.
+      buttonBarsKey,
+      // Highlight sets (5.0), the same.
+      highlightSetsKey,
     ];
     final stable = {
       for (final k in keys)
-        if ((k != screenHostsKey && k != rdpHostsKey) || (data[k] is List && (data[k] as List).isNotEmpty))
+        if ((k != screenHostsKey && k != rdpHostsKey && k != scriptsKey && k != buttonBarsKey && k != highlightSetsKey) ||
+            (data[k] is List && (data[k] as List).isNotEmpty))
           k: _scrubVolatile(data[k]),
     };
     final mac = crypto.Hmac(crypto.sha256, keyBytes);
@@ -493,6 +554,9 @@ class SyncDataService {
   /// forward and a network), which is the same on every device where its id
   /// need not be.
   static Iterable<({String name, Map row, Object? extra})> _itemsOf(Map<String, dynamic> data) sync* {
+    // A row holds what 5.0 added to it too, which travels beside it
+    // ([rowExtrasKey]): a change of that alone is a change of the item.
+    data = withRowExtrasJoined(data);
     Map byId(String key) => data[key] is Map ? data[key] as Map : const {};
     final tags = byId('connection_tags');
     final accounts = byId('host_accounts');
@@ -521,6 +585,9 @@ class SyncDataService {
     for (final kind in const [
       'connection_groups',
       'snippets',
+      scriptsKey,
+      buttonBarsKey,
+      highlightSetsKey,
       'port_forward_rules',
       'terminal_triggers',
       'command_history',
@@ -605,7 +672,7 @@ class SyncDataService {
   /// said it: a time this device has for one of them can be trusted before
   /// it has a base to merge with. (The others were stamped as changed by
   /// every pull.)
-  static const _timesKept = {'connections', 'snippets'};
+  static const _timesKept = {'connections', 'snippets', scriptsKey, buttonBarsKey, highlightSetsKey};
 
   static const _baseKey = 'sync.base';
 
@@ -637,6 +704,27 @@ class SyncDataService {
       await state.write(_secretsOwedKey, jsonEncode(items.toList()..sort()));
     }
   }
+
+  /// Keys a restore (a backup, the account's store taken whole) wrote without
+  /// all their secrets ([SyncRestoreResult.secretsOwed]): noted as a pull's
+  /// are ([saveSecretsOwed]), and this device's place in the store forgotten,
+  /// so the next sync takes them again from the store before it sends
+  /// anything, and sends nothing while secure storage still does not take
+  /// them. Sent first, they would go out as keys whose password or private
+  /// key was taken off, and every other device would take it off too.
+  Future<void> owedUntilPulled(Set<String> owed) async {
+    if (owed.isEmpty) return;
+    await saveSecretsOwed({...await loadSecretsOwed(), ...owed});
+    await _settingsService.setSyncServerVersion(0);
+  }
+
+  /// The keys in [kept] hold their secrets here now: no longer owed.
+  Future<void> secretsKept(Set<String> kept) async {
+    final owed = await loadSecretsOwed();
+    if (owed.isEmpty || kept.isEmpty) return;
+    await saveSecretsOwed(owed.difference(kept));
+  }
+
   static const _baseAsideKey = 'sync.base.aside';
 
   /// Each item as this device last synced it ([itemHashes] of what it last
@@ -816,8 +904,11 @@ class SyncDataService {
     };
   }
 
-  /// Gather all local data into a JSON-compatible map for sync push.
-  Future<Map<String, dynamic>> gatherAll() async {
+  /// Gather all local data into a JSON-compatible map for sync push. [forSync]: for the
+  /// store, whose blob carries [kScriptsSyncedMax] of scripts at most ([scriptsToSync]; the
+  /// ids left out are listed in it, [scriptsLeftOutKey], and their names kept in
+  /// [scriptsLeftOut]); a backup, a profile's copy and the rest carry every script.
+  Future<Map<String, dynamic>> gatherAll({bool forSync = false}) async {
     // Fetch all data in parallel
     final results = await Future.wait([
       _connectionsDao.getAll(),
@@ -850,6 +941,7 @@ class SyncDataService {
     // passphrase and its certificate too (3.0; before, another device and a
     // restored backup got the key without them).
     final secrets = <String, Map<String, String?>>{};
+    final leftOut = <KeySecretLeftOut>[];
     for (final identity in identities) {
       final password = await _identitySecrets.read(identity.id, IdentitySecret.password);
       final privateKey = await _identitySecrets.read(identity.id, IdentitySecret.privateKey);
@@ -871,19 +963,34 @@ class SyncDataService {
           throw KeySecretUnread(SecureStorageIdentitySecrets.keyFor(entry.key, identity.id), label: identity.label);
         }
       }
-      if (password != null || privateKey != null || passphrase != null || certificate != null) {
+      // A secret past the bound a restore takes (kMaxIdentitySecretLength),
+      // saved by a version before it, is left out: sent, every restore
+      // refused it (a backup's left the key owed, a pull dropped it). It
+      // stays here, and the person is told ([keySecretsLeftOut]).
+      String? sent(IdentitySecret secret, String? value) {
+        if (value == null || value.length <= kMaxIdentitySecretLength) return value;
+        leftOut.add(KeySecretLeftOut(label: identity.label, identityId: identity.id, secret: secret, length: value.length));
+        return null;
+      }
+
+      final sentPassword = sent(IdentitySecret.password, password);
+      final sentPrivateKey = sent(IdentitySecret.privateKey, privateKey);
+      final sentPassphrase = sent(IdentitySecret.passphrase, passphrase);
+      final sentCertificate = sent(IdentitySecret.certificate, certificate);
+      if (sentPassword != null || sentPrivateKey != null || sentPassphrase != null || sentCertificate != null) {
         secrets[identity.id] = {
           // ignore: use_null_aware_elements
-          if (password != null) 'password': password,
+          if (sentPassword != null) 'password': sentPassword,
           // ignore: use_null_aware_elements
-          if (privateKey != null) 'privateKey': privateKey,
+          if (sentPrivateKey != null) 'privateKey': sentPrivateKey,
           // ignore: use_null_aware_elements
-          if (passphrase != null) 'passphrase': passphrase,
+          if (sentPassphrase != null) 'passphrase': sentPassphrase,
           // ignore: use_null_aware_elements
-          if (certificate != null) 'certificate': certificate,
+          if (sentCertificate != null) 'certificate': sentCertificate,
         };
       }
     }
+    keySecretsLeftOut = leftOut;
 
     // Retention GC: drop tombstones older than the retention window so the sync
     // blob doesn't grow unbounded. This is a config vault, not an event stream -
@@ -909,7 +1016,7 @@ class SyncDataService {
     // Command history (blob v16), same inline-getter approach.
     final commandHistory = await _database.commandHistoryDao.getAll();
 
-    return {
+    return withRowExtrasApart({
       // v13: connection TAGS now travel (`connection_tags`) so a host's tags
       // follow the user across devices. Fail-closed like every prior bump: a
       // client supporting <= 12 refuses a 13 blob rather than stripping tags
@@ -983,8 +1090,9 @@ class SyncDataService {
         //  - allowUnattended  : a per-device headless-run trust decision (v25).
         //  - agentSocketPath   : a machine-specific ssh-agent socket / pipe path,
         //                        invalid on another device → set up locally.
-        //  - cert* mirrors     : cached metadata parsed from the cert BLOB (which
-        //                        is not synced) → regenerated locally.
+        //  - cert* mirrors     : cached metadata parsed from the certificate;
+        //                        the certificate itself travels with the key's
+        //                        other secrets (`secrets`), these columns do not.
         // `usesAgent` is deliberately KEPT (it's a real identity property and IS
         // restored below), so an agent-backed identity stays agent-backed on
         // every device instead of degrading to a plain key/password identity.
@@ -1002,7 +1110,7 @@ class SyncDataService {
         }
         return json;
       }).toList(),
-      'connection_groups': groups.map((g) => g.toJson()).toList(),
+      'connection_groups': groups.map(groupJson).toList(),
       // Host-key trust travels as of blob v11. `recordedDevice` (provenance) IS
       // synced; `locallyVerified` is DEVICE-LOCAL (whether THIS device has
       // confirmed the key) and MUST be stripped, or the restore field set won't
@@ -1018,6 +1126,16 @@ class SyncDataService {
       // Snippet-category metadata (blob schema_version 7).
       'snippet_categories':
           snippetCategories.map((c) => c.toJson()).toList(),
+      // Scripts (5.0), in a list older versions ignore ([scriptsKey]); how a
+      // script's last run went stays on each device ([scriptJson]). For the
+      // store, its share of the blob, and the ids of those left out for it.
+      ...await _scriptsGathered(forSync: forSync),
+      // Button bars (5.0), in a list older versions ignore ([buttonBarsKey]).
+      buttonBarsKey: [for (final b in await _database.buttonBarsDao.getAll()) buttonBarJson(b)]
+        ..sort((a, b) => '${a['id']}'.compareTo('${b['id']}')),
+      // Highlight sets (5.0), the same ([highlightSetsKey]).
+      highlightSetsKey: [for (final s in await _database.highlightSetsDao.getAll()) highlightSetJson(s)]
+        ..sort((a, b) => '${a['id']}'.compareTo('${b['id']}')),
       // What each device decides for itself about a forward does not travel
       // (3.0; a forward's "start automatically" setting kept
       // turning itself off): whether it starts by itself when its host
@@ -1035,8 +1153,10 @@ class SyncDataService {
         return json;
       }).toList(),
       // Trigger / highlight rules (blob schema_version 15). toJson() carries the
-      // pattern, actions, colour, scope and updatedAt for newest-wins.
-      'terminal_triggers': terminalTriggers.map((t) => t.toJson()).toList(),
+      // pattern, actions, colour, scope and updatedAt for newest-wins; what a
+      // rule does when it matches and how its highlight draws (5.0) only where
+      // it has them ([triggerJson]).
+      'terminal_triggers': terminalTriggers.map(triggerJson).toList(),
       // Command history (blob schema_version 16). Capped locally so this stays
       // small; toJson carries command/host/timestamps + updatedAt. The v39
       // record-extension columns (exitCode/durationMs/cwd) are LOCAL-ONLY and
@@ -1054,8 +1174,7 @@ class SyncDataService {
       // port-forward overrides). Added to the sync/backup payload in blob
       // schema_version 6.
       'networks': networks.map((n) => n.toJson()).toList(),
-      'host_network_overrides':
-          hostNetworkOverrides.map((o) => o.toJson()).toList(),
+      'host_network_overrides': hostNetworkOverrides.map(overrideJson).toList(),
       'port_forward_network_overrides':
           portForwardNetworkOverrides.map((o) => o.toJson()).toList(),
       // Delete-propagation tombstones (blob schema_version 10).
@@ -1085,7 +1204,7 @@ class SyncDataService {
       'host_accounts': await _database.hostAccountsDao.getAllAssignments(),
       'account_keys':
           await AccountKeyStore(_secureStorage, tree: () => _database).exportForSync(account: _accountUid()),
-    };
+    });
   }
 
   /// Restore synced data to the local database.
@@ -1169,13 +1288,346 @@ class SyncDataService {
     // null takes it away ([_localProgramFrom]).
     if (json['localProgram'] == null && c.protocol != 'localShell') json.remove('localProgram');
     json.remove('sharedPins');
+    // What 5.0 added (the three below) is held here only where it has a
+    // value, and travels beside the row, not in it ([rowExtrasKey]).
+    // A proxy (5.0): carried once one was ever set (`none` after it was
+    // taken away), so a host that never had one stays what a version before
+    // the column wrote ([_proxyFrom]).
+    if (json['proxy'] == null) json.remove('proxy');
+    // Logon actions (5.0): carried once any were ever set (an empty list
+    // after they were taken away), so a host that never had any stays what a
+    // version before the column wrote ([_logonActionsFrom]).
+    if (json['logonActions'] == null) json.remove('logonActions');
+    // Its session log (5.0) likewise: carried once one was ever set.
+    if (json['sessionLog'] == null) json.remove('sessionLog');
     return json;
+  }
+
+  /// A group as the blob carries it: its row's JSON, without a session log
+  /// (5.0) while it never had one, so it stays what a version before the
+  /// column wrote.
+  static Map<String, dynamic> groupJson(ConnectionGroup g) {
+    final json = g.toJson();
+    if (json['sessionLog'] == null) json.remove('sessionLog');
+    return json;
+  }
+
+  /// A network rule of a host as the blob carries it: its row's JSON, without
+  /// a proxy (5.0) while it never had one, so it stays what a version before
+  /// the column wrote.
+  static Map<String, dynamic> overrideJson(HostNetworkOverrideRow o) {
+    final json = o.toJson();
+    if (json['proxy'] == null) json.remove('proxy');
+    return json;
+  }
+
+  /// Where what 5.0 added to rows that versions before it carry too travels
+  /// (a host's proxy, logon actions and session log, a group's session log, a
+  /// network rule's proxy, what a trigger does and how its highlight draws):
+  /// beside the rows, by kind and then by the row's name (its id; a network
+  /// rule's host and network), `{kind: {name: {field: value}}}`, for the rows
+  /// that hold any. A version before 5.0 never reads the map, and the rows it
+  /// does read are exactly what it writes itself.
+  ///
+  /// Inside the rows, these fields made such a version and this one push
+  /// after each other for as long as both ran: the older one hashes a row
+  /// whole to tell whether it changed, so it took a row that differed from
+  /// its own by a field it does not know, wrote it back without the field,
+  /// and sent that; this one took that for a change in turn, and sent the
+  /// field again.
+  ///
+  /// A push of an older version leaves the map out, which takes nothing
+  /// away: a field a blob says nothing of stays as it is here, the row reads
+  /// as holding it ([_withUnsaidExtras]), and the push that follows puts the
+  /// map back. A field taken away travels as its empty value, never as a
+  /// missing one. Fields a later version adds here are passed over, hashes
+  /// and fingerprint included, as a version before 5.0 passes over these.
+  ///
+  /// A column added to one of these rows from now on goes here too, never
+  /// into the row: a row must stay what the versions that carry it wrote.
+  static const rowExtrasKey = 'row_extras';
+
+  /// Each kind of row with fields in [rowExtrasKey]: the lists its rows
+  /// travel in, and the fields.
+  static const _rowExtras = <(String, List<String>, List<String>)>[
+    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog']),
+    ('connection_groups', ['connection_groups'], ['sessionLog']),
+    ('host_network_overrides', ['host_network_overrides'], ['proxy']),
+    ('terminal_triggers', ['terminal_triggers'], ['highlightStyle', 'triggerAction']),
+  ];
+
+  /// What a row of [kind] is listed under in [rowExtrasKey]: its id, or for a
+  /// network rule its host and network (the pair is the same on every device
+  /// where its id need not be, as in [_itemsOf]).
+  static String _rowExtraName(String kind, Map row) => kind == 'host_network_overrides'
+      ? '${_str(row['connectionId'])}|${_str(row['networkId'])}'
+      : _str(row['id']);
+
+  /// [data] as it travels: the fields of [rowExtrasKey] taken out of their
+  /// rows and listed there, in an order of their own (kinds as they are
+  /// named above, names sorted), so the same content is the same text.
+  static Map<String, dynamic> withRowExtrasApart(Map<String, dynamic> data) {
+    final out = {...data};
+    final extras = <String, Map<String, Map<String, dynamic>>>{};
+    for (final (kind, lists, fields) in _rowExtras) {
+      final ofKind = <String, Map<String, dynamic>>{};
+      for (final key in lists) {
+        final list = data[key];
+        if (list is! List) continue;
+        final rows = <dynamic>[];
+        for (final e in list) {
+          if (e is! Map || !fields.any(e.containsKey)) {
+            rows.add(e);
+            continue;
+          }
+          final row = <String, dynamic>{for (final entry in e.entries) '${entry.key}': entry.value};
+          ofKind[_rowExtraName(kind, row)] = {
+            for (final f in fields)
+              if (row.containsKey(f)) f: row.remove(f),
+          };
+          rows.add(row);
+        }
+        out[key] = rows;
+      }
+      if (ofKind.isNotEmpty) {
+        extras[kind] = {for (final name in ofKind.keys.toList()..sort()) name: ofKind[name]!};
+      }
+    }
+    out[rowExtrasKey] = extras;
+    return out;
+  }
+
+  /// [data] with the fields of [rowExtrasKey] in their rows, where a restore,
+  /// the item hashes and the fingerprint look for them. A field a row holds
+  /// itself (a blob written before the map) stands; the map gives the row
+  /// what it does not hold. Either way it ends its row, in the order the
+  /// fields are named above, so the same content is the same text. Only the
+  /// fields this version knows are taken.
+  static Map<String, dynamic> withRowExtrasJoined(Map<String, dynamic> data) {
+    final listed = data[rowExtrasKey];
+    final out = {...data}..remove(rowExtrasKey);
+    for (final (kind, lists, fields) in _rowExtras) {
+      final ofKind = listed is Map && listed[kind] is Map ? listed[kind] as Map : const {};
+      for (final key in lists) {
+        final list = data[key];
+        if (list is! List) continue;
+        var changed = false;
+        final rows = <dynamic>[];
+        for (final e in list) {
+          final said = e is Map ? ofKind[_rowExtraName(kind, e)] : null;
+          if (e is! Map || (said is! Map && !fields.any(e.containsKey))) {
+            rows.add(e);
+            continue;
+          }
+          final row = <String, dynamic>{for (final entry in e.entries) '${entry.key}': entry.value};
+          for (final f in fields) {
+            final inRow = row.containsKey(f);
+            if (!inRow && !(said is Map && said.containsKey(f))) continue;
+            final value = inRow ? row[f] : (said as Map)[f];
+            row
+              ..remove(f)
+              ..[f] = value;
+          }
+          rows.add(row);
+          changed = true;
+        }
+        if (changed) out[key] = rows;
+      }
+    }
+    return out;
+  }
+
+  /// [data] (a blob about to be merged, its rows as [withRowExtrasJoined]
+  /// leaves them) with what it says nothing of standing as it is on this
+  /// device ([here], gathered): a row that has no word on a field of
+  /// [rowExtrasKey] this device holds for it reads as holding this device's.
+  /// That is what writing such a row does (a missing field is left as it
+  /// is), so the row is compared as what it would become: one that differs
+  /// in nothing else is the same, not another device's change. [unsaid]: how
+  /// many rows that was so for, which the store lacks and the next push
+  /// sends (an older version's push drops the whole map).
+  static ({Map<String, dynamic> data, int unsaid}) _withUnsaidExtras(
+      Map<String, dynamic> data, Map<String, dynamic> here) {
+    final held = here[rowExtrasKey];
+    if (held is! Map || held.isEmpty) return (data: data, unsaid: 0);
+    final out = {...data};
+    var unsaid = 0;
+    for (final (kind, lists, fields) in _rowExtras) {
+      final ofKind = held[kind];
+      if (ofKind is! Map || ofKind.isEmpty) continue;
+      for (final key in lists) {
+        final list = data[key];
+        if (list is! List) continue;
+        var changed = false;
+        final rows = <dynamic>[];
+        for (final e in list) {
+          final mine = e is Map ? ofKind[_rowExtraName(kind, e)] : null;
+          if (e is! Map || mine is! Map || !fields.any((f) => mine.containsKey(f) && !e.containsKey(f))) {
+            rows.add(e);
+            continue;
+          }
+          rows.add(<String, dynamic>{
+            for (final entry in e.entries) '${entry.key}': entry.value,
+            for (final f in fields)
+              if (mine.containsKey(f) && !e.containsKey(f)) f: mine[f],
+          });
+          unsaid++;
+          changed = true;
+        }
+        if (changed) out[key] = rows;
+      }
+    }
+    return (data: out, unsaid: unsaid);
   }
 
   /// The list FTPS hosts (3.4) go in, beside `connections` ([gatherAll]): a
   /// field older versions ignore, rather than a new schema version (which
   /// would stop every older device's sync until it updated).
   static const ftpsHostsKey = 'ftps_hosts';
+
+  /// The list scripts (5.0) go in: one more field older versions ignore. A
+  /// version before scripts never reads it, and a push of its leaves it out,
+  /// which deletes no script (only a tombstone does); the next push of a
+  /// version that has scripts puts it back. It carries them whatever the
+  /// person's plan, as command history: keeping and running one is
+  /// Squeezed's (script_service.dart), and a device without it that left
+  /// them out of its push would take them out of the store.
+  static const scriptsKey = 'scripts';
+
+  /// The ids of the scripts a push left out for the blob's share
+  /// ([kScriptsSyncedMax]): they are not deleted (no tombstone is made for
+  /// one), a device that has one keeps it, and nothing asks to drop it.
+  static const scriptsLeftOutKey = 'scripts_left_out';
+
+  /// The list button bars (5.0) go in: one more field older versions ignore,
+  /// as [scriptsKey]. A version before them never reads it, and its push,
+  /// without the list, deletes no bar (only a tombstone does); the next push
+  /// of a version that has them puts it back. A bar's id names whose it is
+  /// (`default`, `host:<id>`, `group:<id>`), so the same bar is one item on
+  /// every device.
+  static const buttonBarsKey = 'button_bars';
+
+  /// A button bar as the blob carries it: its row's JSON.
+  static Map<String, dynamic> buttonBarJson(ButtonBarRow b) => b.toJson();
+
+  /// A trigger as the blob carries it: its row's JSON, without what a rule
+  /// does when it matches and how its highlight draws (5.0) where it never
+  /// had them, so such a rule travels exactly as it did before them (and the
+  /// fingerprint of a person with none stays as it was). A version before
+  /// them ignores both; one that has them and gets a blob without them
+  /// changes nothing of them (absent is not taken away; taken away is kept
+  /// as an empty value: TriggerAct.toKeep, TriggerHighlightStyle.toKeep).
+  static Map<String, dynamic> triggerJson(TerminalTrigger t) => t.toJson()
+    ..removeWhere((k, v) => (k == 'triggerAction' || k == 'highlightStyle') && v == null);
+
+  /// The list highlight sets (5.0) go in: one more field older versions
+  /// ignore, as [buttonBarsKey]. A version before them never reads it, and
+  /// its push, without the list, deletes no set (only a tombstone does).
+  static const highlightSetsKey = 'highlight_sets';
+
+  /// A highlight set as the blob carries it: its row's JSON.
+  static Map<String, dynamic> highlightSetJson(HighlightSetRow s) => s.toJson();
+
+  /// How many of this device's highlight sets the store [data] lacks, as
+  /// [_buttonBarsTheStoreLacks].
+  Future<int> _highlightSetsTheStoreLacks(Map<String, dynamic> data) async {
+    final listed = data[highlightSetsKey];
+    final there = {
+      if (listed is List)
+        for (final e in listed)
+          if (e is Map) _str(e['id']),
+    };
+    return [for (final s in await _database.highlightSetsDao.getAll()) if (!there.contains(s.id)) s].length;
+  }
+
+  /// How many of this device's button bars the store [data] lacks: a version
+  /// before them pushes no list, and they are sent back at once, as scripts
+  /// are ([_scriptsTheStoreLacks]). One a newer tombstone covers is gone from
+  /// here by now.
+  Future<int> _buttonBarsTheStoreLacks(Map<String, dynamic> data) async {
+    final listed = data[buttonBarsKey];
+    final there = {
+      if (listed is List)
+        for (final e in listed)
+          if (e is Map) _str(e['id']),
+    };
+    return [for (final b in await _database.buttonBarsDao.getAll()) if (!there.contains(b.id)) b].length;
+  }
+
+  /// The secrets of keys the last gather left out for being longer than a
+  /// restore takes ([KeySecretLeftOut]), in the order of the keys: a sync or
+  /// a backup tells its person. They stay on this device.
+  List<KeySecretLeftOut> keySecretsLeftOut = const [];
+
+  /// The names of the scripts the last gather for the store left out
+  /// ([gatherAll] with forSync), by name: the person is told (AutoSyncService,
+  /// scriptsNotSynced).
+  List<String> scriptsLeftOut = const [];
+
+  /// The scripts of a blob: every one, or for the store ([forSync]) its share
+  /// and the ids of those left out.
+  Future<Map<String, Object>> _scriptsGathered({required bool forSync}) async {
+    final all = await _database.scriptsDao.getAll();
+    final carried = scriptsToSync(all, cap: forSync ? kScriptsSyncedMax : null);
+    final ids = {for (final s in carried) s['id']};
+    final leftOut = [for (final s in all) if (!ids.contains(s.id)) s]..sort((a, b) => a.id.compareTo(b.id));
+    if (forSync) scriptsLeftOut = [for (final s in leftOut) s.name]..sort();
+    return {
+      scriptsKey: carried,
+      if (leftOut.isNotEmpty) scriptsLeftOutKey: [for (final s in leftOut) s.id],
+    };
+  }
+
+  /// How many of this device's scripts, as its push would carry them, the
+  /// store [data] lacks. A version before scripts pushes no list at all, and a
+  /// device that had not got them yet pushes none of them: kept here, they are
+  /// sent back at once, so the store holds every script (a missing list is a
+  /// version that does not know scripts, never "all deleted"). One a newer
+  /// tombstone covers is gone from here by now; one changed here after the
+  /// delete goes back, as newest wins. One another device left out for size is
+  /// left out by this device's push too: the same scripts make the same share.
+  Future<int> _scriptsTheStoreLacks(Map<String, dynamic> data) async {
+    final listed = data[scriptsKey];
+    final there = {
+      if (listed is List)
+        for (final e in listed)
+          if (e is Map) _str(e['id']),
+    };
+    return [
+      for (final s in scriptsToSync(await _database.scriptsDao.getAll()))
+        if (!there.contains('${s['id']}')) s,
+    ].length;
+  }
+
+  /// How much of a blob scripts may take (their JSON, characters): a script
+  /// may hold 1 MiB and the whole blob 16 MB ([SyncService.maxBlobBytes]).
+  /// Past it, the scripts changed longest ago are left out of the push: they
+  /// stay on the devices that have them, and no device deletes one for it.
+  static const kScriptsSyncedMax = 4 << 20;
+
+  /// A script as the blob carries it: without how its last run went on this
+  /// device.
+  static Map<String, dynamic> scriptJson(SavedScript s) => s.toJson()
+    ..remove('lastEndedAs')
+    ..remove('lastRunAt')
+    ..remove('lastRunMs');
+
+  /// What of [scripts] a push carries: the most recently changed first, up
+  /// to [cap] (every one where null), listed by id (the same scripts are the
+  /// same list, for the fingerprint).
+  static List<Map<String, dynamic>> scriptsToSync(List<SavedScript> scripts, {int? cap = kScriptsSyncedMax}) {
+    final newest = [...scripts]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final out = <Map<String, dynamic>>[];
+    var size = 0;
+    for (final s in newest) {
+      final json = scriptJson(s);
+      final length = cap == null ? 0 : jsonEncode(json).length;
+      if (cap != null && size + length > cap) continue;
+      size += length;
+      out.add(json);
+    }
+    return out..sort((a, b) => '${a['id']}'.compareTo('${b['id']}'));
+  }
 
   /// [data] with its FTPS hosts in `connections` with the others, where a
   /// restore looks for hosts. One that came in `connections` (none should)
@@ -1255,6 +1707,19 @@ class SyncDataService {
     'command_history',
     'host_network_overrides',
     'port_forward_network_overrides',
+    // Scripts (5.0). A version before them drops such a tombstone; the device
+    // that deleted the script keeps its own and sends it again.
+    scriptsKey,
+    // Button bars (5.0), the same.
+    buttonBarsKey,
+    // Highlight sets (5.0), the same.
+    highlightSetsKey,
+    // A trusted host key the person removed to be asked about again, by the
+    // name of the very key on its route (KnownHostsDao.removedName): it is
+    // forgotten on every device, and a copy first seen before the removal is
+    // not taken back from a device that still has it ([_mergedHostKey]). A
+    // version before it drops such a tombstone, as it drops a script's.
+    KnownHostsDao.removedKind,
   };
 
   /// Parse the blob's `tombstones` list into `{entityType: {entityId:
@@ -1387,6 +1852,9 @@ class SyncDataService {
     ('command_history', 'command_history', 'id'),
     ('host_network_overrides', 'host_network_overrides', 'id'),
     ('port_forward_network_overrides', 'port_forward_network_overrides', 'id'),
+    (scriptsKey, 'scripts', 'id'),
+    (buttonBarsKey, 'button_bars', 'id'),
+    (highlightSetsKey, 'highlight_sets', 'id'),
   ];
 
   /// The records of [data] (a backup) that one of this device's own
@@ -1432,6 +1900,21 @@ class SyncDataService {
                 .go();
           case 'snippets':
             await (db.delete(db.snippets)..where((t) =>
+                    t.id.equals(id) &
+                    t.updatedAt.isSmallerOrEqualValue(deletedAt)))
+                .go();
+          case scriptsKey:
+            await (db.delete(db.scripts)..where((t) =>
+                    t.id.equals(id) &
+                    t.updatedAt.isSmallerOrEqualValue(deletedAt)))
+                .go();
+          case buttonBarsKey:
+            await (db.delete(db.buttonBars)..where((t) =>
+                    t.id.equals(id) &
+                    t.updatedAt.isSmallerOrEqualValue(deletedAt)))
+                .go();
+          case highlightSetsKey:
+            await (db.delete(db.highlightSets)..where((t) =>
                     t.id.equals(id) &
                     t.updatedAt.isSmallerOrEqualValue(deletedAt)))
                 .go();
@@ -1493,6 +1976,22 @@ class SyncDataService {
         }
       }
     }
+    // A host key removed on a device to be asked about again goes here too,
+    // where this device's copy was first seen before the removal: one this
+    // device trusted again since is a new record, and stays. (A host key has
+    // no time of change; it is named by what it is, not by its id, which
+    // differs between devices.)
+    final removedKeys = tombstones[KnownHostsDao.removedKind];
+    if (removedKeys != null && removedKeys.isNotEmpty) {
+      for (final row in await _knownHostsDao.getAll()) {
+        final removedAt = removedKeys[KnownHostsDao.removedNameOf(row)];
+        if (removedAt != null && !row.firstSeen.isAfter(removedAt)) {
+          await (db.delete(db.knownHosts)..where((t) => t.id.equals(row.id))).go();
+        }
+      }
+    }
+    // A script removed above takes the records of its runs here with it.
+    await db.customStatement('DELETE FROM script_records WHERE script_id NOT IN (SELECT id FROM scripts)');
     // Any connection removed above (or earlier) leaves its tags orphaned -
     // connection_tags has no cascade FK. Sweep them so a deleted host's tags
     // don't linger, get re-emitted into the sync blob, and surface as ghost
@@ -1507,6 +2006,36 @@ class SyncDataService {
       'DELETE FROM host_accounts WHERE connection_id NOT IN (SELECT id FROM connections) '
       'OR identity_id NOT IN (SELECT id FROM identities)',
     );
+    // What a host had set for each network, and a forward's state on each,
+    // goes with a host, a network or a forward that a deletion removed. The
+    // device that deleted it marks those rows itself; one that does not (a
+    // version before these marks) left them here, to travel in every push
+    // from then on and be written back to the device that deleted them.
+    // Only where the deletion is known: a row whose host is merely not here
+    // (a kind of host this version does not read) is kept. Each goes with
+    // its own mark (the DAOs'), so a device that still holds the row removes
+    // it too, and it is not taken back from that device's next push.
+    final settings = await db.customSelect(
+      'SELECT id FROM host_network_overrides WHERE '
+      '(connection_id NOT IN (SELECT id FROM connections) '
+      "AND connection_id IN (SELECT entity_id FROM tombstones WHERE entity_type = 'connections')) "
+      'OR (network_id NOT IN (SELECT id FROM networks) '
+      "AND network_id IN (SELECT entity_id FROM tombstones WHERE entity_type = 'networks'))",
+    ).get();
+    for (final row in settings) {
+      await _networksDao.deleteOverride(row.read<String>('id'));
+    }
+    final states = await db.customSelect(
+      'SELECT rule_id, network_id FROM port_forward_network_overrides WHERE '
+      '(rule_id NOT IN (SELECT id FROM port_forward_rules) '
+      "AND rule_id IN (SELECT entity_id FROM tombstones WHERE entity_type = 'port_forward_rules')) "
+      'OR (network_id NOT IN (SELECT id FROM networks) '
+      "AND network_id IN (SELECT entity_id FROM tombstones WHERE entity_type = 'networks'))",
+    ).get();
+    for (final row in states) {
+      await _portForwardRulesDao.deleteNetworkOverride(
+          ruleId: row.read<String>('rule_id'), networkId: row.read<String>('network_id'));
+    }
   }
 
   /// Assess whether merging [cloudData] into this device would resurrect
@@ -1574,6 +2103,23 @@ class SyncDataService {
         (await _groupsDao.getAll()).map((e) => e.id.toString()).toList());
     await diff('snippets', () async =>
         (await _snippetsDao.getAll()).map((e) => e.id.toString()).toList());
+    // Scripts (5.0) where the store has their list at all: one a version
+    // before them wrote has none, which does not mean they were deleted.
+    // Nor one another device left out of its push for the blob's share
+    // ([scriptsLeftOutKey]): it is not in the store by its size, and adopting
+    // the store's copy must never drop it.
+    // Nor one this device's own push leaves out for the share (a security review): it is
+    // not in the store by its size either.
+    if (cloudData.containsKey(scriptsKey)) {
+      final out = cloudData[scriptsLeftOutKey];
+      final leftOut = {if (out is List) for (final e in out) '$e'};
+      final all = await _database.scriptsDao.getAll();
+      final carried = {for (final m in scriptsToSync(all)) '${m['id']}'};
+      await diff(scriptsKey, () async => [
+            for (final e in all)
+              if (!leftOut.contains(e.id) && carried.contains(e.id)) e.id,
+          ]);
+    }
     await diff('networks', () async =>
         (await _networksDao.getAll()).map((e) => e.id.toString()).toList());
     await diff('port_forward_rules', () async =>
@@ -1621,6 +2167,9 @@ class SyncDataService {
               .go();
         case 'snippets':
           await (db.delete(db.snippets)..where((t) => t.id.isIn(ids))).go();
+        case scriptsKey:
+          await (db.delete(db.scriptRecords)..where((t) => t.scriptId.isIn(ids))).go();
+          await (db.delete(db.scripts)..where((t) => t.id.isIn(ids))).go();
         case 'networks':
           await (db.delete(db.networks)..where((t) => t.id.isIn(ids))).go();
         case 'port_forward_rules':
@@ -1768,6 +2317,17 @@ class SyncDataService {
       // trust neither the other one nor both; report it.
       return (adopt: null, conflict: '$host:$port');
     }
+    // The very key, removed (here, or on another device whose removal came
+    // with the tombstones) so that its server is asked about again: a copy
+    // first seen before the removal is not taken back. It came back from any
+    // device that still had it, as one recorded on this very device, and the
+    // server was trusted again at the next connect with nothing asked. A key
+    // trusted again after the removal is a new record, first seen after it.
+    final removedAt = await _database.tombstonesDao.deletedAt(
+        KnownHostsDao.removedKind,
+        KnownHostsDao.removedName(
+            host: host, port: port, keyType: keyType, viaScope: viaScope, fingerprint: fingerprint));
+    if (removedAt != null && !firstSeen.isAfter(removedAt)) return null;
     // New for this device. Auto-adopt only with provenance + a past
     // recorded-at; otherwise leave the host unknown (normal TOFU on
     // connect) rather than trust an unprovenanced injection.
@@ -1846,8 +2406,8 @@ class SyncDataService {
   /// not remove it again at the next sync on any device.
   Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) async {
     // FTPS hosts (3.4) and remote screens (4.0) are restored as the hosts
-    // they are.
-    data = withHostListsJoined(data);
+    // they are, and every row with what 5.0 added to it ([rowExtrasKey]).
+    data = withHostListsJoined(withRowExtrasJoined(data));
     // Only a backup writes every item it holds over this device's own.
     merge ??= asBackup ? null : SyncMergeBase.noBase;
     int restored = 0;
@@ -1890,7 +2450,22 @@ class SyncDataService {
     // secret that does not open) is thrown on as at the first, not answered
     // as a restore that failed.
     Object? unread;
-    final thereHashes = merge == null ? null : itemHashes(data, merge.key);
+    // The blob as it says it, and (for a merge) as it is compared and
+    // written: what it says nothing of standing as it is here
+    // ([_withUnsaidExtras]), which is read again whenever this device is.
+    final said = data;
+    var unsaid = 0;
+    Map<String, String>? thereHashes;
+    void standIn() {
+      final key = merge?.key;
+      if (key == null) return;
+      final filled = _withUnsaidExtras(said, here);
+      data = filled.data;
+      unsaid = filled.unsaid;
+      thereHashes = itemHashes(data, key);
+    }
+
+    standIn();
     var keptHere = 0;
     final taken = <String>{};
     // Taken because only the other devices changed them since this one last
@@ -1988,6 +2563,7 @@ class SyncDataService {
           }
           hereAt = _changeTimes(here);
           hereHashes = merge == null ? null : itemHashes(here, merge.key);
+          standIn();
         }
 
         // ── Tombstones (delete-propagation) ───────────────────────
@@ -2050,6 +2626,7 @@ class SyncDataService {
                 colorIndex: Value(colorIndex),
                 colorValue: Value(_intOpt(map['colorValue'])),
                 iconCodePoint: Value(iconCodePoint),
+                sessionLog: _sessionLogFrom(map),
                 // Preserve real modification time for tombstone newest-wins.
                 updatedAt: Value(_flexDateTime(map['updatedAt'])),
               ));
@@ -2063,6 +2640,7 @@ class SyncDataService {
                 colorIndex: Value(colorIndex),
                 colorValue: Value(_intOpt(map['colorValue'])),
                 iconCodePoint: Value(iconCodePoint),
+                sessionLog: Value(HostLogSetting.sanitize(map['sessionLog'])),
                 updatedAt: Value(_flexDateTime(map['updatedAt'])),
               ));
             }
@@ -2260,6 +2838,9 @@ class SyncDataService {
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
                 localProgram: _localProgramFrom(map, protocol),
+                proxy: _proxyFrom(map),
+                logonActions: _logonActionsFrom(map),
+                sessionLog: _sessionLogFrom(map),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -2308,6 +2889,9 @@ class SyncDataService {
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
                 localProgram: Value(_localProgramOpt(map['localProgram'], protocol)),
+                proxy: Value(ProxySetting.keepFromOutside(map['proxy'])),
+                logonActions: Value(LogonActions.sanitize(map['logonActions'])),
+                sessionLog: Value(HostLogSetting.sanitize(map['sessionLog'])),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -2468,6 +3052,8 @@ class SyncDataService {
               jumpChainJson: Value(jumpChainJson),
               skipHost: Value(
                   map['skipHost'] == null ? null : _bool(map['skipHost'])),
+              // (A new row from a version before 5.0 has none.)
+              proxy: existing == null ? Value(ProxySetting.keepFromOutside(map['proxy'])) : _proxyFrom(map),
               createdAt:
                   Value(existing?.createdAt ?? _dateTime(map['createdAt'])),
               // When it was changed, as the blob says (a restore is no change).
@@ -2560,6 +3146,110 @@ class SyncDataService {
                     Value(_flexDateTime(map['updatedAt']) ?? DateTime.now()),
               ));
             }
+            restored++;
+          }
+        }
+
+        // Restore scripts (5.0). A blob from a version before them has no
+        // list, which changes nothing here. Each field held to what the app
+        // writes (saved_scripts.dart): a script the engine would refuse, or a
+        // malformed one, is skipped, never let fail the whole restore. How its
+        // last run went here stays as it was.
+        if (data[scriptsKey] is List) {
+          for (final s in data[scriptsKey] as List) {
+            if (s is! Map) continue;
+            final map = Map<String, dynamic>.from(s);
+            final id = _str(map['id']);
+            if (id.isEmpty || id.length > 128) continue;
+            final name = _capText(_str(map['name']).trim(), kScriptNameMax);
+            final source = _str(map['source']);
+            if (name.isEmpty || !scriptSourceFits(source)) continue;
+            if (!fromThere('$scriptsKey/$id', map['updatedAt'])) continue;
+            final description = _capTextOpt(map['description'], kScriptDescriptionMax);
+            final targets = ScriptTargets.sanitize(map['targets']);
+            // Its scope (5.0, step 5.4), read again as a scope: what is not one is none, never more.
+            final scope = map['scope'] is String ? HostScope.decode(map['scope']).encode() : null;
+            // Its real time of change, for newest-wins.
+            final changed = _flexDateTime(map['updatedAt']) ?? DateTime.now();
+            if (await _database.scriptsDao.getById(id) != null) {
+              await _database.scriptsDao.updateScript(ScriptsCompanion(
+                id: Value(id),
+                name: Value(name),
+                source: Value(source),
+                description: Value(description),
+                targets: Value(targets),
+                scope: Value(scope),
+                updatedAt: Value(changed),
+              ));
+            } else {
+              await _database.scriptsDao.insertScript(ScriptsCompanion(
+                id: Value(id),
+                name: Value(name),
+                source: Value(source),
+                description: Value(description),
+                targets: Value(targets),
+                scope: Value(scope),
+                createdAt: Value(_dateTime(map['createdAt'])),
+                updatedAt: Value(changed),
+              ));
+            }
+            restored++;
+          }
+        }
+
+        // Restore button bars (5.0). A blob from a version before them has no
+        // list, which changes nothing here. A bar's id must name whose it is
+        // (ButtonBarScope), and its buttons are held to what the app writes
+        // (sanitizeButtons): a button that is no button is left out, never
+        // let fail the whole restore. Its time of change is kept, for
+        // newest-wins. Buttons from another device run as snippets from
+        // another device do: each kind through its own checks.
+        if (data[buttonBarsKey] is List) {
+          for (final b in data[buttonBarsKey] as List) {
+            if (b is! Map) continue;
+            final map = Map<String, dynamic>.from(b);
+            final id = _str(map['id']);
+            if (id.isEmpty || id.length > 140 || ButtonBarScope.parse(id) == null) continue;
+            final raw = map['buttons'];
+            if (raw is! String || raw.length > 1 << 20) continue;
+            if (!fromThere('$buttonBarsKey/$id', map['updatedAt'])) continue;
+            final changed = _flexDateTime(map['updatedAt']) ?? DateTime.now();
+            await _database.buttonBarsDao.upsertRow(ButtonBarsCompanion(
+              id: Value(id),
+              buttons: Value(sanitizeButtons(raw)),
+              // (When it was made, in whichever form the blob wrote it.)
+              createdAt: Value(_flexDateTime(map['createdAt']) ?? DateTime.now()),
+              updatedAt: Value(changed),
+            ));
+            restored++;
+          }
+        }
+
+        // Restore highlight sets (5.0). A blob from a version before them has
+        // no list, which changes nothing here. Its rules and the hosts and
+        // groups it is on are held to what the app writes: a rule that is no
+        // rule is left out, never let fail the whole restore. Its time of
+        // change is kept, for newest-wins.
+        if (data[highlightSetsKey] is List) {
+          for (final e in data[highlightSetsKey] as List) {
+            if (e is! Map) continue;
+            final map = Map<String, dynamic>.from(e);
+            final id = _str(map['id']);
+            if (id.isEmpty || id.length > 128) continue;
+            final name = _capTextOpt(map['name'], kHighlightSetNameMax)?.trim();
+            if (name == null || name.isEmpty) continue;
+            final rules = map['rules'];
+            final scopes = map['scopes'];
+            if (rules is! String || rules.length > 1 << 20) continue;
+            if (!fromThere('$highlightSetsKey/$id', map['updatedAt'])) continue;
+            await _database.highlightSetsDao.upsertRow(HighlightSetsCompanion(
+              id: Value(id),
+              name: Value(name),
+              rules: Value(encodeHighlightRules(decodeHighlightRules(rules))),
+              scopes: Value(encodeHighlightScopes(decodeHighlightScopes(scopes is String ? scopes : null))),
+              createdAt: Value(_flexDateTime(map['createdAt']) ?? DateTime.now()),
+              updatedAt: Value(_flexDateTime(map['updatedAt']) ?? DateTime.now()),
+            ));
             restored++;
           }
         }
@@ -2716,6 +3406,17 @@ class SyncDataService {
               playSound: Value(
                   map['playSound'] is bool ? map['playSound'] as bool : false),
               connectionId: Value(conn.isEmpty ? null : conn),
+              // What it does when it matches and how its highlight draws
+              // (5.0): only where the blob has them (a version before them
+              // sends neither, which changes nothing here), held to what the
+              // app writes. One that arrived acts only once this device says
+              // it may (LocalProgramTrust, asked as it first matches).
+              highlightStyle: map.containsKey('highlightStyle')
+                  ? Value(TriggerHighlightStyle.sanitize(map['highlightStyle']))
+                  : const Value.absent(),
+              triggerAction: map.containsKey('triggerAction')
+                  ? Value(TriggerAct.sanitize(map['triggerAction']))
+                  : const Value.absent(),
               enabled:
                   Value(map['enabled'] is bool ? map['enabled'] as bool : true),
               sortOrder: Value(_int(map['sortOrder'])),
@@ -2896,10 +3597,6 @@ class SyncDataService {
       // (storage bloat / a landmine the app might later read by id). Cap each
       // value (PEM keys are < 64 KB, passwords/passphrases < 4 KB) so a hostile
       // blob can't stuff megabytes per entry either.
-      const maxPasswordLen = 4096;
-      const maxPrivateKeyLen = 64 * 1024;
-      // A certificate is kept as base64: an OpenSSH one is a few KB.
-      const maxCertificateLen = 64 * 1024;
       final localIdentityIds =
           (await _identitiesDao.getAll()).map((i) => i.id).toSet();
       int secretsRestored = 0;
@@ -2928,43 +3625,13 @@ class SyncDataService {
               secretsFailed++;
               continue;
             }
-            final creds = Map<String, dynamic>.from(entry.value as Map);
-            final password = creds['password']?.toString();
-            if (password != null) {
-              if (password.length > maxPasswordLen) {
-                secretsSkipped++;
-              } else {
-                await _identitySecrets.write(identityId, IdentitySecret.password, password);
-                secretsRestored++;
-              }
-            }
-            final privateKey = creds['privateKey']?.toString();
-            if (privateKey != null) {
-              if (privateKey.length > maxPrivateKeyLen) {
-                secretsSkipped++;
-              } else {
-                await _identitySecrets.write(identityId, IdentitySecret.privateKey, privateKey);
-                secretsRestored++;
-              }
-            }
-            final passphrase = creds['passphrase']?.toString();
-            if (passphrase != null) {
-              if (passphrase.length > maxPasswordLen) {
-                secretsSkipped++;
-              } else {
-                await _identitySecrets.write(identityId, IdentitySecret.passphrase, passphrase);
-                secretsRestored++;
-              }
-            }
-            final certificate = creds['certificate']?.toString();
-            if (certificate != null) {
-              if (certificate.length > maxCertificateLen || !_isBase64(certificate)) {
-                secretsSkipped++;
-              } else {
-                await _identitySecrets.write(identityId, IdentitySecret.certificate, certificate);
-                secretsRestored++;
-              }
-            }
+            final kept = await _writeIdentitySecrets(identityId, Map<String, dynamic>.from(entry.value as Map));
+            secretsRestored += kept.written;
+            secretsSkipped += kept.skipped;
+            // A backup's restore names a key whose secret it could not take,
+            // as one secure storage refused: a partial restore, never a key
+            // quietly without its password. (A pull takes the store as it is.)
+            if (kept.skipped > 0 && merge == null) secretsOwed.add('identities/$identityId');
           } catch (e) {
             secretsFailed++;
             secretsOwed.add('identities/$identityId');
@@ -2993,7 +3660,12 @@ class SyncDataService {
           for (final secret in IdentitySecret.values) {
             if (creds is Map && creds[secret.name] != null) continue;
             try {
-              if (await _identitySecrets.read(identityId, secret) == null) continue;
+              final here = await _identitySecrets.read(identityId, secret);
+              if (here == null) continue;
+              // One past the bound a restore takes was never sent (gatherAll
+              // leaves it out), so the other device not having it says
+              // nothing of it: it is kept.
+              if (here.length > kMaxIdentitySecretLength) continue;
               await _identitySecrets.write(identityId, secret, null);
             } catch (e) {
               AppLogger.warning('Sync: a secret another device took off a key is still here (${errorKind(e)})');
@@ -3065,6 +3737,16 @@ class SyncDataService {
       final count = storeCountOf(data);
       if (count != null) await noteStoreCount(count);
 
+      // A pull: this device's scripts the store lacks are sent back now
+      // ([_scriptsTheStoreLacks]).
+      if (merge != null) keptHere += await _scriptsTheStoreLacks(data);
+      // And its button bars the store lacks (5.0), the same way.
+      if (merge != null) keptHere += await _buttonBarsTheStoreLacks(data);
+      // And its highlight sets (5.0).
+      if (merge != null) keptHere += await _highlightSetsTheStoreLacks(data);
+      // And what its rows hold that the blob said nothing of ([rowExtrasKey]).
+      if (merge != null) keptHere += unsaid;
+
       AppLogger.info('Sync restore complete: $restored records, $keptHere kept as they are here');
       return SyncRestoreResult(
         success: true,
@@ -3083,6 +3765,85 @@ class SyncDataService {
         error: e.toString(),
       );
     }
+  }
+
+  /// Writes the secrets [creds] holds of the key [identityId] (a blob's
+  /// `secrets` entry) to secure storage: how many were written, and how many
+  /// were passed over for being past their bound or not of their form.
+  /// Throws where secure storage does not take one; those before it are
+  /// written.
+  Future<({int written, int skipped})> _writeIdentitySecrets(String identityId, Map<String, dynamic> creds) async {
+    var written = 0;
+    var skipped = 0;
+    // The bound is the one a secret is saved under (kMaxIdentitySecretLength),
+    // so every secret this app kept comes back; a certificate is base64.
+    for (final (secret, field) in [
+      (IdentitySecret.password, 'password'),
+      (IdentitySecret.privateKey, 'privateKey'),
+      (IdentitySecret.passphrase, 'passphrase'),
+      (IdentitySecret.certificate, 'certificate'),
+    ]) {
+      final value = creds[field]?.toString();
+      if (value == null) continue;
+      if (value.length > kMaxIdentitySecretLength || (secret == IdentitySecret.certificate && !_isBase64(value))) {
+        skipped++;
+        continue;
+      }
+      await _identitySecrets.write(identityId, secret, value);
+      written++;
+    }
+    return (written: written, skipped: skipped);
+  }
+
+  /// Writes again, from [data] (the backup or blob a restore wrote them from),
+  /// the secrets of the keys in [owed] (`identities/` and the id, as
+  /// [SyncRestoreResult.secretsOwed] names them) that secure storage did not
+  /// take then. The keys whose secrets it still does not take, or that [data]
+  /// holds none of: an empty set when all are kept now. A key no longer here
+  /// is owed nothing.
+  Future<Set<String>> writeOwedSecrets(Map<String, dynamic> data, Set<String> owed) async {
+    final still = <String>{};
+    if (owed.isEmpty) return still;
+    final here = (await _identitiesDao.getAll()).map((i) => i.id).toSet();
+    final secrets = data['secrets'] is Map ? data['secrets'] as Map : const {};
+    for (final item in owed) {
+      if (!item.startsWith('identities/')) continue;
+      final identityId = item.substring('identities/'.length);
+      if (!here.contains(identityId)) continue;
+      final creds = secrets[identityId];
+      if (creds is! Map) {
+        still.add(item);
+        continue;
+      }
+      try {
+        final kept = await _writeIdentitySecrets(identityId, Map<String, dynamic>.from(creds));
+        // A secret past its bound or not of its form is still not kept.
+        if (kept.skipped > 0) still.add(item);
+      } catch (e) {
+        still.add(item);
+        AppLogger.warning('A key\'s secret is still not taken by secure storage (${errorKind(e)})');
+      }
+    }
+    return still;
+  }
+
+  /// What the keys in [owed] (`identities/` and the id) are called, to say
+  /// which of them are without a password or a private key: each key's
+  /// label, or its user name where it has none. Never a secret. A key no
+  /// longer here is left out.
+  Future<List<String>> labelsOfOwed(Set<String> owed) async {
+    final labels = <String>[];
+    for (final item in owed) {
+      if (!item.startsWith('identities/')) continue;
+      try {
+        final identity = await _identitiesDao.getById(item.substring('identities/'.length));
+        if (identity == null) continue;
+        labels.add(identity.label.trim().isNotEmpty ? identity.label.trim() : identity.username);
+      } catch (e) {
+        AppLogger.warning('A key without its secret could not be named (${errorKind(e)})');
+      }
+    }
+    return labels..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
   /// Whether [s] is base64 as a certificate is kept: one that is not could
@@ -3153,7 +3914,8 @@ class SyncRestoreResult {
   final Set<String> taken;
 
   /// The keys (`identities/` and the id) written from the blob whose secrets this
-  /// device's secure storage did not take: the rows are here, a password or
+  /// device's secure storage did not take (or, restoring a backup, that were
+  /// past their bound or not of their form): the rows are here, a password or
   /// a private key of theirs is not. A restore that leaves any is not whole.
   final Set<String> secretsOwed;
 

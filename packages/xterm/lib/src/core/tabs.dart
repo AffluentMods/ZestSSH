@@ -38,7 +38,8 @@ class TabStops {
   /// See also:
   /// * [clearAt] which does the opposite.
   void setAt(int index) {
-    assert(index >= 0 && index < _kMaxColumns);
+    // (A column past the last one stops are kept for has none.)
+    if (index < 0 || index >= _kMaxColumns) return;
     _stops[index] = true;
   }
 

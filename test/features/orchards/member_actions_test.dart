@@ -98,7 +98,15 @@ void main() {
     await add('owner1', RecordTypes.memberAdd, await joining('ender', _guest, endsAt: now + 86400 * 30));
   });
 
-  test('every action a menu offers is one the record accepts, and nothing more', () async {
+  // At each level of the record's rules: from level 1 a change to the
+  // suspended member is judged as if they were active, and the menu offered
+  // a role that the record then refused (the lead giving them a role that
+  // opens a Crate the lead cannot open).
+  for (final level in [0, 1]) {
+  test('every action a menu offers is one the record accepts, and nothing more (record rules $level)', () async {
+    final base = state;
+    state = base.copy()..recordRules = level;
+    addTearDown(() => state = base);
     const roles = [FixedRoles.admin, _lead, _member, _guest, _wide];
     var checked = 0;
     for (final me in people) {
@@ -146,6 +154,7 @@ void main() {
     }
     expect(checked, greaterThan(300), reason: 'the whole matrix ran');
   });
+  }
 
   test('the menus in words: who may do what', () {
     // Owners are equals: neither changes the other, but either may step down.

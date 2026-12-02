@@ -6,12 +6,19 @@
 ///
 /// * Only this computer: the server listens on 127.0.0.1 alone, never on a
 ///   network.
-/// * Only a caller with the token: `Authorization: Bearer <token>`, compared
-///   in constant time. The token is made on this computer and shown in
-///   Settings; a new one ends the old.
+/// * Only a caller with a token the person made for an AI app (5.0, a token
+///   per app): `Authorization: Bearer <token>`, hashed and compared in
+///   constant time with each kept hash ([mcpTokenOf]). The token it is says
+///   who the caller is; one the person removed is refused at its next
+///   request.
 /// * Not a web page: a browser's request names a page in `Origin` (or says
 ///   it is cross-site), and a page that reached 127.0.0.1 through its own
 ///   name (DNS rebinding) sends that name as `Host`; both are refused (403).
+///
+/// One thing is answered with no token: the proof that ZestSSH answers on
+/// this port ([kMcpProofPath]), which ZestSSH's bridge asks for before it
+/// sends its token, so that a program of another account listening on the
+/// port while ZestSSH is closed is never given it.
 ///
 /// The protocol itself is [McpProtocol]'s.
 library;
@@ -22,12 +29,21 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show Hmac, sha256;
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
+import 'package:zestssh/features/mcp/mcp_tokens.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 
 /// The endpoint's path: `http://127.0.0.1:<port>/mcp`.
 const kMcpPath = '/mcp';
+
+/// Where a program asks, with no token, for proof that ZestSSH answers on this port
+/// (`GET /mcp/proof?nonce=<hex>`): ZestSSH's own bridge asks before it sends its token.
+const kMcpProofPath = '/mcp/proof';
+
+/// What the proof is an HMAC of, before the address and the nonce. Changed if the proof ever is.
+const kMcpProofLabel = 'zestssh-mcp-proof-1';
 
 /// The largest request body read.
 const kMcpMaxBody = 1024 * 1024;
@@ -41,25 +57,26 @@ const kMcpBodyTimeout = Duration(seconds: 10);
 /// call can wait minutes for the person, so a few are expected, never many.
 const kMcpMaxRequests = 16;
 
-/// A new token: 32 random bytes, base64url.
-String newMcpToken() {
-  final random = Random.secure();
-  final bytes = List<int>.generate(32, (_) => random.nextInt(256));
-  return 'zmcp_${base64Url.encode(bytes).replaceAll('=', '')}';
-}
-
 class McpServer {
   McpServer({
     required this.protocol,
-    required this.token,
+    required this.tokens,
     required this.port,
+    this.onUsed,
     this.bodyTimeout = kMcpBodyTimeout,
     this.maxRequests = kMcpMaxRequests,
     Future<HttpServer> Function(Object address, int port)? bind,
   }) : _bind = bind ?? ((address, port) => HttpServer.bind(address, port));
 
   final McpProtocol protocol;
-  final String token;
+
+  /// The AI apps' tokens as they are now, asked at every request: one the
+  /// person removed a moment ago is refused, one they added is served, with
+  /// no restart.
+  final List<McpAppToken> Function() tokens;
+
+  /// Told the token each request that passed came with.
+  final void Function(McpAppToken token)? onUsed;
   final int port;
   final Duration bodyTimeout;
   final int maxRequests;
@@ -67,8 +84,11 @@ class McpServer {
 
   HttpServer? _server;
 
-  /// Requests being served now.
+  /// Requests being served now: those of the person's AI apps (a token that is one of theirs).
   int _serving = 0;
+
+  /// Refused requests whose body is being read before they are answered.
+  int _refusing = 0;
 
   /// The port listened on (the one asked for; port 0 in tests: the one given).
   int? get boundPort => _server?.port;
@@ -102,9 +122,23 @@ class McpServer {
   Future<void> _handle(HttpRequest request) async {
     final arrived = DateTime.now();
     final res = request.response;
+    if (request.uri.path == kMcpProofPath) {
+      await _prove(request);
+      return;
+    }
+    // Who asks is looked at before a place is taken: a request that is refused (another path, a web
+    // page, no token or a wrong one) never holds one of the places of the person's AI apps, so a
+    // program with no token cannot keep them out.
+    final refusal = _refusal(request);
+    final token = refusal != null ? null : mcpTokenOf(request.headers.value(HttpHeaders.authorizationHeader), tokens());
+    if (refusal != null || token == null) {
+      await _refuse(request, refusal ?? HttpStatus.unauthorized);
+      return;
+    }
     if (_serving >= maxRequests) {
       // Not read: the connection is closed after the answer instead.
       try {
+        _discardBody(request);
         res.persistentConnection = false;
         res.statusCode = HttpStatus.serviceUnavailable;
         res.headers.set(HttpHeaders.retryAfterHeader, '5');
@@ -114,40 +148,64 @@ class McpServer {
     }
     _serving++;
     try {
-      await _serve(request, arrived);
+      await _serve(request, arrived, token);
     } finally {
       _serving--;
     }
   }
 
-  Future<void> _serve(HttpRequest request, DateTime arrived) async {
+  /// Answers [request] with the refusal [status]. Its body is read to its end first (for
+  /// [bodyTimeout] at most), so that the answer reaches an app that is still sending; but only for
+  /// [maxRequests] refusals at a time, counted apart from the requests served. Past that the answer
+  /// goes at once and the connection is closed, body unread.
+  Future<void> _refuse(HttpRequest request, int status) async {
     final res = request.response;
     try {
-      final refusal = _refusal(request);
-      if (refusal != null) {
-        if ((await _readBody(request, keep: false)).kind == _BodyKind.timedOut) {
+      if (_refusing >= maxRequests) {
+        _discardBody(request);
+        res.persistentConnection = false;
+      } else {
+        _refusing++;
+        final _Body read;
+        try {
+          read = await _readBody(request, keep: false);
+        } finally {
+          _refusing--;
+        }
+        if (read.kind == _BodyKind.timedOut) {
           await _timedOut(res);
           return;
         }
-        if (refusal == HttpStatus.unauthorized) {
-          res.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer realm="ZestSSH"');
-        }
-        res.statusCode = refusal;
-        // Why, as a JSON-RPC error: the SDKs show its message (with no body
-        // they said only "Server returned an error response"), so a person
-        // whose AI app has an old token learns where the new one is.
-        final why = _refusalMessages[refusal];
-        if (why != null) {
-          res.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-          res.add(utf8.encode(jsonEncode({
-            'jsonrpc': '2.0',
-            'id': null,
-            'error': {'code': McpError.invalidRequest, 'message': why},
-          })));
-        }
-        await res.close();
-        return;
       }
+      if (status == HttpStatus.unauthorized) {
+        res.headers.set(HttpHeaders.wwwAuthenticateHeader, 'Bearer realm="ZestSSH"');
+      }
+      res.statusCode = status;
+      // Why, as a JSON-RPC error: the SDKs show its message (with no body
+      // they said only "Server returned an error response"), so a person
+      // whose AI app has a token that was removed learns where to get one.
+      final why = _refusalMessages[status];
+      if (why != null) {
+        res.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+        res.add(utf8.encode(jsonEncode({
+          'jsonrpc': '2.0',
+          'id': null,
+          'error': {'code': McpError.invalidRequest, 'message': why},
+        })));
+      }
+      await res.close();
+    } catch (e) {
+      AppLogger.warning('MCP server: a refusal failed (${errorKind(e)})');
+      try {
+        res.statusCode = HttpStatus.internalServerError;
+        await res.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _serve(HttpRequest request, DateTime arrived, McpAppToken token) async {
+    final res = request.response;
+    try {
       final read = await _readBody(request, keep: true);
       if (read.kind == _BodyKind.timedOut) {
         await _timedOut(res);
@@ -161,8 +219,9 @@ class McpServer {
       }
       final headers = <String, String>{};
       request.headers.forEach((name, values) => headers[name.toLowerCase()] = values.join(','));
-      final answer =
-          await protocol.handle(request.method, headers, body, newSessionId: _newSessionId, arrivedAt: arrived);
+      onUsed?.call(token);
+      final answer = await protocol.handle(request.method, headers, body,
+          newSessionId: _newSessionId, arrivedAt: arrived, tokenId: token.id, tokenLabel: token.label);
       res.statusCode = answer.status;
       answer.headers.forEach(res.headers.set);
       res.headers.set('cache-control', 'no-store');
@@ -177,26 +236,71 @@ class McpServer {
     }
   }
 
+  /// Answers a request for proof that this is ZestSSH, asked with no token, at once (no body is
+  /// read, no place taken): for each AI app's kept hash, HMAC-SHA-256 keyed by that hash over
+  /// [kMcpProofLabel], the address listened on and the caller's nonce. A program that holds the token
+  /// computes the same and sends its token only where one matches. Loopback ports are shared by every
+  /// account of the computer, so a program of another account can listen on this port while ZestSSH
+  /// is closed; it has no kept hash and cannot answer. The address is in the proof so that such a
+  /// program cannot pass on the question to ZestSSH listening on another port. What comes back says
+  /// nothing of a token: a hash is not the token, and an HMAC does not give its key.
+  Future<void> _prove(HttpRequest request) async {
+    final res = request.response;
+    try {
+      _discardBody(request);
+      res.persistentConnection = false;
+      final refusal = _refusal(request, path: kMcpProofPath);
+      final nonce = request.uri.queryParameters['nonce'] ?? '';
+      if (refusal != null) {
+        res.statusCode = refusal;
+      } else if (request.method != 'GET') {
+        res.statusCode = HttpStatus.methodNotAllowed;
+      } else if (!RegExp(r'^[0-9a-f]{32,128}$').hasMatch(nonce)) {
+        res.statusCode = HttpStatus.badRequest;
+      } else {
+        final said = utf8.encode('$kMcpProofLabel\n127.0.0.1:${_server?.port ?? port}\n$nonce');
+        res.statusCode = HttpStatus.ok;
+        res.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+        res.headers.set('cache-control', 'no-store');
+        res.add(utf8.encode(jsonEncode({
+          'proofs': [for (final t in tokens()) Hmac(sha256, utf8.encode(t.hash)).convert(said).toString()],
+        })));
+      }
+      await res.close();
+    } catch (e) {
+      AppLogger.warning('MCP server: a proof failed (${errorKind(e)})');
+      try {
+        res.statusCode = HttpStatus.internalServerError;
+        await res.close();
+      } catch (_) {}
+    }
+  }
+
   static const _refusalMessages = {
-    HttpStatus.unauthorized: 'Unauthorized: the ZestSSH token is missing or wrong. ZestSSH shows the current one in '
-        'Settings > AI apps (New token ends the old one).',
+    HttpStatus.unauthorized: 'Unauthorized: this app\'s ZestSSH token is missing or wrong, or the app was removed in '
+        'ZestSSH. In ZestSSH, Settings > AI apps, add this AI app and give it the token shown there.',
     HttpStatus.forbidden: 'Forbidden: ZestSSH answers only apps on this computer that call 127.0.0.1 or localhost, '
         'never a web page.',
     HttpStatus.notFound: 'Not found: the endpoint is $kMcpPath.',
   };
 
-  /// Why [request] is refused (an HTTP status), or null to serve it.
-  int? _refusal(HttpRequest request) {
-    final path = request.uri.path;
-    if (path != kMcpPath && path != '$kMcpPath/') return HttpStatus.notFound;
+  /// Why [request] is refused before its token is looked at (an HTTP
+  /// status), or null.
+  int? _refusal(HttpRequest request, {String path = kMcpPath}) {
+    final at = request.uri.path;
+    if (at != path && at != '$path/') return HttpStatus.notFound;
     if (!mcpHostIsLocal(request.headers.value(HttpHeaders.hostHeader))) return HttpStatus.forbidden;
     if (!mcpOriginIsLocal(request.headers.value('origin'))) return HttpStatus.forbidden;
     final site = request.headers.value('sec-fetch-site');
     if (site != null && site != 'none' && site != 'same-origin') return HttpStatus.forbidden;
-    if (!mcpTokenMatches(request.headers.value(HttpHeaders.authorizationHeader), token)) {
-      return HttpStatus.unauthorized;
-    }
     return null;
+  }
+
+  /// Lets [request] be answered now, whatever of its body has come: what comes is thrown away. (An
+  /// answer to a request nobody listens to is held back until its whole body was read, which a
+  /// client that sends none of it would keep waiting for good.)
+  static void _discardBody(HttpRequest request) {
+    request.listen((_) {}, onError: (Object _) {}, cancelOnError: true);
   }
 
   /// A body that did not arrive in [bodyTimeout]: 408, and the connection
@@ -303,18 +407,3 @@ bool mcpOriginIsLocal(String? origin) {
   return const {'127.0.0.1', 'localhost', '::1'}.contains(uri.host.toLowerCase());
 }
 
-/// Whether [authorization] is `Bearer <token>`, compared in constant time.
-bool mcpTokenMatches(String? authorization, String token) {
-  if (authorization == null || token.isEmpty) return false;
-  const prefix = 'bearer ';
-  if (authorization.length < prefix.length || authorization.substring(0, prefix.length).toLowerCase() != prefix) {
-    return false;
-  }
-  final given = utf8.encode(authorization.substring(prefix.length).trim());
-  final expected = utf8.encode(token);
-  var diff = given.length ^ expected.length;
-  for (var i = 0; i < expected.length; i++) {
-    diff |= expected[i] ^ (i < given.length ? given[i] : 0);
-  }
-  return diff == 0;
-}

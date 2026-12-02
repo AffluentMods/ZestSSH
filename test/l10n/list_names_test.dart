@@ -76,7 +76,7 @@ void main() {
     saidIn('step', [for (final v in WorkflowStepType.values) (v, v.englishName, v.nameIn)]);
     saidIn('on failure', [for (final v in StepFailureAction.values) (v, v.englishName, v.nameIn)]);
     expect([for (final v in WorkflowStepType.values) v.nameIn(de)],
-        [de.wfEditOptExecuteLabel, de.wfEditOptSnippetLabel, de.wfEditOptDelayLabel, de.wfEditOptNotifyLabel]);
+        [de.wfEditOptExecuteLabel, de.wfEditOptSnippetLabel, de.wfEditOptDelayLabel, de.wfEditOptNotifyLabel, de.wfStepTypeScript, de.wfStepTypeNewer]);
     expect([for (final v in StepFailureAction.values) v.nameIn(de)],
         [de.wfEditSegAbort, de.wfEditSegContinue, de.wfEditSegGoTo]);
   });

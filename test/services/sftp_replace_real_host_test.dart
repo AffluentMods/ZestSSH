@@ -105,6 +105,31 @@ void main() {
   File withContent(Directory folder, String name, String content) =>
       File('${folder.path}/$name')..writeAsBytesSync(Uint8List.fromList(utf8.encode(content)));
 
+  test('a symbolic link put under the staging name is not written through: the upload makes a file of its own, '
+      'and what the link leads to is as it was', () async {
+    if (unavailable != null) return markTestSkipped(unavailable!);
+    final (client, sftp, remote, local) = await opened();
+    // What another account of the host can do in a folder it may write: the
+    // name the upload was known to write, led to a file the uploader may write.
+    await run(client, 'printf keep > $remote/victim.txt && ln -s $remote/victim.txt $remote/notes.txt.zestpart');
+    final file = withContent(local, 'notes.txt', 'the new notes');
+
+    await sftp.uploadFileFromPath(file.path, '$remote/notes.txt');
+
+    expect(await run(client, 'cat $remote/victim.txt'), 'keep');
+    expect(await run(client, 'cat $remote/notes.txt'), 'the new notes');
+    expect(await run(client, 'test -L $remote/notes.txt && echo link || echo file'), 'file');
+    expect(await run(client, 'readlink $remote/notes.txt.zestpart'), '$remote/victim.txt');
+    expect(await run(client, 'ls -A $remote | sort | xargs echo'), 'notes.txt notes.txt.zestpart victim.txt');
+
+    // And onto a file that is there, which is staged with that file's permissions.
+    final newer = withContent(local, 'notes.txt', 'newer notes');
+    await sftp.uploadFileFromPath(newer.path, '$remote/notes.txt');
+    expect(await run(client, 'cat $remote/victim.txt'), 'keep');
+    expect(await run(client, 'cat $remote/notes.txt'), 'newer notes');
+    expect(await run(client, 'ls -A $remote | sort | xargs echo'), 'notes.txt notes.txt.zestpart victim.txt');
+  });
+
   test('a file that is replaced keeps its permissions: what only its owner may read stays that, and a script stays '
       'a program', () async {
     if (unavailable != null) return markTestSkipped(unavailable!);

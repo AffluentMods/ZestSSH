@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources the release's resource shrinking must keep: only Dart names them
+     (ShortcutService's icon for a recent host, found by its name at run time),
+     where the shrinker does not look. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_shortcut_connect" />

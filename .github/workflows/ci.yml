@@ -1,0 +1,169 @@
+# Checks on every push to main and every pull request: the analyzer, the app's tests, the native
+# library's tests, and the Host screen server's tests and advisories. It uses no secret and no server of
+# ours. Tests that need a local test server, the ZestSSH Cloud test stand-in or tmux skip themselves where
+# there is none (BUILDING.md, section 7).
+# Actions are pinned by commit, with their version beside it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Flutter of .fvmrc (test/docs/open_source_tree_test.dart checks that they agree).
+  FLUTTER_VERSION: 3.50.0
+  # The Rust library's features, as pubspec.yaml's hooks: user_defines: zest_native: cargo_features
+  # (the same test checks them).
+  CARGO_FEATURES: vnc,rdp,mosh,sound,script
+  CARGO_TERM_COLOR: always
+
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      # Errors and warnings fail the check. Infos (mostly Flutter's deprecations, whose migration is
+      # planned on its own) are listed without failing it.
+      - run: flutter analyze --no-fatal-infos
+
+  test:
+    name: Tests (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Rust library links ALSA for a remote desktop's sound.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      # The toolchain and targets packages/zest_native/rust/rust-toolchain.toml pins.
+      - run: rustup toolchain install
+        working-directory: packages/zest_native/rust
+      # The crates, and the Rust library as the test runner's build hook builds it (release, for
+      # Linux), so that a run without a change to the crate does not compile it again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            .dart_tool/hooks_runner/shared/zest_native
+          key: hook-${{ runner.os }}-${{ hashFiles('packages/zest_native/rust/rust-toolchain.toml', 'packages/zest_native/rust/Cargo.lock', 'packages/zest_native/rust/Cargo.toml', 'packages/zest_native/rust/src/**', 'packages/zest_native/rust/vendor/**', 'packages/zest_native/hook/**', 'pubspec.lock') }}
+          restore-keys: |
+            hook-${{ runner.os }}-
+      # Every crate of every target, not only Linux's: test/docs/licence_check_test.dart reads the
+      # licence of each crate the app ships on any platform.
+      - run: cargo fetch --locked
+        working-directory: packages/zest_native/rust
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: >-
+          flutter test --no-pub --dart-define=ZEST_ORCHARDS=true
+          --total-shards 4 --shard-index ${{ matrix.shard }}
+
+  # The parts of the suite where Windows behaves on its own (paths, the runner, the native library,
+  # the terminal, the database, and the Microsoft Store hand-over, whose tests run on Windows only),
+  # on Windows. The whole suite runs on Linux above.
+  test-windows:
+    name: Tests on Windows (a part)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: rustup toolchain install
+        working-directory: packages/zest_native/rust
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            .dart_tool/hooks_runner/shared/zest_native
+          key: hook-${{ runner.os }}-${{ hashFiles('packages/zest_native/rust/rust-toolchain.toml', 'packages/zest_native/rust/Cargo.lock', 'packages/zest_native/rust/Cargo.toml', 'packages/zest_native/rust/src/**', 'packages/zest_native/rust/vendor/**', 'packages/zest_native/hook/**', 'pubspec.lock') }}
+          restore-keys: |
+            hook-${{ runner.os }}-
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: >-
+          flutter test --no-pub --dart-define=ZEST_ORCHARDS=true
+          test/windows_runner test/native test/terminal test/xterm test/utils test/database test/config
+          test/services/store_handover_edge_cases_test.dart test/services/store_handover_start_test.dart
+          test/services/store_handover_test.dart test/services/store_handover_install_time_test.dart
+
+  rust:
+    name: Native library (cargo test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/zest_native/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      - run: rustup toolchain install
+      # The crates and the compiled dependencies (the crate itself and its vendored crates are built
+      # each time).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/zest_native/rust -> target
+      - run: cargo test --locked --features "$CARGO_FEATURES"
+
+  # The ZestSSH Host's own screen server (host/rdp): a program of its own, Windows first, with a lock
+  # file and an advisory policy of its own (host/rdp/.cargo/audit.toml names the one advisory it cannot
+  # reach). Its tests and a check of its crates against RustSec's advisories.
+  host-rdp:
+    name: Host screen server (cargo test, cargo audit)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: host/rdp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain and targets host/rdp/rust-toolchain.toml pins.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: host/rdp -> target
+      - run: cargo test --locked
+      # A version that is named, built from its own lock file.
+      - run: cargo install cargo-audit --version 0.22.1 --locked
+      - run: cargo audit

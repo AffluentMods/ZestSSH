@@ -25,9 +25,9 @@ class TaskSchedulerService {
   /// For daily/weekly tasks, the caller should convert to interval minutes
   /// or use [scheduleOneShot] with a calculated delay.
   ///
-  /// [apiKeyId] is the ID (not the raw secret) of the automation API key.
-  /// The worker passes the ID via the intent; the Flutter automation handler
-  /// looks up the actual key from secure storage at execution time.
+  /// [apiKeyId] is the ID (the app keeps only each key's hash) of the automation API key. The
+  /// worker sends it with a one-time launch token (ScheduledLaunchTokens), MainActivity passes it on
+  /// only with that token, and the automation handler checks it names a key that is there, unexpired.
   static Future<void> scheduleRecurring({
     required String taskId,
     required String action,
@@ -64,9 +64,9 @@ class TaskSchedulerService {
 
   /// Schedule a one-time delayed task via WorkManager.
   ///
-  /// [apiKeyId] is the ID (not the raw secret) of the automation API key.
-  /// The worker passes the ID via the intent; the Flutter automation handler
-  /// looks up the actual key from secure storage at execution time.
+  /// [apiKeyId] is the ID (the app keeps only each key's hash) of the automation API key. The
+  /// worker sends it with a one-time launch token (ScheduledLaunchTokens), MainActivity passes it on
+  /// only with that token, and the automation handler checks it names a key that is there, unexpired.
   static Future<void> scheduleOneShot({
     required String taskId,
     required String action,

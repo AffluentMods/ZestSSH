@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:zestssh/services/sftp_service.dart';
+import 'package:zestssh/services/sftp_transfer_safety.dart' show createStagingFile;
 import 'package:zestssh/services/sudo_runner.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/file_manager.dart' show restrictFileToOwner;
@@ -147,28 +147,50 @@ class SudoFileOps {
   /// (the 3.4 security review). Checked in the very command that writes.
   static const String notALink = r'if [ -h "$2" ]; then echo "$2: Is a symbolic link" >&2; exit 1; fi; ';
 
-  /// What puts an uploaded file from /tmp into place: never through a
-  /// symbolic link ([notALink]); not over a folder; over a file that is
-  /// there with its owner and mode kept; else a new file, mode 644.
+  /// What runs ahead of a write as root beside a file ([uploadScript],
+  /// [copyScript]): never through a symbolic link ([notALink]), never over a
+  /// folder; then a folder of its own beside the file, made as root (`mktemp
+  /// -d`, mode 700), and the shell moves into it. Everything is written in
+  /// that folder, as `./part`, and the part takes the file's place in one
+  /// step (a rename) only once all of it is there.
   ///
-  /// It is written beside the file, as a part, and takes the file's place in
-  /// one step (a rename in the same folder) only once all of it is there, as
-  /// every other upload does (SftpService's `.zestpart`). Where the write
-  /// stops halfway, a full disk, a quota, the session gone, the part is
-  /// removed and the file holds what it held. (It was `cp` onto the file
-  /// itself, which empties the file first: a save of /etc/ssh/sshd_config on
-  /// a full disk left it cut short, the old content gone. Found in a code
-  /// audit.)
+  /// Written beside the file: a write that stops halfway (a full disk, a
+  /// quota, the session gone) removes the part and leaves the file as it
+  /// was. (It was `cp` onto the file itself, which empties the file first:
+  /// a save of /etc/ssh/sshd_config on a full disk left it cut short. Found
+  /// in a code audit.)
   ///
-  /// The part's name is made as the part is (`mktemp`:
-  /// `<file>.zestpart.XXXXXX`, created only where nothing has that name), so
-  /// nobody can tell it beforehand. Under the one name `<file>.zestpart`,
-  /// removed and then written by name as root, a symbolic link put there in
-  /// between, in a folder others may write (/tmp), sent the write wherever it
-  /// led: the very thing [notALink] is there to stop, one name further on
-  /// (found in a code review). A host with no `mktemp` gets the
-  /// one name, made by the shell only where nothing has it (`set -C`). A
-  /// `<file>.zestpart` an earlier try left is removed, never written.
+  /// In a folder of its own: a part made beside the file and then opened
+  /// again by its name could be removed by another account that may write
+  /// that folder (a web root, a group's project folder) and replaced by a
+  /// symbolic link between two opens, and root then wrote wherever the link
+  /// led. Nobody else may write in the part's folder, and once the shell is
+  /// in it (`cd -P`), that folder being renamed or replaced by a link changes
+  /// nothing for it; where the folder it ended up in is not root's own, or
+  /// others may write it, nothing is written. `./part` is created only where
+  /// nothing has its name (`set -C`). A host with no `mktemp` gets a folder
+  /// named with the shell's process id, made only where nothing has that
+  /// name. A `<file>.zestpart` an earlier version left is removed, never
+  /// written. Relative paths are made whole first, the shell's folder
+  /// changing.
+  static const String _partFolder =
+      '$notALink'
+      r'if [ -d "$2" ]; then echo "$2: Is a directory" >&2; exit 1; fi; '
+      r'case $1 in /*) s=$1;; *) s=$PWD/$1;; esac; case $2 in /*) t=$2;; *) t=$PWD/$2;; esac; '
+      r'rm -f -- "$t.zestpart"; '
+      r'd=$(mktemp -d -- "$t.zestpart.XXXXXX" 2>/dev/null) || { d="$t.zestpart.$$"; mkdir -m 700 -- "$d" || exit 1; }; '
+      r'trap "rm -f -- ./part; cd /; rmdir -- \"\$d\" 2>/dev/null; exit 1" HUP INT TERM; '
+      r'if cd -P -- "$d" && [ -O . ] && case $(ls -ld .) in ?????w*|????????w*) false;; *) :;; esac; then :; else '
+      r'echo "$2: the folder for the part was changed by another account" >&2; cd /; rmdir -- "$d" 2>/dev/null; exit 1; fi; '
+      r'( set -C; : > ./part ) || { cd /; rmdir -- "$d" 2>/dev/null; exit 1; }; ';
+
+  /// What ends a write of [_partFolder]: the part removed where it was not
+  /// put in place, its folder too, and the write's own status.
+  static const String _partDone = r'r=$?; rm -f -- ./part; cd /; rmdir -- "$d" 2>/dev/null; exit "$r"';
+
+  /// What puts an uploaded file from /tmp into place ([_partFolder]): over a
+  /// file that is there with its owner and mode kept; else a new file, mode
+  /// 644.
   ///
   /// Over a file that is there the part is made a copy of it (`cp -p`:
   /// owner, mode and, where the system has them, its ACL), is given the
@@ -176,16 +198,19 @@ class SudoFileOps {
   /// the new content. The file's hard links, if it has any, keep the old
   /// content: the name gets a new file.
   static const String uploadScript =
-      '$notALink'
-      r'if [ -d "$2" ]; then echo "$2: Is a directory" >&2; exit 1; fi; '
-      r'rm -f -- "$2.zestpart"; '
-      r'p=$(mktemp -- "$2.zestpart.XXXXXX" 2>/dev/null) || { p="$2.zestpart"; ( set -C; : > "$p" ) || exit 1; }; '
-      r'trap "rm -f -- \"\$p\"; exit 1" HUP INT TERM; '
-      r'if [ -e "$2" ]; then '
-      r'cp -p -- "$2" "$p" && { chcon --reference="$2" -- "$p" 2>/dev/null || :; } '
-      r'&& cat -- "$1" > "$p" && mv -f -- "$p" "$2"; '
-      r'else cp -- "$1" "$p" && chmod 644 -- "$p" && mv -f -- "$p" "$2"; fi; '
-      r's=$?; if [ "$s" -ne 0 ]; then rm -f -- "$p"; fi; exit "$s"';
+      '$_partFolder'
+      r'if [ -e "$t" ]; then '
+      r'cp -p -- "$t" ./part && { chcon --reference="$t" -- ./part 2>/dev/null || :; } '
+      r'&& cat -- "$s" > ./part && mv -f -- ./part "$t"; '
+      r'else cp -- "$s" ./part && chmod 644 -- ./part && mv -f -- ./part "$t"; fi; '
+      '$_partDone';
+
+  /// A copy of a file on one host as root ([_partFolder]): `cp -p` (the
+  /// first file's owner, mode and times) into the part, which then takes the
+  /// second file's name. Over a file the person agreed to replace, `cp` onto
+  /// the file itself emptied it first, and a copy that stopped halfway left
+  /// it cut short.
+  static const String copyScript = '$_partFolder' r'cp -p -- "$s" ./part && mv -f -- ./part "$t"; ' '$_partDone';
 
   static String _q(String s) => CommandText.quoted(s);
 
@@ -196,7 +221,7 @@ class SudoFileOps {
     SudoMove(:final from, :final to) => "sh -c '${noClobber}exec mv -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
     SudoCopy(:final from, :final to, folder: true) =>
       "sh -c '${noClobber}exec cp -rp -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
-    SudoCopy(:final from, :final to) => "sh -c '${notALink}exec cp -p -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
+    SudoCopy(:final from, :final to) => "sh -c '$copyScript' sh ${_q(from)} ${_q(to)}",
     SudoDelete(:final path, folder: true) => 'rm -r -- ${_q(path)}',
     SudoDelete(:final path) => 'rm -- ${_q(path)}',
     SudoMkdir(:final path) => 'mkdir -- ${_q(path)}',
@@ -229,13 +254,15 @@ class SudoFileOps {
           await _removeTemp(temp);
         }
       case SudoDownload(:final localPath):
-        final part = File('$localPath.zestpart');
+        // This download's own staging file, made where nothing has its name
+        // ([createStagingFile]): a file already there under `<file>.zestpart`
+        // is never emptied, renamed or removed for it.
+        final part = await createStagingFile(localPath);
         try {
           // A file only root may read (a key, /etc/shadow) is made readable
           // by this account alone before a byte of it is written: with the
           // process's umask, other accounts on this computer could read it
           // (the 3.4 security review). It keeps that as it is renamed.
-          await part.writeAsBytes(const [], flush: true);
           await restrictFileToOwner(part);
           await _runner.run(program(op), password, stdoutTo: part.openWrite(), idle: _idle(op));
           await part.rename(localPath);

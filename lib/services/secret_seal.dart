@@ -65,6 +65,8 @@ class SecretSeal {
     // Where a team's events are sent, with the header that carries its token
     // (ExportSettingsStore).
     'orchard_export_v1.',
+    // The in-app AI's key for each provider (AiKeyStore).
+    'ai_key_',
   ];
 
   /// The storage keys of single secrets that are sealed (22 October 2026: the
@@ -81,9 +83,10 @@ class SecretSeal {
     // The key saved session recordings are encrypted with
     // (SessionTranscriptService).
     'zestssh_transcript_encryption_key',
-    // The Google Drive sign-in on a computer, with its refresh token
-    // (KeychainGoogleTokenStore).
+    // The Google Drive sign-ins on a computer, with their refresh tokens
+    // (KeychainGoogleTokenStore): Drive sync's and Drive backups'.
     'google_desktop_oauth_v1',
+    'google_desktop_oauth_backups_v1',
     // The monitoring server's sign-in (PrometheusSecureSettings): its client
     // certificate and that certificate's password, a bearer token, a password
     // and a header's value. Its CA certificate and user name are not secrets.

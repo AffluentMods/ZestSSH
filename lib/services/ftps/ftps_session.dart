@@ -149,9 +149,16 @@ class FtpsShellService implements ShellService, ShellEndReason {
     this.native = const RustFtpsNative(),
     this.keepAlive = const Duration(seconds: 60),
     this.onLog,
+    this.routeAgain,
   });
 
+  /// What the first connection dialled and signed in with.
   final FtpsConnectOptions options;
+
+  /// Where connecting again ([reconnect]) dials: the host's route worked out again for the
+  /// network the device is on by then, as a session opened then would dial it (it throws where
+  /// the host is not to be dialled there). Null: [options] again.
+  final Future<FtpsConnectOptions> Function()? routeAgain;
   final FtpsTrust trust;
   final FtpsNative native;
   final Duration keepAlive;
@@ -220,8 +227,11 @@ class FtpsShellService implements ShellService, ShellEndReason {
 
   Future<FtpsClient> _connectAgain() async {
     final old = _client;
-    onLog?.call('ftps: The connection dropped; connecting again to ${options.host}:${options.port}');
-    final fresh = await FtpsClient.connectTrusting(options, trust, native: native);
+    final route = routeAgain;
+    final dial = route == null ? options : await route();
+    if (_ended) throw const FtpsException(FtpsErrorKind.closed, 'the session has ended');
+    onLog?.call('ftps: The connection dropped; connecting again to ${dial.host}:${dial.port}');
+    final fresh = await FtpsClient.connectTrusting(dial, trust, native: native);
     if (_ended) {
       unawaited(fresh.close());
       throw const FtpsException(FtpsErrorKind.closed, 'the session has ended');

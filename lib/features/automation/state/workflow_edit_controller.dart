@@ -22,9 +22,13 @@ import '../../../ui/widgets/zest_detail_scaffold.dart';
 /// Keeping the 1:1 map means every stored workflow - including legacy notify
 /// steps - round-trips losslessly and the shipped [WorkflowService] executes
 /// them unchanged.
+///
+/// 5.0 adds Script ([WorkflowStepType.script]). A step of a kind a newer version
+/// made ([WorkflowStepType.newer]) is never one to pick: it is kept as it is.
 const List<WorkflowStepType> kStepTypeOrder = [
   WorkflowStepType.snippet,
   WorkflowStepType.execute,
+  WorkflowStepType.script,
   WorkflowStepType.delay,
   WorkflowStepType.notify,
 ];
@@ -36,6 +40,8 @@ String stepTypeLabel(AppLocalizations l10n, WorkflowStepType type) =>
       WorkflowStepType.execute => l10n.zestAutoStepTypeCommand,
       WorkflowStepType.delay => l10n.zestAutoStepTypeWait,
       WorkflowStepType.notify => l10n.wfEditOptNotifyLabel,
+      WorkflowStepType.script => l10n.wfStepTypeScript,
+      WorkflowStepType.newer => l10n.wfStepTypeNewer,
     };
 
 /// The card glyph for a step [type]. Snippet uses `braces` (`{}`) to match the
@@ -45,6 +51,8 @@ IconData stepTypeIcon(WorkflowStepType type) => switch (type) {
   WorkflowStepType.execute => LucideIcons.terminal,
   WorkflowStepType.delay => LucideIcons.timer,
   WorkflowStepType.notify => LucideIcons.bell,
+  WorkflowStepType.script => LucideIcons.fileCode,
+  WorkflowStepType.newer => LucideIcons.arrowUpCircle,
 };
 
 /// Steps that carry a target host (Command + Snippet run on a connection).
@@ -67,6 +75,7 @@ String stepDerivedTitle(AppLocalizations l10n, StepDraft draft) => _derivedTitle
       draft.type,
       command: draft.commandController.text,
       snippet: draft.snippetName,
+      script: draft.scriptName,
       seconds: int.tryParse(draft.timeoutController.text.trim()) ?? 0,
     );
 
@@ -76,7 +85,8 @@ String stepTitleOf(AppLocalizations l10n, WorkflowStep step) {
   final label = step.label?.trim() ?? '';
   return label.isNotEmpty
       ? label
-      : _derivedTitle(l10n, step.type, command: step.command ?? '', snippet: step.snippetName, seconds: step.timeoutSeconds);
+      : _derivedTitle(l10n, step.type,
+          command: step.command ?? '', snippet: step.snippetName, script: step.scriptName, seconds: step.timeoutSeconds);
 }
 
 String _derivedTitle(
@@ -84,6 +94,7 @@ String _derivedTitle(
   WorkflowStepType type, {
   required String command,
   required String? snippet,
+  required String? script,
   required int seconds,
 }) {
   switch (type) {
@@ -98,6 +109,11 @@ String _derivedTitle(
     case WorkflowStepType.notify:
       final c = command.trim();
       return c.isEmpty ? l10n.wfEditOptNotifyLabel : _truncate(c, 32);
+    case WorkflowStepType.script:
+      final s = script?.trim() ?? '';
+      return s.isEmpty ? l10n.wfStepTypeScript : s;
+    case WorkflowStepType.newer:
+      return l10n.wfStepNeedsNewerVersion;
   }
 }
 
@@ -111,6 +127,8 @@ String stepCommandPreview(StepDraft draft) {
       return draft.commandController.text.trim();
     case WorkflowStepType.snippet:
     case WorkflowStepType.delay:
+    case WorkflowStepType.script:
+    case WorkflowStepType.newer:
       return '';
   }
 }
@@ -122,6 +140,14 @@ String _firstTokens(String s, int n) {
 
 String _truncate(String s, int max) =>
     s.length <= max ? s : '${s.substring(0, max - 1).trimRight()}…';
+
+/// The time a new step of [type] gets, in seconds: a Wait's 5, a Script's 5
+/// minutes (as a script run from the palette), the rest 30.
+int defaultStepTimeout(WorkflowStepType type) => switch (type) {
+      WorkflowStepType.delay => 5,
+      WorkflowStepType.script => 300,
+      _ => 30,
+    };
 
 // ══════════════════════════════════════════════════════════════════
 // Mutable step draft
@@ -155,6 +181,10 @@ class StepDraft {
     this.targetGroupId,
     this.targetAll = false,
     Map<String, String>? commandsByOs,
+    this.scriptId,
+    this.scriptName,
+    this.scriptApproval,
+    this.kept,
   }) : targetIds = [...?targetIds],
        altCommands = {
          for (final e in (commandsByOs ?? const <String, String>{}).entries)
@@ -167,11 +197,12 @@ class StepDraft {
        workingDirController = TextEditingController(text: workingDir),
        variables = {...?variables};
 
-  /// A fresh draft of [type] with sensible defaults (a Wait defaults to 5s).
+  /// A fresh draft of [type] with sensible defaults (a Wait defaults to 5s, a
+  /// Script to a script's 5 minutes).
   factory StepDraft.ofType(WorkflowStepType type) => StepDraft(
     id: const Uuid().v4(),
     type: type,
-    timeoutSeconds: type == WorkflowStepType.delay ? 5 : 30,
+    timeoutSeconds: defaultStepTimeout(type),
   );
 
   /// Rebuild a draft from a stored [WorkflowStep].
@@ -196,6 +227,10 @@ class StepDraft {
     targetGroupId: step.targetGroupId,
     targetAll: step.targetAll,
     commandsByOs: step.commandsByOs,
+    scriptId: step.scriptId,
+    scriptName: step.scriptName,
+    scriptApproval: step.scriptApproval,
+    kept: step.kept,
   );
 
   final String id;
@@ -212,6 +247,15 @@ class StepDraft {
 
   /// What a Command step runs on another system, by [WorkflowOsFamily]'s name.
   final Map<String, TextEditingController> altCommands;
+
+  /// A Script step's script, its name when picked, and what its person said
+  /// yes to when they looked at its plan (WorkflowStep.scriptApproval).
+  String? scriptId;
+  String? scriptName;
+  ScriptStepApproval? scriptApproval;
+
+  /// A step of a kind a newer version made, as it was written: saved as it is.
+  final Map<String, dynamic>? kept;
 
   /// Optional user-typed step title. Empty → the collapsed row shows a derived
   /// title (see [stepDerivedTitle]).
@@ -249,8 +293,7 @@ class StepDraft {
   final Map<String, String> variables;
 
   int get _timeout =>
-      int.tryParse(timeoutController.text.trim()) ??
-      (type == WorkflowStepType.delay ? 5 : 30);
+      int.tryParse(timeoutController.text.trim()) ?? defaultStepTimeout(type);
   int get _retries => int.tryParse(retriesController.text.trim()) ?? 0;
 
   String get _command => commandController.text.trim();
@@ -259,6 +302,12 @@ class StepDraft {
   /// Bake into the immutable persistence model.
   WorkflowStep toStep() {
     final label = labelController.text.trim();
+    final newer = kept;
+    // A step of a newer kind: as it came, but for whether it is on.
+    if (type == WorkflowStepType.newer && newer != null) {
+      return WorkflowStep.fromJson(newer).copyWith(disabled: disabled);
+    }
+    final script = type == WorkflowStepType.script;
     return WorkflowStep(
       id: id,
       type: type,
@@ -288,6 +337,9 @@ class StepDraft {
       workingDir: _workingDir.isEmpty ? null : _workingDir,
       runIfPrevious: runIfPrevious,
       disabled: disabled,
+      scriptId: script ? scriptId : null,
+      scriptName: script ? scriptName : null,
+      scriptApproval: script ? scriptApproval : null,
     );
   }
 
@@ -327,6 +379,10 @@ class WorkflowEditController extends ChangeNotifier {
   /// from outside to.
   bool runsFromOutside = true;
 
+  /// The events that start it by itself (Starts when): the triggers as the workflow has them, with
+  /// what the form ticked and unticked.
+  List<WorkflowEventTrigger> onEvents = const [];
+
   /// Whether the draft was opened from a template (the editor says so).
   bool fromTemplate = false;
 
@@ -356,6 +412,7 @@ class WorkflowEditController extends ChangeNotifier {
     notifyOnFailure = workflow?.notifyOnFailure ?? true;
     notifyOnSuccess = workflow?.notifyOnSuccess ?? false;
     runsFromOutside = workflow?.enabled ?? true;
+    onEvents = workflow?.onEvents ?? const [];
     fromTemplate = false;
     steps
       ..clear()
@@ -409,6 +466,23 @@ class WorkflowEditController extends ChangeNotifier {
   void setRunsFromOutside(bool value) {
     runsFromOutside = value;
     markDirty();
+  }
+
+  void setOnEvents(List<WorkflowEventTrigger> value) {
+    onEvents = value;
+    markDirty();
+  }
+
+  /// The workflow open here has its events as [now] in the list (one was turned off there, or for
+  /// starting too often): off in the form too, so a Save does not turn it back on. Not an edit.
+  void eventsNow(List<WorkflowEventTrigger> now) {
+    final original = _original;
+    if (original == null) return;
+    final merged = WorkflowEventTrigger.withTurnedOff(onEvents, before: original.onEvents, now: now);
+    _original = original.copyWith(onEvents: now);
+    if (identical(merged, onEvents)) return;
+    onEvents = merged;
+    notifyListeners();
   }
 
   // ── Expansion (single card open at a time) ─────────────────────
@@ -468,9 +542,43 @@ class WorkflowEditController extends ChangeNotifier {
   }
 
   void setStepType(StepDraft draft, WorkflowStepType type) {
-    if (draft.type == type) return;
+    // A step of a newer kind stays one; none becomes one.
+    if (draft.type == type || draft.type == WorkflowStepType.newer || type == WorkflowStepType.newer) return;
+    // A script's time is minutes, a command's seconds: to or from a Script, the
+    // one it had is kept where it was set to something of its own.
+    final timeout = int.tryParse(draft.timeoutController.text.trim());
+    if ((type == WorkflowStepType.script || draft.type == WorkflowStepType.script) &&
+        (timeout == null || timeout == defaultStepTimeout(draft.type))) {
+      draft.timeoutController.text = '${defaultStepTimeout(type)}';
+    }
     draft.type = type;
     markDirty();
+  }
+
+  /// [draft] runs the script [scriptId] (named [name]), whose plan its person
+  /// said yes to as [approval]: it takes the place of what was said yes to
+  /// before, the tick with it.
+  void setStepScript(StepDraft draft, {required String scriptId, required String name, required ScriptStepApproval approval}) {
+    draft
+      ..scriptId = scriptId
+      ..scriptName = name
+      ..scriptApproval = approval;
+    markDirty();
+  }
+
+  /// After a person's run looked at a Script step's plan again
+  /// (workflowReadyToRun): what [ran] kept of it, on the steps here, without
+  /// a change to save (the saved workflow keeps it already).
+  void notePlansSeen(Workflow ran) {
+    for (final step in ran.steps) {
+      if (step.type != WorkflowStepType.script) continue;
+      for (final d in steps) {
+        if (d.id == step.id && d.type == WorkflowStepType.script && d.scriptId == step.scriptId) {
+          d.scriptApproval = step.scriptApproval;
+        }
+      }
+    }
+    notifyListeners();
   }
 
   void setStepConnection(StepDraft draft, String? connectionId) {
@@ -557,6 +665,7 @@ class WorkflowEditController extends ChangeNotifier {
       lastRunAt: _original?.lastRunAt,
       notifyOnFailure: notifyOnFailure,
       notifyOnSuccess: notifyOnSuccess,
+      onEvents: onEvents,
     );
   }
 

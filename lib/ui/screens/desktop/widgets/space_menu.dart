@@ -294,7 +294,12 @@ class _AccountLine extends ConsumerWidget {
           // The plan's chip: a tap says what each plan is (4.0).
           if (paid) ...[
             const SizedBox(width: 6),
-            const PlanChip(key: ValueKey('space-plan-chip')),
+            // At most 140 wide: a plan's full name wraps there, its longest
+            // word whole, and the address keeps the rest.
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: const PlanChip(key: ValueKey('space-plan-chip'), fitWords: true),
+            ),
           ],
           if (synced != null || onSyncTeams != null) ...[
             const SizedBox(width: 6),

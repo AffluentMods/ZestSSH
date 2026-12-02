@@ -9,6 +9,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenGateway;
 import 'package:zestssh/features/cloud_import/cloud_machine.dart' show cleanCloudText;
@@ -166,7 +167,12 @@ class CsvHostRow {
     this.displays = 1,
     this.gateway,
     this.gatewayPort = 443,
+    this.proxy,
   });
+
+  /// Its proxy as the host keeps it (ProxySetting's JSON, 5.0): from a
+  /// PuTTY `.reg` file's or WinSCP's session. Never a sign-in.
+  final String? proxy;
 
   final int line;
   final String name;
@@ -204,6 +210,28 @@ class CsvHostRow {
 
   /// Whether it comes in as an FTPS host.
   bool get isFtps => csvIsFtps(protocol);
+
+  /// The same host with [line] added to its note (a proxy the app does not
+  /// take, 5.0).
+  CsvHostRow withNote(String line) => CsvHostRow(
+        line: this.line,
+        name: name,
+        host: host,
+        port: port,
+        user: user,
+        group: group,
+        tags: tags,
+        key: key,
+        protocol: protocol,
+        note: [if (note != null && note!.isNotEmpty) note!, cleanCloudText(line, max: 512)].join('\n'),
+        problem: problem,
+        wasPlainFtp: wasPlainFtp,
+        clipboardOff: clipboardOff,
+        displays: displays,
+        gateway: gateway,
+        gatewayPort: gatewayPort,
+        proxy: proxy,
+      );
 }
 
 /// A host file read: its hosts, which column each known one is, the columns
@@ -492,6 +520,7 @@ CsvHostRow importedHostRow({
   int displays = 1,
   String? gateway,
   int gatewayPort = 443,
+  String? proxy,
 }) {
   String? text0(String? raw, int max) {
     if (raw == null) return null;
@@ -527,6 +556,8 @@ CsvHostRow importedHostRow({
     displays: known == kImportRdp && displays > 1 ? displays : 1,
     gateway: known == kImportRdp && ScreenGateway.hostOk(gateway) && gatewayPort >= 1 && gatewayPort <= 65535 ? gateway : null,
     gatewayPort: gatewayPort,
+    // A proxy for an SSH or SFTP host only, and only as ProxySetting reads it.
+    proxy: known == 'ssh' || known == 'sftp' ? ProxySetting.sanitize(proxy) : null,
   );
 }
 

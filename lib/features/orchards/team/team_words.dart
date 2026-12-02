@@ -1,5 +1,5 @@
 import 'package:zestssh/core/errors/error_codes.dart';
-import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind;
+import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind, TeamLogStopReason;
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/team/team_changes.dart';
 import 'package:zestssh/features/orchards/watch/unwatched.dart';
@@ -130,11 +130,26 @@ String? reauthChoiceNote(AppLocalizations l10n, int hours) {
 }
 
 /// What a member did with a Crate's item (activity) in words: [who]
-/// did [kind] with [item].
-String teamActivityText(ActivityKind kind, AppLocalizations l10n, {required String who, required String item}) =>
+/// did [kind] with [item]. [why]: for a log that stopped, the reason's code
+/// as the event carries it.
+String teamActivityText(ActivityKind kind, AppLocalizations l10n,
+        {required String who, required String item, String? why}) =>
     switch (kind) {
       ActivityKind.reveal => l10n.activityRevealed(who, item),
       ActivityKind.copy => l10n.activityCopied(who, item),
       ActivityKind.export => l10n.activityExported(who, item),
       ActivityKind.connect => l10n.activityConnected(who, item),
+      ActivityKind.logStopped =>
+        l10n.activityLogStopped(who, item, teamLogStopWords(l10n, TeamLogStopReason.ofCode(why))),
+      ActivityKind.pinned => l10n.activityPinned(who, item),
+    };
+
+/// Why a session's team log stopped while the session went on, in words
+/// (a reason not known is said as the server's stopping it).
+String teamLogStopWords(AppLocalizations l10n, TeamLogStopReason? why) => switch (why) {
+      TeamLogStopReason.full => l10n.teamLogStopFull,
+      TeamLogStopReason.memberDay => l10n.teamLogStopMemberDay,
+      TeamLogStopReason.teamFull => l10n.teamLogStopTeamFull,
+      TeamLogStopReason.off => l10n.teamLogStopOff,
+      TeamLogStopReason.refused || null => l10n.teamLogStopRefused,
     };

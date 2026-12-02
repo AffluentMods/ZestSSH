@@ -1,8 +1,10 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
+import 'package:zestssh/features/networks/engine/connection_resolver.dart' show HostUnreachableException, ResolvedConnection;
 import 'package:zestssh/features/orchards/certs/team_certificate_login.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/features/orchards/rules/route_authors.dart' show kKeySignIns, requireRouteConfirmedIn;
 import 'package:zestssh/features/orchards/rules/crate_offline.dart' show CrateClosedOffline, requireCratesOpenIn;
 import 'package:zestssh/features/orchards/watch/watched_crates.dart';
 import 'package:zestssh/features/orchards/hostkeys/team_host_keys.dart';
@@ -221,29 +223,50 @@ class SshConnectionFactory {
   /// key/certificate identity whose stored key is unencrypted or has a saved
   /// passphrase (and, for certificates, a present, unexpired cert blob).
   ///
-  /// The key is the one a poll signs in with: where the device is on a
-  /// network that gives the host another key, that one
-  /// ([_keyOnThisNetwork]). (The host's own key was looked at: a host whose
-  /// own key could not sign in by itself was held at "needs credentials"
-  /// though the network's could, and one whose own key could was dialled
-  /// though the network's could not.)
+  /// The key, address and port are the ones a poll signs in with and dials:
+  /// where the device is on a network that gives the host another key, that
+  /// one, at the address and port its rule names ([_onThisNetwork]). (The
+  /// host's own key was looked at: a host whose own key could not sign in by
+  /// itself was held at "needs credentials" though the network's could, and
+  /// one whose own key could was dialled though the network's could not. A
+  /// way to the host the person confirmed was looked for at the address the
+  /// host is saved with, where the poll asks for it at the rule's.)
+  ///
+  /// A host set to skip on this network is passed on: the poll itself says
+  /// it is not checked there, and dials nothing (it was said to need
+  /// credentials where its own key could not sign in by itself).
   Future<bool> canPollSilently(Connection connection) async {
     if (connection.protocol != 'ssh') return false;
-    return (await resolveCredentialsSilently(await _keyOnThisNetwork(connection))) != null;
+    final Connection onNetwork;
+    try {
+      onNetwork = await _onThisNetwork(connection);
+    } on HostUnreachableException {
+      return true;
+    }
+    return (await resolveCredentialsSilently(onNetwork)) != null;
   }
 
-  /// [connection] with the key the network the device is on gives it, as
-  /// ActiveSessionsNotifier.openExecClient signs in; as it is saved where no
-  /// network gives it one, or where that cannot be read (the poll falls
-  /// back to the same).
-  Future<Connection> _keyOnThisNetwork(Connection connection) async {
+  /// [connection] as ActiveSessionsNotifier.openExecClient signs in to it on
+  /// the network the device is on: the key, address and port that network's
+  /// rule gives it; as it is saved where no network gives it one, or where
+  /// that cannot be read (the poll does the same, or refuses with its code
+  /// where the host has a rule). Throws [HostUnreachableException] where the
+  /// host is set to skip on this network.
+  Future<Connection> _onThisNetwork(Connection connection) async {
+    final ResolvedConnection resolved;
     try {
-      final resolved =
+      resolved =
           await _ref.read(connectionResolverProvider).resolve(connection.id).timeout(const Duration(seconds: 5));
-      return connection.copyWith(identityId: Value(resolved.identityKeyId));
+    } on HostUnreachableException {
+      rethrow;
     } catch (_) {
       return connection;
     }
+    return connection.copyWith(
+      host: resolved.address,
+      port: resolved.port,
+      identityId: Value(resolved.identityKeyId),
+    );
   }
 
   /// Resolve [connection]'s credentials WITHOUT any interactive prompt.
@@ -281,6 +304,17 @@ class SshConnectionFactory {
     } on CrateClosedOffline {
       return null;
     }
+    // Nor does a key sign in along a way someone who may not use it chose,
+    // unless the person confirmed that very way before: nobody is here to
+    // ask.
+    if (kKeySignIns.contains(identity.authMethod)) {
+      try {
+        await requireRouteConfirmedIn(_ref.read(databaseProvider), identity.id, connection.id,
+            host: connection.host, port: connection.port, key: true, ask: (_) async => false);
+      } on OrchardAccessRefused {
+        return null;
+      }
+    }
 
     switch (identity.authMethod) {
       case 'password':
@@ -290,6 +324,10 @@ class SshConnectionFactory {
         final db = _ref.read(databaseProvider);
         try {
           await requirePasswordHostIn(db, identity.id, connection.id);
+          // Nor along a way someone who may not see it chose, unless the
+          // person confirmed that very way before: nobody is here to ask.
+          await requireRouteConfirmedIn(db, identity.id, connection.id,
+              host: connection.host, port: connection.port, ask: (_) async => false);
         } on OrchardAccessRefused {
           return null;
         }
@@ -321,17 +359,20 @@ class SshConnectionFactory {
         if (identity.authMethod == 'certificate') {
           // Fail closed exactly like the interactive path: a certificate
           // identity with no cert blob (or an expired one) is not pollable
-          // rather than silently downgrading to bare-key auth.
-          final cert = await _ref
-              .read(sshCertServiceProvider)
-              .loadCertForIdentity(identity.id);
-          if (cert == null || keyPairs.isEmpty) return null;
-          final exp = cert.validBeforeOrNull;
-          if (exp != null && DateTime.now().toUtc().isAfter(exp)) return null;
-          keyPairs = [
-            for (final inner in keyPairs)
-              SshCertificateKeyPair(innerKey: inner, certificate: cert),
-          ];
+          // rather than silently downgrading to bare-key auth. So is one that
+          // cannot be read or was made for another key: the session path
+          // refuses it (the key is not offered without it), and here it is
+          // not pollable, never an error out of the monitor's round.
+          try {
+            final cert = await _ref.read(sshCertServiceProvider).loadCertForIdentity(identity.id);
+            if (cert == null || keyPairs.isEmpty) return null;
+            final exp = cert.validBeforeOrNull;
+            if (exp != null && DateTime.now().toUtc().isAfter(exp)) return null;
+            keyPairs = [for (final inner in keyPairs) SshCertificateKeyPair(innerKey: inner, certificate: cert)];
+          } catch (e) {
+            AppLogger.debug('Monitor: the certificate of ${identity.id} cannot be used (${errorKind(e)})');
+            return null;
+          }
         }
         // The password saved with the key, tried after it where the host
         // does not take the key (3.0, accounts per host), where it may go
@@ -344,6 +385,8 @@ class SshConnectionFactory {
           final db = _ref.read(databaseProvider);
           try {
             await requirePasswordHostIn(db, identity.id, connection.id);
+            await requireRouteConfirmedIn(db, identity.id, connection.id,
+                host: connection.host, port: connection.port, ask: (_) async => false);
             if (!await passwordAsksAgainIn(db, identity.id, connection.id)) {
               passwordAfterKey = await crud.getPassword(identity.id);
             }
@@ -404,6 +447,10 @@ class SshConnectionFactory {
     final db = _ref.read(databaseProvider);
     final team = db.isOrchard ? TeamHostKeys(db) : null;
     return (host, port, hostKey, {String? hostId}) async {
+      // A host certificate that counts (5.0; offered only where an authority
+      // of the host's space is trusted for it): trusted, as a session trusts
+      // it. One that does not is checked by its key below, as any key is.
+      if (hostCertificateSettles(hostKey)) return true;
       final isTarget =
           target != null && normalizeKnownHost(host) == normalizeKnownHost(target.host) && port == target.port;
       final viaScope = isTarget ? target.viaScope : null;
@@ -414,7 +461,7 @@ class SshConnectionFactory {
       final forHost = hostId ?? target?.hostId;
       final pin = team == null || forHost == null
           ? null
-          : await team.pinFor(host, port, viaScope: viaScope, crateId: await team.crateOfHost(forHost));
+          : await team.pinForAnyRoute(host, port, viaScope: viaScope, crateId: await team.crateOfHost(forHost));
       if (pin != null) {
         if (pin.matches(hostKey)) return true;
         signal.needsReview = true;

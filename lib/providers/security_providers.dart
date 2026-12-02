@@ -24,9 +24,9 @@ final isAppLockedProvider =
 });
 
 /// Manages the app lock state, including auto-lock on background.
-class AppLockNotifier extends StateNotifier<bool> {
+class AppLockNotifier extends StateNotifier<bool> with _AwayFromFront {
+  @override
   final Ref _ref;
-  DateTime? _lastBackgrounded;
 
   AppLockNotifier(this._ref) : super(true) {
     // Start locked (safe default) - _init will unlock if security is disabled.
@@ -49,14 +49,14 @@ class AppLockNotifier extends StateNotifier<bool> {
     // Otherwise remain locked (state is already true from constructor)
   }
 
-  /// Mark the app as going to background.
+  /// Mark the app as going to background ([_left], below the rest).
   void onAppBackgrounded() {
-    _lastBackgrounded = DateTime.now();
+    _left();
     AppLogger.info('App backgrounded');
   }
 
-  /// Check if we should re-lock after returning from background.
-  Future<void> onAppResumed() => _resumeCheck = _checkOnResume();
+  /// Check if we should re-lock after returning from background ([_back]).
+  Future<void> onAppResumed() => _resumeCheck = _back(_checkOnResume());
 
   Future<void>? _resumeCheck;
 
@@ -79,8 +79,8 @@ class AppLockNotifier extends StateNotifier<bool> {
 
     if (timeoutMinutes < 0) return; // "Never" - stay unlocked until app exit.
     // Away for a sign-in this app opened: a code, a mail link, a company's page.
-    if (AwayForSignIn.covers(_lastBackgrounded!, DateTime.now())) return;
-    final elapsed = DateTime.now().difference(_lastBackgrounded!);
+    if (AwayForSignIn.covers(_lastBackgrounded!, now())) return;
+    final elapsed = now().difference(_lastBackgrounded!);
     if (timeoutMinutes == 0 || elapsed.inMinutes >= timeoutMinutes) {
       await lock(AppLockReason(AppLockCause.away, timeoutMinutes));
       AppLogger.info('App re-locked after ${elapsed.inSeconds}s');
@@ -229,10 +229,14 @@ class AppLockNotifier extends StateNotifier<bool> {
   }
 
   /// Turn OFF the encrypting lock: re-derive the DB key from [pin], restore it
-  /// as the plaintext secure-storage key, and drop the vault. Requires the PIN
-  /// so a stranger with an unlocked session can't silently strip the encryption.
+  /// as the plaintext secure-storage key, and drop the vault. Requires the PIN,
+  /// tried on the lock screen's count (SecurityLockService.countedPinUse).
   Future<void> disableEncryptingLock(String pin) async {
     final vault = _ref.read(vaultSlotServiceProvider);
+    final lockService = _ref.read(securityLockServiceProvider);
+    // The PIN first, on the lock screen's count: nothing is asked of the
+    // device for a PIN that is wrong or comes during a wait.
+    final vaultKey = await lockService.countedPinUse(() => vault.unlockVaultKey(pin: pin));
     // Hardware layer on: unwrapping needs the Keystore/Secure-Enclave key
     // (device-auth prompt), and turning encryption off also removes it.
     final hardwareBound = await vault.isHardwareBound();
@@ -240,28 +244,24 @@ class AppLockNotifier extends StateNotifier<bool> {
     if (hardwareBound) {
       hardwareKey = await _ref.read(hardwareVaultServiceProvider).read();
     }
-    // The app lock's PIN first: once the vault is gone it is what the PIN is
-    // checked against, so the app stopped in between still opens with it.
+    // The PIN's hash before the vault goes, kept from then on: the app stopped
+    // in between still opens with it.
     if (Profiles.on) {
       // Every plain key first, then the vault (ProfileVault.turnOff).
       final manager = ProfileManager.instance!;
-      final vaultKey = await vault.unlockVaultKey(pin: pin);
-      await _ref.read(securityLockServiceProvider).keepPinForVaultOff(pin);
+      await lockService.keepPinForVaultOff(pin);
       await manager.vault.turnOff(profiles: manager.list.withKeyHere, vaultKey: vaultKey, hardwareKey: hardwareKey);
       manager.vaultKey = null;
       manager.hardwareKey = null;
     } else {
-      final dbKeyHex = await vault.unlockDbKeyHex(pin: pin, hardwareKey: hardwareKey);
-      await _ref.read(securityLockServiceProvider).keepPinForVaultOff(pin);
+      final dbKeyHex = await vault.unwrapDbKeyHex(vaultKey, hardwareKey: hardwareKey);
+      await lockService.keepPinForVaultOff(pin);
       await vault.disableLock(dbKeyHex);
       _ref.read(databaseSessionProvider.notifier).lockTurnedOff();
     }
     if (hardwareBound) {
       await _ref.read(hardwareVaultServiceProvider).delete();
     }
-    // The app lock goes on asking for the PIN: with the vault gone, against
-    // its hash again.
-    await _ref.read(securityLockServiceProvider).setPin(pin);
     await _ref.read(settingsServiceProvider).setEncryptingLockEnabled(false);
     // A secret written from now on is kept as it was (the database's key is in
     // the same storage again), and so is every sealed one: a store that
@@ -460,4 +460,52 @@ class AppLockReason {
 
   @override
   String toString() => 'AppLockReason(${cause.name}, $minutes)';
+}
+
+/// Whether the app is away from the front: it left (inactive, hidden, paused)
+/// and is not yet back with the check of its return done (the lock engaged, or
+/// not). A phone or tablet covers itself for that time where the app lock is
+/// on ([AwayCover] in lock_curtain.dart): the system takes the picture it shows
+/// in its app switcher as the app leaves, and on the way back the app was
+/// drawn, and took touches, until that check had read the lock's settings and
+/// locked it.
+final appAwayProvider = StateProvider<bool>((ref) => false);
+
+/// When the app left the front, and whether it is away ([appAwayProvider]), for
+/// [AppLockNotifier].
+mixin _AwayFromFront on StateNotifier<bool> {
+  Ref get _ref;
+
+  /// When the app last left the front; null once it is unlocked.
+  DateTime? _lastBackgrounded;
+
+  /// The time now (a test's own clock in tests).
+  DateTime Function() now = DateTime.now;
+
+  bool _away = false;
+  int _awayTurn = 0;
+
+  /// The app left the front. When it left is noted at the first step away
+  /// only: on its way back the app passes through "inactive" once more
+  /// (paused, hidden, inactive, resumed), and noting the time again there made
+  /// every absence one of no time at all, so that an auto-lock time of 1, 5 or
+  /// 15 minutes never locked an app that came back from the background.
+  void _left() {
+    if (!_away) _lastBackgrounded = now();
+    _awayTurn++;
+    _setAway(true);
+  }
+
+  /// The app is back: away until [check] is done, unless it left again.
+  Future<void> _back(Future<void> check) {
+    final turn = _awayTurn;
+    return check.whenComplete(() {
+      if (mounted && turn == _awayTurn) _setAway(false);
+    });
+  }
+
+  void _setAway(bool away) {
+    _away = away;
+    _ref.read(appAwayProvider.notifier).state = away;
+  }
 }

@@ -12,8 +12,8 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 
 /// Where the terminal has said no folder (4.0, "Go to the terminal's folder"):
 /// why (most shells do not say it), the line that makes bash or zsh say it,
-/// each to copy, and the SFTP guide. The same on a computer's SFTP dock and a
-/// phone's file browser.
+/// each to copy, and the SFTP guide. Asked from the SFTP dock beside a
+/// terminal.
 Future<void> showTerminalFolderHelp(BuildContext context, WidgetRef ref) {
   final l10n = AppLocalizations.of(context)!;
   return showZestModal<void>(

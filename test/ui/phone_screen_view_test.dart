@@ -22,6 +22,7 @@ import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/keysyms.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
 import 'package:zestssh/features/screens/view/screen_keyboard.dart';
+import 'package:zestssh/features/screens/view/screen_pull_tab.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart';
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart';
@@ -182,6 +183,14 @@ void main() {
     await tester.tap(find.byKey(ValueKey(key)));
   }
 
+  /// Taps a row of the open panel, scrolled into view first (a phone's
+  /// panel is a short sheet along the bottom: its list scrolls).
+  Future<void> tapPanel(WidgetTester tester, String key) async {
+    await tester.ensureVisible(find.byKey(ValueKey(key)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey(key)));
+  }
+
   /// Lets the bar's own timer and the double tap's window run out.
   Future<void> settle(WidgetTester tester) async {
     await settleFrames(tester);
@@ -209,6 +218,24 @@ void main() {
     final p = await probe(tester);
     expect(p.at(195, r.center.dy), isColor(const Color(0xFFCC2200)));
     expect(p.at(195, 20), isColor(Colors.black), reason: 'the letterbox above the picture');
+    await settle(tester);
+  });
+
+  testWidgets("a phone has no pull tab on the picture's edge, nor on its panel: its bar's menu opens the panel",
+      (tester) async {
+    final s = await _connect(tester);
+    await pumpPhone(tester, session: s.session);
+    s.frame([tile(0, 0, 800, 500, const Color(0xFF3060A0))]);
+    await settleFrames(tester);
+    expect(find.byType(ScreenPullTab), findsNothing);
+    expect(find.byKey(const ValueKey('screen-pull-tab')), findsNothing);
+    await tapBar(tester, 'screen-phone-more');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('screen-panel')), findsOneWidget);
+    expect(find.byKey(const ValueKey('screen-panel-pull-tab')), findsNothing);
+    expect(find.byType(ScreenPullTab), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('screen-panel-close')));
+    await tester.pumpAndSettle();
     await settle(tester);
   });
 
@@ -538,7 +565,7 @@ void main() {
     // panel open, showing its new place.
     await tester.tap(find.byKey(const ValueKey('screen-phone-more')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('screen-panel-viewOnly')));
+    await tapPanel(tester, 'screen-panel-viewOnly');
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('screen-panel')), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -717,7 +744,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('screen-phone-more')));
       await tester.pumpAndSettle();
       await check('$at, the menu');
-      await tester.tapAt(const Offset(5, 500));
+      // Above the sheet: the picture's scrim, which closes it.
+      await tester.tapAt(const Offset(5, 200));
       await tester.pumpAndSettle();
       // The question of the touch mode.
       await tester.tap(find.byKey(const ValueKey('screen-phone-mode')));
@@ -796,7 +824,7 @@ void main() {
         expect(tester.getRect(row).right, lessThanOrEqualTo(width), reason: '$id at $width');
         expect(tester.takeException(), isNull, reason: '$id at $width');
       }
-      await tester.tapAt(const Offset(5, 500));
+      await tester.tapAt(const Offset(5, 200));
       await tester.pumpAndSettle();
       TeamSessionLogs.reset();
       await tester.pumpWidget(const SizedBox());
@@ -852,7 +880,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('screen-phone-more')));
     await tester.pumpAndSettle();
     expect(find.text('The bar over the picture stays instead of hiding itself.'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('screen-panel-keepBar')));
+    await tapPanel(tester, 'screen-panel-keepBar');
     await tester.pumpAndSettle();
     expect(prefs.getBool('screen_bar_kept'), isTrue);
     await tester.tap(find.byKey(const ValueKey('screen-panel-close')));
@@ -869,7 +897,7 @@ void main() {
     expect(find.byKey(const ValueKey('bar-shown')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('screen-phone-more')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('screen-panel-keepBar')));
+    await tapPanel(tester, 'screen-panel-keepBar');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('screen-panel-close')));
     await tester.pumpAndSettle();

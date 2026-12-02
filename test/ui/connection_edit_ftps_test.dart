@@ -136,14 +136,17 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('an FTPS host has no rules per network and never saves Compatibility mode, which it does not read',
-      (tester) async {
+  testWidgets(
+      'an FTPS host has rules per network with only the fields FTPS follows, and never saves Compatibility mode, '
+      'which it does not read', (tester) async {
     // On from before (the host was another kind, or came in so).
     await (db.update(db.connections)..where((c) => c.id.equals('h-ftps')))
         .write(const ConnectionsCompanion(compatibilityMode: Value(true)));
     debugHostFormOnComputer = true;
     await pump(tester, ConnectionEditScreen(connectionId: 'h-ftps', inDialog: true, onClose: () {}));
-    expect(find.byType(HostNetworkOverridesSection, skipOffstage: false), findsNothing);
+    // Its rules per network: address, port, Skip, user name and key; no jump host, no proxy.
+    expect(tester.widget<HostNetworkOverridesSection>(find.byType(HostNetworkOverridesSection, skipOffstage: false)).fields,
+        const RuleFields(jumpHosts: false, proxy: false));
     await tester.tap(keyed('host-edit-ftps-ftpsImplicit'));
     await settle(tester);
     await tester.tap(find.text(en.connectionSaveChanges));

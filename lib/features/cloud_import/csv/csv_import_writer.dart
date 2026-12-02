@@ -7,6 +7,7 @@ library;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/orchards/record/local_record.dart' show latestRecordIn;
@@ -252,8 +253,18 @@ Future<CsvImportOutcome> applyCsvImport(
     return id;
   }
 
-  for (final row in rows) {
-    if (row.problem != null || row.host.isEmpty) continue;
+  for (final read in rows) {
+    if (read.problem != null || read.host.isEmpty) continue;
+    // Its proxy (5.0), as the file had it; in a team's Crate as a team's
+    // host may keep one (ProxySetting.forTeam): a command, which would run a
+    // program on every member's device, is not kept, and is said in the note
+    // instead, as every member's copy of the host would carry it.
+    final kept = ProxySetting.sanitize(read.proxy);
+    final proxy = crate == null ? kept : ProxySetting.forTeam(kept);
+    final dropped = kept != null && proxy == null ? ProxySetting.decode(kept) : null;
+    final row = dropped != null && dropped.kind == ProxyKind.command
+        ? read.withNote('ProxyCommand: ${dropped.command}')
+        : read;
     try {
       final groupId = await groupOf(row.group);
       final identityId = await keyOf(row);
@@ -271,6 +282,7 @@ Future<CsvImportOutcome> applyCsvImport(
           screenOptions:
               csvIsScreen(row.protocol) ? Value(importedScreenOptions(row, gateway: target.rdpGateway)) : const Value.absent(),
           note: Value(row.note),
+          proxy: Value(proxy),
           compatibilityMode: Value(target.compatibilityMode),
           createdAt: Value(now()),
           updatedAt: Value(now()),

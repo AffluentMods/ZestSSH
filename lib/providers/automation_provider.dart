@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:zestssh/features/activity/activity_log.dart';
+import 'package:zestssh/models/workflow.dart' show WorkflowEvent;
+import 'package:zestssh/models/workflow_event.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -12,6 +15,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:zestssh/database/database.dart' show AutomationHistoryCompanion, AutomationHistoryData;
 import 'package:zestssh/database/daos/scheduled_tasks_dao.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show TreeSpace;
+import 'package:zestssh/features/scripting/saved_host_connector.dart' show SavedHostScriptConnector, keyNotAllowedUnattended;
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
@@ -119,11 +123,19 @@ final automationServiceProvider = Provider<AutomationService>((ref) {
     db,
     secureStorage,
     // A saved host is signed in to as a session to it is, in your Tree
-    // whatever space is on screen.
-    signIn: (connection, {required unattended, onLog}) async => (await ref
-            .read(activeSessionsProvider.notifier)
-            .openRunClient(connection, onLog: onLog, unattended: unattended, space: const TreeSpace()))
-        .ssh,
+    // whatever space is on screen: through the sign-in scripts use (5.0), the
+    // one place for it.
+    //
+    // Follow-up (the shared sign-in and the unattended key check are enough for
+    // now): the commands themselves still run here, on an
+    // exec channel of their own (AutomationService.executeCommand: its exit
+    // status, no echo, no prompt), and a script's through a shell
+    // (SshScriptHost). Moving automation's command code beside the connector,
+    // so that one layer runs both, is a later step's; until then a change to
+    // how a command is run is made in both.
+    signIn: (connection, {required unattended, onLog}) =>
+        SavedHostScriptConnector(db: db, sessions: ref.read(activeSessionsProvider.notifier), unattended: unattended)
+            .signIn(connection, onLog: onLog),
     defaultUser: () => ref.read(defaultUsernameProvider),
   );
   ref.onDispose(() => service.dispose());
@@ -648,13 +660,15 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
       }
       return;
     }
-    if (!scheduled) return _handleAutomation(data);
+    // Whose run it is, for the one activity log (5.0, step 5.7).
+    if (!scheduled) return runActivityBy(ActivityRunBy(), () => _handleAutomation(data));
     final dao = await _scheduledTaskStillOn(scheduledTaskId);
     if (dao == null) return;
     _lastReported = null;
     _lastBlocked = null;
     final started = DateTime.now();
-    await _handleAutomation(data);
+    final task = await dao.getById(scheduledTaskId);
+    await runActivityBy(ActivityRunBy(task: task?.name ?? ''), () => _handleAutomation(data));
     final ended = DateTime.now();
     await recordScheduledRun(dao, scheduledTaskId, _lastReported, ended,
         took: ended.difference(started), refusal: _lastBlocked);
@@ -706,6 +720,7 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
       return;
     }
     if (refuseIfNothingRuns()) return;
+    activityRunBy?.action = action;
 
     // ── API key validation + usage tracking (atomic) ──────
     //
@@ -749,8 +764,10 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
         errorMessage: 'Invalid or missing automation API key',
         blocked: AutomationBlocked.keyNotKnown,
       );
+      _logRefused();
       return;
     }
+    activityRunBy?.keyLabel = matchedKey.label;
 
     // ── Connection-scope enforcement (SECURITY) ───────────────────────
     //
@@ -903,6 +920,22 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
       errorMessage: 'API key is restricted to a single connection',
       blocked: AutomationBlocked.otherHost,
     );
+    _logRefused();
+  }
+
+  /// A request refused before it ran (a key not known, a key held to one host), in the one activity log
+  /// (5.0, step 5.7): what it asked for, not its arguments.
+  void _logRefused() {
+    final by = activityRunBy;
+    unawaited(logActivity(
+      _ref.read(treeDatabaseProvider),
+      actor: actorNow(ActivityActor.person),
+      actorName: by?.task ?? by?.keyLabel,
+      action: by?.action ?? '',
+      // (A key not known approved nothing; one held to a host, the key.)
+      approval: approvalNow(unattended: false),
+      outcome: 'refused',
+    ));
   }
 
   Future<void> _handleConnect(
@@ -1042,27 +1075,24 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
     // the user walled off could still bring up a full persistent session AND
     // its auto-start port forwards with no one present. Mirrors the refusal
     // executeCommand returns for the other headless actions.
-    if (connection.identityId != null) {
-      final identity = await tree.identitiesDao.getById(connection.identityId!);
-      if (identity != null &&
-          AutomationService.unattendedBlocked(
-              unattended: true, allowUnattended: identity.allowUnattended)) {
-        AppLogger.warning(
-            'Automation: BLOCKED unattended OPEN of "$connectionId" - identity '
-            '${identity.id} is not opted in to unattended runs');
-        state = state.copyWith(
-          status: AutomationStatus.error,
-          errorMessage: 'Unattended runs are not enabled for this credential',
-          blocked: AutomationBlocked.keyNotUnattended,
-        );
-        _report(
-          stdout: 'ERROR: Unattended runs are not enabled for the credential '
-              '"${identity.label}". Enable it in Keys → the credential → '
-              'Allow unattended runs.',
-          exitCode: 1,
-        );
-        return;
-      }
+    // The check a script with nobody there makes too (keyNotAllowedUnattended).
+    final identity = await keyNotAllowedUnattended(tree, [connection.id]);
+    if (identity != null) {
+      AppLogger.warning(
+          'Automation: BLOCKED unattended OPEN of "$connectionId" - identity '
+          '${identity.id} is not opted in to unattended runs');
+      state = state.copyWith(
+        status: AutomationStatus.error,
+        errorMessage: 'Unattended runs are not enabled for this credential',
+        blocked: AutomationBlocked.keyNotUnattended,
+      );
+      _report(
+        stdout: 'ERROR: Unattended runs are not enabled for the credential '
+            '"${identity.label}". Enable it in Keys → the credential → '
+            'Allow unattended runs.',
+        exitCode: 1,
+      );
+      return;
     }
 
     // Hand the connection off to the persistent session machinery. This
@@ -1632,6 +1662,24 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
 
     // Keep max 500 entries
     dao.trim(500);
+    // The one activity log (5.0, step 5.7): what ran, never what it printed; a scheduled task's by its
+    // name, a link's or another app's by its key's label. A workflow's "host" here is its name.
+    final by = activityRunBy;
+    unawaited(logActivity(
+      _ref.read(treeDatabaseProvider),
+      actor: actorNow(ActivityActor.person),
+      actorName: by?.task ?? by?.keyLabel,
+      hostId: action == 'workflow' ? null : connectionId,
+      action: action,
+      command: switch (action) {
+        'workflow' => connectionId,
+        'connect' || 'open' => null,
+        _ => command,
+      },
+      approval: approvalNow(unattended: true),
+      outcome: result.success ? 'ok' : (result.needsCredentials ? 'refused' : 'failed'),
+      exitCode: result.exitCode,
+    ));
   }
 
   /// Clear the automation log.
@@ -1671,4 +1719,18 @@ Future<void> recordScheduledRun(
   } catch (e) {
     AppLogger.warning('Automation: could not write the last run of a scheduled task: $e');
   }
+  // The one activity log (5.0, step 5.7): the task by its name.
+  String? name;
+  try {
+    name = (await dao.getById(taskId))?.name;
+  } catch (_) {}
+  await logActivity(dao.attachedDatabase,
+      actor: ActivityActor.schedule,
+      actorName: name,
+      action: 'task',
+      approval: ActivityApproval.unattended,
+      outcome: ok ? 'ok' : (refusal != null ? 'refused' : 'failed'),
+      exitCode: reported?.exitCode);
+  // A scheduled task that failed is an event (5.0, step 5.5).
+  if (!ok) WorkflowEvents.fire(WorkflowEventData(WorkflowEvent.scheduledTaskFailed, exitCode: reported?.exitCode));
 }

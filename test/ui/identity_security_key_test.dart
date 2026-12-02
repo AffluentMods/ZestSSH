@@ -120,6 +120,17 @@ void main() {
     await finish(tester);
   });
 
+  // The platform parity audit (November 2026): an iPad has no NFC reader for apps and no USB way to a
+  // security key, and offered it all the same.
+  testWidgets('an iPad, with no way to reach a security key, does not offer it', (tester) async {
+    debugSpeaksToSecurityKeys = true;
+    fidoSigner = FidoSigner(platform: TestPhone(waysNow: FidoWays.none));
+    await open(tester);
+    expect(find.text(l10n.identityImportFromFile), findsOneWidget);
+    expect(option, findsNothing);
+    await finish(tester);
+  });
+
   testWidgets('a phone offers it; the key is made on the security key held to it and becomes this key', (tester) async {
     debugSpeaksToSecurityKeys = true;
     final soft = SoftKey();

@@ -9,7 +9,9 @@ import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/services/sftp_service.dart'
     show
         SftpFileTooLargeException,
+        SftpKeptBesideException,
         SftpNameNotInCommandException,
+        SftpNameTakenException,
         SftpNotAFileException,
         SftpSetAsideException,
         SftpWrittenInPlaceException;
@@ -123,6 +125,11 @@ String sftpErrorMessage(
     return t.sftpErrTooLarge;
   }
 
+  // A rename or a move onto a name something else holds: nothing was done.
+  if (error is SftpNameTakenException) {
+    return t.sftpNameExists(error.name);
+  }
+
   // A name a shell other than a POSIX one could read as part of a command:
   // nothing was sent with it.
   if (error is SftpNameNotInCommandException) {
@@ -157,6 +164,13 @@ String sftpErrorMessage(
   if (error is SftpSetAsideException) {
     final why = sftpErrorMessage(error.cause, name: name, op: op, l10n: t);
     return '${_asSentence(why)} ${t.sftpErrSetAside(target, _leaf(error.asidePath), _leaf(error.stagedPath))}';
+  }
+
+  // Whole beside the file and not put in its place: what ended it, that the
+  // file is as it was, and where the new content is kept on the server.
+  if (error is SftpKeptBesideException) {
+    final why = sftpErrorMessage(error.cause, name: name, op: op, l10n: t);
+    return '${_asSentence(why)} ${t.sftpErrKeptBeside(target, _leaf(error.stagedPath))}';
   }
 
   if (error is SftpStatusError) {

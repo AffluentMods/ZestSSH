@@ -21,10 +21,30 @@ class CancellationToken {
   /// Whether cancellation has been requested.
   bool get isCancelled => _cancelled;
 
-  /// Request cancellation. The workflow will stop before the next step.
+  final _listeners = <void Function()>[];
+
+  /// Calls [listener] when the workflow is cancelled (at once where it is already): what a step does
+  /// that takes long and can be stopped (a Script step's run, a security review).
+  /// Gives what takes it back.
+  void Function() onCancel(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+
+  /// Request cancellation. The workflow will stop before the next step, and a step that can be
+  /// stopped ([onCancel]) stops now.
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
     AppLogger.info('WorkflowService: cancellation requested');
+    for (final listener in List.of(_listeners)) {
+      listener();
+    }
+    _listeners.clear();
   }
 }
 
@@ -59,6 +79,12 @@ enum WorkflowNoticeKind { said, finished, failed }
 /// system's notification as well).
 typedef WorkflowNotice = void Function(WorkflowNoticeKind kind, String title, String body);
 
+/// Runs a workflow's Script step ([WorkflowStepType.script]): the app's is
+/// runScriptStep (lib/features/scripting/script_workflow_step.dart). Where none
+/// is given, a Script step fails.
+typedef WorkflowScriptRunner = Future<WorkflowStepResult> Function(WorkflowStep step,
+    {required bool unattended, CancellationToken? cancel});
+
 /// What a Notify step's message has in place of [kWorkflowOutputToken]: the
 /// output of the last command or snippet that ran.
 const kWorkflowOutputToken = '{{output}}';
@@ -86,12 +112,17 @@ class WorkflowService {
   /// commands it gets. Where none was, the host is asked (`uname -s`).
   final WorkflowOsFamily? Function(String connectionId)? _osFamilyOf;
 
+  /// How a Script step runs.
+  final WorkflowScriptRunner? _runScript;
+
   WorkflowService(
     this._automationService, {
     WorkflowNotice? notice,
     WorkflowOsFamily? Function(String connectionId)? osFamilyOf,
+    WorkflowScriptRunner? runScript,
   })  : _notice = notice ?? _systemNotice,
-        _osFamilyOf = osFamilyOf;
+        _osFamilyOf = osFamilyOf,
+        _runScript = runScript;
 
   static void _systemNotice(WorkflowNoticeKind kind, String title, String body) =>
       unawaited(NotificationService.showNotice(title: title, body: body));
@@ -113,6 +144,12 @@ class WorkflowService {
       'WorkflowService: starting "${workflow.name}" '
       '(${workflow.steps.length} steps)',
     );
+
+    // A step of a kind only a newer version runs: nothing of the workflow runs
+    // here. Run without it, it would be another workflow than its person made
+    // (where this version took such a step for a Command step with no command,
+    // a step set to go on past a failure let the rest run without it).
+    if (workflow.needsNewerVersion) return _needsNewerVersion(workflow, onStepComplete);
 
     final stopwatch = Stopwatch()..start();
     final stepResults = <WorkflowStepResult>[];
@@ -191,16 +228,16 @@ class WorkflowService {
         results = await _executeOnHosts(
             step, atIndex, lastOutput, unattended, cancellationToken, onStepHosts, ran, hostNames, only, systems);
       } else {
-        final one = (await _executeStep(step, lastOutput, unattended, systems))
+        final one = (await _executeStep(step, lastOutput, unattended, systems, cancellationToken))
             .located(stepIndex: atIndex, connectionId: step.usesHosts ? step.connectionId : null);
         ran(one);
         results = [one];
       }
 
-      // The output a Notify step sends: a command's or a snippet's, never a
-      // wait's or a notice's own "Notification sent". Of many hosts, each one's
-      // under its name.
-      if (step.usesHosts) {
+      // The output a Notify step sends: a command's, a snippet's or a script's,
+      // never a wait's or a notice's own "Notification sent". Of many hosts,
+      // each one's under its name.
+      if (step.usesHosts || step.type == WorkflowStepType.script) {
         final printed = [for (final r in results) if (r.success && r.output.isNotEmpty) r];
         if (printed.length == 1 && results.length == 1) {
           lastOutput = printed.single.output;
@@ -337,6 +374,43 @@ class WorkflowService {
     return workflowResult;
   }
 
+  /// [workflow], which has a step only a newer version runs, as not run: that
+  /// step says so, and every other is skipped.
+  WorkflowResult _needsNewerVersion(Workflow workflow, StepProgressCallback? onStepComplete) {
+    AppLogger.warning('WorkflowService: "${workflow.name}" has a step only a newer version runs; nothing run');
+    final results = <WorkflowStepResult>[];
+    for (var i = 0; i < workflow.steps.length; i++) {
+      final step = workflow.steps[i];
+      final newer = step.needsNewerVersion;
+      final result = WorkflowStepResult(
+        stepId: step.id,
+        stepType: step.type,
+        success: false,
+        error: newer ? gl10n.wfStepNeedsNewerVersion : gl10n.wfNotRunNeedsNewerVersion,
+        skipped: !newer,
+        stepIndex: i,
+      );
+      results.add(result);
+      onStepComplete?.call(i, workflow.steps.length, result);
+    }
+    final result = WorkflowResult(
+      workflowId: workflow.id,
+      workflowName: workflow.name,
+      success: false,
+      stepResults: results,
+      totalElapsed: Duration.zero,
+      errorMessage: gl10n.wfNotRunNeedsNewerVersion,
+    );
+    if (workflow.notifyOnFailure) {
+      _sendWorkflowNotification(
+        kind: WorkflowNoticeKind.failed,
+        title: gl10n.workflowSvcFailedTitle,
+        body: gl10n.workflowSvcFailedBody(workflow.name, result.stepsFailed, result.stepsSkipped),
+      );
+    }
+    return result;
+  }
+
   // ── Step execution ────────────────────────────────────────────
 
   /// [step] on each of its hosts, with a result per host handed to [ran] as it
@@ -423,7 +497,7 @@ class WorkflowService {
           skipOf(host.id, gl10n.workflowSvcSkippedAborted);
           continue;
         }
-        final one = (await _executeStep(step.onHosts([host.id]), previousOutput, unattended, systems))
+        final one = (await _executeStep(step.onHosts([host.id]), previousOutput, unattended, systems, cancellationToken))
             .located(stepIndex: stepIndex, connectionId: host.id);
         results.add(one);
         ran(one);
@@ -474,8 +548,9 @@ class WorkflowService {
     WorkflowStep step,
     String? previousOutput,
     bool unattended,
-    Map<String, Future<WorkflowOsFamily?>> systems,
-  ) async {
+    Map<String, Future<WorkflowOsFamily?>> systems, [
+    CancellationToken? cancellationToken,
+  ]) async {
     final stopwatch = Stopwatch()..start();
 
     try {
@@ -491,6 +566,35 @@ class WorkflowService {
 
         case WorkflowStepType.notify:
           return _executeNotifyStep(step, previousOutput, stopwatch);
+
+        case WorkflowStepType.script:
+          final runScript = _runScript;
+          final ran = runScript == null
+              ? WorkflowStepResult(stepId: step.id, stepType: step.type, success: false, error: gl10n.wfScriptNeedsSqueezed)
+              // Cancel stops its run at once, not after it (a security review).
+              : await runScript(step, unattended: unattended, cancel: cancellationToken);
+          stopwatch.stop();
+          return WorkflowStepResult(
+            stepId: step.id,
+            stepType: step.type,
+            success: ran.success,
+            output: ran.output,
+            error: ran.error,
+            elapsed: stopwatch.elapsed,
+            needsCredentials: ran.needsCredentials,
+            stopsWorkflow: ran.stopsWorkflow,
+          );
+
+        case WorkflowStepType.newer:
+          // Not reached: such a workflow is not run (executeWorkflow).
+          stopwatch.stop();
+          return WorkflowStepResult(
+            stepId: step.id,
+            stepType: step.type,
+            success: false,
+            error: gl10n.wfStepNeedsNewerVersion,
+            stopsWorkflow: true,
+          );
       }
     } catch (e, stack) {
       stopwatch.stop();

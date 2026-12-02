@@ -8,6 +8,7 @@ import 'package:zestssh/database/database.dart' show Connection;
 import 'package:zestssh/features/hosts/connect_as.dart';
 import 'package:zestssh/features/hosts/connect_link.dart' show quickConnectLinkText;
 import 'package:zestssh/features/hosts/quick_target.dart';
+import 'package:zestssh/features/orchards/guardrails.dart' show keyVaultAwayIn;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -294,7 +295,17 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     if (own == null || own.username == user) return (host: saved, user: user, account: null);
     final other = (await hostAccountChoicesNow(ref, saved.id)).where((a) => a.username == user).firstOrNull;
     if (other != null) return (host: saved, user: null, account: other.id);
-    return (host: quickConnectionOf(target).copyWith(identityId: Value(keyOfUser)), user: user, account: null);
+    final quick = quickConnectionOf(target);
+    // In a team, a host that is not saved counts as one of the vault new
+    // items go to. A key of another vault would sign in there without its
+    // own vault's rules (session logs, SFTP and forwarding), which a saved
+    // host carries for it: so it is not used, and the person is told.
+    var key = keyOfUser;
+    if (key != null && await keyVaultAwayIn(ref.read(databaseProvider), key, quick.id) != null) {
+      key = null;
+      if (mounted) showTopSnackBar(context, AppLocalizations.of(context)!.quickConnectKeyOtherVault(user));
+    }
+    return (host: quick.copyWith(identityId: Value(key)), user: user, account: null);
   }
 
   /// Asked before a host that nothing encrypts (Telnet) is connected to, in

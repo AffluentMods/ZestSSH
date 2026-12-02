@@ -21,6 +21,9 @@ void main() {
       'foo', 'kham', 'li', 'linuxbrew', 'me', 'ops', 'sam', 'somchai', 'Some', 'someone', 'taro', 'user', 'victim', 'x',
       // Not user names: the app's routes and files under a "home" folder, and an elided name.
       'home_screen.dart', 'widgets', 'app_icon_shortcuts.dart', '...',
+      // macOS's folder every account may write to (/Users/Shared), named where the updater refuses
+      // to unpack into a folder others can write to.
+      'Shared',
     };
     final folder = RegExp(r'(?:Users[/\\]{1,2}|/home/)([A-Za-z0-9_.-]+)');
     final found = <String>[];
@@ -101,6 +104,19 @@ void main() {
     expect(fvm['flutter'], floor, reason: '.fvmrc and pubspec.yaml name the same Flutter');
     expect(File('BUILDING.md').readAsStringSync(), contains('| Flutter (stable) | ${fvm['flutter']} |'));
     expect(File('README.md').readAsStringSync(), contains('Flutter ${fvm['flutter']} (`.fvmrc`)'));
+    expect(
+      File('.github/workflows/ci.yml').readAsLinesSync().map((l) => l.trim()),
+      contains('FLUTTER_VERSION: ${fvm['flutter']}'),
+      reason: 'the CI builds with the same Flutter',
+    );
+  });
+
+  test("the CI tests the Rust library with the features the app's build turns on", () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final features = RegExp(r'^\s+cargo_features: \[([^\]]*)\]', multiLine: true).firstMatch(pubspec)!.group(1)!;
+    final list = features.split(',').map((f) => f.trim()).where((f) => f.isNotEmpty).join(',');
+    expect(list, isNotEmpty);
+    expect(File('.github/workflows/ci.yml').readAsLinesSync().map((l) => l.trim()), contains('CARGO_FEATURES: $list'));
   });
 
   test('scripts/build_linux.sh asks for every package the release build root installs', () {

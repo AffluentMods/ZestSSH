@@ -72,19 +72,51 @@ Future<bool> restrictFileToOwner(File file) async {
   final instead = debugRestrictFileToOwner;
   if (instead != null) return instead(file);
   try {
-    final ProcessResult r;
-    if (Platform.isWindows) {
-      final user = Platform.environment['USERNAME'] ?? Platform.environment['USER'];
-      if (user == null || user.isEmpty) return false;
-      r = await Process.run(windowsSystemProgram('icacls.exe'), [file.path, '/inheritance:r', '/grant:r', '$user:(R,W)']);
-    } else {
-      r = await Process.run('chmod', ['600', file.path]);
-    }
+    if (Platform.isWindows) return await _restrictOnWindows(file);
+    final r = await Process.run('chmod', ['600', file.path]);
     return r.exitCode == 0;
   } catch (_) {
     return false;
   }
 }
+
+/// Windows: the folder's entries taken off (inheritance cut), the person's
+/// own set to read and write, and then every entry still on the file for
+/// anyone else removed. A new file can carry entries of its own rather than
+/// inherited ones (some security software and sandboxes write them, an app
+/// container's among them), which cutting inheritance leaves. Read back at
+/// the end: true only when the person's entry is the one left.
+Future<bool> _restrictOnWindows(File file) async {
+  final user = Platform.environment['USERNAME'] ?? Platform.environment['USER'];
+  if (user == null || user.isEmpty) return false;
+  final icacls = windowsSystemProgram('icacls.exe');
+  final set = await Process.run(icacls, [file.path, '/inheritance:r', '/grant:r', '$user:(R,W)']);
+  if (set.exitCode != 0) return false;
+  bool isUser(String who) {
+    final w = who.toLowerCase();
+    final u = user.toLowerCase();
+    return w == u || w.endsWith('\\$u');
+  }
+
+  for (final who in icaclsEntriesOf(file.path, (await Process.run(icacls, [file.path])).stdout as String)) {
+    if (isUser(who)) continue;
+    // A SID icacls could not name is given back with the * it takes.
+    final named = who.startsWith('S-1-') ? '*$who' : who;
+    final removed = await Process.run(icacls, [file.path, '/remove', named]);
+    if (removed.exitCode != 0) return false;
+  }
+  final left = icaclsEntriesOf(file.path, (await Process.run(icacls, [file.path])).stdout as String);
+  return left.length == 1 && isUser(left.single);
+}
+
+/// Who each entry of icacls' listing of [path] is for, in [listing]'s order
+/// (`DOMAIN\name:(R,W)` gives `DOMAIN\name`).
+@visibleForTesting
+List<String> icaclsEntriesOf(String path, String listing) => [
+      for (final line in listing.split('\n'))
+        if (line.replaceFirst(path, '').trim() case final entry when entry.contains(':('))
+          entry.substring(0, entry.lastIndexOf(':(')).trim(),
+    ];
 
 /// Stands in for [restrictFileToOwner] in tests (a file that cannot be kept
 /// private is not something a test can make the system do).

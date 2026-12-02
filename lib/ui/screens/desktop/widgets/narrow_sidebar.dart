@@ -768,7 +768,7 @@ class _ProfileArea extends ConsumerWidget {
       );
     }
 
-    // The avatar, the name and under it the plan's chip, which says what the
+    // The avatar, the name and under them the plan's chip, which says what the
     // plan is when clicked (4.0; it was
     // the plan's name in grey, explaining nothing); and Discord as a small
     // icon at the end (it was a row of its own above).
@@ -786,7 +786,7 @@ class _ProfileArea extends ConsumerWidget {
                       alignment: AlignmentDirectional.centerStart,
                       // Its popover beside the rail, pointing at the chip's
                       // line, not over the rail.
-                      child: PlanChip(anchorOf: (chip) => _toRailEdge(context, chip)),
+                      child: PlanChip(anchorOf: (chip) => _toRailEdge(context, chip), fitWords: true),
                     )
                   : Text(
                       l10n.railGuestLocal,
@@ -1023,19 +1023,21 @@ class _ProfileTileState extends State<_ProfileTile> {
             color: _hovering ? AppColors.v3Hover : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Row(
+          // The avatar and the name, and under both the plan (a guest: where
+          // their things are), across the tile's whole width: a plan's full
+          // name has words too long for the room beside the avatar in some
+          // languages.
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              // 28x28 avatar circle
-              const AccountAttentionDot(child: ProfileAvatar(size: 28)),
-              const SizedBox(width: 9),
-
-              // Name + its plan (a guest: where their things are)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
+              Row(
+                children: [
+                  // 28x28 avatar circle
+                  const AccountAttentionDot(child: ProfileAvatar(size: 28)),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
                       widget.displayName,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1044,11 +1046,11 @@ class _ProfileTileState extends State<_ProfileTile> {
                         color: AppColors.v3TextPrimary,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    widget.tier,
-                  ],
-                ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 4),
+              widget.tier,
             ],
           ),
         ),

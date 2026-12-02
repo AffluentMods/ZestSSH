@@ -23,6 +23,12 @@ class MainFlutterWindow: NSWindow {
   /// (PointerCaptureChannel.swift): this window's pointer held, and given back.
   private var pointerCapture: PointerCaptureChannel?
 
+  /// A remote screen's picture as one texture the engine draws (5.0), on
+  /// zestssh/screen_texture (ScreenTextureChannel.swift). This window's engine only: a
+  /// screen's window of its own (desktop_multi_window) has its own engine, without it, and draws
+  /// the tiles' images.
+  private var screenTextures: ScreenTextureChannel?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -45,6 +51,11 @@ class MainFlutterWindow: NSWindow {
     pointerCapture = PointerCaptureChannel(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
       self
     }
+
+    // A remote screen's picture: buffers the Rust library writes, drawn by the engine.
+    screenTextures = ScreenTextureChannel(
+      messenger: flutterViewController.engine.binaryMessenger,
+      textures: flutterViewController.registrar(forPlugin: "ZestScreenTexture").textures)
 
     // The Secure Enclave, for the vault's hardware layer.
     SecureEnclaveChannel.register(with: flutterViewController.engine.binaryMessenger)
@@ -106,10 +117,12 @@ class MainFlutterWindow: NSWindow {
 
   /// A zestssh:// link opened (a browser, another app): to the app, which
   /// reads it as strictly as on every device and asks before anything is
-  /// added or run; the window to the front where the app is running.
+  /// added or run; the window to the front where the app is running. An
+  /// ssh:// link too (5.0, Info.plist): a host typed into Quick connect,
+  /// never connected to by itself.
   @objc func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
     guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
-          let url = URL(string: text), url.scheme?.lowercased() == "zestssh" else {
+          MainFlutterWindow.isAppLink(text) else {
       return
     }
     if linkAsked, let channel = deepLinkChannel {
@@ -122,5 +135,14 @@ class MainFlutterWindow: NSWindow {
     } else if earlyLinks.count < maxEarlyLinks {
       earlyLinks.append(text)
     }
+  }
+
+  /// Whether [text] is a link the app takes: zestssh:// or ssh://, the
+  /// scheme only, in any case. The scheme is read from the text itself, not
+  /// from URL(string:), which refuses an ssh:// link whose port is no number
+  /// (the app says that link names no host).
+  static func isAppLink(_ text: String) -> Bool {
+    let lower = text.lowercased()
+    return lower.hasPrefix("zestssh://") || lower.hasPrefix("ssh://")
   }
 }

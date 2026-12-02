@@ -120,9 +120,7 @@ class LocalShellService implements ShellService {
       } else {
         // macOS / Linux: honor the user's login shell so their aliases and
         // rc/profile load ('-il' = interactive login); sensible fallbacks.
-        exe = (env['SHELL'] != null && env['SHELL']!.isNotEmpty)
-            ? env['SHELL']!
-            : (Platform.isMacOS ? '/bin/zsh' : '/bin/bash');
+        exe = unixLoginShell(env, macos: Platform.isMacOS);
         args = ['-il'];
         workingDirectory = env['HOME'];
       }
@@ -266,6 +264,23 @@ String expandLocalHome(String path, Map<String, String> env) {
   if (path != '~' && !path.startsWith('~/') && !path.startsWith(r'~\')) return path;
   final home = env['HOME'] ?? env['USERPROFILE'];
   return home == null || home.isEmpty ? path : home + path.substring(1);
+}
+
+/// The shell a local session starts on macOS and Linux: the one [env]'s SHELL
+/// names where that is a file, else the system's usual one (zsh on macOS,
+/// bash on Linux) where that is one, else `/bin/sh`, which every such system
+/// has. SHELL was taken as it stood: one that names a shell since removed
+/// started nothing, and a system without bash (Alpine) and with no SHELL set
+/// started nothing either.
+///
+/// [exists] says whether a file is there (a test's; the disk's by default).
+String unixLoginShell(Map<String, String> env, {required bool macos, bool Function(String path)? exists}) {
+  final isFile = exists ?? (String p) => File(p).existsSync();
+  final named = env['SHELL'] ?? '';
+  for (final shell in [if (named.isNotEmpty) named, macos ? '/bin/zsh' : '/bin/bash']) {
+    if (isFile(shell)) return shell;
+  }
+  return '/bin/sh';
 }
 
 /// Where the program [name] is on this device, or null where it is not

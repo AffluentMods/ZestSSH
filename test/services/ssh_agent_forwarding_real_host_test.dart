@@ -152,6 +152,25 @@ void main() {
     expect(log.where((line) => line == refusedLine), hasLength(1), reason: 'said once for the connection');
   });
 
+  // A connection for files only, or to carry a remote screen, opens no
+  // session that asks for the agent: nothing on it is forwarded, whatever
+  // runs on it later. (The agent was handed to it with the host's switch
+  // on, and a command run on it asked for forwarding.)
+  test('on, for a connection made for files only or for a remote screen: no agent is forwarded on it', () async {
+    if (!up) {
+      markTestSkipped('no test sshd at $host:$port');
+      return;
+    }
+    for (final open in <Future<void> Function(SshService)>[(s) => s.connectForFiles(), (s) => s.connectForScreen()]) {
+      final log = <String>[];
+      final ssh = service(free!, forwardAgent: true, log: log);
+      await open(ssh).timeout(const Duration(seconds: 20));
+      expect(await run(ssh, 'echo "[\$SSH_AUTH_SOCK]"'), '[]');
+      expect(log, contains('ssh_agent: Agent forwarding not used: this connection opens no shell'));
+      expect(log, isNot(contains(refusedLine)));
+    }
+  });
+
   test('off: nothing is asked of either host, and nothing is said', () async {
     if (!up) {
       markTestSkipped('no test sshd at $host:$port');

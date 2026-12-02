@@ -155,6 +155,10 @@ class TransferItem {
   final String? title;
   final String? subtitle;
 
+  /// Whether Retry can do it again. A ZMODEM transfer (5.0) cannot: the
+  /// program on the host drives it, and it is run there again instead.
+  final bool retryable;
+
   TransferItem({
     required this.id,
     required this.localPath,
@@ -180,6 +184,7 @@ class TransferItem {
     this.processedItems = 0,
     this.title,
     this.subtitle,
+    this.retryable = true,
   })  : _kind = kindOverride,
         startedAt = startedAt ?? DateTime.now();
 
@@ -934,7 +939,7 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
                   ),
                 ),
               )
-            else if (failed > 0 && widget.onRetry != null)
+            else if (failed > 0 && widget.onRetry != null && group.items.any((t) => t.retryable))
               Tooltip(
                 message: l10n.sftpRetryFailed,
                 child: InkWell(
@@ -1149,6 +1154,7 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
       }
       if (item.status == TransferStatus.failed &&
           !item.isCountBased &&
+          item.retryable &&
           widget.onRetry != null) {
         children.add(_rowIconButton(LucideIcons.refreshCw, AppColors.brandOrange,
             l10n.retry, () => widget.onRetry!(item.id)));

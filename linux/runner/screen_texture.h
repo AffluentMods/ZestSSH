@@ -13,7 +13,8 @@
 // texture's number). The library lends it with a release callback; GTK's
 // engine has none, and reads the pixels after the texture's copy_pixels
 // returns, so what was lent is released at the next copy (on the same raster
-// thread), or when the texture goes.
+// thread), or when the texture goes. A texture that is unregistered goes a
+// little later, not at once: the raster thread may still be reading it.
 //
 // Channel "zestssh/screen_texture":
 //   register {callback: int, data: int} -> {texture, registrar, mark} | null

@@ -5,8 +5,10 @@ import 'package:drift/native.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/orchards/guardrails.dart' show hostAllowsIn, keyVaultsOnRouteIn;
 import 'package:zestssh/features/orchards/move/item_transfer.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
+import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart' show teamLogCrateIn;
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
@@ -208,6 +210,25 @@ void main() {
       expect(await CratePlacement(acme).crateOf('host', copy), _staging);
     });
 
+    test("Copy to another vault of one team keeps the key, and the key's vault's rules go with it", () async {
+      await _key(acme, 'k1');
+      await _host(acme, 'h1', identity: 'k1');
+      await CratePlacement(acme).place('key', 'k1', _prod);
+      await CratePlacement(acme).place('host', 'h1', _prod);
+      final result = await transfer.run(await transfer.plan(
+          from: const OrchardSpace(_acme), kind: 'host', keys: ['h1'], to: const SavePlace.vault(_acme, _staging), mode: TransferMode.copy));
+      final copy = result.newKeys['h1']!;
+      expect(await keyVaultsOnRouteIn(acme, copy), {_prod});
+      expect(await keyVaultsOnRouteIn(acme, 'h1'), isEmpty, reason: 'the key at home');
+      // Its vault turns SFTP and port forwarding off: off for the copy in
+      // the other vault too.
+      await acme.customStatement('UPDATE orchard_crates SET switches = ? WHERE crate_id = ?',
+          [jsonEncode(['add', 'connect', 'edit', 'reveal']), _prod]);
+      expect(await hostAllowsIn(acme, copy, CrateSwitches.sftp), isFalse);
+      expect(await hostAllowsIn(acme, copy, CrateSwitches.forward), isFalse);
+      expect(await teamLogCrateIn(acme, copy, (crate) async => crate == _prod), _prod);
+    });
+
     test('the place it is already in is no move and no failure', () async {
       await _host(acme, 'h1');
       await CratePlacement(acme).place('host', 'h1', _prod);
@@ -219,6 +240,28 @@ void main() {
       expect(result.failed, isEmpty);
     });
 
+    test('a network a host and its forward were put back from (a row kept so the change syncs) is not asked about',
+        () async {
+      await _host(tree, 'h1');
+      final made = DateTime(2026, 11, 1);
+      for (final id in ['office', 'home']) {
+        await tree.into(tree.networks).insert(NetworksCompanion.insert(id: id, name: id, iconCodePoint: 0xe318, createdAt: made));
+      }
+      await tree.networksDao.upsertOverride(HostNetworkOverridesCompanion.insert(
+          id: 'o1', connectionId: 'h1', networkId: 'office', createdAt: made, updatedAt: made));
+      await tree.networksDao.upsertOverride(HostNetworkOverridesCompanion.insert(
+          id: 'o2', connectionId: 'h1', networkId: 'home', address: const Value('192.168.20.7'), createdAt: made, updatedAt: made));
+      await tree.into(tree.portForwardRules).insert(PortForwardRulesCompanion.insert(
+          id: 'f1', connectionId: 'h1', type: 'local', bindPort: 8080, remoteHost: 'db', remotePort: 5432, createdAt: made));
+      await tree.into(tree.portForwardNetworkOverrides).insert(PortForwardNetworkOverridesCompanion.insert(
+          id: 'p1', ruleId: 'f1', networkId: 'office', state: const Value('inherit'), createdAt: made, updatedAt: made));
+      final plan = await transfer.plan(
+          from: const TreeSpace(), kind: 'host', keys: ['h1'], to: const SavePlace.vault(_acme, _prod), mode: TransferMode.copy);
+      expect({for (final l in plan.links) l.ref}, {const LinkRef(LinkKind.network, 'home')});
+      final forward = await transfer.plan(
+          from: const TreeSpace(), kind: 'forward', keys: ['f1'], to: const SavePlace.vault(_acme, _prod), mode: TransferMode.copy);
+      expect({for (final l in forward.links) l.ref}, isNot(contains(const LinkRef(LinkKind.network, 'office'))));
+    });
     test('carries its port forwards and tags with it', () async {
       await _host(tree, 'h1');
       await tree.connectionTagsDao.setTagsForConnection('h1', ['web']);

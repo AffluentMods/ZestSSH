@@ -4,7 +4,10 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/highlights/highlight_sets_ui.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
@@ -12,6 +15,7 @@ import 'package:zestssh/providers/trigger_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/triggers/widgets/trigger_edit_dialog.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
 
@@ -30,6 +34,17 @@ Future<void> openTriggerEditor(
   );
   if (result == null) return;
   final crud = ref.read(triggerCrudProvider);
+  // A save that fails says so, with a code and Copy details, as the computer's editor does.
+  try {
+    await _writeTrigger(crud, trigger, result);
+  } catch (e) {
+    if (!context.mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    showTopSnackBar(context, l10n.alertsSaveFailed(ErrorCodes.localSaveFailed.code), isError: true, details: '$e');
+  }
+}
+
+Future<void> _writeTrigger(TriggerCrud crud, TerminalTrigger? trigger, TriggerEditResult result) async {
   if (trigger == null) {
     await crud.create(
       name: result.name,
@@ -41,6 +56,8 @@ Future<void> openTriggerEditor(
       playSound: result.playSound,
       connectionId: result.connectionId,
       enabled: result.enabled,
+      highlightStyle: result.highlightStyle,
+      act: result.act,
     );
   } else {
     await crud.update(
@@ -54,6 +71,8 @@ Future<void> openTriggerEditor(
       playSound: result.playSound,
       connectionId: result.connectionId,
       enabled: result.enabled,
+      highlightStyle: result.highlightStyle,
+      act: result.act,
     );
   }
 }
@@ -99,18 +118,28 @@ class TriggersScreen extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 16, 6),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                onPressed: () => openTriggerEditor(context, ref),
-                icon: const Icon(LucideIcons.plus, size: 16),
-                label: Text(l10n.trgNewTrigger),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.accentInk,
-                  side: BorderSide(
-                      color: AppColors.brandOrange.withValues(alpha: 0.45)),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                // Named highlight sets for some hosts or groups (5.0).
+                OutlinedButton.icon(
+                  onPressed: () => showHighlightSets(context),
+                  icon: const Icon(LucideIcons.layers, size: 16),
+                  label: Text(l10n.hlSetsTitle),
                 ),
-              ),
+                OutlinedButton.icon(
+                  onPressed: () => openTriggerEditor(context, ref),
+                  icon: const Icon(LucideIcons.plus, size: 16),
+                  label: Text(l10n.trgNewTrigger),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.accentInk,
+                    side: BorderSide(
+                        color: AppColors.brandOrange.withValues(alpha: 0.45)),
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(child: content),
@@ -123,6 +152,12 @@ class TriggersScreen extends ConsumerWidget {
         title: Text(l10n.trgTitle),
         actions: [
           const GuideHelpButton(feature: 'alerts', size: 20),
+          // Named highlight sets for some hosts or groups (5.0).
+          IconButton(
+            tooltip: l10n.hlSetsTitle,
+            icon: const Icon(LucideIcons.layers),
+            onPressed: () => showHighlightSets(context),
+          ),
           IconButton(
             tooltip: l10n.trgNewTrigger,
             icon: const Icon(LucideIcons.plus),
@@ -280,6 +315,9 @@ class _TriggerTile extends ConsumerWidget {
                           if (trigger.highlight)
                             _actionIcon(
                                 LucideIcons.highlighter, highlightColor),
+                          // It acts when it matches (5.0).
+                          if (TriggerAct.decode(trigger.triggerAction)?.isNone == false)
+                            _actionIcon(LucideIcons.keyboard, AppColors.accentInk),
                         ],
                       ),
                       const SizedBox(height: 5),

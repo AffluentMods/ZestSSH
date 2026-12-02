@@ -11,14 +11,24 @@
 ; Without signing, Windows SmartScreen will warn users on download/launch.
 
 #define MyAppName "ZestSSH"
-#define MyAppVersion "4.3.0"
+#define MyAppVersion "5.0.0"
 #define MyAppPublisher "Affluent Labs"
 #define MyAppURL "https://zestssh.com"
 #define MyAppExeName "zestssh.exe"
+; The mutex every running ZestSSH holds (windows/runner/single_instance.cpp, kMutexName):
+; an update installed at quit installs nothing while one is open again.
+#define AppMutex "Local\ZestSSH.SingleInstance"
+; The mutex this setup holds while it replaces the app's files
+; (windows/runner/single_instance.cpp, kSetupMutexName): a ZestSSH started
+; meanwhile says that it is being updated and ends, instead of running from a
+; folder that is half the old version and half the new.
+#define SetupInstallingMutex "Local\ZestSSH.Setup.Installing"
 ; The Store package (lib/services/store_handover.dart): its name, its family name, and what starts it.
 #define StorePackageName "AffluentLabs.ZestSSH"
 #define StorePackageFamily "AffluentLabs.ZestSSH_a13075jvne08e"
 #define StoreAppsFolderTarget "shell:AppsFolder\" + StorePackageFamily + "!zestssh"
+; Where Windows keeps the PATH of every account on the PC (HKEY_LOCAL_MACHINE).
+#define MachineEnvironmentKey "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 #define BuildDir "..\build\windows\x64\runner\Release"
 
 ; The app needs the Visual C++ runtime, and Windows does not ship it: the
@@ -66,11 +76,19 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-; "Add to PATH" edits the per-user Environment; broadcast the change so
-; already-open shells/Explorer pick it up without a reboot.
+; "Add to PATH" edits the Environment (this account's, or the PC's for an
+; install for all accounts); broadcast the change so already-open
+; shells/Explorer pick it up without a reboot.
 ChangesEnvironment=yes
-; Detect a running ZestSSH and offer to close it before install
-; (avoids the "files in use" failure).
+; The ssh:// link registration ([Registry]): Explorer is told, so a link
+; opens ZestSSH without a sign-out first.
+ChangesAssociations=yes
+; A ZestSSH that runs from the folder being installed into is closed by Setup
+; itself (Windows Restart Manager), once the person has chosen Install and
+; only then: the Preparing page names it and asks first; a silent run asks
+; nobody. The app is asked to close, and ended only where it has not closed
+; by itself in time. Nothing is closed before that: see InitializeSetup and
+; EndCopiesStillRunning in [Code].
 CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
@@ -106,7 +124,9 @@ Name: "addtopath"; Description: "Add ZestSSH to PATH: run ""zestssh"" from any t
 Name: "launchonstartup"; Description: "Launch ZestSSH automatically when Windows starts"; GroupDescription: "Integration:"; Flags: unchecked
 
 [Files]
-Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; The first file replaced: what still runs from this folder is ended just
+; before it (EndCopiesStillRunning), after Setup asked it to close.
+Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: EndCopiesStillRunning
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -114,17 +134,49 @@ Source: "{#BuildDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recurs
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "The Fresh SSH Client"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "The Fresh SSH Client"; Tasks: desktopicon
-Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: launchonstartup
+; {autostartup}: this account's Startup folder, or every account's for an
+; install for all accounts (the app then opens for whoever signs in).
+Name: "{autostartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: launchonstartup
 
 [Registry]
+; Root HKA: this account's registry (HKEY_CURRENT_USER) for an install for
+; this account, the PC's (HKEY_LOCAL_MACHINE) for an install for all accounts.
+; An install for all accounts runs as an administrator, and HKCU would then be
+; that administrator's alone: every other account on the PC had the app with
+; no link opening it.
 ; Register zestssh:// URL protocol for OAuth callback and automation deep links
-Root: HKCU; Subkey: "Software\Classes\zestssh"; ValueType: string; ValueName: ""; ValueData: "ZestSSH"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\zestssh"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\zestssh\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\zestssh\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
-; Add the install dir to the per-user PATH (safe append - Check prevents
-; duplicates on reinstall). Uninstall removal is handled in [Code].
-Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath('{app}')
+Root: HKA; Subkey: "Software\Classes\zestssh"; ValueType: string; ValueName: ""; ValueData: "ZestSSH"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\zestssh"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\zestssh\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\zestssh\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+; ssh:// links (5.0): a host named on a wiki or a web page, typed into Quick
+; connect and never connected to by itself. Never taken from another app:
+; ZestSSH is registered as an app that CAN open them (ZestSSH.ssh, offered in
+; Settings > Apps > Default apps, the person's choice), and
+; Software\Classes\ssh is written only where no app opens them yet
+; (SshSchemeIsFree). On uninstall that key is removed only while it still
+; opens ZestSSH (RemoveSshSchemeIfOurs), so another app's is never touched.
+Root: HKA; Subkey: "Software\Classes\ZestSSH.ssh"; ValueType: string; ValueName: ""; ValueData: "SSH link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\ZestSSH.ssh"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\ZestSSH.ssh\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\ZestSSH.ssh\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\AffluentLabs"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\AffluentLabs\ZestSSH"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\AffluentLabs\ZestSSH\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\AffluentLabs\ZestSSH\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "The Fresh SSH Client"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\AffluentLabs\ZestSSH\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\AffluentLabs\ZestSSH\Capabilities\URLAssociations"; ValueType: string; ValueName: "ssh"; ValueData: "ZestSSH.ssh"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: "Software\AffluentLabs\ZestSSH\Capabilities"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\ssh"; ValueType: string; ValueName: ""; ValueData: "URL:SSH link"; Check: SshSchemeIsFree
+Root: HKA; Subkey: "Software\Classes\ssh"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: SshSchemeIsFree
+Root: HKA; Subkey: "Software\Classes\ssh\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Check: SshSchemeIsFree
+Root: HKA; Subkey: "Software\Classes\ssh\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Check: SshSchemeIsFree
+; Add the install dir to the PATH: this account's for an install for this
+; account, the PC's for an install for all accounts (only the entry of the
+; mode this setup runs in is written, and only where the folder is not in it
+; yet: NeedsAddPath). Uninstall removal is handled in [Code].
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(False)
+Root: HKLM; Subkey: "{#MachineEnvironmentKey}"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(True)
 ; What Windows' notifications know ZestSSH by (4.0, Settings > Notifications >
 ; Also show as system notifications): the app writes these itself the first
 ; time that is turned on (NotificationService.windowsAppUserModelId); they go
@@ -138,8 +190,12 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch ZestSSH"; Flags: nowait 
 ; setup with /VERYSILENT ... /FROMAPP /RELAUNCH: after a silent update, open the
 ; new version again, as the person who started the update (never elevated).
 ; "Update and close" leaves /RELAUNCH out, and so does a silent install by a
-; script or winget: those open nothing.
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsUpdateRelaunch
+; script or winget: those open nothing. So does an update installed as the app
+; quits by itself (/ONQUIT=<pid>, InstallAtQuitMayGoOn): the next start is the
+; new version, and nothing opens it before.
+; BeforeInstall: the files are replaced by now, and the app this opens must
+; not find this setup still saying that it replaces them (InstallIsDone).
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsUpdateRelaunch; BeforeInstall: InstallIsDone
 Filename: "{#MyAppURL}"; Description: "See what's new in {#MyAppVersion}"; Flags: postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
@@ -216,15 +272,13 @@ begin
     Result := -1;
 end;
 
-// Whether a zestssh.exe is running: tasklist names it, and find answers 0
-// only where it found the name.
+// Whether a ZestSSH runs in this Windows session: every one holds the mutex
+// AppMutex for as long as it runs (windows/runner/single_instance.cpp). The
+// session's own only: a ZestSSH another account has open on this PC is not
+// the one that started this update, and is not waited for.
 function AppIsRunning(): Boolean;
-var
-  ResultCode: Integer;
 begin
-  Result := Exec(ExpandConstant('{cmd}'),
-       '/c tasklist /FI "IMAGENAME eq {#MyAppExeName}" /NH | find /I "{#MyAppExeName}" >nul',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  Result := CheckForMutexes('{#AppMutex}');
 end;
 
 // True when the app stopped waiting for this update: it found no log within
@@ -248,13 +302,359 @@ begin
   end;
 end;
 
-// Belt-and-suspenders to CloseApplications=force: kill any stragglers
-// (orphaned terminal subprocesses, shell helpers) before we touch files.
+// An update installed as the app quits by itself (background updates,
+// lib/services/background_update.dart): the app passes /ONQUIT=<its process
+// id> instead of /RELAUNCH. True where that parameter is there at all.
+function IsInstallAtQuit(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(Copy(ParamStr(I), 1, 8), '/ONQUIT=') = 0 then
+      Result := True;
+end;
+
+// The process id after /ONQUIT=, as a number; 0 where it is anything else.
+function InstallAtQuitPid(): Cardinal;
+var
+  I, J: Integer;
+  P, V: String;
+begin
+  Result := 0;
+  for I := 1 to ParamCount do
+  begin
+    P := ParamStr(I);
+    if CompareText(Copy(P, 1, 8), '/ONQUIT=') = 0 then
+    begin
+      V := Copy(P, 9, Length(P) - 8);
+      if (Length(V) = 0) or (Length(V) > 9) then
+        exit;
+      for J := 1 to Length(V) do
+        if (V[J] < '0') or (V[J] > '9') then
+          exit;
+      Result := StrToInt(V);
+    end;
+  end;
+end;
+
+// The Windows calls the wait for the app's own process makes: exact, with no
+// program started for it (a tasklist started from a setup can answer nothing).
+const
+  SYNCHRONIZE = $00100000;
+  WAIT_TIMEOUT = $00000102;
+
+function OpenProcess(Access: Cardinal; Inherit: BOOL; Pid: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// True once the process [Pid] is gone, within [Milliseconds]. A process that
+// cannot be opened is gone (the app's own is always this account's).
+function ProcessGoneWithin(Pid: Cardinal; Milliseconds: Cardinal): Boolean;
+var
+  H: THandle;
+begin
+  H := OpenProcess(SYNCHRONIZE, False, Pid);
+  if H = 0 then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := WaitForSingleObject(H, Milliseconds) <> WAIT_TIMEOUT;
+  CloseHandle(H);
+end;
+
+// Leaves "<the /LOG file>.skipped" (updateSkippedMarkerFor,
+// lib/services/app_updater.dart): nothing was installed at this quit, and the
+// app does not take it for a failure; it installs the update at a later quit.
+procedure MarkInstallAtQuitSkipped(Why: String);
+var
+  I: Integer;
+  P: String;
+begin
+  Log(Why);
+  for I := 1 to ParamCount do
+  begin
+    P := ParamStr(I);
+    if CompareText(Copy(P, 1, 5), '/LOG=') = 0 then
+      SaveStringToFile(Copy(P, 6, Length(P) - 5) + '.skipped', Why + #13#10, False);
+  end;
+end;
+
+// /ONQUIT: waits up to a minute for the app's process to be gone, and never
+// ends a ZestSSH itself. Where it is still there, or a ZestSSH is open again
+// by then (every ZestSSH holds the mutex AppMutex for as long as it runs:
+// windows/runner/single_instance.cpp), nothing is installed now.
+function InstallAtQuitMayGoOn(): Boolean;
+var
+  Pid: Cardinal;
+begin
+  Result := False;
+  Pid := InstallAtQuitPid();
+  if Pid = 0 then
+  begin
+    Log('/ONQUIT names no process id: nothing is installed.');
+    exit;
+  end;
+  if not ProcessGoneWithin(Pid, 60000) then
+  begin
+    MarkInstallAtQuitSkipped(Format('ZestSSH (process %d) had not quit after a minute: nothing is installed now. The update goes in when it next quits.', [Pid]));
+    exit;
+  end;
+  Log(Format('ZestSSH (process %d) has quit.', [Pid]));
+  if CheckForMutexes('{#AppMutex}') then
+  begin
+    MarkInstallAtQuitSkipped('ZestSSH is open again: nothing is installed now. The update goes in when it next quits.');
+    exit;
+  end;
+  Log('ZestSSH quit: the update is installed, and nothing is opened afterwards.');
+  Result := True;
+end;
+
+// Copies of the app that run from the folder being installed into.
+
+const
+  PROCESS_TERMINATE = $00000001;
+
+function TerminateProcess(Handle: THandle; ExitCode: Cardinal): BOOL;
+  external 'TerminateProcess@kernel32.dll stdcall';
+function GetCurrentProcessId(): Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+function ProcessIdToSessionId(Pid: Cardinal; var SessionId: Cardinal): BOOL;
+  external 'ProcessIdToSessionId@kernel32.dll stdcall';
+
+type
+  TPids = array of Cardinal;
+
+procedure AddPid(var Pids: TPids; Pid: Cardinal);
+var
+  N: Integer;
+begin
+  N := GetArrayLength(Pids);
+  SetArrayLength(Pids, N + 1);
+  Pids[N] := Pid;
+end;
+
+// The processes that run the program this setup replaces
+// ({app}\zestssh.exe), by their full path as Windows itself names it (WMI,
+// asked in this process: no program is started for it): those of this
+// Windows session in Mine, those of other sessions (other accounts signed in
+// on this PC) in Others. A ZestSSH from the Microsoft Store, a copy in
+// another folder and another account's own install are never among them: no
+// file of theirs is replaced. Another account's processes can be read only by
+// a setup that runs as an administrator. False where Windows could not be
+// asked.
+function CopiesRunningFromHere(var Mine, Others: TPids): Boolean;
+var
+  Locator, Service, Found, Item: Variant;
+  I, Count: Integer;
+  Here, Path: String;
+  MySession, Session, Pid: Cardinal;
+begin
+  Result := False;
+  SetArrayLength(Mine, 0);
+  SetArrayLength(Others, 0);
+  Here := ExpandConstant('{app}\{#MyAppExeName}');
+  if not ProcessIdToSessionId(GetCurrentProcessId(), MySession) then
+  begin
+    Log('The Windows session of this setup could not be read: no copy of {#MyAppName} is looked for.');
+    exit;
+  end;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Found := Service.ExecQuery('SELECT ProcessId, SessionId, ExecutablePath FROM Win32_Process WHERE Name = "{#MyAppExeName}"');
+    Count := Found.Count;
+    for I := 0 to Count - 1 do
+    begin
+      Item := Found.ItemIndex(I);
+      if not VarIsNull(Item.ExecutablePath) then
+      begin
+        Path := Item.ExecutablePath;
+        if CompareText(Path, Here) = 0 then
+        begin
+          Pid := Item.ProcessId;
+          Session := Item.SessionId;
+          if Session = MySession then
+            AddPid(Mine, Pid)
+          else
+            AddPid(Others, Pid);
+        end;
+      end;
+    end;
+    Result := True;
+  except
+    Log('Windows could not be asked which copies of {#MyAppName} run: ' + GetExceptionMessage);
+  end;
+end;
+
+// Ends the process Pid, and waits up to five seconds for it to be gone (its
+// files are free then). That process alone: what it started is left as it
+// is, and this setup can be among that (run from a terminal tab of the app).
+procedure EndProcess(Pid: Cardinal);
+var
+  H: THandle;
+begin
+  H := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, Pid);
+  if H = 0 then
+  begin
+    Log(Format('{#MyAppName} (process %d) could not be opened to end it.', [Pid]));
+    exit;
+  end;
+  if TerminateProcess(H, 1) then
+  begin
+    WaitForSingleObject(H, 5000);
+    Log(Format('{#MyAppName} (process %d) was ended.', [Pid]));
+  end
+  else
+    Log(Format('{#MyAppName} (process %d) could not be ended.', [Pid]));
+  CloseHandle(H);
+end;
+
+// Whether this run may close a ZestSSH at all. Never an update installed as
+// the app quits (/ONQUIT); nor a run told not to on its command line; nor,
+// with the wizard, where the person chose "Do not close the applications" on
+// the Preparing page.
+function MayCloseTheApp(): Boolean;
+begin
+  Result := not IsInstallAtQuit();
+  if Result and HasParam('/NOCLOSEAPPLICATIONS') and not HasParam('/CLOSEAPPLICATIONS') then
+    Result := False;
+  if Result and (not WizardSilent) and WizardForm.PreparingNoRadio.Visible and WizardForm.PreparingNoRadio.Checked then
+    Result := False;
+end;
+
+// Just before the first file is replaced ([Files], BeforeInstall): by now
+// the person has chosen Install (or the run is silent), and Setup has asked
+// the apps that use these files to close (CloseApplications). What still
+// runs from this folder in this Windows session is ended here, so that no
+// file is left in use: a ZestSSH that did not close when asked, or one Setup
+// could not ask. Only processes of {app}\zestssh.exe, never by name alone,
+// and never what they started.
+procedure EndCopiesStillRunning();
+var
+  Mine, Others: TPids;
+  I: Integer;
+begin
+  if not MayCloseTheApp() then
+    exit;
+  if not CopiesRunningFromHere(Mine, Others) then
+    exit;
+  for I := 0 to GetArrayLength(Mine) - 1 do
+    EndProcess(Mine[I]);
+end;
+
+// An install for all accounts, with a ZestSSH from this folder open in
+// another account's Windows session (fast user switching, a terminal
+// server). Windows cannot ask a program of another session to close, and
+// Setup's own closing (Restart Manager) then closes nothing at all, this
+// session's ZestSSH neither; its files cannot be replaced while it runs. So
+// it is ended here, before Setup looks at what uses the files: with the
+// wizard only once the person at this PC has agreed, on a silent run without
+// a question. '' where the install may go on, else what the Preparing page
+// says.
+function EndCopiesOfOtherAccounts(): String;
+var
+  Mine, Others: TPids;
+  I: Integer;
+begin
+  Result := '';
+  if (not IsAdminInstallMode) or (not MayCloseTheApp()) then
+    exit;
+  if not CopiesRunningFromHere(Mine, Others) then
+    exit;
+  if GetArrayLength(Others) = 0 then
+    exit;
+  Log(Format('{#MyAppName} runs from this folder in %d process(es) of other Windows sessions.', [GetArrayLength(Others)]));
+  if not WizardSilent then
+    if SuppressibleMsgBox('{#MyAppName} is open in another Windows account on this PC.' + #13#10#13#10 +
+         'To update it, Setup has to end it there: its sessions are cut off, and what it had not saved is lost.' + #13#10#13#10 +
+         'End it there and install?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) <> IDYES then
+    begin
+      Log('The person chose not to end it: nothing is installed.');
+      Result := '{#MyAppName} is open in another Windows account on this PC. Close it there, or sign that account out, then run Setup again.';
+      exit;
+    end;
+  for I := 0 to GetArrayLength(Others) - 1 do
+    EndProcess(Others[I]);
+end;
+
+// The mutex held while files are replaced.
+
+function CreateMutexW(Attributes: THandle; InitialOwner: BOOL; Name: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall';
+
+var
+  InstallingMutex: THandle;
+
+// From here until InstallIsDone a ZestSSH that is started says that it is
+// being updated and ends (SetupInstallingMutex).
+procedure InstallBegins();
+begin
+  if InstallingMutex = 0 then
+    InstallingMutex := CreateMutexW(0, False, '{#SetupInstallingMutex}');
+end;
+
+// The files are replaced (or nothing is installed after all): a ZestSSH
+// starts as usual again. Before this setup opens the app itself ([Run]).
+procedure InstallIsDone();
+begin
+  if InstallingMutex <> 0 then
+  begin
+    CloseHandle(InstallingMutex);
+    InstallingMutex := 0;
+  end;
+end;
+
+// The person chose Install, or the run is silent: files are about to be
+// replaced. Called before Setup looks at which apps use them.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Mine, Others: TPids;
+begin
+  Result := '';
+  if IsInstallAtQuit() then
+  begin
+    // An update installed as the app quit: InitializeSetup found no ZestSSH
+    // open, but one can have been opened since. This setup says first that it
+    // installs, and looks after; a ZestSSH that starts claims its own mutex
+    // first, and looks for this setup's after: whichever came second sees the
+    // other. Open again (or a command of it still runs from this folder,
+    // which holds no mutex): nothing is installed now, and nothing is ended.
+    InstallBegins();
+    if CheckForMutexes('{#AppMutex}') or
+       (CopiesRunningFromHere(Mine, Others) and (GetArrayLength(Mine) + GetArrayLength(Others) > 0)) then
+    begin
+      InstallIsDone();
+      Result := 'ZestSSH is open again: nothing is installed now. The update goes in when it next quits.';
+      MarkInstallAtQuitSkipped(Result);
+    end;
+    exit;
+  end;
+  Result := EndCopiesOfOtherAccounts();
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    InstallBegins()
+  else if CurStep = ssPostInstall then
+    InstallIsDone();
+end;
+
+// Nothing is closed or ended here: this runs before the first page, before
+// the person has agreed to anything, and on a run that is then cancelled.
+// A ZestSSH that is open is closed where its files are about to be replaced
+// (CloseApplications, EndCopiesOfOtherAccounts, EndCopiesStillRunning).
 //
 // An update the app started: the app is quitting by itself (saving its tabs,
 // ending its sessions) as this starts, so it is given up to 30 seconds to be
-// gone before anything is killed. And then without /T: this setup is a child
-// of that zestssh.exe, and /T would end the setup itself with it.
+// gone before the install goes on. An update installed at quit (/ONQUIT)
+// waits for the app's own process and never ends a ZestSSH
+// (InstallAtQuitMayGoOn, PrepareToInstall).
 function InitializeSetup(): Boolean;
 var
   ResultCode: Integer;
@@ -289,6 +689,13 @@ begin
     else
       Log(Format('The version of ZestSSH from the Microsoft Store could not be read (%d): this setup installs as usual, the safe side.', [StoreCopy]));
   end;
+  if UpdateRequested() and IsInstallAtQuit() then
+  begin
+    Result := InstallAtQuitMayGoOn();
+    if Result then
+      Sleep(400);
+    exit;
+  end;
   if UpdateRequested() then
   begin
     Waited := 0;
@@ -303,57 +710,136 @@ begin
       Result := False;
       exit;
     end;
-    Exec(ExpandConstant('{cmd}'),
-         '/c taskkill /F /IM {#MyAppExeName} >nul 2>&1',
-         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end
-  else
-    Exec(ExpandConstant('{cmd}'),
-         '/c taskkill /F /IM {#MyAppExeName} /T >nul 2>&1',
-         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(400);
+  end;
   Result := True;
 end;
 
-// True when {app} is not already on the per-user PATH - prevents adding
-// a duplicate entry on reinstall.
-function NeedsAddPath(Param: string): Boolean;
+// Where "Add to PATH" is kept: the PC's PATH for an install for all accounts
+// (ForAllAccounts), this account's otherwise.
+function PathRoot(ForAllAccounts: Boolean): Integer;
+begin
+  if ForAllAccounts then
+    Result := HKEY_LOCAL_MACHINE
+  else
+    Result := HKEY_CURRENT_USER;
+end;
+
+function PathKey(ForAllAccounts: Boolean): String;
+begin
+  if ForAllAccounts then
+    Result := '{#MachineEnvironmentKey}'
+  else
+    Result := 'Environment';
+end;
+
+// The [Registry] entry that adds {app} to a PATH: only the entry of the mode
+// this setup runs in (ForAllAccounts: the PC's PATH, an install for all
+// accounts), and only where {app} is not in that PATH yet, so that an update
+// or a reinstall never adds it a second time.
+function NeedsAddPath(ForAllAccounts: Boolean): Boolean;
 var
   OrigPath: string;
 begin
-  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath) then
-  begin
-    Result := True;
+  Result := False;
+  if ForAllAccounts <> IsAdminInstallMode then
     exit;
-  end;
-  Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
+  Result := True;
+  if not RegQueryStringValue(PathRoot(ForAllAccounts), PathKey(ForAllAccounts), 'Path', OrigPath) then
+    exit;
+  Result := Pos(';' + Uppercase(ExpandConstant('{app}')) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
 end;
 
-// Remove ONLY our own entry from the per-user PATH on uninstall - never
-// touch the rest of the value.
-procedure RemoveFromPath(AppDir: string);
+// Remove ONLY our own entry from a PATH on uninstall - never touch the rest
+// of the value. Every time it is there: versions before 5.0 added it again
+// at each update.
+procedure RemoveFromPathOf(ForAllAccounts: Boolean; AppDir: string);
 var
   OrigPath: string;
   P: Integer;
+  Changed: Boolean;
 begin
-  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath) then
+  if not RegQueryStringValue(PathRoot(ForAllAccounts), PathKey(ForAllAccounts), 'Path', OrigPath) then
     exit;
-  P := Pos(';' + Uppercase(AppDir) + ';', ';' + Uppercase(OrigPath) + ';');
-  if P = 0 then exit;
-  // P indexes into ';'+OrigPath+';'. When our dir is the FIRST entry P=1,
-  // so P-1=0 and Delete(...,0,...) is a silent no-op - handle it: delete
-  // "AppDir;" from the front. Otherwise delete ";AppDir" starting at P-1.
-  if P = 1 then
-    Delete(OrigPath, 1, Length(AppDir) + 1)
-  else
-    Delete(OrigPath, P - 1, Length(AppDir) + 1);
-  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OrigPath);
+  Changed := False;
+  repeat
+    P := Pos(';' + Uppercase(AppDir) + ';', ';' + Uppercase(OrigPath) + ';');
+    if P > 0 then
+    begin
+      // P indexes into ';'+OrigPath+';'. When our dir is the FIRST entry P=1,
+      // so P-1=0 and Delete(...,0,...) is a silent no-op - handle it: delete
+      // "AppDir;" from the front. Otherwise delete ";AppDir" starting at P-1.
+      if P = 1 then
+        Delete(OrigPath, 1, Length(AppDir) + 1)
+      else
+        Delete(OrigPath, P - 1, Length(AppDir) + 1);
+      Changed := True;
+    end;
+  until P = 0;
+  if Changed then
+    RegWriteExpandStringValue(PathRoot(ForAllAccounts), PathKey(ForAllAccounts), 'Path', OrigPath);
+end;
+
+// This account's PATH always (an install for all accounts made before 5.0
+// wrote it there, for the account that ran it), and the PC's where the
+// uninstall runs for all accounts.
+procedure RemoveFromPath(AppDir: string);
+begin
+  RemoveFromPathOf(False, AppDir);
+  if IsAdminInstallMode then
+    RemoveFromPathOf(True, AppDir);
+end;
+
+// ssh:// links (5.0). Whether Software\Classes\ssh (of this account, or of
+// the PC for an install for all accounts: HKA) opens a ZestSSH: its command
+// is a zestssh.exe's (this folder's, or the one before a move).
+function SshSchemeIsOurs(): Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKA, 'Software\Classes\ssh\shell\open\command', '', Command) and
+    (Pos(Lowercase('\{#MyAppExeName}" "%1"'), Lowercase(Command)) > 0);
+end;
+
+var
+  SshSchemeDecided: Boolean;
+  SshSchemeFree: Boolean;
+
+// Whether this setup writes Software\Classes\ssh: only where no app opens
+// ssh:// links yet (no ssh key for this user or the PC, and no app the person
+// chose for them in Default apps), or where the key is ZestSSH's already.
+// Decided once, before the first of its entries is written (each entry asks,
+// and after the first the key is there).
+function SshSchemeIsFree(): Boolean;
+begin
+  if not SshSchemeDecided then
+  begin
+    SshSchemeFree := SshSchemeIsOurs() or
+      ((not RegKeyExists(HKEY_CLASSES_ROOT, 'ssh')) and
+       (not RegKeyExists(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\ssh\UserChoice')));
+    SshSchemeDecided := True;
+    if SshSchemeFree then
+      Log('No other app opens ssh:// links: ZestSSH opens them.')
+    else
+      Log('Another app opens ssh:// links: it is left as it is, and ZestSSH is offered in Default apps.');
+  end;
+  Result := SshSchemeFree;
+end;
+
+// On uninstall: Software\Classes\ssh goes only while it opens ZestSSH
+// (written by this setup); another app's is never touched.
+procedure RemoveSshSchemeIfOurs();
+begin
+  if SshSchemeIsOurs() then
+    RegDeleteKeyIncludingSubkeys(HKA, 'Software\Classes\ssh');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     RemoveFromPath(ExpandConstant('{app}'));
+    RemoveSshSchemeIfOurs();
+  end;
 end;
 
 // Dark, on-brand styling for the modern wizard.
@@ -382,6 +868,45 @@ begin
   Result.AutoSize := True;
   Result.Font.Color := $00E0E0E0;
   Radio.Caption := '';
+end;
+
+// The Preparing page's two choices, shown where a ZestSSH is open as its
+// files are about to be replaced ("Automatically close the applications",
+// "Do not close the applications"): radios, lit as the licence page's are.
+var
+  PreparingYesLbl, PreparingNoLbl: TNewStaticText;
+
+procedure PreparingYesClick(Sender: TObject);
+begin
+  WizardForm.PreparingYesRadio.Checked := True;
+end;
+
+procedure PreparingNoClick(Sender: TObject);
+begin
+  WizardForm.PreparingNoRadio.Checked := True;
+end;
+
+// Setup shows those radios only where it found the app open, and places them
+// then: each label goes where its radio is, and shows with it.
+procedure PlaceRadioLabel(Lbl: TNewStaticText; Radio: TRadioButton);
+begin
+  if Radio.Caption <> '' then
+  begin
+    Lbl.Caption := Radio.Caption;
+    Radio.Caption := '';
+  end;
+  Lbl.Left := Radio.Left + ScaleX(22);
+  Lbl.Top := Radio.Top + ScaleY(1);
+  Lbl.Visible := Radio.Visible;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpPreparing then
+  begin
+    PlaceRadioLabel(PreparingYesLbl, WizardForm.PreparingYesRadio);
+    PlaceRadioLabel(PreparingNoLbl, WizardForm.PreparingNoRadio);
+  end;
 end;
 
 procedure InitializeWizard();
@@ -462,10 +987,18 @@ begin
   DeclineLbl := LightRadioLabel(WizardForm.LicenseNotAcceptedRadio);
   DeclineLbl.OnClick := @LicenseDeclineClick;
 
-  // Preparing page message (static label, honours Font.Color). Its radios are
-  // only reached when a running copy locks a file, which the "close ZestSSH
-  // first" guidance avoids, so they are left at default here.
+  // Preparing page message (static label, honours Font.Color). Its radios
+  // are reached whenever ZestSSH is open as its files are about to be
+  // replaced: they get light labels as the licence page's do, placed and
+  // shown with them in CurPageChanged. The list of apps stays a light box
+  // with dark text, as the licence does.
   WizardForm.PreparingLabel.Font.Color := $00E0E0E0;
+  PreparingYesLbl := LightRadioLabel(WizardForm.PreparingYesRadio);
+  PreparingYesLbl.OnClick := @PreparingYesClick;
+  PreparingYesLbl.Visible := False;
+  PreparingNoLbl := LightRadioLabel(WizardForm.PreparingNoRadio);
+  PreparingNoLbl.OnClick := @PreparingNoClick;
+  PreparingNoLbl.Visible := False;
 
   // The page-name header clipped descenders (the 'y' in "Ready") at Size
   // 12 bold. Give the label a few px more height and nudge the description
@@ -500,10 +1033,16 @@ begin
   TasksHint.WordWrap := True;
   TasksHint.Height := ScaleY(110);
   TasksHint.Font.Color := $00B0B0B0;
-  TasksHint.Caption :=
-    'PATH lets you launch ZestSSH by typing "zestssh" in any terminal.' + #13#10 +
-    'Startup opens ZestSSH automatically when you sign in to Windows.' + #13#10 + #13#10 +
-    'Both are optional and left off by default.';
+  if IsAdminInstallMode then
+    TasksHint.Caption :=
+      'PATH lets every account on this PC launch ZestSSH by typing "zestssh" in any terminal.' + #13#10 +
+      'Startup opens ZestSSH automatically for whoever signs in to Windows on this PC.' + #13#10 + #13#10 +
+      'Both are optional and left off by default.'
+  else
+    TasksHint.Caption :=
+      'PATH lets you launch ZestSSH by typing "zestssh" in any terminal.' + #13#10 +
+      'Startup opens ZestSSH automatically when you sign in to Windows.' + #13#10 + #13#10 +
+      'Both are optional and left off by default.';
 end;
 
 // I10: match the uninstaller's appearance to the installer - it otherwise

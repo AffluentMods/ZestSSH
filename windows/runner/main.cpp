@@ -68,10 +68,40 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // running, which comes to the front, and ends here. Where the running one
   // does not answer within a few seconds, this one starts as before, its
   // link with it. A terminal command (zestssh admin ...) runs on its own.
-  if (!single_instance::RunsOnItsOwn(command_line_arguments) &&
-      single_instance::AnotherIsRunning() &&
+  const bool on_its_own =
+      single_instance::RunsOnItsOwn(command_line_arguments);
+  if (!on_its_own && single_instance::AnotherIsRunning() &&
       single_instance::HandToRunningInstance(
           single_instance::LinkArgument(command_line_arguments))) {
+    return EXIT_SUCCESS;
+  }
+
+  // ZestSSH's setup is replacing this folder's files right now (an update
+  // that goes in as the app quits, and the app opened again a moment later):
+  // this start would run a mix of the old version and the new, and hold
+  // files the setup has yet to replace. It says so and ends at once; the
+  // next start, a moment later, is the new version. Before anything of
+  // Flutter is started, and after this session's mutex was claimed above
+  // (single_instance::SetupIsInstalling).
+  if (single_instance::SetupIsInstalling()) {
+    if (on_its_own) {
+      // A command from a terminal: said there, and the command fails.
+      if (::AttachConsole(ATTACH_PARENT_PROCESS)) {
+        const wchar_t text[] =
+            L"ZestSSH is being updated. Run this again in a moment.\r\n";
+        HANDLE console = ::CreateFileW(
+            L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, 0, nullptr);
+        if (console != INVALID_HANDLE_VALUE) {
+          DWORD written = 0;
+          ::WriteConsoleW(console, text, static_cast<DWORD>(wcslen(text)),
+                          &written, nullptr);
+          ::CloseHandle(console);
+        }
+      }
+      return EXIT_FAILURE;
+    }
+    single_instance::SayBeingUpdated();
     return EXIT_SUCCESS;
   }
 

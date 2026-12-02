@@ -208,11 +208,13 @@ class _LockCurtainState extends ConsumerState<LockCurtain> with TickerProviderSt
       },
       child: Theme(data: pages, child: widget.child),
     );
+    final covered = phase == _Phase.open && ref.watch(appAwayProvider) && AwayCover.coversApp(ref);
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(excluding: phase != _Phase.open, child: app),
+        ExcludeSemantics(excluding: phase != _Phase.open || covered, child: app),
         if (phase != _Phase.open) Positioned.fill(child: _layer(context, phase)),
+        if (covered) const Positioned.fill(child: AwayCover()),
       ],
     );
   }
@@ -369,6 +371,31 @@ class _NoPageTransition extends PageTransitionsBuilder {
     Widget child,
   ) =>
       child;
+}
+
+/// What covers an unlocked app on a phone or tablet while it is away
+/// ([appAwayProvider]: it left the front and is not yet back with the
+/// check of its return done), where the app lock is on. The system takes the
+/// picture it shows in its app switcher as the app leaves, so the app's
+/// content is covered from the first step away; on the way back it stays
+/// covered, and takes no touch, until the check has locked the app or let it
+/// be. A computer's switcher shows live windows and a window that loses focus
+/// is not away, so a computer is never covered; nor is an app with no lock.
+class AwayCover extends StatelessWidget {
+  const AwayCover({super.key});
+
+  /// Whether the app is covered while away: a phone or tablet whose app lock
+  /// is on.
+  static bool coversApp(WidgetRef ref) => isTouchLayout && ref.read(settingsServiceProvider).securityLockEnabled;
+
+  @override
+  Widget build(BuildContext context) => BlockSemantics(
+        child: Listener(
+          key: const ValueKey('away-cover'),
+          behavior: HitTestBehavior.opaque,
+          child: LockArt(panel: ZestTokens.surfacePanel, accent: ZestTokens.brand, phone: true),
+        ),
+      );
 }
 
 /// What the lock route shows: under the curtain only the panel's colour, with

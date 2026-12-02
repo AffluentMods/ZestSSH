@@ -47,6 +47,14 @@ class UpgradeScreen extends ConsumerStatefulWidget {
   ConsumerState<UpgradeScreen> createState() => _UpgradeScreenState();
 }
 
+/// What the store offered, for Copy details when a plan is not among it: the
+/// offerings and their products, nothing of the person.
+String upgradeStoreOfferDetails(String tier, Offerings offerings) =>
+    'No package for the plan "$tier". '
+    'Current offering: ${offerings.current?.identifier ?? "(none)"}. '
+    'Offerings: ${offerings.all.keys.join(", ")}. '
+    'Products: ${offerings.all.values.expand((o) => o.availablePackages).map((p) => p.storeProduct.identifier).toSet().join(", ")}.';
+
 class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   bool _isPurchasing = false;
   String? _purchasingTier; // 'pro', 'cloud_sync', 'everything'
@@ -106,12 +114,19 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   /// Localized price for a tier, resolved through the SAME matcher the
   /// purchase uses, so the price on the button and the product charged can
   /// never come from different packages.
+  ///
+  /// [fallback] stands in only while the store has not answered (or could
+  /// not be reached). A store that answered without the plan cannot sell it
+  /// here, so the card says so: a price on it read as a plan on sale (the App
+  /// Store product of Squeezed was named by its reference name in RevenueCat,
+  /// and an iPhone showed $9.99 for a plan nothing could buy).
   String _priceForTier(String tier, AsyncValue<Offerings> offeringsAsync, String fallback) {
     final offerings = offeringsAsync.valueOrNull;
     if (offerings == null) return fallback;
     final pkg = _findPackage(offerings, tier);
-    return pkg?.storeProduct.priceString ?? fallback;
+    return pkg?.storeProduct.priceString ?? AppLocalizations.of(context)!.upgradePriceUnavailable;
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -427,14 +442,16 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           ),
           const SizedBox(height: 24),
 
-          // Owned badges
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          // Owned badges: a Wrap, as the plans' full names side by side do
+          // not fit a phone in every language.
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
             children: [
               _OwnedChip(
                   label: l10n.upgradeSqueezedTitle,
                   color: AppColors.brandOrange),
-              const SizedBox(width: 10),
               _OwnedChip(
                   label: l10n.upgradeFeatureCloudSync,
                   color: AppColors.brandOrange),
@@ -489,17 +506,14 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
       // something the user did, so log the detail for us and show them
       // plain, actionable copy instead of developer jargon (an App Store
       // reviewer sees this screen too).
-      AppLogger.warning(
-        'purchase: no package for tier "$tier". '
-        'current=${offerings.current?.identifier ?? "(none)"} '
-        'offerings=${offerings.all.keys.toList()} '
-        'products=${offerings.current?.availablePackages.map((p) => p.storeProduct.identifier).toList() ?? const []}',
-      );
+      final details = upgradeStoreOfferDetails(tier, offerings);
+      AppLogger.warning('purchase: $details');
       if (mounted) {
         showTopSnackBar(
           context,
           l10n.upgradePackageNotFound,
           isError: true,
+          details: details,
         );
       }
       return;
@@ -755,6 +769,7 @@ class _ProductCard extends StatelessWidget {
                 // ── Title + subtitle ──────────────────────
                 Text(
                   title,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
@@ -931,12 +946,15 @@ class _OwnedBadge extends StatelessWidget {
         children: [
           Icon(LucideIcons.checkCircle2, size: 18, color: color),
           const SizedBox(width: 8),
-          Text(
-            l10n.upgradeOwnedBadge(label),
-            style: TextStyle(
-              color: color,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+          // Wraps where a plan's full name does not fit on one line.
+          Flexible(
+            child: Text(
+              l10n.upgradeOwnedBadge(label),
+              style: TextStyle(
+                color: color,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -968,12 +986,14 @@ class _OwnedChip extends StatelessWidget {
         children: [
           Icon(LucideIcons.checkCircle2, size: 14, color: color),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

@@ -11,6 +11,8 @@ pub mod mosh;
 pub mod rdp;
 #[cfg(any(feature = "vnc", feature = "rdp"))]
 pub mod screen;
+#[cfg(feature = "script")]
+pub mod script;
 #[cfg(any(feature = "vnc", feature = "rdp", feature = "mosh"))]
 pub mod secret;
 #[cfg(feature = "vnc")]
@@ -225,6 +227,56 @@ pub extern "C" fn zest_screen_view_open(handle: u64, x: u32, y: u32, width: u32,
     screen::session(handle).and_then(|s| s.frame.held().view_open(x, y, width, height, divide)).unwrap_or(0)
 }
 
+/// As [zest_screen_view_open], for a view that belongs to [owner] (a number other than 0 its
+/// opener picks: a window's). Whoever knows that number can close every view of that owner with
+/// [zest_screen_views_close], which is how a window's views go when the window's engine ended
+/// without closing them.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_view_open_owned(
+    handle: u64,
+    owner: u64,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    divide: u32,
+) -> u32 {
+    use screen::LockAnyway as _;
+    screen::session(handle).and_then(|s| s.frame.held().view_open_for(owner, x, y, width, height, divide)).unwrap_or(0)
+}
+
+/// Closes view [view] of the session where it is [owner]'s ([zest_screen_view_open_owned]):
+/// how an owner closes a view of its own. Nothing where the view of that number is not that
+/// owner's: its views may have been closed for it ([zest_screen_views_close]) and the number
+/// given to another view since.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_view_close_owned(handle: u64, view: u32, owner: u64) {
+    use screen::LockAnyway as _;
+    if let Some(s) = screen::session(handle) {
+        s.frame.held().view_close_of(owner, view);
+    }
+}
+
+/// Closes every view of the session that [owner] opened ([zest_screen_view_open_owned]; an
+/// [owner] of 0 closes none). Returns how many it closed; 0 where the session is gone (it took
+/// its views with it).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_views_close(handle: u64, owner: u64) -> u32 {
+    use screen::LockAnyway as _;
+    screen::session(handle).map_or(0, |s| s.frame.held().views_close_of(owner) as u32)
+}
+
+/// How many views the session has open (0 where it is gone).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_views_open(handle: u64) -> u32 {
+    use screen::LockAnyway as _;
+    screen::session(handle).map_or(0, |s| s.frame.held().views_open() as u32)
+}
+
 /// A view's changed tiles, as [zest_screen_take_frame] gives the picture's: their places from
 /// the view's own corner, the packet's size the view's (free it with `zest_screen_free_frame`).
 /// Null when nothing in it changed, or when the session or the view is gone
@@ -321,10 +373,12 @@ pub unsafe extern "C" fn zest_screen_clipboard(handle: u64, text: *const u8, len
 }
 
 /// Whether the clipboard is shared with the remote from now on (`on` not 0) or no longer (0).
-/// For an RDP session that has the clipboard's channel (the open request's `rdp_clipboard`):
-/// off wipes the text given by [zest_screen_clipboard], tells the server there is none and takes
-/// none of the server's; on asks for the server's text where it has some. Nothing for VNC, and
-/// nothing for a session without the channel. Returns at once.
+/// Off wipes the text given by [zest_screen_clipboard] in the engine, tells the server there is
+/// none, answers its requests for it with no text, and keeps none that is given meanwhile. For an
+/// RDP session that has the clipboard's channel (the open request's `rdp_clipboard`) off also
+/// takes none of the server's, and on asks for the server's text where it has some; an RDP
+/// session without the channel has nothing to do. A VNC session shares until it is told
+/// otherwise. Returns at once.
 #[cfg(any(feature = "vnc", feature = "rdp"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_screen_clipboard_share(handle: u64, on: i32) {
@@ -460,6 +514,102 @@ pub unsafe extern "C" fn zest_texture_pixel_buffer(
     unsafe { screen::texture::pixel_buffer(width, height, user_data) }
 }
 
+/// A frame is in texture [id]: what changed is posted to the surface it was given (Android, 5.0;
+/// screen::texture::Poster, on a thread of the texture's own). 1 where it will be, 0 where the
+/// texture has no surface (none yet, or none on this platform).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_post(id: u64) -> i32 {
+    screen::texture::get(id).map_or(0, |t| i32::from(t.request_post()))
+}
+
+/// The times texture [id]'s picture went into what the engine draws so far (a lend to a pixel
+/// buffer texture, a runner's buffer written, a post to a surface); 0 where there is no such
+/// texture. With [zest_texture_waiting] it tells a picture that does not reach the screen.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_shown(id: u64) -> u64 {
+    screen::texture::get(id).map_or(0, |t| t.shown())
+}
+
+/// 1 where something of texture [id]'s picture was tried to be taken and is still owed: its
+/// surface was not posted all that changed, or its runner asked for the size and has written no
+/// buffer since. 0 otherwise (also for a texture nothing draws, and where there is none).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_waiting(id: u64) -> i32 {
+    screen::texture::get(id).map_or(0, |t| i32::from(t.waiting()))
+}
+
+/// Why texture [id]'s picture last could not go into what the engine draws
+/// (screen::texture::fault): 0 it always could, 1 the surface took no buffers of its size, 2 the
+/// surface gave no buffer, 3 a buffer of another shape, 4 the runner's buffer was refused, 5 the
+/// runner wrote no buffer, 6 no thread to post from.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_texture_fault(id: u64) -> u32 {
+    screen::texture::get(id).map_or(0, |t| t.fault())
+}
+
+/// The size of texture [id]'s picture into [width] and [height]: 1, or 0 where there is no such
+/// texture or no picture in it (iOS's and macOS's runners, on the engine's raster thread, before
+/// they write a buffer with [zest_texture_write]: an ask no write follows is remembered, see
+/// [zest_texture_waiting]).
+///
+/// # Safety
+/// [width] and [height] must be null or writable.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_texture_size(id: u64, width: *mut u32, height: *mut u32) -> i32 {
+    let (w, h) = screen::texture::get(id).map_or((0, 0), |t| t.size_to_write());
+    // SAFETY: as the caller promises.
+    unsafe {
+        if !width.is_null() {
+            *width = w;
+        }
+        if !height.is_null() {
+            *height = h;
+        }
+    }
+    i32::from(w > 0 && h > 0)
+}
+
+/// Texture [id]'s picture into the runner's buffer [slot] (iOS's and macOS's pixel buffers, 5.0):
+/// [width] by [height] BGRA pixels at [dst], rows [stride] bytes apart, locked for the CPU. Only
+/// what that buffer lacks since it was last written is copied, all of it where [fresh] is not 0.
+/// 1 written; 0 no picture (the engine draws what it had); -1 the picture is of another size
+/// (ask its size again); -2 refused (no such texture or slot, a buffer too small).
+///
+/// # Safety
+/// [dst] must be null or hold `stride * height` writable bytes, called on one thread for a
+/// texture (the engine's raster thread).
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_texture_write(
+    id: u64,
+    slot: u32,
+    dst: *mut u8,
+    stride: usize,
+    width: u32,
+    height: u32,
+    fresh: u8,
+) -> i32 {
+    use screen::texture::Wrote;
+    let Some(texture) = screen::texture::get(id) else { return -2 };
+    if dst.is_null() || width == 0 || height == 0 {
+        return -2;
+    }
+    let Some(len) = stride.checked_mul(height as usize) else { return -2 };
+    // SAFETY: as the caller promises.
+    let dst = unsafe { std::slice::from_raw_parts_mut(dst, len) };
+    match texture.write(slot as usize, dst, stride, width, height, fresh != 0) {
+        Wrote::Written => 1,
+        Wrote::NoPicture => 0,
+        Wrote::OtherSize => -1,
+        Wrote::Refused => -2,
+    }
+}
+
 /// Frees bytes a callback handed over.
 ///
 /// # Safety
@@ -484,6 +634,15 @@ pub extern "C" fn zest_screen_now_us() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_screen_close(handle: u64) {
     screen::close(handle)
+}
+
+/// Ends every screen session there is, as [zest_screen_close] ends one: for a runner whose
+/// engine is going while the process stays (Android's activity destroyed under a running
+/// service), when nothing is left that could end them one by one. Returns how many it ended.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_close_all() -> u32 {
+    screen::close_all() as u32
 }
 
 /// Mosh (4.0, feature "mosh"): starts a session from a JSON request (mosh::OpenRequest: the
@@ -548,6 +707,72 @@ pub extern "C" fn zest_mosh_close(handle: u64) {
 pub unsafe extern "C" fn zest_mosh_free_bytes(data: *mut u8, len: usize) {
     // SAFETY: as the caller promises.
     unsafe { mosh::free_bytes(data, len) }
+}
+
+/// Scripting (5.0, feature "script"): starts a run from a JSON request (script::OpenRequest: the
+/// script, the app's API layer, the time limit) on a thread of its own. Returns its handle, or 0
+/// when the request is not one. Everything later comes through [callback] (script::event): the
+/// script's calls to the app, its output, DONE last; [callback] must stay callable until DONE.
+///
+/// # Safety
+/// [request] must be a valid NUL-terminated string; [callback] must stay callable from any thread
+/// until the run's DONE callback came.
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_script_open(request: *const c_char, callback: script::Callback) -> u64 {
+    if request.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller hands a valid NUL-terminated string.
+    let Ok(request) = unsafe { CStr::from_ptr(request) }.to_str() else { return 0 };
+    script::open(request, callback).unwrap_or(0)
+}
+
+/// The app's answer to call [id] of run [handle]: [data] is [len] bytes of JSON, the call's value
+/// where [ok] is not 0, else an error (`{"message": ..., "code": ...}`). Returns at once; an
+/// answer to a run that ended, or to a call already answered, is dropped.
+///
+/// # Safety
+/// [data] must point at [len] readable bytes (or be null with 0).
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_script_answer(handle: u64, id: u64, ok: u8, data: *const u8, len: usize) {
+    let bytes: &[u8] = if data.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: the caller hands len readable bytes.
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    let json = String::from_utf8_lossy(bytes).into_owned();
+    script::answer(handle, id, ok != 0, json)
+}
+
+/// Stops run [handle]. Returns at once; the run ends within ~100 ms, DONE last.
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_script_stop(handle: u64) {
+    script::stop(handle)
+}
+
+/// The app ends run [handle] without the engine, which did not end in time after Stop or its time
+/// limit (script::abandon): its place among the runs going at once is given back, and its thread
+/// goes on to its end (DONE still comes, last). Returns how many such threads are going now, or -1
+/// where the run keeps its place (too many of them already, or the run has ended).
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_script_abandon(handle: u64) -> i32 {
+    script::abandon(handle).map_or(-1, |n| n.min(i32::MAX as usize) as i32)
+}
+
+/// Frees bytes a script callback handed over.
+///
+/// # Safety
+/// [data] and [len] must be a pair a callback gave, freed once.
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_script_free_bytes(data: *mut u8, len: usize) {
+    // SAFETY: as the caller promises.
+    unsafe { script::free_bytes(data, len) }
 }
 
 /// Frees a string this library returned.

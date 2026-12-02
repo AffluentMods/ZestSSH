@@ -41,6 +41,24 @@ for the one change taken from upstream as it is):
     indexes, so a server could have the client keep thousands of large shapes, each 16 times
     the bytes sent for it at 1 bit a pixel. Only reached where the application turns the
     server's pointer on (enable_server_pointer). Found by reading, 13 November 2026.
+  - src/fast_path.rs, process_bitmap_update (26 November 2026): the bitmaps of one PDU (all the
+    bitmap updates of a fast-path PDU together; a slow-path PDU has one) may come to
+    MAX_BITMAP_COVER (4) times the picture's pixels, each rectangle counted as the bitmap it
+    names (its width times its height, which is what is filled before a pixel is drawn); the
+    rectangle that passes it is an error. Nothing held an update's rectangles to any sum: a
+    rectangle is 18 bytes and may have no data (an empty RLE stream decodes to a picture of
+    zeros), a fragmented update holds 65,535 of them, and each may be the whole screen, so 1.2 MB
+    was 65,535 fills and paints of the screen inside one call, which an application cannot
+    stop. Found by reading; zest_native's tests/rdp_bitmap_cover.rs and the rdp_session fuzz
+    seed "bitmap_cover" hold it.
+  - src/rfx.rs, clipping_rectangles and process_frame (26 November 2026): one RemoteFX frame may
+    ask for MAX_CLIPPING_WORK (1 << 20) of region clipping and no more: the rectangles looked
+    at while its region is put together (each one added looks at all the region has), plus
+    its tiles times the rectangles the region ends with; a frame past it is an error. The
+    ceiling and the way of counting are ironrdp-egfx 0.5.0's for RemoteFX in the graphics
+    pipeline (MAX_RFX_CLIPPING_WORK); this older path, for RemoteFX in surface commands, had
+    none, and a frame may name 65,535 rectangles and 65,535 tiles. Found by reading; the tests
+    at the end of src/rfx.rs hold it (run with `cargo test` in this folder).
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - One long dash in a comment (src/active_stage.rs) is a plain hyphen: this repository keeps

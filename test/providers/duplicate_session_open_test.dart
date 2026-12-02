@@ -91,8 +91,6 @@ void main() {
 
   Future<String> open(String host, {bool duplicate = false}) async {
     final connection = (await db.connectionsDao.getById(host))!;
-    // (A session's id carries the time it was started at.)
-    await Future<void>.delayed(const Duration(milliseconds: 3));
     final id = notifier().startSession(connection, allowDuplicate: duplicate)!;
     await until(() => sessions()[id]?.status == SessionStatus.connected, what: 'the session to $host');
     return id;

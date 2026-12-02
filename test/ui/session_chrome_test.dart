@@ -96,7 +96,7 @@ SessionState _state(String id, String label, String host,
     );
 
 void main() {
-  const locked = 'More layouts with Squeezed';
+  const locked = 'More layouts with Personal Pro - Squeezed';
   late SharedPreferences prefs;
 
   setUp(() async {

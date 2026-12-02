@@ -103,7 +103,6 @@ void main() {
     // follow-up): each uses afterNextFrame.
     const sites = {
       'lib/app.dart': ['didChangeAppLifecycleState', '_runStartupTasks', '_handleDeepLinks'],
-      'lib/main.dart': ["case 'reattachSession'"],
       'lib/ui/screens/desktop/desktop_shell.dart': [
         'onQuickConnect = ',
         'onConnectHost = ',

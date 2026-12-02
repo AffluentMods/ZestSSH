@@ -14,12 +14,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/features/terminal/send_to_server.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/ui/widgets/terminal_touch_menu.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart' show debugTopSnackBarOnPhone;
 
 void main() {
   group('names of sent files', () {
@@ -103,6 +106,58 @@ void main() {
       expect(find.byKey(const ValueKey('send-file-sheet')), findsNothing);
       expect(asked, [FileType.image, FileType.any]);
       debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  // Files sent from a terminal window of its own are sent by the main
+  // window, and what there is to say of them is the window's to show.
+  group('said to who asked', () {
+    Future<(BuildContext, WidgetRef)> scope(WidgetTester tester) async {
+      late BuildContext at;
+      late WidgetRef widgetRef;
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Consumer(builder: (context, ref, _) {
+              at = context;
+              widgetRef = ref;
+              return const SizedBox.expand();
+            }),
+          ),
+        ),
+      ));
+      return (at, widgetRef);
+    }
+
+    testWidgets('a session that takes no files says so to the one given, and shows no notice here; with nobody '
+        'given, the notice is here', (tester) async {
+      debugTopSnackBarOnPhone = true;
+      addTearDown(() => debugTopSnackBarOnPhone = null);
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final (at, ref) = await scope(tester);
+      final terminal = Terminal();
+      final typed = <String>[];
+      terminal.onOutput = typed.add;
+      final file = [FileToSend.bytes('notes.txt', Uint8List.fromList([104, 105]))];
+      final said = <String>[];
+      await tester.runAsync(
+          () => sendFilesToTerminal(at, ref, sessionId: 'no-such', terminal: terminal, files: file, say: said.add));
+      await tester.pump();
+      expect(said, [l10n.sendFileNoSftp]);
+      expect(find.text(l10n.sendFileNoSftp), findsNothing, reason: 'not in this window too');
+      expect(typed, isEmpty);
+
+      await tester.runAsync(() => sendFilesToTerminal(at, ref, sessionId: 'no-such', terminal: terminal, files: file));
+      await tester.pump();
+      expect(find.text(l10n.sendFileNoSftp), findsOneWidget);
+      expect(said, hasLength(1));
+      await tester.pump(const Duration(seconds: 20));
     });
   });
 

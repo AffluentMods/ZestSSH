@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/activity/activity_log.dart' show kActivityKept;
+import 'package:zestssh/features/activity/activity_screen.dart';
+import 'package:zestssh/providers/core_providers.dart' show dbReadyProvider;
 import 'package:zestssh/features/changelog/whats_new_dialog.dart';
 import 'package:zestssh/features/notifications/widgets/notification_bell.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/automation_view.dart';
@@ -11,7 +14,6 @@ import 'package:zestssh/ui/screens/desktop/widgets/keys_view.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/monitor_table_view.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippets_library_view.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/triggers_view.dart';
-import 'package:zestssh/ui/screens/automation/automation_history_screen.dart';
 import 'package:zestssh/ui/screens/automation/scheduled_tasks_screen.dart';
 import 'package:zestssh/providers/scheduled_task_providers.dart' show ScheduledTasksHere;
 import 'package:zestssh/ui/screens/automation/workflow_list_screen.dart';
@@ -52,6 +54,21 @@ void main() {
       ('s-logs', 'Follow nginx logs', 'sudo journalctl -fu nginx'),
     ]) {
       await db.into(db.snippets).insert(SnippetsCompanion.insert(id: id, label: label, command: command, createdAt: at, updatedAt: at));
+    }
+    // The one activity log (5.0, step 5.7): a person's command, an AI app's refused, a schedule's.
+    for (final (id, actor, action, outcome, detail, approval) in [
+      ('a1', 'person', 'execute', 'ok', 'uptime', null),
+      ('a2', 'ai_app', 'run_command', 'refused', 'systemctl restart nginx', 'none'),
+      ('a3', 'schedule', 'task', 'failed', null, 'unattended'),
+    ]) {
+      await db.activityLogDao.add(
+          ActivityLogCompanion.insert(id: id, at: at, actor: actor, action: action, outcome: outcome).copyWith(
+              actorName: Value(actor == 'ai_app' ? 'Claude Code' : null),
+              hostName: const Value('web-01'),
+              detail: Value(detail),
+              approval: Value(approval),
+              exitCode: Value(outcome == 'failed' ? 1 : null)),
+          keep: kActivityKept);
     }
     return db;
   }
@@ -101,7 +118,8 @@ void main() {
     'Snippets': () => const SnippetsScreen(),
     'Identities': () => const IdentityListScreen(),
     'Workflows': () => const WorkflowListScreen(),
-    'Automation history': () => const AutomationHistoryScreen(),
+    // Automation history's page shows the one activity log (5.0, step 5.7).
+    'Activity': () => const ActivityScreen(),
     'Scheduled tasks': () {
       ScheduledTasksScreen.debugHere = ScheduledTasksHere.android;
       return const ScheduledTasksScreen();
@@ -118,7 +136,8 @@ void main() {
       final failures = <String>[];
       for (final MapEntry(key: name, value: build) in phoneScreens.entries) {
         final db = (await tester.runAsync(world))!;
-        await pumpA11y(tester, build(), themeId: themeId, db: db, size: const Size(412, 900), touch: true, router: _router(build));
+        await pumpA11y(tester, build(), themeId: themeId, db: db, size: const Size(412, 900), touch: true, router: _router(build),
+            overrides: _unlocked);
         failures.addAll(await a11yCheck(tester, computer: false, where: 'phone $name ($themeId)'));
         await finishA11y(tester);
       }
@@ -137,13 +156,17 @@ void main() {
     }
     for (final MapEntry(key: name, value: build) in phoneScreens.entries) {
       final db = (await tester.runAsync(world))!;
-      await pumpA11y(tester, build(), db: db, size: const Size(412, 900), touch: true, router: _router(build), textScale: 2);
+      await pumpA11y(tester, build(), db: db, size: const Size(412, 900), touch: true, router: _router(build), textScale: 2,
+          overrides: _unlocked);
       failures.addAll(takeAllExceptions(tester, 'phone $name at 200%'));
       await finishA11y(tester);
     }
     expect(failures, isEmpty);
   });
 }
+
+/// ZestSSH unlocked (the activity log shows nothing while it is locked).
+final _unlocked = [dbReadyProvider.overrideWithValue(true)];
 
 /// A phone's page as the app shows it: under a router (its rows push the
 /// next page), any other route a page of its own.

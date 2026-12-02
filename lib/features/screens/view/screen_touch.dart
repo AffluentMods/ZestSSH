@@ -9,8 +9,16 @@
 // | Hold 500 ms         | right click there            | lift: right click; drag: left drag          |
 // | One-finger drag     | left drag                    | moves the pointer by the finger's distance  |
 // | Two-finger drag     | wheel, a notch per 24 px     | the same, at the pointer                    |
+// | ... while zoomed    | pans the picture             | the same                                    |
 // | Pinch               | zoom about the fingers       | the same                                    |
 // | Two-finger tap      | right click                  | right click                                 |
+//
+// Two fingers zoom where they spread or close more than their middle moves,
+// and scroll where they move together (a pinch with one finger still moves
+// its middle half as far as it changes the span). A second finger that lands
+// just after the first one began a drag ([pinchJoin]) makes a pinch of it:
+// the drag lets go where it began. Where nothing is sent (view only) a double
+// tap zooms in about the tapped point, and back to the whole screen.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -98,9 +106,12 @@ class ScreenTouch {
   /// Two fingers lifted within this of touching down: a right click.
   static const twoFingerTapTime = Duration(milliseconds: 400);
 
-  /// How far apart the fingers must spread or close (a share of where they
-  /// started) before two fingers zoom instead of scrolling.
-  static const pinchStart = 0.12;
+  /// A second finger this soon after the first went down joins it in a
+  /// pinch, even where the first had begun a drag.
+  static const pinchJoin = Duration(milliseconds: 250);
+
+  /// The zoom a double tap goes to where nothing is sent (view only).
+  static const doubleTapZoom = 2.5;
 
   final Map<int, Offset> _touches = {};
   _Gesture _g = _Gesture.none;
@@ -113,6 +124,10 @@ class ScreenTouch {
   double _startZoom = 1;
   Offset _anchor = Offset.zero;
   Duration _twoStart = Duration.zero;
+  Duration _oneStart = Duration.zero;
+
+  /// Two fingers on a zoomed picture: they pan it (and zoom), never scroll.
+  bool _twoPans = false;
   Offset _threeStart = Offset.zero;
   final _wheel = WheelAccumulator(step: scrollStep);
 
@@ -225,12 +240,24 @@ class ScreenTouch {
     if (_touches.length == 1) {
       _g = _Gesture.one;
       _start = e.localPosition;
+      _oneStart = e.timeStamp;
       _held = false;
       _hold?.cancel();
       _hold = Timer(holdTime, _onHold);
-    } else if (_touches.length == 2 && (_g == _Gesture.one || _g == _Gesture.move)) {
+    } else if (_touches.length == 2 &&
+        (_g == _Gesture.one ||
+            _g == _Gesture.move ||
+            (_g == _Gesture.drag && mode == ScreenTouchMode.touch && e.timeStamp - _oneStart <= pinchJoin))) {
       _hold?.cancel();
+      if (_g == _Gesture.drag) {
+        // The first finger's drag was the start of a pinch: its button lets
+        // go where the drag began, so nothing was moved on the remote.
+        final (sx, sy) = viewport.toRemote(_start);
+        _send(sx, sy, ScreenButtons.left);
+        _send(sx, sy, 0);
+      }
       _g = _Gesture.two;
+      _twoPans = viewport.isZoomed;
       _startSpan = _span;
       _startCentroid = _lastCentroid = _centroid;
       _startZoom = viewport.zoom;
@@ -329,11 +356,17 @@ class ScreenTouch {
       case _Gesture.two:
         if (_touches.length < 2) return;
         final c = _centroid;
-        if ((_span / _startSpan - 1).abs() > pinchStart) {
+        final spread = (_span - _startSpan).abs();
+        final moved = (c - _startCentroid).distance;
+        if (math.max(spread, moved) <= slop) return;
+        // A pinch spreads or closes the fingers more than it moves their
+        // middle; a scroll moves them together. On a zoomed picture two
+        // fingers move it about.
+        if (_twoPans || spread >= moved) {
           _g = _Gesture.zoom;
           viewport.zoomTo(_startZoom * _span / _startSpan, _anchor, c);
           changed();
-        } else if ((c - _startCentroid).distance > slop) {
+        } else {
           _g = _Gesture.scroll;
           _lastCentroid = c;
         }
@@ -374,7 +407,10 @@ class ScreenTouch {
       case _Gesture.one:
         _hold?.cancel();
         if (cancelled) break;
-        if (mode == ScreenTouchMode.touch) {
+        if (!sendInput) {
+          // Nothing goes to the remote: a double tap zooms.
+          _zoomTap(_start, e.timeStamp);
+        } else if (mode == ScreenTouchMode.touch) {
           _tap(viewport.toRemote(_start), _start, e.timeStamp);
         } else {
           final (x, y) = pointerPosition;
@@ -398,6 +434,28 @@ class ScreenTouch {
       case _Gesture.done:
     }
     _g = _touches.isEmpty ? _Gesture.none : _Gesture.done;
+  }
+
+  /// A tap where nothing is sent: the second of a double tap zooms in about
+  /// it ([doubleTapZoom]), or back to the whole screen where it was zoomed.
+  void _zoomTap(Offset at, Duration time) {
+    final last = _lastTapAt;
+    final again = last != null &&
+        time - _lastTapTime <= doubleTapTime &&
+        time >= _lastTapTime &&
+        (at - last).distance <= doubleTapDistance;
+    _lastTapTime = time;
+    if (!again) {
+      _lastTapAt = at;
+      return;
+    }
+    _lastTapAt = null;
+    if (viewport.isZoomed) {
+      viewport.resetZoom();
+    } else {
+      viewport.zoomTo(doubleTapZoom, viewport.toRemoteOffset(at), at);
+    }
+    changed();
   }
 
   void _tap((int, int) pixel, Offset at, Duration time) {

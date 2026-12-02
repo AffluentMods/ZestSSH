@@ -204,6 +204,105 @@ void main() {
     expect(closed, 1, reason: 'Escape closes the bar');
   });
 
+  /// A bar that searches [terminal], with [controller] for its marks and
+  /// the lines it brings into view added to [shown].
+  Future<void> bar(WidgetTester tester, Terminal terminal, TerminalController controller, List<int> shown) async {
+    await tester.pumpWidget(app(Column(children: [
+      TerminalSearchBar(
+        terminal: terminal,
+        controller: controller,
+        theme: TerminalThemes.defaultTheme,
+        onShowLine: shown.add,
+        onClose: () {},
+      ),
+    ])));
+    await tester.pump();
+  }
+
+  testWidgets('with more matches than are kept, the newest are the ones found: those on the screen, not the oldest',
+      (tester) async {
+    final terminal = Terminal(maxLines: 2000);
+    // The word on each of 800 lines, then a prompt with it.
+    for (var i = 0; i < 800; i++) {
+      terminal.write('needle $i\r\n');
+    }
+    terminal.write(r'alex@demo:~$ grep needle app.log');
+    final last = terminal.buffer.height - terminal.viewHeight + terminal.buffer.cursorY;
+    final controller = TerminalController();
+    addTearDown(controller.dispose);
+    final shown = <int>[];
+    await bar(tester, terminal, controller, shown);
+    await tester.enterText(find.byType(TextField), 'needle');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('500/500+'), findsOneWidget);
+    expect(shown, [last], reason: 'the last match is the one at the prompt');
+    final lines = [for (final h in controller.highlights) h.p1.y];
+    expect(lines.last, last);
+    expect(lines.first, last - 499, reason: 'the 500 newest, in the order of the lines');
+    expect(lines, orderedEquals([...lines]..sort()));
+    // Several on one line, past the limit: the line's last ones are kept.
+    final many = Terminal(maxLines: 2000);
+    for (var i = 0; i < 300; i++) {
+      many.write('aa aa aa\r\n');
+    }
+    final marks = TerminalController();
+    addTearDown(marks.dispose);
+    await bar(tester, many, marks, shown);
+    await tester.enterText(find.byType(TextField), 'aa');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(marks.highlights, hasLength(500));
+    final first = marks.highlights.first;
+    expect((first.p1.y, first.p1.x), (299 - 166, 3), reason: 'two of the three on the oldest line kept');
+  });
+
+  testWidgets('a match is marked on its own cells after wide characters, accents and a widened emoji', (tester) async {
+    final terminal = Terminal(maxLines: 1000);
+    terminal.write('\u{65e5}\u{672c}\u{8a9e} needle\r\n');
+    terminal.write('cafe\u{0301} needle\r\n');
+    terminal.write('\u{2764}\u{FE0F} needle \u{1F468}\u{200D}\u{1F469} needle\r\n');
+    terminal.write('plain needle\r\n');
+    // What is looked for is itself wide.
+    terminal.write('find \u{65e5}\u{672c} here\r\n');
+    final controller = TerminalController();
+    addTearDown(controller.dispose);
+    final shown = <int>[];
+    await bar(tester, terminal, controller, shown);
+    await tester.enterText(find.byType(TextField), 'needle');
+    await tester.pump(const Duration(milliseconds: 250));
+    List<(int, int, int)> marked() => [for (final h in controller.highlights) (h.p1.y, h.p1.x, h.p2.x)];
+    expect(marked(), [
+      // Three characters of two cells and a space before it.
+      (0, 7, 13),
+      // An accent takes no cell.
+      (1, 5, 11),
+      // A heart made two cells wide; then a joined pair, one character of two cells.
+      (2, 3, 9),
+      (2, 13, 19),
+      (3, 6, 12),
+    ]);
+    // The text under each mark is the word.
+    for (final (y, x1, x2) in marked()) {
+      expect(terminal.buffer.lines[y].getText(x1, x2), 'needle', reason: 'row $y');
+    }
+    await tester.enterText(find.byType(TextField), '\u{65e5}\u{672c}');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(marked(), [(0, 0, 4), (4, 5, 9)]);
+  });
+
+  testWidgets('a line whose lower case has another length is still searched in either case, in the right place',
+      (tester) async {
+    final terminal = Terminal(maxLines: 1000);
+    // A capital I with a dot: its lower case is two characters.
+    terminal.write('\u{0130}stanbul NEEDLE end\r\n');
+    final controller = TerminalController();
+    addTearDown(controller.dispose);
+    await bar(tester, terminal, controller, []);
+    await tester.enterText(find.byType(TextField), 'needle');
+    await tester.pump(const Duration(milliseconds: 250));
+    final h = controller.highlights.single;
+    expect((h.p1.x, h.p2.x), (9, 15));
+  });
+
   testWidgets('another terminal to search: the marks leave the first, and the same words are looked for in it; so '
       'too where only the terminal is another (a tmux pane captured anew)', (tester) async {
     final first = Terminal(maxLines: 1000), second = Terminal(maxLines: 1000), third = Terminal(maxLines: 1000);

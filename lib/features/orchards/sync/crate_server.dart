@@ -1414,6 +1414,14 @@ class IssuedCertificate {
 /// otherwise.
 final ValueNotifier<bool> newRecordKindsOn = ValueNotifier<bool>(false);
 
+/// The newest level of the team record's rules ZestSSH Cloud holds records
+/// to (kRecordRules in orchard_record.dart), as the last list of Orchards
+/// said; 0 until one says otherwise, and from a server before levels. An
+/// owner's device names a level in the record only up to it: a level the
+/// server did not hold a record to would let an older app write entries
+/// the newer apps then refuse.
+final ValueNotifier<int> serverRecordRules = ValueNotifier<int>(0);
+
 /// The first version that reads the new kinds of team record entry, as the
 /// app names it to people: this release's own number (a test holds it to
 /// pubspec.yaml's version or later).
@@ -1480,6 +1488,8 @@ class OrchardsApi implements CrateServer {
   Future<List<RemoteOrchard>> orchards() async {
     final body = await _send((h) => _client.get(Uri.parse('$_base/orchards'), headers: h));
     newRecordKindsOn.value = body['new_record_kinds'] == true;
+    final level = body['record_rules'];
+    serverRecordRules.value = level is int && level > 0 ? level : 0;
     final list = body['orchards'];
     if (list is! List) throw const FormatException('Not a list of Orchards');
     return [for (final o in list) _orchard(o)];

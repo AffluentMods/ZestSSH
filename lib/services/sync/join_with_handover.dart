@@ -46,6 +46,7 @@ Future<({SyncPullResult pull, SyncRestoreResult restore})> joinWithHandover({
     autoSync: autoSync,
     secureStorage: secureStorage,
     settings: settings,
+    owed: restore.secretsOwed,
   );
   return (pull: pull, restore: restore);
 }
@@ -92,6 +93,7 @@ Future<({SyncPullResult pull, SyncRestoreResult? restore})> joinWithPassword({
     autoSync: autoSync,
     secureStorage: secureStorage,
     settings: settings,
+    owed: restore.secretsOwed,
   );
   unawaited(recoveryProof?.register(mek));
   return (pull: pull, restore: restore);
@@ -104,7 +106,10 @@ Future<({SyncPullResult pull, SyncRestoreResult? restore})> joinWithPassword({
 /// cloud's, so changes are left waiting and the next sync sends the union up
 /// instead of leaving them on this device until the first edit. A fresh
 /// device added nothing and stays clean. The stored content hash is the
-/// cloud's fingerprint, so the next push is not taken for an echo.
+/// cloud's fingerprint, so the next push is not taken for an echo. Keys it
+/// wrote without all their secrets ([owed]) are noted, and the store's version
+/// is not taken, so the next sync takes them again before it sends anything
+/// ([SyncDataService.owedUntilPulled]).
 Future<void> _keepJoined({
   required SyncPullResult pull,
   required Map<String, dynamic> cloudData,
@@ -115,14 +120,16 @@ Future<void> _keepJoined({
   required AutoSyncService autoSync,
   required FlutterSecureStorage secureStorage,
   required SettingsService settings,
+  Set<String> owed = const {},
 }) async {
   await autoSync.storeSyncCredentials(dek, verificationHash, argon2Params: argon2Params);
   await secureStorage.write(key: 'sync_salt', value: base64Encode(pull.salt));
   await settings.setSyncServerVersion(pull.version);
   final dekBytes = await dek.extractBytes();
   final cloud = SyncDataService.contentFingerprint(cloudData, dekBytes);
-  final merged = SyncDataService.contentFingerprint(await dataService.gatherAll(), dekBytes);
+  final merged = SyncDataService.contentFingerprint(await dataService.gatherAll(forSync: true), dekBytes);
   await settings.setSyncContentHash(cloud);
   await settings.setSyncDirty(merged != cloud);
   await settings.setSyncMode('auto');
+  await dataService.owedUntilPulled(owed);
 }

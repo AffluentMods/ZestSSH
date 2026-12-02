@@ -20,6 +20,7 @@ import 'package:zestssh/providers/network_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/services/key_generation_service.dart';
 import 'package:zestssh/services/local_state_store.dart';
+import 'package:zestssh/services/proxy_dialer.dart' show ProxyRoute;
 import 'package:zestssh/services/ssh_connection_factory.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/utils/command_text.dart';
@@ -228,6 +229,14 @@ class SshReplaceLink implements ReplaceLink {
   @override
   bool get throughJumpHost => _ssh.tunnelSocket != null || _ssh.jumpClients.isNotEmpty;
 
+  /// The host certificate authorities the link offered and checked the
+  /// host's certificate with (5.0), or null where none covers it.
+  SSHHostCertificateTrust? get hostCertificates => _ssh.hostCertificates;
+
+  /// The way through the host's proxy the link was made by (5.0), with its
+  /// sign-in as it was read then, or null where it was made directly.
+  ProxyRoute? get proxy => _ssh.proxy;
+
   @override
   Future<({int? exitCode, Uint8List out, String err})> run(String command, {List<int>? input}) async {
     final session = await _ssh.client.execute(CommandText.script(command)).timeout(kReplaceCommandTimeout);
@@ -385,7 +394,8 @@ class ReplaceKeyDeps {
 }
 
 /// The new key alone proves itself: a connection of its own to the
-/// address [link] reached, signed in with [keys] and nothing else (no
+/// address [link] reached, on the way it reached it (through the host's
+/// proxy where it has one), signed in with [keys] and nothing else (no
 /// password, no answer to a server's question), the host's key checked
 /// against the keys this device trusts (never learned here). Throws where it
 /// is not let in with the key.
@@ -402,6 +412,15 @@ Future<void> proveNewKey(Ref ref, ReplaceLink link, Connection host, List<SSHKey
     keyPairs: keys,
     compatibilityMode: host.compatibilityMode,
     keepAliveSeconds: 0,
+    // The same authorities the link to the host was made with (5.0): a host
+    // trusted there by its certificate is trusted here by it too, where its
+    // key is known on this device or not. ([verify] takes a certificate that
+    // counts, and checks the key of one that does not.)
+    hostCertificates: link is SshReplaceLink ? link.hostCertificates : null,
+    // Through the proxy the link went through: a host this device reaches
+    // only through it is not dialled directly (where it may not be reached,
+    // or reached past a proxy meant to be used).
+    proxy: link is SshReplaceLink ? link.proxy : null,
     onHostKeyVerify: verify,
   );
   try {
@@ -662,9 +681,24 @@ class ReplaceKeyNotifier extends StateNotifier<ReplaceRun?> {
           }
           if (!edit.keepsNewKey) return to(ReplaceStep.failed, why: ReplaceWhy.newKeyMissing);
           if (edit.removed.isNotEmpty) {
-            final wrote = await link.run(writeAuthorizedKeysCommand(sum, _deps.authorizedKeys), input: edit.bytes);
+            // The file takes the old one's place whole or not at all (the
+            // host checks what arrived before it moves it): where the write
+            // ends early, the connection lost or the command out of time,
+            // it is said as a write that failed, not as a sign-in.
+            final ({int? exitCode, Uint8List out, String err}) wrote;
+            try {
+              wrote = await link.run(writeAuthorizedKeysCommand(sum, edit.bytes, _deps.authorizedKeys),
+                  input: edit.bytes);
+            } catch (e) {
+              return to(ReplaceStep.failed, why: ReplaceWhy.notWritten, details: '$e');
+            }
             final out = latin1.decode(wrote.out);
             if (out.contains(kAkChanged)) return to(ReplaceStep.failed, why: ReplaceWhy.changedMeanwhile);
+            if (out.contains(kAkCut)) {
+              return to(ReplaceStep.failed,
+                  why: ReplaceWhy.notWritten,
+                  details: 'The new file did not arrive whole on the host, and authorized_keys was left as it was.');
+            }
             final written = RegExp('$kAkWritten ([0-9]+ [0-9]+)').firstMatch(out)?.group(1);
             if (wrote.exitCode != 0 || written != posixCksum(edit.bytes)) {
               return to(ReplaceStep.failed, why: ReplaceWhy.notWritten, details: _said(wrote.exitCode, wrote.err));

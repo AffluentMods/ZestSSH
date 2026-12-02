@@ -547,10 +547,17 @@ String crateItemId(List<int> idKey, {required String kind, required String key})
 /// never holds an RDP host as something else; once it updates, it reads its
 /// vaults again and the RDP hosts come in. An RDP host's pinned certificate
 /// is a `hostkey` item of format 2, as a VNC screen's is.
-const int kItemRecordFormat = 4;
+///
+/// Format 5 (5.0) is a version that holds a vault's trusted host certificate
+/// authority (kind `hostca`, kHostCaKind). A version before it reads up to
+/// format 4 and refuses it the same way, so it never holds one it would not
+/// keep to (only owners and admins write one); once it updates, it reads its
+/// vaults again and the authorities come in.
+const int kItemRecordFormat = 5;
 
 /// The format a version of an item of [kind] with the rows [data] is written
-/// in ([kItemRecordFormat]): 4 for an RDP host (`rdp`,
+/// in ([kItemRecordFormat]): 5 for a vault's trusted host certificate
+/// authority (kind `hostca`) that is not deleted; 4 for an RDP host (`rdp`,
 /// [ConnectionProtocol.kindClassRdp]); 3 for a host that is a VNC screen (`vnc`,
 /// [ConnectionProtocol.kindClassScreen]); 2 for a host whose protocol is FTPS (`ftps` or
 /// `ftpsImplicit`: [ConnectionProtocol.storedIsFtps]) and for a team's pin
@@ -560,6 +567,7 @@ const int kItemRecordFormat = 4;
 /// 3.4 that never had the item has nothing of it to delete).
 int itemRecordFormatOf(String kind, Map<String, Object?>? data) {
   if (data == null) return 1;
+  if (kind == 'hostca') return 5;
   List<Object?> rows(String table) => data[table] is List ? data[table] as List : const [];
   if (kind == 'host') {
     for (final row in rows('connections')) {

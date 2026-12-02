@@ -145,7 +145,9 @@ void main() {
     expect(installKeyCommandFor(), kInstallKeyCommand);
     final other = installKeyCommandFor('/tmp/x/authorized_keys');
     expect(other, kInstallKeyCommand.replaceFirst('f=.ssh/authorized_keys;', 'f=/tmp/x/authorized_keys;'));
-    expect(() => writeAuthorizedKeysCommand('not a sum'), throwsArgumentError);
+    expect(() => writeAuthorizedKeysCommand('not a sum', const [1]), throwsArgumentError);
+    // An empty file is never written.
+    expect(() => writeAuthorizedKeysCommand('1 1', const []), throwsArgumentError);
     expect(isPlainPath("a'b"), isFalse);
     expect(isPlainPath('../x'), isFalse);
   });

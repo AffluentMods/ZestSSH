@@ -87,6 +87,8 @@ import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart'
 import 'package:zestssh/ui/screens/identity/key_generation_screen.dart';
 import 'package:zestssh/ui/screens/identity/key_users.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/cert_generate_dialog.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
 
 /// Whether Home has a phone's tabs (3.1): Hosts, Sessions, Manage, Monitor
 /// and More, wherever the screen is not a large screen (4.0: below it
@@ -1765,6 +1767,7 @@ class _IdentitiesList extends ConsumerWidget {
                 _sectionHeader(const ValueKey('keys-section-passwords'), l10n.homePasswordsSection, passwords.length),
                 for (final identity in passwords) tile(identity),
               ],
+              if (canAddKeys) const _CertificateActions(),
               // Tip card when few identities
               if (identities.length < 3) _tipCard(context),
             ],
@@ -1780,6 +1783,7 @@ class _IdentitiesList extends ConsumerWidget {
           children: [
             hidden,
             for (final identity in identities) tile(identity),
+            if (canAddKeys) const _CertificateActions(),
             if (identities.length < 3) _tipCard(context),
           ],
         );
@@ -1933,6 +1937,39 @@ class _IdentitiesList extends ConsumerWidget {
         fingerprint: loaded.fingerprint,
         keyType: loaded.keyType,
         passphrase: loaded.passphrase,
+      ),
+    );
+  }
+}
+
+/// Under the keys: a certificate signed with a CA key, or one imported on
+/// its own, as a computer's Keys page offers them in its Certificates
+/// section. A phone could only add one to a key from that key's page
+/// (platform parity audit, November 2026).
+class _CertificateActions extends StatelessWidget {
+  const _CertificateActions();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+      child: Wrap(
+        spacing: 4,
+        children: [
+          TextButton.icon(
+            key: const ValueKey('phone-keys-cert-generate'),
+            onPressed: () => CertGenerateDialog.show(context),
+            icon: const Icon(LucideIcons.filePlus, size: 16),
+            label: Text(l10n.zestKeysGenerateCertificate),
+          ),
+          TextButton.icon(
+            key: const ValueKey('phone-keys-cert-import'),
+            onPressed: () => CertImportDialog.show(context),
+            icon: const Icon(LucideIcons.download, size: 16),
+            label: Text(l10n.zestKeysImportCertificate),
+          ),
+        ],
       ),
     );
   }

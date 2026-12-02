@@ -134,6 +134,31 @@ void main() {
     expect(pointed, ['b']);
   });
 
+  // A connection lost while the new file is on its way: the host checks what
+  // arrived before it moves it, says it was cut, and leaves the file. (What
+  // had arrived was moved into place, an empty file included.)
+  test('the new file arrives cut short: nothing is written, said as a write that failed', () async {
+    final a = await host('a', '# keys\n$otherLine\n$oldLine\n');
+    hosts['a']!.arrives = 10;
+    final r = await run([a]);
+    expect(of(r, 'a').step, ReplaceStep.failed);
+    expect(of(r, 'a').why, ReplaceWhy.notWritten);
+    expect(of(r, 'a').details, contains('did not arrive whole'));
+    expect(latin1.decode(hosts['a']!.file!), startsWith('# keys\n$otherLine\n$oldLine\n'),
+        reason: 'the file as it was, the new key added after it');
+    expect((await db.connectionsDao.getById('a'))!.identityId, 'id-old');
+    expect(pointed, isEmpty);
+  });
+
+  test('the connection ends during the write: said as a write that failed, not as a sign-in', () async {
+    final a = await host('a', '$oldLine\n');
+    hosts['a']!.writeThrows = StateError('the connection ended');
+    final r = await run([a]);
+    expect(of(r, 'a').step, ReplaceStep.failed);
+    expect(of(r, 'a').why, ReplaceWhy.notWritten);
+    expect((await db.connectionsDao.getById('a'))!.identityId, 'id-old');
+  });
+
   test('the old key with options: skipped before anything is added', () async {
     final a = await host('a', 'from="10.1.0.0/16" $oldLine\n');
     final r = await run([a]);
@@ -254,6 +279,13 @@ class _PlayedHost implements ReplaceLink {
 
   void Function()? onRead;
 
+  /// How many bytes of a write's input arrive (a connection lost on the
+  /// way); null: all of them.
+  int? arrives;
+
+  /// What a write ends with in place of an answer.
+  Object? writeThrows;
+
   @override
   String get user => 'ops';
 
@@ -292,7 +324,13 @@ class _PlayedHost implements ReplaceLink {
       commands.add('write');
       final expected = RegExp(r'!= "([0-9]+ [0-9]+)"').firstMatch(command)!.group(1);
       if (posixCksum(file!) != expected) return (exitCode: 0, out: said('$kAkChanged\n'), err: '');
-      file = Uint8List.fromList(input!);
+      if (writeThrows != null) throw writeThrows!;
+      // As the command does it: what arrived is checked against the size
+      // and the checksum the command names before it takes the file's place.
+      final arrived = input!.sublist(0, arrives ?? input.length);
+      final sent = RegExp(r'!= "([0-9]+ [0-9]+)"').allMatches(command).last.group(1);
+      if (posixCksum(arrived) != sent) return (exitCode: 0, out: said('$kAkCut\n'), err: '');
+      file = Uint8List.fromList(arrived);
       return (exitCode: 0, out: said('$kAkWritten ${posixCksum(file!)}\n'), err: '');
     }
     throw StateError('not a command of the replacement: $command');

@@ -175,6 +175,15 @@ void main() {
     expect(shells, hasLength(1));
   });
 
+  test('opened as an account the host no longer has (a saved workspace): refused with its code, never the default',
+      () async {
+    await tree.hostAccountsDao.setOtherAccounts('h-web1', const []);
+    final id = sessions().startSession(await host(), allowDuplicate: true, asAccount: 'i-deploy')!;
+    await until(() => stateOf(id)?.status == SessionStatus.error, 'the refusal');
+    expect(shells, isEmpty, reason: 'nothing was dialled, not as the host\'s own account either');
+    expect(stateOf(id)?.errorMessage, contains('ZS-1032'));
+  });
+
   test('a session that ends forgets its account', () async {
     final as = await open(asAccount: 'i-deploy');
     await sessions().endSession(as);

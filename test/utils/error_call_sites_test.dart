@@ -66,11 +66,11 @@ void main() {
         if (!RegExp(r'\bdetails:').hasMatch(call)) missing.add('${f.path}: $call');
       }
     }
-    // (17: a phone's two notices of a delete became one, which says what
-    // went wrong before it is shown, with its details: _sayDeleted in
-    // lib/ui/screens/sftp/sftp_browser_screen.dart, which
-    // test/ui/sftp/phone_delete_hold_test.dart and phone_file_actions_test.dart read.)
-    expect(notices, greaterThanOrEqualTo(17), reason: 'the notices were found');
+    // (15: the phone's own one-pane SFTP browser had five of them, and is
+    // gone; a phone's files are the two panes, whose notices are counted
+    // here with a computer's. The editor's Save for a 13th file now goes
+    // through the one save every Save takes, so its notice is that one.)
+    expect(notices, greaterThanOrEqualTo(15), reason: 'the notices were found');
     expect(missing, isEmpty);
   });
 }

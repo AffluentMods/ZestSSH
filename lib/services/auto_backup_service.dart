@@ -1,12 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/services/backup_service.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show KeySecretLeftOut;
 import 'package:zestssh/services/secret_seal.dart';
 import 'package:zestssh/services/settings_service.dart';
+import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
 
@@ -42,7 +47,8 @@ enum AutoBackupStatus {
 }
 
 class AutoBackupOutcome {
-  const AutoBackupOutcome(this.status, {this.error, this.detail, this.notCopied = const {}});
+  const AutoBackupOutcome(this.status,
+      {this.error, this.detail, this.notCopied = const {}, this.keySecretsLeftOut = const []});
 
   final AutoBackupStatus status;
   final String? error;
@@ -51,6 +57,10 @@ class AutoBackupOutcome {
   /// The other backup places a made backup could not be copied to: each by
   /// its name, with what it said.
   final Map<String, String> notCopied;
+
+  /// The secrets of keys a made backup left out for being longer than a
+  /// restore takes (BackupResult.keySecretsLeftOut).
+  final List<KeySecretLeftOut> keySecretsLeftOut;
 }
 
 /// Copies a made backup [file] to the other places backups go (the
@@ -88,6 +98,33 @@ enum AutoBackupKind {
     if (name.startsWith(onChange.prefix)) return onChange;
     if (name.startsWith(scheduled.prefix)) return scheduled;
     return null;
+  }
+
+  /// How the name of one made by [maker] ([AutoBackupService.makerId])
+  /// begins: [prefix], then the maker and `_`; [prefix] alone where there is
+  /// no maker.
+  String startFor(String? maker) => maker == null ? prefix : '$prefix${maker}_';
+
+  /// What follows the prefix: the maker where the name has one, then the
+  /// time it was made (which has no `_`).
+  static final _rest = RegExp(r'^(?:([0-9a-f]{8})_)?([^_]+)\.zest$');
+
+  static RegExpMatch? _restOf(String name) {
+    final kind = of(name);
+    if (kind == null) return null;
+    return _rest.firstMatch(name.substring(kind.prefix.length));
+  }
+
+  /// Who made the automatic backup [name]: the maker its name carries, or
+  /// null where it carries none (one named by an older version) or is no
+  /// automatic backup.
+  static String? makerOf(String name) => _restOf(name)?.group(1);
+
+  /// The time in the name of the automatic backup [name], with or without a
+  /// maker before it: what orders them, newest last.
+  static String timeOf(String name) {
+    final kind = of(name);
+    return _restOf(name)?.group(2) ?? (kind == null ? name : name.substring(kind.prefix.length));
   }
 }
 
@@ -165,6 +202,31 @@ class AutoBackupService {
   static Future<void> keepPassword(FlutterSecureStorage storage, AppDatabase? tree, String password) async =>
       storage.write(key: passwordKey, value: await keepSealed(tree, passwordKey, password));
 
+  /// Who makes this device's automatic backups, in their names: eight hex
+  /// characters drawn from this device's id in [storage] (made there as sync
+  /// makes it where there is none), which is kept per profile and never
+  /// synced. Two devices, or two profiles, that copy their backups to one
+  /// place then rotate only their own there
+  /// (`BackupDestinationManager.pruneAutoBackups`); the name does not show
+  /// the id itself. Null where it cannot be read or kept (no profile open):
+  /// the backup is then named with no maker, and no place rotates it.
+  static Future<String?> makerId(FlutterSecureStorage storage) async {
+    try {
+      var id = await storage.read(key: _deviceIdKey);
+      if (id == null || id.isEmpty) {
+        id = '${Platform.operatingSystem}_${const Uuid().v4().substring(0, 8)}';
+        await storage.write(key: _deviceIdKey, value: id);
+      }
+      return sha256.convert(utf8.encode('zestssh-auto-backup-maker|$id')).toString().substring(0, 8);
+    } catch (e) {
+      AppLogger.warning('Automatic backup named with no maker: ${errorKind(e)}');
+      return null;
+    }
+  }
+
+  /// This device's id in secure storage, as sync keeps it.
+  static const _deviceIdKey = 'device_id';
+
   /// The password, or the outcome that says why there is none to use.
   static Future<({String? password, AutoBackupOutcome? stop})> _password(
       FlutterSecureStorage storage, BackupService backupService) async {
@@ -212,7 +274,8 @@ class AutoBackupService {
 
       // Run backup
       AppLogger.info('Running scheduled auto-backup (interval: $interval)');
-      final result = await backupService.exportBackup(password, filenamePrefix: AutoBackupKind.scheduled.prefix);
+      final result = await backupService.exportBackup(password,
+          filenamePrefix: AutoBackupKind.scheduled.startFor(await makerId(secureStorage)));
 
       if (result.success) {
         await settings.setLastAutoBackupTime(now);
@@ -225,7 +288,8 @@ class AutoBackupService {
         // The oldest scheduled ones beyond those kept go, and only now that a
         // newer one is made.
         await _prune(AutoBackupKind.scheduled);
-        return AutoBackupOutcome(AutoBackupStatus.made, notCopied: notCopied);
+        return AutoBackupOutcome(AutoBackupStatus.made,
+            notCopied: notCopied, keySecretsLeftOut: result.keySecretsLeftOut);
       }
       AppLogger.error('Auto-backup failed: ${result.error}');
       return AutoBackupOutcome(AutoBackupStatus.failed, error: result.error, detail: result.detail);
@@ -288,7 +352,7 @@ class AutoBackupService {
       AppLogger.info('Running on-change auto-backup');
       final result = await backupService.exportBackup(
         password,
-        filenamePrefix: AutoBackupKind.onChange.prefix,
+        filenamePrefix: AutoBackupKind.onChange.startFor(await makerId(secureStorage)),
       );
 
       if (result.success) {
@@ -298,7 +362,8 @@ class AutoBackupService {
         );
         final notCopied = await _copy(result, copyTo);
         await _prune(AutoBackupKind.onChange);
-        return AutoBackupOutcome(AutoBackupStatus.made, notCopied: notCopied);
+        return AutoBackupOutcome(AutoBackupStatus.made,
+            notCopied: notCopied, keySecretsLeftOut: result.keySecretsLeftOut);
       }
       AppLogger.error('On-change backup failed: ${result.error}');
       return AutoBackupOutcome(AutoBackupStatus.failed, error: result.error, detail: result.detail);
@@ -315,12 +380,19 @@ class AutoBackupService {
   /// once in [changeEvery], not at every switch of windows.
   static DateTime? _scheduledTriedOnLeaving;
 
+  /// Whether a change the app forgot as a backup was begun ([onLeaving]'s
+  /// taken) is in no backup yet: that backup failed, or none was made. It is
+  /// taken for a change at the next [onLeaving], so it is backed up once the
+  /// hour between two allows, without another edit; cleared once one is made.
+  static bool _changeWaiting = false;
+
   /// What is done as the app goes to the background (3.4.2): the daily or
   /// weekly backup where it is due (it was looked at only as the app started,
   /// so a computer left running for a week made none), or else a backup of a
   /// change where [changed] and one may be begun now ([changeBackupAllowed]).
   /// [taken] is called as a backup that holds the changes so far is begun:
   /// the app forgets them then, and keeps them for the next time otherwise.
+  /// Where that backup is not made, they are remembered here until one is.
   static Future<AutoBackupOutcome> onLeaving({
     required bool changed,
     required void Function() taken,
@@ -330,23 +402,44 @@ class AutoBackupService {
     CopyBackup? copyTo,
   }) async {
     if (_making) return const AutoBackupOutcome(AutoBackupStatus.idle);
+    final pending = changed || _changeWaiting;
     final now = clock();
     final tried = _scheduledTriedOnLeaving;
     if (scheduledDue(settings) && (tried == null || now.difference(tried).abs() >= changeEvery)) {
       _scheduledTriedOnLeaving = now;
       taken();
-      return checkAndRunAutoBackup(
-          backupService: backupService, settings: settings, secureStorage: secureStorage, copyTo: copyTo);
+      return _settle(
+          pending,
+          checkAndRunAutoBackup(
+              backupService: backupService, settings: settings, secureStorage: secureStorage, copyTo: copyTo));
     }
-    if (!changed || !changeBackupAllowed(settings)) return const AutoBackupOutcome(AutoBackupStatus.idle);
+    if (!pending || !changeBackupAllowed(settings)) return const AutoBackupOutcome(AutoBackupStatus.idle);
     taken();
-    return backupIfDirty(backupService: backupService, settings: settings, secureStorage: secureStorage, copyTo: copyTo);
+    return _settle(
+        pending, backupIfDirty(backupService: backupService, settings: settings, secureStorage: secureStorage, copyTo: copyTo));
+  }
+
+  /// A change of profile: a change of the profile before is none of the next
+  /// one's.
+  static void forgetChangeWaiting() => _changeWaiting = false;
+
+  /// What [run] made of the changes [pending] held: in a backup where it made
+  /// one, waiting for the next one otherwise ([_changeWaiting]).
+  static Future<AutoBackupOutcome> _settle(bool pending, Future<AutoBackupOutcome> run) async {
+    final outcome = await run;
+    if (outcome.status == AutoBackupStatus.made) {
+      _changeWaiting = false;
+    } else if (pending) {
+      _changeWaiting = true;
+    }
+    return outcome;
   }
 
   /// Forgets what [onLeaving] remembers of this run; for tests.
   @visibleForTesting
   static void resetForTest() {
     _scheduledTriedOnLeaving = null;
+    _changeWaiting = false;
     _making = false;
     clock = DateTime.now;
     folder = () => BackupService.resolveBackupDir(isAutoBackup: true);
@@ -377,8 +470,10 @@ class AutoBackupService {
     if (files.length <= kind.keep) return const [];
     // Newest first: the names carry the time they were made, which a copy of
     // the folder (a profile moved, a disk restored) keeps where a file's own
-    // time may not.
-    files.sort((a, b) => b.uri.pathSegments.last.compareTo(a.uri.pathSegments.last));
+    // time may not. (By the time alone: names with a maker and older ones
+    // without are one row.)
+    files.sort((a, b) =>
+        AutoBackupKind.timeOf(b.uri.pathSegments.last).compareTo(AutoBackupKind.timeOf(a.uri.pathSegments.last)));
     final kept = files.take(kind.keep);
     if (!(await Future.wait(kept.map(looksWhole))).contains(true)) {
       AppLogger.warning('Auto-backup clean-up skipped: none of the newest ${kind.keep} looks whole');

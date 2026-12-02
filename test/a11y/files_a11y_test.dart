@@ -4,10 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/services/sftp_service.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
 import 'package:zestssh/services/transfer_cancel_token.dart';
 import 'package:zestssh/theme/app_theme.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
@@ -84,56 +81,6 @@ void main() {
       debugTouchLayout = null;
     }
   });
-  testWidgets("a phone's file browser: targets a finger takes, every control named, text readable", (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    debugTouchLayout = true;
-    L10nGlobal.update(lookupAppLocalizations(const Locale('en')));
-    final semantics = tester.ensureSemantics();
-    try {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      tester.view.physicalSize = const Size(400, 860);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final sftp = _PhoneSftp()
-        ..entries.addAll([
-          const SftpEntry(name: 'logs', path: '/home/demo/logs', isDirectory: true, size: 0),
-          const SftpEntry(name: 'notes.txt', path: '/home/demo/notes.txt', isDirectory: false, size: 912),
-        ]);
-      await tester.pumpWidget(ProviderScope(
-        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp(
-          theme: AppTheme.dark(),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
-          home: SftpBrowserScreen(sftp: sftp, connectionLabel: 'web-01'),
-        ),
-      ));
-      await tester.pump();
-      await tester.pump();
-      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-      await expectLater(tester, meetsGuideline(textContrastGuideline));
-    } finally {
-      semantics.dispose();
-      debugDefaultTargetPlatformOverride = null;
-      debugTouchLayout = null;
-    }
-  });
-}
-
-class _PhoneSftp implements SftpService {
-  final List<SftpEntry> entries = [];
-
-  @override
-  Future<String> getHomeDirectory() async => '/home/demo';
-
-  @override
-  Future<List<SftpEntry>> listDirectory(String path) async => path == '/home/demo' ? entries : const [];
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('not in this test');
 }
 
 class _Fs extends PaneFileSource {

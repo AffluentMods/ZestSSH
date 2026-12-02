@@ -5,11 +5,17 @@
 //! - the server's caps: answer with ours (text; request, peek, notify, provide; size 0, so the
 //!   server announces with notify and the engine asks);
 //! - notify with text: request it; provide: the text becomes [VncEvent::Text];
-//! - request: provide the text the app last copied; peek: notify what there is;
+//! - request: provide the text the app last copied, at most [MAX_ANSWERS_A_SECOND] times a second;
+//!   peek: notify what there is;
 //! - the app copies: notify when the server takes notify (then provide on its request), else
-//!   provide at once.
+//!   provide at once;
+//! - the app stops sharing ([Own::share]): the text is wiped, and a request or a peek is answered
+//!   "nothing" until it shares again.
 
 use std::io::Write;
+use std::time::{Duration, Instant};
+
+use zeroize::Zeroizing;
 
 use crate::vnc::engine::VncError;
 
@@ -131,20 +137,113 @@ pub(crate) fn provide(text: Option<&str>) -> Vec<u8> {
         body.extend(compress(&[]));
         return body;
     };
-    let mut data = text.replace("\r\n", "\n").replace('\n', "\r\n").into_bytes();
-    data.truncate(MAX_TEXT - 1);
-    data.push(0);
-    let mut plain = (data.len() as u32).to_be_bytes().to_vec();
-    plain.extend_from_slice(&data);
+    // The size, then the text with CR LF line ends, cut at the limit and ended by a NUL. Built
+    // in one buffer that is large enough from the start (it never moves) and wiped when it goes.
+    let mut plain = Zeroizing::new(Vec::with_capacity(5 + (text.len() * 2).min(MAX_TEXT)));
+    plain.extend_from_slice(&[0; 4]);
+    let end = 4 + MAX_TEXT - 1;
+    let mut before = 0u8;
+    for &byte in text.as_bytes() {
+        if byte == b'\n' && before != b'\r' && plain.len() < end {
+            plain.push(b'\r');
+        }
+        if plain.len() >= end {
+            break;
+        }
+        plain.push(byte);
+        before = byte;
+    }
+    plain.push(0);
+    let size = (plain.len() - 4) as u32;
+    plain[..4].copy_from_slice(&size.to_be_bytes());
     let mut body = (PROVIDE | TEXT).to_be_bytes().to_vec();
     body.extend(compress(&plain));
     body
 }
 
+/// How often a second this device's text is given, however often the server asks (as RDP's
+/// clipboard channel has it): each answer is the whole text again, up to 1 MiB for a request of
+/// 12 bytes, and a server asking without end would have the device send without end. A paste asks
+/// once; a clipboard manager on the remote once more. Beyond it a request is answered with no
+/// text.
+pub(crate) const MAX_ANSWERS_A_SECOND: u32 = 4;
+
+/// This device's clipboard as the engine holds it for the server's requests.
+#[derive(Default)]
+pub(crate) struct Own {
+    /// The app stopped sharing: nothing is kept and nothing given until it shares again.
+    off: bool,
+    /// The text the app last copied; wiped when it goes.
+    text: Option<Zeroizing<String>>,
+    /// That text as a provide, compressed the first time it is given: the bytes are the same for
+    /// every request after it. Wiped with the text.
+    provided: Option<Zeroizing<Vec<u8>>>,
+    /// Answers that carried the text in the second that began at [Own::since].
+    answers: u32,
+    since: Option<Instant>,
+}
+
+impl Own {
+    /// The app's text, kept for the server's requests. False (and the text wiped) while sharing
+    /// is off.
+    pub(crate) fn keep(&mut self, text: Zeroizing<String>) -> bool {
+        if self.off {
+            return false;
+        }
+        self.provided = None;
+        self.text = Some(text);
+        true
+    }
+
+    /// Sharing on or off. Off wipes the text; true when there was some (the server may have
+    /// been told of it).
+    pub(crate) fn share(&mut self, on: bool) -> bool {
+        self.off = !on;
+        if on {
+            return false;
+        }
+        self.provided = None;
+        self.text.take().is_some()
+    }
+
+    pub(crate) fn has_text(&self) -> bool {
+        !self.off && self.text.is_some()
+    }
+
+    /// The provide that carries the text (one with no format when there is none).
+    pub(crate) fn provided(&mut self) -> Vec<u8> {
+        let Some(text) = self.text.as_ref().filter(|_| !self.off) else { return provide(None) };
+        self.provided.get_or_insert_with(|| Zeroizing::new(provide(Some(text)))).to_vec()
+    }
+
+    /// The answer to a server's request at [now]: the text where it asked for text, there is
+    /// some, it is shared and the second's answers are not used up; else a provide with no format.
+    pub(crate) fn answer(&mut self, wants_text: bool, now: Instant) -> Vec<u8> {
+        if !wants_text || !self.has_text() {
+            return provide(None);
+        }
+        if self.since.is_none_or(|since| now.duration_since(since) >= Duration::from_secs(1)) {
+            self.since = Some(now);
+            self.answers = 0;
+        }
+        if self.answers >= MAX_ANSWERS_A_SECOND {
+            return provide(None);
+        }
+        self.answers += 1;
+        self.provided()
+    }
+}
+
+/// The provide's zlib stream flushed (Z_SYNC_FLUSH) and not ended, as TigerVNC writes it:
+/// libvncserver 0.9.14 (Ubuntu 24.04, Linux Mint 22) inflates the size and then the text, each
+/// with Z_NO_FLUSH, and takes anything but Z_OK for an error that closes the session, so a stream
+/// ended right after the text (Z_STREAM_END) ended the session at the first paste. A reader that
+/// wants the end reads every byte all the same.
 fn compress(plain: &[u8]) -> Vec<u8> {
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(plain).expect("writing to memory");
-    z.finish().expect("writing to memory")
+    z.flush().expect("writing to memory");
+    std::mem::take(z.get_mut())
 }
 
 #[cfg(test)]
@@ -191,6 +290,99 @@ mod tests {
         let mut body = (PROVIDE | TEXT).to_be_bytes().to_vec();
         body.extend_from_slice(z.get_ref());
         assert_eq!(parse(&body).unwrap(), Message::Provide { text: Some("from X: héllo ✓\nline two".into()) });
+    }
+
+    /// libvncserver 0.9.14 (Ubuntu 24.04, Linux Mint 22) reads a provide in steps, each an inflate
+    /// that must answer Z_OK: the size, then that many bytes. A stream ended right after the text
+    /// answers Z_STREAM_END to the second, which it takes for an error and closes the session.
+    #[test]
+    fn a_provide_is_read_as_libvncserver_reads_it() {
+        for text in [Some("kept here: héllo, 世界\nsecond line"), Some(""), None] {
+            let body = provide(text);
+            let flags = u32::from_be_bytes(body[..4].try_into().unwrap());
+            let mut z = flate2::Decompress::new(true);
+            let mut input = &body[4..];
+            for format in 0..16 {
+                if flags & (1 << format) == 0 {
+                    continue;
+                }
+                let mut size = [0u8; 4];
+                let before = z.total_in();
+                let status = z.decompress(input, &mut size, flate2::FlushDecompress::None).unwrap();
+                assert_eq!(status, flate2::Status::Ok, "the size of {text:?}");
+                input = &input[(z.total_in() - before) as usize..];
+                let mut data = vec![0u8; u32::from_be_bytes(size) as usize];
+                let before = z.total_in();
+                let out = z.total_out();
+                let status = z.decompress(input, &mut data, flate2::FlushDecompress::None).unwrap();
+                assert_eq!(status, flate2::Status::Ok, "the text of {text:?}");
+                assert_eq!((z.total_out() - out) as usize, data.len());
+                input = &input[(z.total_in() - before) as usize..];
+                let expected = format!("{}\0", text.unwrap().replace('\n', "\r\n"));
+                assert_eq!(data, expected.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn a_provide_cuts_long_text_at_the_limit_and_keeps_line_ends_as_before() {
+        for (text, wire) in [("a\nb", "a\r\nb"), ("a\r\nb", "a\r\nb"), ("a\rb\n", "a\rb\r\n"), ("\n\n", "\r\n\r\n"), ("\r\r\n", "\r\r\n")] {
+            let plain = inflate(&provide(Some(text))[4..], 1 << 20).unwrap();
+            assert_eq!(&plain[4..], format!("{wire}\0").as_bytes(), "{text:?}");
+        }
+        let plain = inflate(&provide(Some(&"x".repeat(2 * MAX_TEXT)))[4..], MAX_TEXT + 4).unwrap();
+        assert_eq!(plain.len(), 4 + MAX_TEXT);
+        assert_eq!(&plain[..4], (MAX_TEXT as u32).to_be_bytes());
+        assert_eq!(plain[4 + MAX_TEXT - 1], 0);
+        let plain = inflate(&provide(Some(&"\n".repeat(MAX_TEXT)))[4..], MAX_TEXT + 4).unwrap();
+        assert_eq!(plain.len(), 4 + MAX_TEXT);
+    }
+
+    #[test]
+    fn this_devices_text_is_given_a_few_times_a_second_and_compressed_once() {
+        let mut own = Own::default();
+        let now = Instant::now();
+        // Nothing kept: a provide with no format.
+        assert_eq!(parse(&own.answer(true, now)).unwrap(), Message::Provide { text: None });
+        assert!(own.keep(Zeroizing::new("kept here".to_owned())));
+        assert!(own.has_text());
+        // A request for other formats only gets none, and does not count.
+        assert_eq!(parse(&own.answer(false, now)).unwrap(), Message::Provide { text: None });
+        for _ in 0..MAX_ANSWERS_A_SECOND {
+            assert_eq!(parse(&own.answer(true, now)).unwrap(), Message::Provide { text: Some("kept here".into()) });
+        }
+        // The compressed bytes are kept, not made again for each request.
+        let kept = own.provided.as_ref().unwrap().as_ptr();
+        assert_eq!(parse(&own.answer(true, now + Duration::from_millis(999))).unwrap(), Message::Provide { text: None });
+        assert_eq!(
+            parse(&own.answer(true, now + Duration::from_secs(1))).unwrap(),
+            Message::Provide { text: Some("kept here".into()) }
+        );
+        assert_eq!(own.provided.as_ref().unwrap().as_ptr(), kept);
+        // Another text: its own bytes.
+        assert!(own.keep(Zeroizing::new("another".to_owned())));
+        assert!(own.provided.is_none());
+        assert_eq!(parse(&own.provided()).unwrap(), Message::Provide { text: Some("another".into()) });
+    }
+
+    #[test]
+    fn sharing_turned_off_wipes_the_text_and_keeps_none_until_it_is_on_again() {
+        let mut own = Own::default();
+        let now = Instant::now();
+        assert!(!own.share(false), "there was no text");
+        assert!(!own.share(true) && own.keep(Zeroizing::new("kept here".to_owned())));
+        let _ = own.provided();
+        assert!(own.share(false), "there was text");
+        assert!(own.text.is_none() && own.provided.is_none() && !own.has_text());
+        assert_eq!(parse(&own.answer(true, now)).unwrap(), Message::Provide { text: None });
+        assert_eq!(parse(&own.provided()).unwrap(), Message::Provide { text: None });
+        // Text given while it is off is not kept.
+        assert!(!own.keep(Zeroizing::new("not kept".to_owned())));
+        assert!(own.text.is_none());
+        own.share(true);
+        assert!(!own.has_text());
+        assert!(own.keep(Zeroizing::new("kept again".to_owned())));
+        assert_eq!(parse(&own.answer(true, now)).unwrap(), Message::Provide { text: Some("kept again".into()) });
     }
 
     #[test]

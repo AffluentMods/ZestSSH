@@ -15,7 +15,11 @@ import 'package:zestssh/providers/settings_providers.dart';
 /// Left out: the command history, which changes with every command typed and
 /// would make every session end in a backup (it still rides along in each
 /// backup made); the settings, which are not in the database (the daily or
-/// weekly backup carries them). A key's secrets change with its row.
+/// weekly backup carries them); tombstones, which come only with a deletion
+/// from a table watched here (or are pruned); this device's own state, read
+/// for the sync store's count, which a backup leaves out. A key's secrets
+/// change with its row. test/providers/backup_dirty_watch_test.dart fails
+/// where a table a backup reads is neither here nor left out by name.
 List<TableInfo<Table, Object?>> backupTables(AppDatabase db) => [
       db.connections,
       db.identities,
@@ -30,6 +34,12 @@ List<TableInfo<Table, Object?>> backupTables(AppDatabase db) => [
       db.portForwardNetworkOverrides,
       db.connectionTags,
       db.hostAccounts,
+      // Scripts (5.0): a backup carries them, so a change to one alone is a change the next backup
+      // should carry (a security review).
+      db.scripts,
+      // Button bars and highlight sets (5.0), carried by a backup as scripts are.
+      db.buttonBars,
+      db.highlightSets,
     ];
 
 /// The columns of those tables that the app writes by itself as it is used,
@@ -39,8 +49,12 @@ List<TableInfo<Table, Object?>> backupTables(AppDatabase db) => [
 /// so every connect ended in a backup on going to the background. A write
 /// to one of these tables marks it only where something else in it changed.
 Map<TableInfo<Table, Object?>, Set<String>> bookkeepingColumns(AppDatabase db) => {
-      db.connections: {'last_connected'},
+      // And the last folder a file pane settled in, written as the person
+      // browses (it rides along in the next backup made).
+      db.connections: {'last_connected', 'last_remote_path', 'last_remote_user', 'last_remote_path_at'},
       db.knownHosts: {'last_seen', 'locally_verified'},
+      // How a script last ran here, written by every run.
+      db.scripts: {'last_ended_as', 'last_run_at', 'last_run_ms'},
     };
 
 /// What [table] holds, less its [bookkeeping] columns, as one short value:
@@ -77,9 +91,14 @@ final backupDirtyWatchProvider = Provider<void>((ref) {
     if (!gone) ref.read(backupDirtyProvider.notifier).state = true;
   }
 
-  final bookkeeping = bookkeepingColumns(tree);
+  // (Bookkeeping is of the tables a backup holds: one that is not is not watched.)
+  final tables = backupTables(tree);
+  final bookkeeping = {
+    for (final e in bookkeepingColumns(tree).entries)
+      if (tables.contains(e.key)) e.key: e.value,
+  };
   final plain = [
-    for (final t in backupTables(tree))
+    for (final t in tables)
       if (!bookkeeping.containsKey(t)) t,
   ];
   final subscriptions = <StreamSubscription<void>>[

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/key_users.dart' show keyUserHostsOf;
 import 'package:zestssh/features/keys/replace_key.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/enums.dart';
@@ -82,13 +83,9 @@ class _ReplaceKeyDialogState extends ConsumerState<ReplaceKeyDialog> {
   }
 
   Future<void> _checkOldStillUsed(String oldId) async {
-    final db = ref.read(databaseProvider);
-    final connections = await db.connectionsDao.getAll();
-    final accounts = await db.hostAccountsDao.getAllAssignments();
-    final overrides = await db.networksDao.getAllOverrides();
-    final used = connections.any((c) => c.identityId == oldId) ||
-        accounts.values.any((ids) => ids.contains(oldId)) ||
-        overrides.any((o) => o.identityId == oldId);
+    // Any host that names it in any way (its key, an other account, a network rule, its RD Gateway's or
+    // proxy's sign-in, a logon action that types its password): deleting it would leave that one without.
+    final used = (await keyUserHostsOf(ref.read(databaseProvider), oldId)).isNotEmpty;
     if (mounted) setState(() => _oldStillUsed = used);
   }
 

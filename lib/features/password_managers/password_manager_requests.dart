@@ -6,6 +6,7 @@ import 'package:zestssh/features/password_managers/password_manager_approvals.da
 import 'package:zestssh/features/password_managers/password_manager_cli.dart';
 import 'package:zestssh/features/password_managers/password_manager_ref.dart';
 import 'package:zestssh/features/password_managers/password_managers.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
 import 'package:zestssh/utils/host_address.dart';
@@ -43,12 +44,18 @@ class PmUnlockRequest extends PasswordManagerRequest<String?> {
 
 /// Whether the password of [item] may go to [destination]
 /// (`user@host:port`), asked the first time on this device for a key others
-/// can change.
+/// can change, and for a key of the person's own whose reference was not set
+/// on this device ([personal]).
 class PmApprovalRequest extends PasswordManagerRequest<bool> {
-  PmApprovalRequest({required super.kind, required this.item, required this.destination});
+  PmApprovalRequest({required super.kind, required this.item, required this.destination, this.personal = false});
 
   final PasswordRefDescription item;
   final String destination;
+
+  /// The key is the person's own, and its reference came from sync, a
+  /// backup or an import: the question says so, where a team's says others
+  /// can change it.
+  final bool personal;
 }
 
 /// The password could not be fetched ([failure], and what the tool said in
@@ -99,7 +106,8 @@ Future<T> askPasswordManager<T>(ProviderRead read, PasswordManagerRequest<T> req
 /// stand-in in tests.
 abstract class PasswordManagerAsker {
   Future<String?> unlock(PasswordManagerKind kind, {required bool again});
-  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination);
+  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination,
+      {bool personal = false});
   Future<String?> typeOnce(PasswordManagerKind kind, String destination, {PmFailure? failure, String? details});
 }
 
@@ -114,8 +122,11 @@ class PromptedAsker implements PasswordManagerAsker {
       askPasswordManager(_read, PmUnlockRequest(kind: kind, again: again), onTimeout: null);
 
   @override
-  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination) =>
-      askPasswordManager(_read, PmApprovalRequest(kind: kind, item: item, destination: destination), onTimeout: false);
+  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination,
+          {bool personal = false}) =>
+      askPasswordManager(
+          _read, PmApprovalRequest(kind: kind, item: item, destination: destination, personal: personal),
+          onTimeout: false);
 
   @override
   Future<String?> typeOnce(PasswordManagerKind kind, String destination, {PmFailure? failure, String? details}) =>
@@ -140,7 +151,8 @@ class NobodyToAsk implements PasswordManagerAsker {
   Future<String?> unlock(PasswordManagerKind kind, {required bool again}) => Future.error(stopped());
 
   @override
-  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination) =>
+  Future<bool> approve(PasswordManagerKind kind, PasswordRefDescription item, String destination,
+          {bool personal = false}) =>
       Future.error(stopped());
 
   @override
@@ -173,9 +185,12 @@ class PasswordRefNotAllowed implements Exception, HasTypeName {
 /// The password of [identity], a 'passwordManager' key in [db], going to
 /// [username]@[host]:[port] (3.0): fetched from the person's
 /// password manager with [managers] and never kept, after their yes the
-/// first time on this device when others can change the key or the host.
-/// When it cannot be fetched, or [managers] is null (a phone), the person
-/// may type it this once. Null when they stop.
+/// first time on this device when others can change the key or the host,
+/// or when the key is their own and its reference was not set on this device
+/// ([deviceTrust] is what this device agreed to: a reference that came from
+/// sync, a restored backup or an import is asked about before it is first
+/// fetched). When it cannot be fetched, or [managers] is null (a phone), the
+/// person may type it this once. Null when they stop.
 Future<String?> managedPassword(
   AppDatabase db,
   Identity identity, {
@@ -184,6 +199,7 @@ Future<String?> managedPassword(
   required int port,
   required PasswordManagers? managers,
   required PasswordManagerAsker asker,
+  LocalProgramTrust? deviceTrust,
   void Function(String line)? onLog,
 }) async {
   final ref = PasswordRef.decode(identity.passwordRef);
@@ -200,7 +216,9 @@ Future<String?> managedPassword(
         username: username,
         host: host,
         port: port,
-        ask: () async => asker.approve(ref.kind, await managers.describe(ref, ask: asker.unlock), destination));
+        deviceTrust: deviceTrust,
+        ask: () async => asker.approve(ref.kind, await managers.describe(ref, ask: asker.unlock), destination,
+            personal: !db.isOrchard));
     if (!allowed) throw const PasswordRefNotAllowed();
     onLog?.call('identity: Fetching the password from ${ref.kind.code}...');
     final password = await managers.fetch(ref, ask: asker.unlock);

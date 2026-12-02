@@ -55,6 +55,12 @@ const Map<String, GuestTableFate> kGuestTables = {
   'host_accounts': GuestTableFate.restored,
   'terminal_triggers': GuestTableFate.restored,
   'command_history': GuestTableFate.restored,
+  // Scripts (5.0), and how each last ran here (its own columns, below).
+  'scripts': GuestTableFate.restored,
+  // Button bars (5.0): the default bar and those of hosts and groups.
+  'button_bars': GuestTableFate.restored,
+  // Highlight sets (5.0): named sets of highlights, put on hosts and groups.
+  'highlight_sets': GuestTableFate.restored,
 
   'workflows': GuestTableFate.copied,
   'scheduled_tasks': GuestTableFate.copied,
@@ -64,6 +70,17 @@ const Map<String, GuestTableFate> kGuestTables = {
   'feedback_queue': GuestTableFate.copied,
   'support_tickets': GuestTableFate.copied,
   'ticket_outbox': GuestTableFate.copied,
+  // The records of the scripts' last runs on this device (5.0): one whose script did not
+  // come goes ([_whatPointsAtNothing]).
+  'script_records': GuestTableFate.copied,
+  // What AI apps proposed as scripts on this device (5.0): drafts, which run nowhere.
+  'script_drafts': GuestTableFate.copied,
+  // The one activity log (5.0): what was done on this device, as automation's history is.
+  'activity_log': GuestTableFate.copied,
+  // The trusted host certificate authorities (5.0): this device's own, never in a
+  // restore (a trust anchor that came by one would vouch for hosts nobody here
+  // chose); the guest's were chosen on this same device.
+  'host_cas': GuestTableFate.copied,
 
   // What guest data deleted once is none of the account's business: a sync would carry
   // it to every device of the account.
@@ -242,6 +259,7 @@ const _ownColumns = <String, List<String>>{
   'port_forward_rules': ['auto_start', 'gateway_ports', 'bind_address', 'created_at'],
   'terminal_triggers': ['created_at'],
   'command_history': ['exit_code', 'duration_ms', 'cwd', 'created_at'],
+  'scripts': ['last_ended_as', 'last_run_at', 'last_run_ms', 'created_at'],
 };
 
 /// A copied table with no key of its own to tell a row it brought already, as a Bring
@@ -495,4 +513,5 @@ Future<void> _whatPointsAtNothing(AppDatabase into, Set<String> touched) async {
     'port_forward_network_overrides',
     'DELETE FROM port_forward_network_overrides WHERE rule_id NOT IN (SELECT id FROM port_forward_rules)',
   );
+  await clear('script_records', 'DELETE FROM script_records WHERE script_id NOT IN (SELECT id FROM scripts)');
 }

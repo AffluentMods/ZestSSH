@@ -171,8 +171,15 @@ void main() {
       'lib/features/orchards/widgets/orchard_exposure.dart': 1,
       'lib/features/orchards/widgets/orchard_sso_view.dart': 1,
       'lib/features/orchards/widgets/team_export_view.dart': 2,
+      // Copy the API's types on the Scripts page (5.0, TypeScript): the declarations of the scripting API,
+      // generated from its public table (docs/scripting/zest.d.ts holds the same text). Nothing of a person.
+      'lib/features/scripting/widgets/scripts_view.dart': 1,
       'lib/features/password_managers/widgets/password_manager_dialogs.dart': 1,
       'lib/features/password_managers/widgets/password_manager_tool_setup.dart': 1,
+      // Copy details of the logon actions' line, pressed in a terminal window of its own (5.0): the report
+      // CopyDetailsButton copies in the main window, scrubbed the same way, copied here so that it is not
+      // handed to the window.
+      'lib/features/terminal_windows/terminal_windows_app_host.dart': 1,
       'lib/features/run/install_key_view.dart': 1,
       'lib/features/run/run_on_hosts_view.dart': 1,
       'lib/features/screens/session/screen_clipboard.dart': 1,
@@ -219,9 +226,14 @@ void main() {
       // transcript's Copy all copies them.
       'lib/ui/screens/replay/session_replay_screen.dart': 1,
       'lib/ui/screens/settings/help_support_screen.dart': 1,
-      'lib/ui/screens/sftp/sftp_browser_screen.dart': 1,
       'lib/ui/screens/sftp/widgets/sftp_pane.dart': 2,
       'lib/ui/screens/sftp/widgets/transfer_queue_panel.dart': 1,
+      // A recorded script's draft (5.0): its prompts and commands, with every
+      // password and unechoed text left out as zest.secret placeholders.
+      'lib/features/script_recorder/script_recording_ui.dart': 1,
+      // Copy in a script's run panel (5.0): the output the script printed, as a terminal's and an
+      // automation run's output are copied (a script never learns a saved password).
+      'lib/features/scripting/widgets/script_run_panel.dart': 1,
       // This PC's address on its network, to add it from another device (4.1): no secret.
       'lib/features/screens/this_pc/this_pc_remote_access_dialog.dart': 1,
       'lib/ui/screens/snippets/snippets_screen.dart': 2,

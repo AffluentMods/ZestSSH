@@ -29,6 +29,7 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		A6060A012A60C00A00C060A1 /* KeychainNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A002A60C00A00C060A1 /* KeychainNames.swift */; };
 		A6060A032A60C00A00C060A1 /* PasskeyChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */; };
+		5C7E0A11B2D34F6A8E9C0D04 /* ScreenTextureChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */; };
 		A6060A052A60C00A00C060A1 /* SecureEnclaveChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */; };
 		A6060A072A60C00A00C060A1 /* PointerCaptureChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */; };
 /* End PBXBuildFile section */
@@ -76,6 +77,7 @@
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		A6060A002A60C00A00C060A1 /* KeychainNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainNames.swift; sourceTree = "<group>"; };
 		A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeyChannel.swift; sourceTree = "<group>"; };
+		5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTextureChannel.swift; sourceTree = "<group>"; };
 		A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureEnclaveChannel.swift; sourceTree = "<group>"; };
 		A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerCaptureChannel.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
@@ -174,6 +176,7 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				A6060A002A60C00A00C060A1 /* KeychainNames.swift */,
 				A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */,
+				5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */,
 				A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */,
 				A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -359,6 +362,7 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				A6060A012A60C00A00C060A1 /* KeychainNames.swift in Sources */,
 				A6060A032A60C00A00C060A1 /* PasskeyChannel.swift in Sources */,
+				5C7E0A11B2D34F6A8E9C0D04 /* ScreenTextureChannel.swift in Sources */,
 				A6060A052A60C00A00C060A1 /* SecureEnclaveChannel.swift in Sources */,
 				A6060A072A60C00A00C060A1 /* PointerCaptureChannel.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
@@ -477,7 +481,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -560,7 +564,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
@@ -610,7 +614,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;

@@ -136,14 +136,15 @@ void main() {
     'lib/ui/screens/settings/settings_screen.dart': 2,
     // A custom theme's actions (Edit, Delete), on a long press in the picker.
     'lib/ui/screens/settings/widgets/theme_picker.dart': 1,
-    // A file's actions.
-    'lib/ui/screens/sftp/sftp_browser_screen.dart': 1,
     // A snippet's and a category's actions, in the Snippets list (the branch
     // that adds its multi-select works in this file).
     'lib/ui/screens/snippets/snippets_screen.dart': 2,
-    // The terminal's: a snippet to run, the actions on a selection or a
-    // paste, and a clip from the clipboard history, each acting as tapped.
-    'lib/ui/screens/terminal/terminal_screen.dart': 3,
+    // A clip from the clipboard history, acting as tapped (a phone's and a
+    // large screen's terminal share it).
+    'lib/features/terminal/terminal_extras.dart': 1,
+    // The terminal's: a snippet to run, and the actions on a selection or a
+    // paste, each acting as tapped.
+    'lib/ui/screens/terminal/terminal_screen.dart': 2,
   };
 
   final alert = RegExp(r'\bAlertDialog\(');
@@ -225,7 +226,7 @@ void main() {
   });
 
   test('the counts as they are now: 3 of the shell, 19 that are not dialogs (the custom colour and the theme '
-      "and font pickers are the shell), 8 side panels and menus; of a phone's 35 raw sheets, the shell's 1 and 16 "
+      "and font pickers are the shell), 8 side panels and menus; of a phone's 35 raw sheets, the shell's 1 and 15 "
       'menus', () {
     int sum(Map<String, int> m) => m.values.fold(0, (a, b) => a + b);
     expect(sum(shell), 3);
@@ -234,7 +235,8 @@ void main() {
     // (7 after the second pass; 8 with a remote screen's session panel, 4.0.)
     expect(sum(otherKinds), 8);
     expect(sum(sheetShell), 1);
-    expect(sum(sheetMenus), 16);
+    // (16 until the phone's own one-pane SFTP browser, with its sheet of a file's actions, was taken out.)
+    expect(sum(sheetMenus), 15);
     final keys = [...shell.keys, ...notDialogs.keys];
     expect(keys.toSet().length, keys.length, reason: 'a file in one list only');
     final sheetKeys = [...sheetShell.keys, ...sheetMenus.keys];

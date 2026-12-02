@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
+import 'package:zestssh/features/button_bar/button_bar_ui.dart' show showButtonBarEditor;
+import 'package:zestssh/features/button_bar/key_mappings_panel.dart' show KeyMappingsPanel;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
@@ -20,8 +22,8 @@ import 'package:zestssh/ui/widgets/setting_help.dart' show FoldedHelpTitle;
 /// Keyboard and mouse on a phone or a tablet (4.0, the groups a computer's
 /// Settings has): the row of keys above the keyboard (3.0 UI: the row as the
 /// terminal draws it, whether it shows and where, its layout, and which keys
-/// it holds in which order), then a hardware keyboard's and a mouse's
-/// settings (they were the Terminal page's). Settings' root opens it, and so
+/// it holds in which order), then a hardware keyboard's settings, its keys
+/// that send (5.0) and a mouse's settings (they were the Terminal page's). Settings' root opens it, and so
 /// does the terminal's own sheet (a long press on the terminal). Before, its
 /// four settings sat in a long page, and its keys in a sheet.
 class KeyboardRowScreen extends ConsumerWidget {
@@ -89,6 +91,16 @@ class KeyboardRowScreen extends ConsumerWidget {
                     updater.setExtraKeyboardPosition('aboveKeyboard');
                   }
                 },
+              ),
+              // The button bar (5.0): a page of the row while it has
+              // buttons; its editor, from the default bar.
+              ListTile(
+                key: const ValueKey('settings-button-bar'),
+                leading: const PhoneIconTile(LucideIcons.layoutGrid),
+                title: Text(l10n.buttonBarTitle, style: TextStyle(color: ZestColors.textPrimary)),
+                subtitle: Text(l10n.buttonBarSettingsDesc, style: TextStyle(color: AppColors.textSecondary)),
+                trailing: Icon(LucideIcons.chevronRight, size: 18, color: AppColors.textSecondary),
+                onTap: () => showButtonBarEditor(context),
               ),
             ],
           ),
@@ -287,6 +299,26 @@ class KeyboardRowScreen extends ConsumerWidget {
         PhoneListGroup(l10n.settingsDesktopSectionKeyboard),
         _Card(children: keyboard),
       ],
+      // Keys that send (5.0), for a keyboard plugged in or paired: a phone's
+      // and a tablet's terminal has run them since they came, and only a
+      // computer's Settings could make one.
+      PhoneListGroup(l10n.keyMapTitle),
+      Padding(
+        key: const ValueKey('settings-keys-that-send-note'),
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+        child: Text(
+          '${l10n.keyMapDesc} ${l10n.keyMapNeedsKeyboard}',
+          style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.textSecondary),
+        ),
+      ),
+      const _Card(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: KeyMappingsPanel(),
+          ),
+        ],
+      ),
       // A mouse on a tablet or a phone: what its right and middle buttons do
       // in the terminal, as a computer's Settings has them (the same two
       // settings; a phone's had no switch for them).

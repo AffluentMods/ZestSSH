@@ -1,0 +1,121 @@
+{
+  "manifest_version": "0.3",
+  "name": "zestssh",
+  "display_name": "ZestSSH",
+  "version": "1.0.0",
+  "description": "Let Claude use ZestSSH on your computer: list your hosts and sessions, and run commands you allow one at a time.",
+  "long_description": "Connects Claude to **ZestSSH**, the SSH client, running on the same computer. Claude can list the hosts in your own host list and the sessions open in ZestSSH, open a session, read a session's output and run commands there, and run or propose your ZestSSH scripts.\n\n**You decide in ZestSSH.** Every command is shown to you in ZestSSH's own window, in full, and runs only after you click Run it. Opening a host and reading a session are asked once; a script shows you its plan first. Questions nobody answers in 2 minutes count as no. In ZestSSH you also choose which of your hosts each AI app may see. Saved passwords and keys are never given out, and team hosts are not offered.\n\n**What you need:** ZestSSH on Windows, macOS or Linux with Squeezed (or a team seat), and Settings > AI apps > Let AI apps use ZestSSH turned on. Choose Add an AI app there and paste that app's own token into this extension's settings. AI apps in ZestSSH are a preview.\n\n**Stays on your computer.** This extension is a bridge: it talks only to ZestSSH at 127.0.0.1 on your computer, and sends nothing anywhere else. It keeps no data and no logs of its own.",
+  "author": {
+    "name": "Affluent Labs LLC",
+    "email": "support@zestssh.com",
+    "url": "https://zestssh.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AffluentMods/ZestSSH"
+  },
+  "homepage": "https://zestssh.com",
+  "documentation": "https://docs.zestssh.com/features/automation/ai-apps-mcp/",
+  "support": "https://zestssh.com/support",
+  "icon": "icon.png",
+  "icons": [
+    {
+      "src": "icon.png",
+      "size": "512x512"
+    }
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
+      "env": {
+        "ZESTSSH_TOKEN": "${user_config.token}",
+        "ZESTSSH_PORT": "${user_config.port}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "list_hosts",
+      "description": "Lists the SSH hosts in the person's own ZestSSH host list: id, name, address, port, user, protocol, group, tags, and whether a session is open. Optionally filtered by text in the name, address, group or tags. Never returns passwords or keys."
+    },
+    {
+      "name": "list_sessions",
+      "description": "Lists the terminal sessions open in ZestSSH on the person's own hosts: session id, host id, host name, status (connecting, connected, disconnected, error) and when it started."
+    },
+    {
+      "name": "open_session",
+      "description": "Opens a terminal session to a host (by its id from list_hosts) in ZestSSH, where the person can see it, or returns the session already open to it. The person allows opening each host once for this AI app, until ZestSSH locks, AI apps are turned off or the person removes this app (no answer in 2 minutes is no). Waits up to 30 seconds for it to connect; ZestSSH may ask the person something first (a host key, a password)."
+    },
+    {
+      "name": "read_output",
+      "description": "Returns the last lines a session's terminal shows, scrollback included. The person is asked once per session to allow it."
+    },
+    {
+      "name": "run_command",
+      "description": "Types one command line into a session's terminal and returns what it printed. The person must allow this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes means nothing was typed. Waits for the output to settle, up to wait_seconds."
+    },
+    {
+      "name": "list_scripts",
+      "description": "Lists the scripts the person keeps in ZestSSH: id, name, description, its language (javascript or typescript), the hosts or group each says it is for, and how its last run on this computer ended. Never returns a script's text. Optionally filtered by text in the name or description."
+    },
+    {
+      "name": "run_script",
+      "description": "Runs one of the person's scripts (by its id from list_scripts) on their own hosts and returns what it printed and how it ended (never the value its last line gave). ZestSSH first shows the person its plan (the hosts it opens and what it types, from a dry run that sends nothing), and only their Run starts it: nothing you send can approve it. While it runs, the person is asked before the first session on each host and before every command; a No, or no answer in 2 minutes, refuses that one. The run ends after 5 minutes at most. Needs ZestSSH Squeezed."
+    },
+    {
+      "name": "read_script",
+      "description": "Returns the whole text of one of the person's scripts (by its id from list_scripts), as it is, and its language (javascript or typescript): nothing in it is masked. The person is asked to allow it once per script, and again after it is edited."
+    },
+    {
+      "name": "propose_script",
+      "description": "Leaves a script you wrote in the person's ZestSSH as a draft, marked as yours. A draft never runs: the person looks at it and saves it in Scripts, or deletes it, and only a saved script can be run (run_script, its plan shown to them first). The script is JavaScript, or TypeScript (language: typescript): types only, taken out before it runs, nothing compiled, so no enum, no namespace with code, no parameter properties, no import = require or export =, no decorators and no JSX; the API's types are zest.d.ts in the scripting reference. It has the global zest (the scripting reference in ZestSSH's documentation). Write no password in it: zest.secret('name') types one the person saved in ZestSSH, in a run the person starts (a run you start with run_script types none)."
+    }
+  ],
+  "tools_generated": true,
+  "keywords": [
+    "ssh",
+    "terminal",
+    "sysadmin",
+    "devops",
+    "servers",
+    "remote",
+    "zestssh"
+  ],
+  "license": "MIT",
+  "privacy_policies": [
+    "https://zestssh.com/privacy"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  },
+  "user_config": {
+    "token": {
+      "type": "string",
+      "title": "ZestSSH token",
+      "description": "This app's own token from ZestSSH: Settings > AI apps > Add an AI app (it starts with zmcp_). It is sent only to ZestSSH on this computer (127.0.0.1).",
+      "sensitive": true,
+      "required": true
+    },
+    "port": {
+      "type": "number",
+      "title": "Port",
+      "description": "The port ZestSSH shows in Settings > AI apps. Leave 47390 unless you changed it there.",
+      "default": 47390,
+      "min": 1024,
+      "max": 65535,
+      "required": false
+    }
+  }
+}

@@ -6,6 +6,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/update_providers.dart';
 import 'package:zestssh/services/app_updater.dart';
+import 'package:zestssh/services/background_update.dart' show BackgroundReady, sameRelease;
 import 'package:zestssh/services/update_check_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart';
@@ -29,7 +30,11 @@ import 'package:zestssh/utils/number_text.dart';
 /// then it downloads the release with its progress (cancellable), checks
 /// it, gets it ready, and the app quits, installs it and opens again
 /// (lib/services/app_updater.dart). A copy that cannot replace itself
-/// offers the download page instead, saying why.
+/// offers the download page instead, saying why. A release made ready in
+/// the background (lib/services/background_update.dart) is offered as
+/// Restart to update: the same quit, install and start with that file,
+/// nothing downloaded again; and the dialog says it installs when the app
+/// quits anyway (or, for a Windows copy for all accounts, why it does not).
 ///
 /// Under the offer are the switch of automatic updates and "Ignore update",
 /// which hides the title bar's "Update available" until this copy is
@@ -142,8 +147,14 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     }
     final target = (check as CanInstall).target;
     final token = UpdateCancelToken();
+    // Made ready in the background already (Restart to update): that file,
+    // checked once more as it starts; nothing is downloaded again.
+    final background = ref.read(backgroundUpdateProvider.notifier);
+    final ready = background.preparedFor(_info, _reopen ? UpdateThen.reopen : UpdateThen.stay);
+    var paused = false;
+    var ended = false;
     setState(() {
-      _stage = UpdateStage.downloading;
+      _stage = ready == null ? UpdateStage.downloading : UpdateStage.restarting;
       _cancel = token;
       _got = 0;
       _total = _info.package?.size ?? 0;
@@ -151,21 +162,30 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     });
     final prefs = ref.read(sharedPreferencesProvider);
     try {
-      final file = await updater.download(_info, cancel: token, onProgress: (got, total) {
-        if (!mounted) return;
-        setState(() {
-          _got = got;
-          _total = total;
-          // The last bytes in: what is left is the check of the whole.
-          if (got >= total) _stage = UpdateStage.verifying;
-        });
-      });
-      if (!mounted) return;
-      setState(() => _stage = UpdateStage.preparing);
       final current = await ref.read(appVersionProvider.future);
-      final currentBuild = await ref.read(appBuildNumberProvider.future);
-      final prepared = await updater.prepare(_info, file, target,
-          currentVersion: current, currentBuild: currentBuild, reopen: _reopen);
+      final PreparedUpdate prepared;
+      if (ready != null) {
+        prepared = ready;
+      } else {
+        // The background download, where one runs, waits meanwhile (its part
+        // kept): one download at a time.
+        paused = true;
+        await background.pause();
+        final file = await updater.download(_info, cancel: token, onProgress: (got, total) {
+          if (!mounted) return;
+          setState(() {
+            _got = got;
+            _total = total;
+            // The last bytes in: what is left is the check of the whole.
+            if (got >= total) _stage = UpdateStage.verifying;
+          });
+        });
+        if (!mounted) return;
+        setState(() => _stage = UpdateStage.preparing);
+        final currentBuild = await ref.read(appBuildNumberProvider.future);
+        prepared = await updater.prepare(_info, file, target,
+            currentVersion: current, currentBuild: currentBuild, reopen: _reopen);
+      }
       if (!mounted) return;
       setState(() => _stage = UpdateStage.restarting);
       final end = UpdateRestart.endApp;
@@ -173,7 +193,8 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
         throw const UpdateFailure(ErrorCodes.updateInstallFailed, 'The app has no window to quit from for the update.');
       }
       await markUpdatePending(prefs, prepared, from: current);
-      final bool ended;
+      // This quit is the update's own: nothing more goes in as it quits.
+      background.handedOver(true);
       try {
         // On Windows the launch returns once the setup is installing (it
         // may first wait for Windows to allow it, and say so); only then
@@ -186,10 +207,12 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
         });
       } catch (_) {
         await prefs.remove(kUpdatePendingKey);
+        background.handedOver(false);
         rethrow;
       }
       if (!ended) {
         await prefs.remove(kUpdatePendingKey);
+        background.handedOver(false);
         if (mounted) setState(() => _stage = UpdateStage.offer);
       }
     } on UpdateCancelled {
@@ -210,10 +233,18 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
       }
     } finally {
       _cancel = null;
+      if (paused && !ended) background.resume();
     }
   }
 
   void _close() => Navigator.of(context).pop();
+
+  /// The release this dialog offers, where it was made ready in the
+  /// background (Restart to update), or null.
+  BackgroundReady? _readyHere() {
+    final background = ref.watch(backgroundUpdateProvider);
+    return background is BackgroundReady && sameRelease(background.info, _info) ? background : null;
+  }
 
   /// "Ignore update": the title bar's "Update available", and the banner,
   /// hidden until this copy is updated; the status bar's version still
@@ -251,13 +282,24 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     final ({String label, VoidCallback? onPressed, IconData? icon})? primary;
     final ({String label, VoidCallback? onPressed})? secondary;
     ({String label, VoidCallback? onPressed})? tertiary;
+    final ready = _readyHere();
     switch (_stage) {
       case UpdateStage.offer:
-        primary = (label: l10n.appUpdateNow, onPressed: () => _start(reopen: true), icon: LucideIcons.refreshCw);
+        primary = (
+          label: ready != null ? l10n.appUpdateRestartToUpdate : l10n.appUpdateNow,
+          onPressed: () => _start(reopen: true),
+          icon: LucideIcons.refreshCw,
+        );
         // Later, the quiet one on the left: both ways of updating side by
         // side, stacked where they do not fit.
         secondary = (label: l10n.appUpdateAndClose, onPressed: () => _start(reopen: false));
         tertiary = (label: l10n.appUpdateLater, onPressed: _close);
+      case UpdateStage.blocked when _blocked?.reason == InstallBlock.packageManager:
+        // The package manager updates it: no download page, whose file
+        // would be installed beside the package's (platform parity audit,
+        // November 2026).
+        primary = null;
+        secondary = (label: l10n.close, onPressed: _close);
       case UpdateStage.blocked:
         primary = (label: l10n.appUpdateDownloadPage, onPressed: () => openUpdateDownload(context, _info.downloadUrl), icon: LucideIcons.externalLink);
         secondary = (label: l10n.appUpdateLater, onPressed: _close);
@@ -321,8 +363,16 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     }
     switch (_stage) {
       case UpdateStage.offer:
+        final ready = _readyHere();
         children
-          ..add(Text('${l10n.appUpdateHowItGoes} ${l10n.appUpdateHowClose}', style: muted))
+          ..add(Text(
+              ready == null
+                  ? '${l10n.appUpdateHowItGoes} ${l10n.appUpdateHowClose}'
+                  : ready.atQuit
+                      ? l10n.appUpdateReadyAtQuit
+                      : l10n.appUpdateReadyAdmin,
+              key: const ValueKey('update-dialog-how'),
+              style: muted))
           ..add(_choices(l10n, muted, automatic: true));
       case UpdateStage.blocked:
         children
@@ -457,6 +507,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
 
   Widget _blockedNote(AppLocalizations l10n) {
     final b = _blocked!;
+    if (b.reason == InstallBlock.packageManager) {
+      return Text(l10n.appUpdatePackageManager,
+          key: const ValueKey('update-dialog-blocked'),
+          style: TextStyle(fontFamily: 'GeistSans', fontSize: 13.5, height: 1.5, color: AppColors.v3TextPrimary));
+    }
     if (b.reason == InstallBlock.noPackage) {
       return Text(l10n.appUpdateNoPackage,
           key: const ValueKey('update-dialog-blocked'),
@@ -496,13 +551,16 @@ String updateFailureWords(AppLocalizations l10n, ErrorCode code) {
 
 /// At the start after an update: that it went in, or that the app opened
 /// again on the old version, with the installer's log behind Copy details
-/// (ZS-1905).
+/// (ZS-1905). An update put off at quit (ZestSSH open again by then) says
+/// nothing: it goes in at a later quit.
 void showLastUpdateResult(BuildContext context, LastUpdate last) {
   final l10n = AppLocalizations.of(context)!;
   switch (last) {
     case LastUpdateInstalled(:final version):
       showTopSnackBar(context, l10n.appUpdateInstalled(version), isSuccess: true);
-    case LastUpdateNotInstalled(:final version, :final log):
+    case LastUpdatePutOff():
+      break;
+    case LastUpdateNotInstalled(:final version, :final log, :final atQuit):
       final code = ErrorCodes.updateInstallFailed;
       final what = ErrorCodes.withCode(l10n.appUpdateErrInstall, code);
       showZestModal<void>(
@@ -524,9 +582,11 @@ void showLastUpdateResult(BuildContext context, LastUpdate last) {
               CopyDetailsButton(
                 detail: ErrorReport.build(
                   what: what,
-                  where: 'Update to $version, after the restart',
-                  details: 'The app opened again on the old version.'
-                      '${log == null ? '\nThe installer left no log.' : '\nThe installer\'s log, its last lines:\n$log'}',
+                  where: atQuit ? 'Update to $version, installed as the app quit' : 'Update to $version, after the restart',
+                  details: (atQuit
+                          ? 'The update downloaded in the background was to go in as the app quit; this start is still the old version.'
+                          : 'The app opened again on the old version.') +
+                      (log == null ? '\nThe installer left no log.' : '\nThe installer\'s log, its last lines:\n$log'),
                 ),
               ),
             ],

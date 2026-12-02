@@ -17,6 +17,7 @@
 		79FD9A81C57D64BF256D3E64 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 66D7438473D098BB915B329E /* Localizable.strings */; };
 		7DCF5FF05AC9B8E951376FF6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = EBB9D6FD2CE91F84F3E9135E /* PrivacyInfo.xcprivacy */; };
 		859E6A0F432382A8CAA61B8E /* PasskeyChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E87B23CE69362BD2921630C /* PasskeyChannel.swift */; };
+		5C7E0A11B2D34F6A8E9C0D02 /* ScreenTextureChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7E0A11B2D34F6A8E9C0D01 /* ScreenTextureChannel.swift */; };
 		F1D0C7A90000000000000001 /* FidoChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D0C7A90000000000000002 /* FidoChannel.swift */; };
 		861E8B017937E7D7A76B7AA3 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7195DF326E8F4795B00E55E7 /* AppIntents.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		87D97CD8DC5028C48D6EBE4C /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 60680737AB064076878E3B2C /* Pods_RunnerTests.framework */; };
@@ -86,6 +87,7 @@
 		29A1FA429D8BBAC7A60C5137 /* fr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		2A0FA76D5EFDCAF5C977AD60 /* ko */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		2E87B23CE69362BD2921630C /* PasskeyChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PasskeyChannel.swift; sourceTree = "<group>"; };
+		5C7E0A11B2D34F6A8E9C0D01 /* ScreenTextureChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScreenTextureChannel.swift; sourceTree = "<group>"; };
 		F1D0C7A90000000000000002 /* FidoChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FidoChannel.swift; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -264,6 +266,7 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				2E87B23CE69362BD2921630C /* PasskeyChannel.swift */,
+				5C7E0A11B2D34F6A8E9C0D01 /* ScreenTextureChannel.swift */,
 				F1D0C7A90000000000000002 /* FidoChannel.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				91EBB27BEBD084CFA98B31C8 /* PrivacyInfo.xcprivacy */,
@@ -566,6 +569,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				859E6A0F432382A8CAA61B8E /* PasskeyChannel.swift in Sources */,
+				5C7E0A11B2D34F6A8E9C0D02 /* ScreenTextureChannel.swift in Sources */,
 				F1D0C7A90000000000000001 /* FidoChannel.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				8AB9109FE060EEA3E1A6997F /* ZestSSHIntents.swift in Sources */,

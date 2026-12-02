@@ -239,6 +239,23 @@ void main() {
       expect(engine.clipboard, ['local text', 'newer local text', 'newer local text']);
     });
 
+    test('turned off and on again, the same text goes again at the next paste: the engine forgot what was offered '
+        'when sharing stopped (RDP)', () async {
+      final rdpNative = FakeScreenNative();
+      final rdp = ScreenSession.open(const ScreenConnectOptions.rdp(), native: rdpNative);
+      addTearDown(rdp.close);
+      final clip = ScreenClipboardLink(rdp, on: true, recording: () => false, io: io..text = 'test note');
+      addTearDown(clip.dispose);
+      expect(await clip.sendLocal(), ScreenClipboardSend.sent);
+      expect(await clip.sendLocal(), ScreenClipboardSend.unchanged);
+      clip.on.value = false;
+      clip.on.value = true;
+      expect(rdpNative.sessions.single.clipboardShares, [true, false, true]);
+      expect(await clip.sendLocal(), ScreenClipboardSend.sent,
+          reason: 'the engine forgets the offered text when sharing stops');
+      expect(rdpNative.sessions.single.clipboard, ['test note', 'test note']);
+    });
+
     test('nothing goes while off (not even read), with nothing to send, or over 1 MiB', () async {
       final l = link(on: false);
       io.text = 'kept here';

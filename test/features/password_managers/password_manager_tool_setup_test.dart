@@ -65,11 +65,13 @@ const _winget = '$_local\\Microsoft\\WinGet\\Packages\\AgileBits.1Password.CLI_M
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
   late Set<String> files;
+  late Set<String> othersCanChange;
   late _Picker picker;
   late SharedPreferences prefs;
 
   setUp(() {
     files = <String>{};
+    othersCanChange = <String>{};
     picker = _Picker(null);
     FilePicker.platform = picker;
   });
@@ -88,9 +90,15 @@ void main() {
               runner: _Runner(),
               settings: () => ref.read(passwordManagerSettingsProvider),
               environment: platform == 'windows'
-                  ? const {'LOCALAPPDATA': _local, 'USERPROFILE': r'C:\Users\demo', 'Path': r'C:\Windows'}
+                  ? const {
+                      'LOCALAPPDATA': _local,
+                      'USERPROFILE': r'C:\Users\demo',
+                      'ProgramData': r'C:\ProgramData',
+                      'Path': r'C:\Windows',
+                    }
                   : const {'HOME': '/home/demo', 'PATH': '/usr/bin'},
               exists: files.contains,
+              placeTrusted: (p) => !othersCanChange.contains(p),
               listDir: (d) => d.endsWith(r'WinGet\Packages') && files.contains(_winget)
                   ? const ['AgileBits.1Password.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe']
                   : const [],
@@ -114,6 +122,24 @@ void main() {
     await tester.tap(find.byKey(ValueKey(key)));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a tool in a folder other accounts of the PC can write to is not used; the setup says where it is, and '
+      'the person may choose it', (tester) async {
+    const planted = r'C:\ProgramData\chocolatey\bin\bw.exe';
+    files.add(planted);
+    othersCanChange.add(planted);
+    picker.path = planted;
+    final c = await pump(tester, const PasswordManagerToolSetup(kind: PasswordManagerKind.bitwarden));
+    expect(c.read(passwordManagersProvider)!.toolPath(PasswordManagerKind.bitwarden), isNull);
+    expect(find.text(l10n.pmSetupMissing('bw', 'Bitwarden')), findsOneWidget);
+    expect(find.text(l10n.pmSetupSetAside('bw', planted)), findsOneWidget);
+
+    // Chosen by the person, it is theirs, and kept by its full path.
+    await tap(tester, 'pm-setup-choose-bw');
+    expect(c.read(passwordManagerSettingsProvider).paths[PasswordManagerKind.bitwarden], planted);
+    expect(c.read(passwordManagersProvider)!.toolPath(PasswordManagerKind.bitwarden), planted);
+    expect(find.byKey(const ValueKey('pm-setup-aside-bw')), findsNothing);
+  });
 
   testWidgets('not found: in the key editor itself, what to do; never a pointer to Settings', (tester) async {
     String? copied;

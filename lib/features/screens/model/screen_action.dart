@@ -415,6 +415,10 @@ class ScreenMenuState {
     required bool phone,
     required ScreenFit fit,
     required bool viewOnly,
+    // Zoomed in on top of the scaling (fingers, a trackpad): none of the
+    // scalings shows as the one in use, and picking one brings the whole
+    // picture back.
+    bool zoomed = false,
     bool fullScreen = false,
     bool allMonitorsOffered = false,
     bool allMonitorsOn = false,
@@ -483,7 +487,10 @@ class ScreenMenuState {
       if (!inOwnWindow) ScreenAction.sessionDetails,
     };
     final on = <ScreenAction>{
-      canResizeRemote && resizingRemote ? ScreenAction.remoteResize : ScreenAction.ofFit(fit),
+      if (canResizeRemote && resizingRemote)
+        ScreenAction.remoteResize
+      else if (!zoomed)
+        ScreenAction.ofFit(fit),
       if (viewOnly) ScreenAction.viewOnly,
       if (!phone && fullScreen) ScreenAction.fullScreen,
       if (!phone && allMonitorsOffered && allMonitorsOn && !inOwnWindow) ScreenAction.allMonitors,

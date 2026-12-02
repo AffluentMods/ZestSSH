@@ -421,6 +421,35 @@ void main() {
       await g.customStatement("INSERT INTO feedback_queue (nonce, payload, created_at) VALUES ('f1', '{}', 1)");
       await g.customStatement("INSERT INTO support_tickets (nonce, token, type, title, created_at) VALUES ('t1', '${'a' * 43}', 'bug', 'demo', 1)");
       await g.customStatement("INSERT INTO ticket_outbox (nonce, ticket_nonce, body, created_at) VALUES ('o1', 't1', 'hello', 1)");
+      // A script (5.0) with how it last ran here, and the record of that run.
+      await g.into(g.scripts).insert(ScriptsCompanion.insert(
+          id: 'sc1', name: 'Disk report', source: "zest.log('disks')", createdAt: at, updatedAt: at,
+          lastEndedAs: const Value('ok'), lastRunAt: Value(at), lastRunMs: const Value(120)));
+      await g.into(g.scriptRecords).insert(ScriptRecordsCompanion.insert(
+          id: 'sr1', scriptId: 'sc1', startedAt: at, endedAs: 'ok', durationMs: 120, startedBy: 'person', record: '{}'));
+      // A draft an AI app proposed (5.0).
+      await g.into(g.scriptDrafts).insert(ScriptDraftsCompanion.insert(
+          id: 'sd1', name: 'Restart nginx', source: "zest.log('x')", proposedBy: 'Claude Code', createdAt: at));
+      // An entry of the one activity log (5.0, step 5.7).
+      await g.into(g.activityLog).insert(ActivityLogCompanion.insert(
+          id: 'al1', at: at, actor: 'person', action: 'execute', outcome: 'ok').copyWith(hostId: const Value('h1'), detail: const Value('uptime')));
+      // A button bar (5.0): the default bar, with one button.
+      await g.into(g.buttonBars).insert(ButtonBarsCompanion.insert(
+          id: 'default',
+          buttons: '{"v":1,"buttons":[{"id":"b1","label":"Up","action":{"kind":"text","text":"uptime","enter":true}}]}',
+          createdAt: at,
+          updatedAt: at));
+      // A highlight set (5.0), on a host.
+      await g.into(g.highlightSets).insert(HighlightSetsCompanion.insert(
+          id: 'hs1',
+          name: 'Network gear',
+          rules: '{"v":1,"rules":[{"pattern":"err-disabled","bold":true}]}',
+          scopes: const Value('["host:h1"]'),
+          createdAt: at,
+          updatedAt: at));
+      // A trusted host certificate authority (5.0), made-up key.
+      await g.into(g.hostCas).insert(HostCasCompanion.insert(
+          id: 'ca1', name: 'Office', publicKey: 'ssh-ed25519 AAAA', patterns: '*.example.com', createdAt: at, updatedAt: at));
     }
 
     /// Every row of every table, each by its own key, as it is held.

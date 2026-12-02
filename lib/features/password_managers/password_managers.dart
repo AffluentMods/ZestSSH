@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:zestssh/features/password_managers/password_manager_cli.dart';
 import 'package:zestssh/features/password_managers/password_manager_ref.dart';
+import 'package:zestssh/utils/windows_write_access.dart' show windowsProgramPlaceTrusted;
 
 // Fetching a password from the person's password manager when connecting
 // (3.0): used once by the caller and never kept here. What unlocks
@@ -63,6 +64,7 @@ class PasswordManagers {
     Map<String, String>? environment,
     bool Function(String path)? exists,
     List<String> Function(String dir)? listDir,
+    bool Function(String path)? placeTrusted,
     bool? isWindows,
     bool? isMacOS,
     this.timeout = const Duration(seconds: 120),
@@ -71,6 +73,8 @@ class PasswordManagers {
         _environment = environment ?? Platform.environment,
         _exists = exists ?? ((p) => File(p).existsSync()),
         _listDir = listDir ?? (exists == null ? _foldersIn : (_) => const []),
+        // (The disk's own rights where the disk is looked at; a test's files have none.)
+        _placeTrusted = placeTrusted ?? (exists == null ? windowsProgramPlaceTrusted : (_) => true),
         _isWindows = isWindows ?? Platform.isWindows,
         _isMacOS = isMacOS ?? Platform.isMacOS;
 
@@ -79,6 +83,7 @@ class PasswordManagers {
   final Map<String, String> _environment;
   final bool Function(String path) _exists;
   final List<String> Function(String dir) _listDir;
+  final bool Function(String path) _placeTrusted;
   final bool _isWindows;
   final bool _isMacOS;
 
@@ -140,8 +145,27 @@ class PasswordManagers {
       environment: _environment,
       exists: _exists,
       listDir: _listDir,
+      placeTrusted: _placeTrusted,
       isWindows: _isWindows,
       isMacOS: _isMacOS);
+
+  /// A tool of [kind] that is on this device but was passed over because an
+  /// account other than the person and the PC's administrators can change it
+  /// or its folder (Windows); null where a tool is used, or none was passed
+  /// over. For the setup to say why it found none, and where.
+  String? toolSetAside(PasswordManagerKind kind) {
+    String? first;
+    final found = findPasswordManagerCli(kind,
+        configured: _settings().paths[kind],
+        environment: _environment,
+        exists: _exists,
+        listDir: _listDir,
+        placeTrusted: _placeTrusted,
+        setAside: (path) => first ??= path,
+        isWindows: _isWindows,
+        isMacOS: _isMacOS);
+    return found == null ? first : null;
+  }
 
   String _tool(PasswordManagerKind kind) =>
       toolPath(kind) ?? (throw const PasswordManagerException(PmFailure.notInstalled));

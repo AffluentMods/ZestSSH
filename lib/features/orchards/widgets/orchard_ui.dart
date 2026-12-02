@@ -379,6 +379,9 @@ String orchardChangeErrorMessage(Object error, AppLocalizations l10n, {String Fu
         return l10n.orchardGuestNeedsEnd;
       case 'end-too-far':
         return l10n.orchardEndTooFar;
+      // An end date that ends access now, from someone who may not remove.
+      case 'end-now-needs-remove':
+        return l10n.orchardErrorRefused;
       // Team recovery: refused, or the member's keys moved on meanwhile.
       case 'team-recovery-off':
       case 'owners-only':

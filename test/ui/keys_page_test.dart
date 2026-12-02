@@ -22,6 +22,11 @@ import 'package:zestssh/ui/widgets/app_lock_offer.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/utils/redactor.dart';
 import '../a11y/a11y_checks.dart';
+import 'package:zestssh/services/fido/fido_key_pair.dart' show debugSpeaksToSecurityKeys;
+import 'package:zestssh/services/fido/fido_platform.dart';
+import 'package:zestssh/services/fido/fido_signer.dart';
+import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
+import '../services/fido/test_phone.dart';
 
 /// The Keys page on a computer as its design
 /// draws it: one table under NAME, FINGERPRINT, USED BY, LAST USED and
@@ -251,6 +256,40 @@ void main() {
     expect(find.byKey(const ValueKey('keys-section-certificates')), findsOneWidget);
     await finish(tester);
   });
+
+  // The platform parity audit (November 2026): a tablet's large screen could not make a key on a security key,
+  // which its phone's screen can; an iPad, which has no way to reach one, offers it nowhere.
+  for (final (ways, offered) in [(const FidoWays(nfc: true, nfcOn: true, usb: true), true), (FidoWays.none, false)]) {
+    testWidgets(
+        offered
+            ? "a tablet's New makes a key on a security key: the key's form, asking at once"
+            : 'an iPad, with no way to reach a security key, does not offer to make a key on one', (tester) async {
+      debugTouchLayout = true;
+      debugSpeaksToSecurityKeys = true;
+      fidoSigner = FidoSigner(platform: TestPhone(waysNow: ways));
+      addTearDown(() {
+        debugTouchLayout = null;
+        debugSpeaksToSecurityKeys = null;
+        fidoSigner = FidoSigner();
+      });
+      await seed(tester);
+      await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('keys-new-identity')));
+      await settle(tester);
+      expect(find.text(l10n.keysListGenerateSshKeyEd25519), findsOneWidget, reason: 'the menu is open');
+      expect(find.text(l10n.fidoMakeOption), offered ? findsOneWidget : findsNothing);
+      if (offered) {
+        await tester.tap(find.text(l10n.fidoMakeOption));
+        await settle(tester);
+        expect(find.byType(IdentityEditScreen), findsOneWidget);
+        expect(find.byKey(const ValueKey('fido-make-key')), findsOneWidget);
+      } else {
+        await tester.tapAt(const Offset(5, 5));
+        await settle(tester);
+      }
+      await finish(tester);
+    });
+  }
 
   testWidgets('the filters: All, Unused and In agent with their counts, each narrowing the table', (tester) async {
     await seed(tester);

@@ -29,20 +29,30 @@ struct _ZestPictureTexture {
   FlPixelBufferTexture parent_instance;
   LendFn lend;
   void* data;
-  // What was lent last, until the engine is done with it.
-  void (*release)(void*);
-  void* context;
+  // What was lent last, until the engine is done with it. The raster thread
+  // releases it at its next copy and whichever thread drops the last
+  // reference releases it in finalize, so |context| is taken out in one
+  // atomic step and only the thread that got it calls |release|: never both.
+  // |release| is the library's one function for every lend, set before the
+  // context it goes with.
+  gpointer release;
+  gpointer context;
 };
 
 G_DEFINE_TYPE(ZestPictureTexture, zest_picture_texture,
               fl_pixel_buffer_texture_get_type())
 
 static void release_lent(ZestPictureTexture* self) {
-  if (self->release != nullptr) {
-    self->release(self->context);
-  }
-  self->release = nullptr;
-  self->context = nullptr;
+  gpointer context;
+  do {
+    context = g_atomic_pointer_get(&self->context);
+  } while (context != nullptr &&
+           !g_atomic_pointer_compare_and_exchange(&self->context, context,
+                                                  nullptr));
+  if (context == nullptr) return;
+  auto release = reinterpret_cast<void (*)(void*)>(
+      g_atomic_pointer_get(&self->release));
+  if (release != nullptr) release(context);
 }
 
 static gboolean zest_picture_texture_copy_pixels(FlPixelBufferTexture* texture,
@@ -61,8 +71,9 @@ static gboolean zest_picture_texture_copy_pixels(FlPixelBufferTexture* texture,
   *buffer = lent->buffer;
   *width = static_cast<uint32_t>(lent->width);
   *height = static_cast<uint32_t>(lent->height);
-  self->release = lent->release_callback;
-  self->context = lent->release_context;
+  g_atomic_pointer_set(&self->release,
+                       reinterpret_cast<gpointer>(lent->release_callback));
+  g_atomic_pointer_set(&self->context, lent->release_context);
   return TRUE;
 }
 
@@ -78,6 +89,45 @@ static void zest_picture_texture_class_init(ZestPictureTextureClass* klass) {
 }
 
 static void zest_picture_texture_init(ZestPictureTexture* self) {}
+
+// A texture that is unregistered is kept for a while before its last
+// reference goes. The engine's raster thread gets a texture from the
+// registrar with no reference of its own and may be inside its populate
+// (copying the lent pixels to the GPU, reading the object) while the platform
+// thread unregisters it; the embedder tells nobody when the raster thread is
+// done with it. Unregistering queues the engine's own removal behind whatever
+// the raster thread is doing, so a populate under way or already queued is
+// the last one: it only has to find the object and the lent pixels alive.
+namespace {
+
+constexpr guint kKeptTurnMs = 1000;
+// Two turns of the timer, not one: a process stopped and continued finds the
+// first one due at once, and the raster thread still gets a full turn.
+constexpr int kKeptTurns = 2;
+
+struct Kept {
+  FlTexture* texture;
+  int turns;
+};
+
+gboolean let_go_cb(gpointer user_data) {
+  Kept* kept = static_cast<Kept*>(user_data);
+  if (++kept->turns < kKeptTurns) return G_SOURCE_CONTINUE;
+  // Finalize releases what was lent last.
+  g_object_unref(kept->texture);
+  g_free(kept);
+  return G_SOURCE_REMOVE;
+}
+
+// Takes a reference on |texture| that goes after the raster thread had time
+// to finish with it. Called before it is unregistered.
+void keep_past_unregister(FlTexture* texture) {
+  Kept* kept = g_new0(Kept, 1);
+  kept->texture = FL_TEXTURE(g_object_ref(texture));
+  g_timeout_add(kKeptTurnMs, let_go_cb, kept);
+}
+
+}  // namespace
 
 struct _ZestScreenTextures {
   FlMethodChannel* channel;
@@ -143,6 +193,7 @@ static void method_call_cb(FlMethodChannel* channel, FlMethodCall* call,
     int64_t id = int_arg(args, "texture");
     gpointer texture = g_hash_table_lookup(self->textures, &id);
     if (texture != nullptr) {
+      keep_past_unregister(FL_TEXTURE(texture));
       fl_texture_registrar_unregister_texture(self->registrar,
                                               FL_TEXTURE(texture));
       g_hash_table_remove(self->textures, &id);
@@ -176,6 +227,7 @@ void zest_screen_textures_free(ZestScreenTextures* self) {
   gpointer texture;
   g_hash_table_iter_init(&it, self->textures);
   while (g_hash_table_iter_next(&it, nullptr, &texture)) {
+    keep_past_unregister(FL_TEXTURE(texture));
     fl_texture_registrar_unregister_texture(self->registrar,
                                             FL_TEXTURE(texture));
   }

@@ -17,6 +17,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show KeyEventResult;
 
+import 'package:zestssh/features/screens/session/screen_key_counts.dart';
+
 import 'keysyms.dart';
 
 /// The modifiers a phone's key bar can hold for the next key.
@@ -45,6 +47,16 @@ class ScreenKeyboard {
   /// Scancodes go with keys where the layouts agree (true), or never: the
   /// keysyms alone, for a server that gets a non-US layout wrong.
   bool sendScancodes = true;
+
+  /// A shortcut needs the key itself: a character typed key by key while
+  /// Ctrl, Alt or the Super (Windows) key is held or latched goes as its US
+  /// key, scancode and all, as a hardware key does ([typeText]). For RDP,
+  /// where a character with no scancode reaches the server as a Unicode
+  /// event: typed text to the remote, never the key of a shortcut (Ctrl held
+  /// on the key bar and C on the on-screen keyboard copied nothing). Text
+  /// typed with no such modifier goes as characters either way, so the
+  /// remote's own layout decides nothing about it.
+  bool shortcutsAsUsKeys = false;
 
   /// Called on [menuKey] (computers: the screen menu, which also lets the
   /// keyboard go). Null: the key goes to the remote like any key.
@@ -110,6 +122,9 @@ class ScreenKeyboard {
   /// what it was sent as.
   bool commandAsControl = false;
 
+  /// Where the keys are counted ([ScreenKeyCounts]); null: nowhere.
+  ScreenKeyCounts? counts;
+
   /// Modifiers a phone's key bar holds for the next key: pressed around it.
   final latched = ValueNotifier<Set<ScreenModifier>>(const {});
 
@@ -155,6 +170,7 @@ class ScreenKeyboard {
       if (enabled) {
         _down[p.physical] = p.key;
         _send(p.key.keysym, p.key.scancode, true);
+        counts?.sent++;
       }
       // Until a key among them pastes again and holds the rest back.
       while (_pasting == null && _afterPaste.isNotEmpty) {
@@ -220,6 +236,7 @@ class ScreenKeyboard {
     }
     switch (e) {
       case KeyDownEvent():
+        counts?.pressed++;
         if (e.logicalKey == menuKey && onMenuKey != null && !_ctrl && !_alt && !_meta && !_shift) {
           _menuKeys.add(physical);
           if (!(onReleaseKey?.call() ?? false)) onMenuKey!();
@@ -255,7 +272,10 @@ class ScreenKeyboard {
         // A key down for a key already down (a lost key up): let it go first.
         if (_down.containsKey(physical)) _up(physical);
         final k = _keyFor(e);
-        if (k == null) return KeyEventResult.ignored;
+        if (k == null) {
+          counts?.unsendable++;
+          return KeyEventResult.ignored;
+        }
         if (onPaste != null && _pastes(e)) {
           _sendAfterPaste(physical, k);
           return KeyEventResult.handled;
@@ -273,6 +293,7 @@ class ScreenKeyboard {
         }
         _down[physical] = k;
         _send(k.keysym, k.scancode, true);
+        counts?.sent++;
         return KeyEventResult.handled;
       case KeyRepeatEvent():
         if (_menuKeys.contains(physical)) return KeyEventResult.handled;
@@ -304,6 +325,21 @@ class ScreenKeyboard {
     if (latched != null) _releaseLatched(latched);
   }
 
+  /// The number pad's keys whose meaning Num Lock changes.
+  static final _lockDependentKeypad = {
+    PhysicalKeyboardKey.numpad0,
+    PhysicalKeyboardKey.numpad1,
+    PhysicalKeyboardKey.numpad2,
+    PhysicalKeyboardKey.numpad3,
+    PhysicalKeyboardKey.numpad4,
+    PhysicalKeyboardKey.numpad5,
+    PhysicalKeyboardKey.numpad6,
+    PhysicalKeyboardKey.numpad7,
+    PhysicalKeyboardKey.numpad8,
+    PhysicalKeyboardKey.numpad9,
+    PhysicalKeyboardKey.numpadDecimal,
+  };
+
   static bool _isCtrlOrAlt(int keysym) => const {0xffe3, 0xffe4, 0xffe9, 0xffea}.contains(keysym);
 
   static bool _isCharacter(KeyEvent e) {
@@ -319,6 +355,14 @@ class ScreenKeyboard {
         _ => null,
       };
       if (as != null) return sendScancodes ? as : ScreenKey(as.keysym, 0);
+    }
+    // The number pad's digits and decimal point with Num Lock on here: what
+    // they typed, as any character goes. As the keypad's own keysyms a
+    // server that presses the keypad's key for them (x11vnc) left them to
+    // the remote's Num Lock, off on a desktop that never turned it on, and
+    // the digits arrived as End, Down, Insert.
+    if (_lockDependentKeypad.contains(e.physicalKey) && _isCharacter(e)) {
+      return ScreenKey(keysymForChar(e.character!.runes.first), 0);
     }
     final named = namedKeysym(e.logicalKey);
     if (named != null) return ScreenKey(named, sendScancodes ? scancodeFor(e.physicalKey) : 0);
@@ -409,15 +453,28 @@ class ScreenKeyboard {
   /// [usScancodes]: a character on a US key goes as that key's scancode, Shift
   /// added where it needs it (RDP, which drops keysyms without a scancode).
   /// The [latched] modifiers go with the first character only.
-  void typeText(String text, {bool usScancodes = false}) {
+  /// [keyByKey]: the text is what a keyboard types a key at a time (the
+  /// on-screen keyboard): where [shortcutsAsUsKeys], a character typed while
+  /// Ctrl, Alt or Super is held or latched goes as its US key.
+  void typeText(String text, {bool usScancodes = false, bool keyByKey = false}) {
     if (!enabled || text.isEmpty) return;
     var first = true;
     for (final ch in text.runes) {
       final latched = first ? _pressLatched() : const <ScreenKey>[];
       first = false;
-      _typeChar(ch, usScancodes);
+      final shortcut =
+          keyByKey && shortcutsAsUsKeys && (_ctrl || _alt || _meta || latched.any((k) => k != ScreenModifier.shift.key));
+      _typeChar(ch, usScancodes || shortcut);
       if (latched.isNotEmpty) _releaseLatched(latched);
     }
+  }
+
+  /// Lets go of every modifier held for the next key ([latched]): the bar
+  /// that holds them, the only place they are seen and let go, went away.
+  /// Nothing where the keyboard itself is gone already.
+  void clearLatched() {
+    if (_disposed || latched.value.isEmpty) return;
+    latched.value = const {};
   }
 
   void _typeChar(int ch, bool usScancodes) {
@@ -455,5 +512,10 @@ class ScreenKeyboard {
     }
   }
 
-  void dispose() => latched.dispose();
+  bool _disposed = false;
+
+  void dispose() {
+    _disposed = true;
+    latched.dispose();
+  }
 }

@@ -446,6 +446,27 @@ void main() {
       expect(r.engine.frames, isEmpty);
     });
 
+    // The tab's keys, pointer and touch stayed on while its screen was in a
+    // window of its own: a key sent from the tab (its bar or a panel) went to
+    // the remote, though the tab "sends nothing" then.
+    testWidgets('idle, nothing goes from the tab to the remote; back, it sends again', (tester) async {
+      final r = await _Rig.connect(tester, width: 800, height: 500, displays: null);
+      await pumpView(tester, r.controller, size: const Size(800, 500));
+      final c = r.controller;
+      expect((c.keyboard.enabled, c.pointer.enabled, c.touch.sendInput), (true, true, true));
+      c.idle = true;
+      expect((c.keyboard.enabled, c.pointer.enabled, c.touch.sendInput), (false, false, false));
+      c.idle = false;
+      expect((c.keyboard.enabled, c.pointer.enabled, c.touch.sendInput), (true, true, true));
+      // Back in a tab that is not seen: still nothing until it is seen.
+      c.pause();
+      c.idle = true;
+      c.idle = false;
+      expect(c.keyboard.enabled, isFalse);
+      c.resume();
+      expect(c.keyboard.enabled, isTrue);
+    });
+
     testWidgets('a tab that is not seen does not stop the server while its screen is shown elsewhere',
         (tester) async {
       final r = await _Rig.connect(tester, width: 800, height: 500, displays: null);

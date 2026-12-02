@@ -26,6 +26,9 @@ const Map<String, IconData> _entityIcons = {
   'snippets': LucideIcons.code,
   'networks': LucideIcons.wifi,
   'port_forward_rules': LucideIcons.arrowLeftRight,
+  // Scripts (5.0): listed like the rest, or "Adopt cloud" dropped them unseen (a
+  // security review).
+  'scripts': LucideIcons.fileCode,
 };
 
 /// The localized "N connections" style label for [key] at count [n].
@@ -43,6 +46,8 @@ String _entityLabel(AppLocalizations l10n, String key, int n) {
       return l10n.staleReconcileNetworkCount(n);
     case 'port_forward_rules':
       return l10n.staleReconcilePortForwardRuleCount(n);
+    case 'scripts':
+      return l10n.staleReconcileScriptCount(n);
     default:
       return '';
   }

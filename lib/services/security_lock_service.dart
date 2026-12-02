@@ -487,7 +487,7 @@ class SecurityLockService {
 
   /// Apply escalating lockout after repeated failures.
   ///
-  /// - 5 failures → 30 seconds
+  /// - 10 failures ([_maxAttempts]) → 30 seconds
   /// - 15 failures → 60 seconds
   /// - 20+ failures → 300 seconds (5 minutes)
   void _applyLockoutIfNeeded() {
@@ -544,5 +544,36 @@ class SecurityLockService {
     if (failures >= 20) return 300;
     if (failures >= 15) return 60;
     return 30;
+  }
+
+  // ── A PIN that opens the vault itself (5.0) ──────────────────────
+  // (Below the rest too, for the same reason.)
+
+  /// Runs [open], which tries a PIN on the encrypting lock's vault itself
+  /// (turning the lock off unwraps it with the PIN), on the count
+  /// [verifyPin] keeps: refused during a wait, before anything is tried; a
+  /// wrong PIN ([VaultLockedException]) counted toward the wait; a right
+  /// one clearing the count. Every PIN the app takes goes through one count,
+  /// so the vault's own slot is no way round the wait.
+  Future<T> countedPinUse<T>(Future<T> Function() open) async {
+    await _loadLockoutState();
+    if (isLockedOut) {
+      AppLogger.warning('PIN use rejected - locked out for $remainingLockoutSeconds s');
+      throw VaultLockedException('too many wrong PINs: wait $remainingLockoutSeconds s');
+    }
+    final T opened;
+    try {
+      opened = await open();
+    } on VaultLockedException {
+      _failedAttempts++;
+      _applyLockoutIfNeeded();
+      await _persistLockoutState();
+      AppLogger.warning('PIN use failed (attempt $_failedAttempts)');
+      rethrow;
+    }
+    _failedAttempts = 0;
+    _lockoutUntil = null;
+    await _persistLockoutState();
+    return opened;
   }
 }

@@ -11,8 +11,9 @@ import 'package:zestssh/theme/app_colors.dart';
 
 import 'screen_controller.dart';
 
-/// The picture where the engine keeps it as one texture (4.3, Windows and Linux): placed and
-/// filtered as [ScreenPainter] draws the tiles. Nothing where the picture is tiles.
+/// The picture where the engine keeps it as one texture (screen_texture.dart: Windows, Linux,
+/// Android, iOS, macOS): placed and filtered as [ScreenPainter] draws the tiles. Nothing where
+/// the picture is tiles.
 class ScreenTexturePicture extends StatelessWidget {
   const ScreenTexturePicture({super.key, required this.controller});
 

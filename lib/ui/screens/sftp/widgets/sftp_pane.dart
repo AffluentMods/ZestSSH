@@ -1834,8 +1834,12 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     final transferIcon = local ? LucideIcons.upload : LucideIcons.download;
     final touch = Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded;
     final iconW = touch ? _kToolbarIconTouch : _kToolbarIcon;
+    // A phone's pane of a host: Upload by the system's picker (the dual pane gives it there), always
+    // shown, its room kept first.
+    final uploadHere = widget.onUploadHere;
     final fixed = (touch ? _kToolbarMenuTouch : _kToolbarMenu) +
-        (widget.onClose != null ? (touch ? _kToolbarCloseTouch : _kToolbarClose) : 0);
+        (widget.onClose != null ? (touch ? _kToolbarCloseTouch : _kToolbarClose) : 0) +
+        (uploadHere != null ? iconW : 0);
     final labelled = _kToolbarLabelExtra +
         _toolbarLabelWidth(l10n.sftpNewFolderAction) +
         (transfer ? _kToolbarLabelExtra + _toolbarLabelWidth(transferLabel) : 0);
@@ -1879,6 +1883,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // New folder is a directory action people hunt for, and it used to be
         // reachable only from the right-click menu (§1 diagnosis). A labeled
         // button makes it discoverable; where the pane is narrow, its icon.
+        if (uploadHere != null)
+          icon(l10n.sftpUpload, LucideIcons.upload, () => uploadHere(_path), key: const ValueKey('sftp-toolbar-upload-here')),
         if (labels)
           TextButton.icon(
             key: const ValueKey('sftp-toolbar-new-folder'),
@@ -2372,8 +2378,13 @@ class SftpPaneState extends ConsumerState<SftpPane> {
             ? MainAxisAlignment.end
             : MainAxisAlignment.start,
         children: [
-          Text(
+          // (A column narrower than its word, on a phone's pane: the word shortened, never over the next.)
+          Flexible(
+            child: Text(
             label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 11,
               fontWeight: active ? FontWeight.w600 : FontWeight.w400,
@@ -2382,6 +2393,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
               // accent. The column stays identifiable by weight + the caret.
               color: active ? AppColors.onSurface : AppColors.onSurfaceDim,
             ),
+          ),
           ),
           if (active) ...[
             const SizedBox(width: 2),
@@ -3339,6 +3351,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
           name,
         );
         try {
+          await _settleDeletesAt([newPath]);
           await widget.source.rename(entry.path, newPath);
           return null;
         } catch (e) {
@@ -3359,6 +3372,13 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     }
     if (mounted) await refresh();
   }
+
+  /// A delete that is held or still running at one of [paths] of this pane's
+  /// place is made first ([SftpDeleteHoldManager.settle]): its rows are gone
+  /// from the pane, and what is now made under their names would be removed
+  /// with them when it ran.
+  Future<void> _settleDeletesAt(Iterable<String> paths) =>
+      ref.read(sftpDeleteHoldProvider).settle(widget.source, paths);
 
   /// The host's name, for what is said of what it refused.
   String get _hostLabel => widget.sourceDescriptor.hostName ?? '';
@@ -3401,6 +3421,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     // (destination, original path, name) for each successful move, so Undo can
     // rename each back to where it came from.
     final undo = <({String from, String to, String name})>[];
+    await _settleDeletesAt([for (final e in moving) widget.source.join(targetDir, safeChildName(e.name))]);
     for (final e in moving) {
       // safeChildName strips separators / `..` so a malicious server-supplied
       // entry name can't escape targetDir on the move (matches every other
@@ -3517,6 +3538,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       // inline here so the user can fix the name without a failed op row.
       onConfirm: (v) async {
         final newPath = widget.source.join(_path, v.trim());
+        await _settleDeletesAt([newPath]);
         if (await widget.source.exists(newPath)) {
           return l10n.sftpNameExists(v.trim());
         }
@@ -3571,6 +3593,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         final name = v.trim();
         final newPath = widget.source.join(_path, name);
         try {
+          await _settleDeletesAt([newPath]);
           // Refuse silent overwrite - match Explorer behavior.
           if (await widget.source.exists(newPath)) {
             return l10n.sftpNameExists(name);

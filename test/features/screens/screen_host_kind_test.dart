@@ -195,9 +195,12 @@ void main() {
       // A team's shared bookmarks travel only in the team's record, never in
       // personal sync (4.0).
       // What a local session runs (4.2) is carried only where set, on a Local
-      // shell host.
-      expect(ssh.keys.toSet(),
-          _host('ssh').toJson().keys.toSet().difference({'screenOptions', 'sharedPins', 'localProgram'}));
+      // shell host. A proxy, logon actions and a session log setting (5.0)
+      // are carried only once set.
+      expect(
+          ssh.keys.toSet(),
+          _host('ssh').toJson().keys.toSet().difference(
+              {'screenOptions', 'sharedPins', 'localProgram', 'proxy', 'logonActions', 'sessionLog'}));
       final options = ScreenOptions.encodeDefaults();
       expect(SyncDataService.hostJson(_host('vnc', screenOptions: options))['screenOptions'], options);
     });

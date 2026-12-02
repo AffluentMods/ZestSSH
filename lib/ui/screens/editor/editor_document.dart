@@ -7,6 +7,10 @@ import 'package:zestssh/ui/screens/editor/editor_find.dart';
 import 'package:zestssh/ui/screens/editor/editor_language.dart';
 import 'package:zestssh/ui/screens/editor/editor_source.dart';
 
+/// What a Reload read ([EditorDocument.readForReload]): the text, how it was
+/// decoded (none for text handed on as it is), and the file on its host.
+typedef EditorReloadRead = ({String text, DecodedFile? decoded, FileVersion? baseline});
+
 /// One file open in the editor (a tab): its text in a code editor's
 /// controller, how it is written back (encoding, line breaks), its language
 /// and indentation, what it was when last read or saved, and the file on its
@@ -136,10 +140,20 @@ class EditorDocument extends ChangeNotifier {
   /// be told (no check before saving then).
   FileVersion? baseline;
 
+  /// The file on its host was already not the bytes written here when it was
+  /// looked at right after a save (another writer's change landed between
+  /// the upload and that look): the next save asks first, as for any change
+  /// made on the host. Cleared by a save or a reload.
+  bool hostChangedAfterSave = false;
+
   /// Who may write it, once asked ([loadAccess]).
   FileAccess? access;
 
   bool saving = false;
+
+  /// Whether a save is under way, from its first look at the host (before
+  /// [saving] is set) to its end: no second one starts meanwhile.
+  bool saveUnderWay = false;
   DateTime? savedAt;
 
   // What the editor's screen shows of it, kept with it, so that an editor
@@ -170,6 +184,12 @@ class EditorDocument extends ChangeNotifier {
 
   CodeLines? _lines;
   bool _modified = false;
+
+  /// Goes up with every change of the text, its encoding or its line
+  /// endings: a Reload tells by it whether something was typed or picked
+  /// while the file was read.
+  int get revision => _revision;
+  int _revision = 0;
 
   /// Whether the text differs from what was last saved or read.
   bool get modified => _modified || _encodingChanged;
@@ -213,6 +233,7 @@ class EditorDocument extends ChangeNotifier {
     final lines = controller.codeLines;
     if (identical(lines, _lines)) return;
     _lines = lines;
+    _revision++;
     final now = controller.text != savedText;
     if (now != _modified) {
       _modified = now;
@@ -277,6 +298,7 @@ class EditorDocument extends ChangeNotifier {
   /// Whether the file on its host is not the one last read or saved here;
   /// false where that cannot be told (a failed look never blocks a save).
   Future<bool> changedOnHost() async {
+    if (hostChangedAfterSave) return true;
     final before = baseline;
     if (before == null) return false;
     try {
@@ -288,18 +310,21 @@ class EditorDocument extends ChangeNotifier {
   }
 
   /// Writes the text as the file (as root with [rootPassword]), and makes it
-  /// the saved text. The text written is the text when this started; what is
-  /// typed meanwhile stays unsaved.
+  /// the saved text. The text, encoding and line endings written are those
+  /// when this started; what is typed or picked meanwhile stays unsaved.
   Future<void> save({String? rootPassword}) async {
     final text = controller.text;
+    final writtenEncoding = encoding;
+    final writtenLineBreak = lineBreak;
     saving = true;
     notifyListeners();
     try {
       Uint8List? bytes;
       if (source.movesText) {
-        await source.writeText(lineBreak == EditorLineBreak.lf ? text : text.replaceAll('\n', lineBreak.chars));
+        await source.writeText(
+            writtenLineBreak == EditorLineBreak.lf ? text : text.replaceAll('\n', writtenLineBreak.chars));
       } else {
-        bytes = EditorCodec.encode(text, encoding, lineBreak);
+        bytes = EditorCodec.encode(text, writtenEncoding, writtenLineBreak);
         if (rootPassword != null) {
           await source.writeAsRoot(bytes, rootPassword);
         } else {
@@ -307,21 +332,32 @@ class EditorDocument extends ChangeNotifier {
         }
       }
       savedText = text;
-      _encodingChanged = false;
-      _savedEncoding = encoding;
-      _savedLineBreak = lineBreak;
+      _savedEncoding = writtenEncoding;
+      _savedLineBreak = writtenLineBreak;
+      // An encoding or line endings picked while it was written are still
+      // to be saved.
+      _encodingChanged = encoding != writtenEncoding || lineBreak != writtenLineBreak;
       mixedLineBreaks = false;
       savedAt = DateTime.now();
       _modified = controller.text != savedText;
-      // What the file is now, for the next save's check: asked of the host,
-      // else what was written.
+      hostChangedAfterSave = false;
+      // What the file is now, for the next save's check.
       FileVersion? now;
       try {
         now = await source.version();
       } catch (_) {
         now = null;
       }
-      baseline = now ?? (bytes == null ? baseline : FileVersion.of(bytes));
+      if (bytes == null) {
+        // Text handed on to be written elsewhere: what its host says.
+        baseline = now ?? baseline;
+      } else {
+        // The bytes written here are what this text was saved as, whatever
+        // the host says now: another writer's change that landed between the
+        // upload and this look is never taken as this save's own.
+        baseline = FileVersion.of(bytes, modified: now?.modified);
+        if (now != null && now.changedSince(FileVersion.of(bytes))) hostChangedAfterSave = true;
+      }
     } finally {
       saving = false;
       notifyListeners();
@@ -330,28 +366,41 @@ class EditorDocument extends ChangeNotifier {
 
   /// Reads the file again (in [as] where given, else its encoding now) and
   /// puts it in place of the text, which becomes the saved text.
-  Future<void> reload({EditorEncoding? as}) async {
-    String text;
+  Future<void> reload({EditorEncoding? as}) async => takeReload(await readForReload(as: as));
+
+  /// Reads the file again (in [as] where given, else its encoding now) for
+  /// [takeReload], changing nothing here, so that what is typed while it is
+  /// read can be kept ([revision]).
+  Future<EditorReloadRead> readForReload({EditorEncoding? as}) async {
     if (source.movesText) {
-      text = (await source.readText()).replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-      FileVersion? now;
-      try {
-        now = await source.version();
-      } catch (_) {
-        now = null;
-      }
-      baseline = now ?? baseline;
-    } else {
-      final bytes = await source.read();
-      final decoded = EditorCodec.decode(bytes, as: as ?? encoding);
-      text = decoded.text;
+      final text = (await source.readText()).replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      return (text: text, decoded: null, baseline: await _versionOrNull() ?? baseline);
+    }
+    final bytes = await source.read();
+    final decoded = EditorCodec.decode(bytes, as: as ?? encoding);
+    return (
+      text: decoded.text,
+      decoded: decoded,
+      baseline: FileVersion.of(bytes, modified: (await _versionOrNull())?.modified),
+    );
+  }
+
+  /// Puts what [readForReload] read in place of the text, which becomes the
+  /// saved text.
+  void takeReload(EditorReloadRead read) {
+    // A read that ended after its tab closed: nothing to put it in.
+    if (_disposed) return;
+    final text = read.text;
+    final decoded = read.decoded;
+    if (decoded != null) {
       encoding = decoded.encoding;
       lineBreak = decoded.lineBreak;
       mixedLineBreaks = decoded.mixedLineBreaks;
       openedNotUtf8 = false;
-      baseline = FileVersion.of(bytes, modified: (await _versionOrNull())?.modified);
     }
+    baseline = read.baseline;
     savedText = text;
+    hostChangedAfterSave = false;
     _encodingChanged = false;
     _savedEncoding = encoding;
     _savedLineBreak = lineBreak;
@@ -372,6 +421,7 @@ class EditorDocument extends ChangeNotifier {
   /// Saves with [to] from now on (unsaved until saved).
   void saveWith(EditorEncoding to) {
     if (to == encoding) return;
+    _revision++;
     encoding = to;
     openedNotUtf8 = false;
     _encodingChanged = true;
@@ -381,6 +431,7 @@ class EditorDocument extends ChangeNotifier {
   /// Writes its lines with [to] from now on (unsaved until saved).
   void setLineBreak(EditorLineBreak to) {
     if (to == lineBreak && !mixedLineBreaks) return;
+    _revision++;
     lineBreak = to;
     mixedLineBreaks = false;
     _encodingChanged = true;
@@ -416,8 +467,21 @@ class EditorDocument extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether its tab was let go ([dispose]): a save, a read or a look at its
+  /// host still under way then ends without touching it.
+  bool get isDisposed => _disposed;
+  bool _disposed = false;
+
+  /// Nobody is told anything once it was let go: a save or a look at who may
+  /// write it can end after its tab closed or moved to another window.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     controller.removeListener(_onValue);
     find.dispose();
     controller.dispose();

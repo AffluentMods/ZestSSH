@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
@@ -35,12 +36,18 @@ final redactionFleetRegistrar = Provider<void>((ref) {
     (_, next) {
       final list = next.valueOrNull;
       if (list == null) return;
+      // A host's proxy (5.0) names a server of the person's as much as the
+      // host's own address does: masked as an address.
+      final proxies = [
+        for (final c in list)
+          if (ProxySetting.decode(c.connection.proxy) case final p? when p.isNetworkProxy) p.host,
+      ];
       Redactor.instance
         ..registerNames([for (final c in list) c.connection.label])
-        ..registerAddresses([for (final c in list) c.connection.host]);
+        ..registerAddresses([for (final c in list) c.connection.host, ...proxies]);
       // What a report and a public report's words are scrubbed of
       // (ReportScrub): a host by its label or its address is `<host>`.
-      ReportScrub.registerHosts([for (final c in list) ...[c.connection.label, c.connection.host]]);
+      ReportScrub.registerHosts([for (final c in list) ...[c.connection.label, c.connection.host], ...proxies]);
     },
     fireImmediately: true,
   );

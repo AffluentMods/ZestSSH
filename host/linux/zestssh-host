@@ -1,0 +1,436 @@
+#!/bin/bash
+# The ZestSSH Host for Linux, version A (5.0, step 6.2; docs/host/zestssh-host-design.md): makes this
+# computer's screen reachable from ZestSSH through SSH only.
+#
+#   zestssh-host configure    (root; the package runs it) sshd as host.conf says, and host.json; with no
+#                             admin key and no CA in host.conf it changes nothing (exit 3, not configured)
+#   zestssh-host unconfigure  (root; the package runs it as it goes) undoes what configure did
+#   zestssh-host status       what is set up, and this account's screen
+#   zestssh-host vnc          (the account whose screen it is; its desktop starts it) the VNC server
+#
+# Nothing listens on the network but sshd. The VNC server runs as the account whose screen it is, on a
+# Unix socket in that account's ~/.zestssh-host (0700): only that account (and root) can reach it, and
+# ZestSSH reaches it through SSH (direct-streamlocal), signed in as that account. VNC's security there is
+# None: the folder is the lock.
+#
+# Settings: /etc/zestssh-host/host.conf (KEY=value lines, read as text, never run). What configure wrote
+# is in /var/lib/zestssh-host/state, so unconfigure undoes that and nothing else. Every change is logged
+# to the journal, tag zestssh-host.
+#
+# ZESTSSH_HOST_ROOT (tests only): a folder that stands for / for every file this script reads or writes,
+# and sshd checked with ZESTSSH_HOST_SSHD_CONFIG; sshd is then not reloaded, and the account's files are
+# written as the user running it.
+
+set -u
+umask 022
+
+# The test variables (ZESTSSH_HOST_ROOT, ZESTSSH_HOST_SSHD_CONFIG, ZESTSSH_HOST_ATTEND) are read only by a
+# copy that is not the installed one: the package's is root's, and never moves its writes, skips its root
+# check or starts another attended helper because of the environment it is given (the security pass of
+# 5.0, I2; sudo's env_reset and dpkg drop them too, but a desktop session's environment does not).
+if [ "$(stat -c %u "$(readlink -f "$0")" 2>/dev/null)" = 0 ]; then
+  unset ZESTSSH_HOST_ROOT ZESTSSH_HOST_SSHD_CONFIG ZESTSSH_HOST_ATTEND
+fi
+
+VERSION='0.1.0'
+R="${ZESTSSH_HOST_ROOT:-}"
+CONF="$R/etc/zestssh-host/host.conf"
+DATA="$R/etc/zestssh-host"
+HOST_JSON="$DATA/host.json"
+CA_FILE="$DATA/ca.pub"
+PRINCIPALS_DIR="$DATA/principals"
+DROPIN="$R/etc/ssh/sshd_config.d/05-zestssh-host.conf"
+STATE_DIR="$R/var/lib/zestssh-host"
+STATE="$STATE_DIR/state"
+SSHD_CONFIG="${ZESTSSH_HOST_SSHD_CONFIG:-/etc/ssh/sshd_config}"
+SOCKET_REL='.zestssh-host/vnc.sock'
+ATTEND="${ZESTSSH_HOST_ATTEND:-/usr/lib/zestssh-host/zestssh-host-attend}"
+MARK='zestssh-host'
+
+say() { printf 'zestssh-host: %s\n' "$*" >&2; }
+log() {
+  say "$*"
+  if [ -z "$R" ] && command -v logger >/dev/null 2>&1; then logger -t zestssh-host -- "$*" || true; fi
+}
+die() { log "$*"; exit 1; }
+
+testing() { [ -n "$R" ]; }
+
+need_root() {
+  if ! testing && [ "$(id -u)" -ne 0 ]; then die "$1: run it as root (sudo zestssh-host $1)"; fi
+}
+
+# The value of KEY in host.conf, or "" (the last line that sets it). Read as text: nothing in it is run.
+conf_get() {
+  [ -r "$CONF" ] || { printf ''; return; }
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -n 1 | sed 's/[[:space:]]*$//'
+}
+
+# Every value of KEY, a line each (ADMIN_KEY may be given more than once).
+conf_all() {
+  [ -r "$CONF" ] || return 0
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | sed 's/[[:space:]]*$//'
+}
+
+# A public key as the Host writes it: its type and its base64, and the Host's mark; nothing else of the
+# line (no options, no command, no comment of someone else's). Empty where it is not a public key.
+clean_key() {
+  printf '%s\n' "$1" | sed -n -E \
+    's/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+([A-Za-z0-9+\/]+={0,2})([[:space:]].*)?$/\1 \2/p' |
+    head -n 1
+}
+
+# Whether ATTEND_LIMIT's value is minutes the Host takes: 1 to 1440 (a day). The one bound, for configure
+# (which refuses another) and the VNC step (which uses 60 for another).
+valid_attend_limit() {
+  printf '%s' "$1" | grep -Eq '^[1-9][0-9]{0,3}$' && [ "$1" -le 1440 ]
+}
+
+valid_account() {
+  printf '%s' "$1" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || return 1
+  testing && return 0
+  getent passwd "$1" >/dev/null
+}
+
+account_home() {
+  if testing; then printf '%s/home/%s' "$R" "$1"; return; fi
+  getent passwd "$1" | cut -d: -f6
+}
+
+# [content] to [path], whole or not at all, with [mode].
+write_file() {
+  local path="$1" mode="$2" content="$3" tmp
+  mkdir -p "$(dirname "$path")" || return 1
+  tmp="$(mktemp "$path.XXXXXX")" || return 1
+  printf '%s' "$content" >"$tmp" && chmod "$mode" "$tmp" && mv -f "$tmp" "$path" || { rm -f "$tmp"; return 1; }
+}
+
+# Runs [command...] as [account]: a file in their home is theirs to point anywhere (a link to /etc/shadow),
+# so root never writes there itself.
+as_account() {
+  local account="$1"; shift
+  if testing; then "$@"; return; fi
+  runuser -u "$account" -- "$@"
+}
+
+# The admin keys of host.conf into [account]'s authorized_keys, marked as the Host's; the Host's lines that
+# were there before go first, so a key taken out of host.conf goes.
+put_admin_keys() {
+  local account="$1" keys="$2" file
+  file="$(account_home "$account")/.ssh/authorized_keys"
+  as_account "$account" /bin/sh -c '
+    set -e
+    umask 077
+    f="$1"; keys="$2"; mark="$3"
+    mkdir -p "$(dirname "$f")"
+    [ -L "$f" ] && { echo "zestssh-host: $f is a link: left alone" >&2; exit 1; }
+    tmp="$(mktemp "$f.XXXXXX")"
+    if [ -f "$f" ]; then grep -v " $mark\$" "$f" >"$tmp" || true; fi
+    if [ -n "$keys" ]; then printf "%s\n" "$keys" | sed "s/\$/ $mark/" >>"$tmp"; fi
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$f"
+  ' sh "$file" "$keys" "$MARK"
+}
+
+remove_admin_keys() {
+  local account="$1" file
+  valid_account "$account" || return 0
+  file="$(account_home "$account")/.ssh/authorized_keys"
+  as_account "$account" /bin/sh -c '
+    f="$1"; mark="$2"
+    [ -f "$f" ] && [ ! -L "$f" ] || exit 0
+    tmp="$(mktemp "$f.XXXXXX")" || exit 1
+    grep -v " $mark\$" "$f" >"$tmp" || true
+    chmod 600 "$tmp" && mv -f "$tmp" "$f"
+  ' sh "$file" "$MARK"
+}
+
+# sshd takes its configuration with the Host's lines (sshd -t), and reads the Host's file at all (sshd -T
+# shows the CA where one is set: an sshd_config with no Include of sshd_config.d does not).
+sshd_check() {
+  local ca_expected="$1" sshd
+  sshd="$(sshd_cmd)"
+  "$sshd" -t -f "$SSHD_CONFIG" 2>&1 || return 1
+  if [ -n "$ca_expected" ]; then
+    "$sshd" -T -f "$SSHD_CONFIG" -C user=root,host=localhost,addr=127.0.0.1 2>/dev/null |
+      grep -qi "^trustedusercakeys $ca_expected\$" || { say "sshd does not read $DROPIN: its sshd_config has no Include of sshd_config.d"; return 1; }
+  fi
+}
+
+sshd_cmd() { command -v sshd || echo /usr/sbin/sshd; }
+
+# sshd's settings for a sign-in as [account] (sshd -T, Match blocks taken), or nothing where it cannot say.
+sshd_settings_for() {
+  "$(sshd_cmd)" -T -f "$SSHD_CONFIG" -C "user=$1,host=localhost,addr=127.0.0.1" 2>/dev/null
+}
+
+# sshd takes public keys for [account], from the authorized_keys the Host writes for it: an
+# AuthorizedKeysFile of the account's (%h, %u, %U and paths from its home taken as sshd takes them) is
+# that file.
+sshd_reads_keys_of() {
+  local account="$1" home want settings uid file
+  home="$(account_home "$account")"
+  want="$home/.ssh/authorized_keys"
+  settings="$(sshd_settings_for "$account")" || return 1
+  printf '%s\n' "$settings" | grep -qix 'pubkeyauthentication yes' || return 1
+  uid="$(id -u "$account" 2>/dev/null)"
+  for file in $(printf '%s\n' "$settings" | sed -n 's/^authorizedkeysfile //Ip'); do
+    file="$(printf '%s' "$file" | sed -e "s|%h|$home|g" -e "s|%u|$account|g" -e "s|%U|$uid|g" -e 's|%%|%|g')"
+    case "$file" in /*) ;; *) file="$home/$file" ;; esac
+    [ "$file" = "$want" ] && return 0
+  done
+  return 1
+}
+
+# sshd takes public keys (and so certificates) for [account] at all.
+sshd_takes_keys_for() {
+  sshd_settings_for "$1" | grep -qix 'pubkeyauthentication yes'
+}
+
+# The Host's lines in [account]'s authorized_keys, without the mark: what put_admin_keys wrote.
+host_keys_of() {
+  local account="$1" file
+  file="$(account_home "$account")/.ssh/authorized_keys"
+  as_account "$account" /bin/sh -c '
+    f="$1"; mark="$2"
+    [ -f "$f" ] && [ ! -L "$f" ] || exit 0
+    grep " $mark\$" "$f" | sed "s/ $mark\$//"
+    exit 0
+  ' sh "$file" "$MARK"
+}
+
+NOT_CONFIGURED='ZestSSH Host is installed but not configured: add admin keys or a CA to /etc/zestssh-host/host.conf, then run zestssh-host configure'
+
+sshd_reload() {
+  testing && return 0
+  systemctl reload ssh.service 2>/dev/null || systemctl reload sshd.service 2>/dev/null ||
+    say "sshd was not reloaded: it takes the change at its next start"
+}
+
+json_string() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+cmd_configure() {
+  need_root configure
+  local mode keys_only account ca principals keys key cleaned dropin pairs pair principal target had_dropin had_ca
+  mode="$(conf_get MODE)"; mode="${mode:-unattended}"
+  case "$mode" in unattended|attended) ;; *) die "MODE is unattended or attended, not '$mode'" ;; esac
+  # Keys only unless host.conf says 0: SSH came with the package's dependency, and Debian and Ubuntu
+  # start it at once, on machines where nobody signed in to it with a password before. Never without a
+  # working admin key or CA (below).
+  keys_only="$(conf_get KEYS_ONLY)"; keys_only="${keys_only:-1}"
+  case "$keys_only" in 0|1) ;; *) die "KEYS_ONLY is 0 or 1" ;; esac
+  local limit
+  limit="$(conf_get ATTEND_LIMIT)"; limit="${limit:-60}"
+  valid_attend_limit "$limit" || die "ATTEND_LIMIT is minutes, 1 to 1440"
+
+  account="$(conf_get ADMIN_ACCOUNT)"
+  keys=''
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    cleaned="$(clean_key "$key")"
+    [ -n "$cleaned" ] || die "ADMIN_KEY is not a public key: ${key:0:40}"
+    keys="${keys:+$keys
+}$cleaned"
+  done < <(conf_all ADMIN_KEY)
+  if [ -n "$keys" ]; then
+    [ -n "$account" ] || die "ADMIN_KEY is given and ADMIN_ACCOUNT is not: whose authorized_keys takes them?"
+    valid_account "$account" || die "ADMIN_ACCOUNT '$account' is not an account here"
+  fi
+
+  ca="$(conf_get CA_KEY)"
+  principals="$(conf_get PRINCIPALS)"
+  if [ -n "$ca" ]; then
+    cleaned="$(clean_key "$ca")"
+    [ -n "$cleaned" ] || die "CA_KEY is not a public key"
+    ca="$cleaned"
+    [ -n "$principals" ] || die "CA_KEY is given and PRINCIPALS is not: which certificate may sign in as whom?"
+  fi
+
+  # Nothing to sign in with: sshd is left as it is, and nothing is written. (The package runs configure as
+  # it is installed, before host.conf names anyone: an SSH reached by password alone stays that way.)
+  if [ -z "$keys" ] && [ -z "$ca" ]; then
+    if [ -r "$HOST_JSON" ]; then
+      die "host.conf names no admin key and no CA: nothing changed (sudo zestssh-host unconfigure takes the Host's settings away)"
+    fi
+    log "$NOT_CONFIGURED"
+    exit 3
+  fi
+
+  # The principals' files: one per account, the principals that may sign in as it.
+  local ca_accounts=''
+  rm -rf "$PRINCIPALS_DIR.new" && mkdir -p "$PRINCIPALS_DIR.new" || die "cannot write $PRINCIPALS_DIR"
+  if [ -n "$ca" ]; then
+    for pair in ${principals//,/ }; do
+      principal="${pair%%=*}"; target="${pair#*=}"
+      [ "$principal" != "$pair" ] || die "PRINCIPALS takes principal=account pairs, not '$pair'"
+      printf '%s' "$principal" | grep -Eq '^[A-Za-z0-9._@-]{1,64}$' || die "a principal is letters, digits and . _ @ -: '$principal'"
+      valid_account "$target" || die "PRINCIPALS: '$target' is not an account here"
+      printf '%s\n' "$principal" >>"$PRINCIPALS_DIR.new/$target"
+      ca_accounts="$ca_accounts $target"
+    done
+    chmod 644 "$PRINCIPALS_DIR.new"/* 2>/dev/null
+  fi
+
+  # A way in that works: the admin keys where sshd reads the file they go to, the CA where sshd takes keys
+  # for an account it names. Keys only is never set without one: it would shut out everyone who signs in
+  # with a password, and leave nothing to sign in with.
+  local keys_read=0 ca_usable=0 why=''
+  if [ -n "$keys" ]; then
+    if sshd_reads_keys_of "$account"; then keys_read=1
+    else why="sshd does not take $account's ~/.ssh/authorized_keys (its AuthorizedKeysFile or PubkeyAuthentication), so the admin keys would not sign in"; fi
+  fi
+  if [ -n "$ca" ]; then
+    for target in $ca_accounts; do sshd_takes_keys_for "$target" && { ca_usable=1; break; }; done
+    [ "$ca_usable" = 1 ] || why="${why:+$why; }sshd takes no keys or certificates for the accounts PRINCIPALS names (PubkeyAuthentication)"
+  fi
+  if [ "$keys_only" = 1 ] && [ "$keys_read" = 0 ] && [ "$ca_usable" = 0 ]; then
+    rm -rf "$PRINCIPALS_DIR.new"
+    die "keys only (KEYS_ONLY=1) refused: it would turn SSH passwords off with no working admin key or CA: $why. Nothing changed. Fix that, or set KEYS_ONLY=0 in host.conf"
+  fi
+  [ -n "$why" ] && say "warning: $why"
+
+  # The admin keys go in first, and are read back: where they are the way in, they are there before sshd
+  # is told to take nothing else. The Host's lines that were there before are kept, to be put back if sshd
+  # refuses the settings.
+  local keys_before='' wrote_keys=0
+  if [ -n "$account" ]; then
+    valid_account "$account" || die "ADMIN_ACCOUNT '$account' is not an account here"
+    keys_before="$(host_keys_of "$account")"
+    put_admin_keys "$account" "$keys" || { rm -rf "$PRINCIPALS_DIR.new"; die "the admin keys were not written to $account's authorized_keys: nothing changed in sshd"; }
+    wrote_keys=1
+    if [ "$(host_keys_of "$account")" != "$keys" ]; then
+      put_admin_keys "$account" "$keys_before" || true
+      rm -rf "$PRINCIPALS_DIR.new"
+      die "the admin keys are not in $account's authorized_keys as written: nothing changed in sshd"
+    fi
+  fi
+
+  dropin="# Written by zestssh-host configure from /etc/zestssh-host/host.conf: change that file, then run
+# sudo zestssh-host configure. It goes with the package.
+"
+  if [ -n "$ca" ]; then
+    dropin="${dropin}TrustedUserCAKeys $CA_FILE
+AuthorizedPrincipalsFile $PRINCIPALS_DIR/%u
+"
+  fi
+  if [ "$keys_only" = 1 ]; then
+    dropin="${dropin}PasswordAuthentication no
+KbdInteractiveAuthentication no
+"
+  fi
+
+  had_dropin=0
+  [ -f "$DROPIN" ] && had_dropin=1 && cp -p "$DROPIN" "$DROPIN.before"
+  # The CA key sshd is to trust: the one it trusts now is kept aside until sshd takes the new settings,
+  # and put back where it does not (sshd would otherwise trust the new CA from its next start).
+  had_ca=0
+  if [ -n "$ca" ]; then
+    [ -f "$CA_FILE" ] && had_ca=1 && cp -p "$CA_FILE" "$CA_FILE.before"
+    write_file "$CA_FILE" 644 "$ca
+" || die "cannot write $CA_FILE"
+  fi
+  rm -rf "$PRINCIPALS_DIR.old"
+  [ -d "$PRINCIPALS_DIR" ] && mv "$PRINCIPALS_DIR" "$PRINCIPALS_DIR.old"
+  mv "$PRINCIPALS_DIR.new" "$PRINCIPALS_DIR"
+  write_file "$DROPIN" 644 "$dropin" || die "cannot write $DROPIN"
+  if ! sshd_check "${ca:+$CA_FILE}"; then
+    # Put back what was there: the Host never leaves sshd unable to start.
+    if [ "$had_dropin" = 1 ]; then mv -f "$DROPIN.before" "$DROPIN"; else rm -f "$DROPIN"; fi
+    rm -rf "$PRINCIPALS_DIR"; [ -d "$PRINCIPALS_DIR.old" ] && mv "$PRINCIPALS_DIR.old" "$PRINCIPALS_DIR"
+    if [ -n "$ca" ]; then
+      if [ "$had_ca" = 1 ]; then mv -f "$CA_FILE.before" "$CA_FILE"; else rm -f "$CA_FILE"; fi
+    fi
+    [ "$wrote_keys" = 1 ] && { put_admin_keys "$account" "$keys_before" || say "the admin keys of before were not put back in $account's authorized_keys"; }
+    die "sshd does not take the Host's settings: nothing changed"
+  fi
+  rm -f "$DROPIN.before" "$CA_FILE.before"; rm -rf "$PRINCIPALS_DIR.old"
+  [ -n "$ca" ] || rm -f "$CA_FILE"
+
+  # The admin keys of an account that had them before and is no longer named.
+  local before_account
+  before_account="$(state_get ADMIN_ACCOUNT)"
+  if [ -n "$before_account" ] && [ "$before_account" != "$account" ]; then remove_admin_keys "$before_account"; fi
+
+  write_file "$HOST_JSON" 644 "{\"zestsshHost\": 1, \"version\": $(json_string "$VERSION"), \"mode\": $(json_string "$mode"), \"attendLimitMinutes\": $limit, \"screens\": [{\"kind\": \"vnc\", \"socket\": \"~/$SOCKET_REL\"}]}
+" || die "cannot write $HOST_JSON"
+  write_file "$STATE" 600 "ADMIN_ACCOUNT=$account
+MODE=$mode
+" || die "cannot write $STATE"
+  sshd_reload
+  local ca_said='none'
+  [ -n "$ca" ] && ca_said="set ($(printf '%s' "$principals" | wc -w) principals)"
+  log "configured: mode $mode, admin keys $(printf '%s' "$keys" | grep -c .) for ${account:-nobody}, CA $ca_said, keys only $keys_only"
+}
+
+state_get() {
+  [ -r "$STATE" ] || return 0
+  sed -n "s/^$1=//p" "$STATE" | tail -n 1
+}
+
+cmd_unconfigure() {
+  need_root unconfigure
+  local account
+  account="$(state_get ADMIN_ACCOUNT)"
+  [ -n "$account" ] && remove_admin_keys "$account"
+  rm -f "$DROPIN" "$CA_FILE" "$HOST_JSON" "$STATE"
+  rm -rf "$PRINCIPALS_DIR"
+  sshd_check '' >/dev/null || say "sshd's own configuration does not pass sshd -t (not the Host's)"
+  sshd_reload
+  log "unconfigured: sshd as it was without the Host"
+}
+
+cmd_status() {
+  printf 'ZestSSH Host %s\n' "$VERSION"
+  if [ -r "$HOST_JSON" ]; then printf 'configured: host.json: %s' "$(cat "$HOST_JSON")"; else printf 'not configured: %s\n' "$NOT_CONFIGURED"; fi
+  if [ -f "$DROPIN" ]; then printf 'sshd: the Host'"'"'s settings in %s\n' "$DROPIN"; else printf 'sshd: no Host settings\n'; fi
+  local sock="$HOME/$SOCKET_REL"
+  if [ -S "$sock" ]; then printf 'this account'"'"'s screen: %s\n' "$sock"; else printf 'this account'"'"'s screen: not running\n'; fi
+}
+
+# The VNC server of this account's screen, on its socket. Started by the desktop (XDG autostart) as the
+# person signs in; exits where there is no display it can serve.
+cmd_vnc() {
+  [ "$(id -u)" -ne 0 ] || die "vnc: the screen is its account's own: not as root"
+  local dir="$HOME/.zestssh-host" sock
+  umask 077
+  [ -L "$dir" ] && die "vnc: $dir is a link: left alone"
+  mkdir -p "$dir" && chmod 700 "$dir" || die "vnc: cannot make $dir"
+  [ -O "$dir" ] || die "vnc: $dir is not this account's"
+  sock="$HOME/$SOCKET_REL"
+  rm -f "$sock"
+  # Attended (6.3): the helper holds the socket, asks the person at the screen about each connection,
+  # and starts the server for that one only. (Read at sign-in: a change of mode takes the next one.)
+  local mode limit
+  mode="$(conf_get MODE)"
+  if [ "$mode" = attended ]; then
+    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || die "vnc: no display to serve (neither WAYLAND_DISPLAY nor DISPLAY)"
+    # The bound configure holds to: a value it would refuse (one changed in host.conf since) is 60.
+    limit="$(conf_get ATTEND_LIMIT)"
+    valid_attend_limit "${limit:-60}" || limit=60
+    log "vnc: attended, the person at the screen is asked first ($(id -un))"
+    exec python3 "$ATTEND" "$sock" "${limit:-60}"
+  fi
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    # (x11vnc refuses a Wayland session; wayvnc serves wlroots desktops such as Sway. GNOME's and KDE's
+    # Wayland have their own remote desktop, which version A does not set up.)
+    command -v wayvnc >/dev/null 2>&1 || die "vnc: a Wayland session needs wayvnc (a wlroots desktop)"
+    log "vnc: wayvnc on $sock for $(id -un)"
+    exec wayvnc --unix-socket "$sock"
+  elif [ -n "${DISPLAY:-}" ]; then
+    command -v x11vnc >/dev/null 2>&1 || die "vnc: an X11 session needs x11vnc"
+    log "vnc: x11vnc on $sock for $(id -un) (display $DISPLAY)"
+    # (-norc: never the account's ~/.x11vncrc, which could open a TCP port or a log of its own. No
+    # -localhost: it refuses the socket's connections, and -rfbport 0 opens no TCP port anyway.)
+    exec x11vnc -norc -display "$DISPLAY" -unixsock "$sock" -rfbport 0 -forever -shared -nopw -quiet -xkb
+  fi
+  die "vnc: no display to serve (neither WAYLAND_DISPLAY nor DISPLAY)"
+}
+
+case "${1:-}" in
+  configure) cmd_configure ;;
+  unconfigure) cmd_unconfigure ;;
+  status) cmd_status ;;
+  vnc) cmd_vnc ;;
+  --version|version) printf '%s\n' "$VERSION" ;;
+  *) printf 'Usage: zestssh-host configure | unconfigure | status | vnc | version\n' >&2; exit 2 ;;
+esac

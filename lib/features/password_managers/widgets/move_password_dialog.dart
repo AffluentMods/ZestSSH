@@ -97,6 +97,8 @@ class _MovePasswordState extends State<_MovePassword> {
       _error = null;
     });
     try {
+      Future<String?> ask(PasswordManagerKind kind, {required bool again}) =>
+          showPasswordManagerUnlock(context, kind, again: again);
       final ref = await widget.managers.store(
         _kind,
         title: widget.identity.label,
@@ -104,8 +106,17 @@ class _MovePasswordState extends State<_MovePassword> {
         password: widget.password,
         vaultId: _vault,
         entryPath: _entry.text.trim(),
-        ask: (kind, {required again}) => showPasswordManagerUnlock(context, kind, again: again),
+        ask: ask,
       );
+      // Read back before ZestSSH's copy goes: a tool that kept other
+      // characters than it was given (a code page) and said nothing would
+      // leave a key whose password is nowhere.
+      final back = await widget.managers.fetch(ref, ask: ask);
+      if (back != widget.password) {
+        throw const PasswordManagerException(PmFailure.failed,
+            details: 'The new item did not read back as the password that was moved, so ZestSSH kept its own copy. '
+                'The item made in the password manager can be deleted there.');
+      }
       if (mounted) Navigator.of(context, rootNavigator: true).pop(ref);
     } on PasswordManagerException catch (e) {
       if (mounted) setState(() => _error = e);

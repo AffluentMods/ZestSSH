@@ -82,6 +82,34 @@ void main() {
       ]);
     });
 
+    test("the number pad's digits and decimal point go as what they typed here, whatever Num Lock is on the remote",
+        () {
+      // Num Lock on here: the digit (and the decimal point of this computer's
+      // layout) the key typed. As KP_1 and KP_Decimal they reached x11vnc,
+      // which presses the keypad's own key, and the remote's Num Lock (off
+      // on a desktop that never turned it on) made the digits End, Down, Insert.
+      final r = _Rig();
+      for (final (p, l, ch) in [
+        (PhysicalKeyboardKey.numpad1, LogicalKeyboardKey.numpad1, '1'),
+        (PhysicalKeyboardKey.numpad0, LogicalKeyboardKey.numpad0, '0'),
+        (PhysicalKeyboardKey.numpadDecimal, LogicalKeyboardKey.numpadDecimal, ','),
+      ]) {
+        r.down(p, l, ch);
+        r.up(p, l);
+      }
+      expect(r.take(), [(0x31, 0, true), (0x31, 0, false), (0x30, 0, true), (0x30, 0, false), (0x2c, 0, true), (0x2c, 0, false)]);
+      // The operators and its Enter are the same with Num Lock on or off: as the keypad's keys.
+      r.down(PhysicalKeyboardKey.numpadAdd, LogicalKeyboardKey.numpadAdd, '+');
+      r.up(PhysicalKeyboardKey.numpadAdd, LogicalKeyboardKey.numpadAdd);
+      r.down(PhysicalKeyboardKey.numpadEnter, LogicalKeyboardKey.numpadEnter);
+      r.up(PhysicalKeyboardKey.numpadEnter, LogicalKeyboardKey.numpadEnter);
+      expect(r.take().where((k) => k.$3).toList(), [(0xffab, 0x4e, true), (0xff8d, 0x9c, true)]);
+      // Num Lock off here: Windows says End, and End goes.
+      r.down(PhysicalKeyboardKey.numpad1, LogicalKeyboardKey.end);
+      r.up(PhysicalKeyboardKey.numpad1, LogicalKeyboardKey.end);
+      expect(r.take().where((k) => k.$3).toList(), [(0xff57, 0x4f, true)]);
+    });
+
     test('a layout that differs from US: the character alone, no scancode', () {
       final r = _Rig();
       // AZERTY: the key where US has Q types a.
@@ -294,6 +322,115 @@ void main() {
         (0xffe1, 0x2a, true), (0x41, 0x1e, true), (0x41, 0x1e, false), (0xffe1, 0x2a, false),
         (0xffe1, 0x2a, true), (0x21, 0x02, true), (0x21, 0x02, false), (0xffe1, 0x2a, false),
       ]);
+    });
+  });
+
+  // RDP: a character with no scancode reaches the server as a Unicode event, which is typed text
+  // there and never a shortcut's key. A character from the on-screen keyboard while Ctrl, Alt or the
+  // Windows key is held on the key bar goes as its US key instead, as a hardware key does. (It went as
+  // Unicode: Ctrl+C, Ctrl+V, Alt+F and Win+R typed that way did nothing on a Windows host.)
+  group('a shortcut typed on the on-screen keyboard, where a shortcut needs the key itself (RDP)', () {
+    TextEditingValue v(String t) => TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    const ctrl = (0xffe3, 0x1d);
+    const alt = (0xffe9, 0x38);
+    const win = (0xffeb, 0xdb);
+    const shift = (0xffe1, 0x2a);
+    List<(int, int, bool)> around((int, int) mod, List<(int, int, bool)> keys) =>
+        [(mod.$1, mod.$2, true), ...keys, (mod.$1, mod.$2, false)];
+
+    test('Ctrl, Alt or the Windows key latched: the letter goes as its US key, down and up, inside the modifier',
+        () {
+      final r = _Rig()..keyboard.shortcutsAsUsKeys = true;
+      final soft = ScreenSoftKeyboard(r.keyboard);
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      soft.updateEditingValue(v('  c'));
+      expect(r.take(), around(ctrl, [(0x63, 0x2e, true), (0x63, 0x2e, false)]));
+      r.keyboard.latched.value = {ScreenModifier.alt};
+      soft.updateEditingValue(v('  f'));
+      expect(r.take(), around(alt, [(0x66, 0x21, true), (0x66, 0x21, false)]));
+      r.keyboard.latched.value = {ScreenModifier.superKey};
+      soft.updateEditingValue(v('  r'));
+      expect(r.take(), around(win, [(0x72, 0x13, true), (0x72, 0x13, false)]));
+      // A capital: Shift is the key's too (Ctrl+Shift+C).
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      soft.updateEditingValue(v('  C'));
+      expect(
+          r.take(),
+          around(ctrl, [
+            (shift.$1, shift.$2, true),
+            (0x43, 0x2e, true),
+            (0x43, 0x2e, false),
+            (shift.$1, shift.$2, false),
+          ]));
+      // A digit and a symbol of the US layout.
+      soft.updateEditingValue(v('  1'));
+      expect(r.take(), around(ctrl, [(0x31, 0x02, true), (0x31, 0x02, false)]));
+    });
+
+    test('a hardware Ctrl held while the on-screen keyboard types: the same', () {
+      final r = _Rig()..keyboard.shortcutsAsUsKeys = true;
+      final soft = ScreenSoftKeyboard(r.keyboard);
+      r.down(PhysicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlLeft);
+      r.take();
+      soft.updateEditingValue(v('  v'));
+      expect(r.take(), [(0x76, 0x2f, true), (0x76, 0x2f, false)]);
+    });
+
+    test('with no such modifier, text is characters as before; Shift alone makes no shortcut; a character no US '
+        'key types goes as itself', () {
+      final r = _Rig()..keyboard.shortcutsAsUsKeys = true;
+      final soft = ScreenSoftKeyboard(r.keyboard);
+      soft.updateEditingValue(v('  c'));
+      expect(r.take(), [(0x63, 0, true), (0x63, 0, false)], reason: "typed text: the remote's layout decides nothing");
+      r.keyboard.latched.value = {ScreenModifier.shift};
+      soft.updateEditingValue(v('  c'));
+      expect(r.take(), around(shift, [(0x63, 0, true), (0x63, 0, false)]));
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      soft.updateEditingValue(v('  \u00e9'));
+      expect(r.take(), around(ctrl, [(0xe9, 0, true), (0xe9, 0, false)]));
+      // Only the character the modifier is held for; what follows in the same text is text.
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      soft.updateEditingValue(v('  ab'));
+      expect(r.take(), [...around(ctrl, [(0x61, 0x1e, true), (0x61, 0x1e, false)]), (0x62, 0, true), (0x62, 0, false)]);
+    });
+
+    test('where the key is not needed (VNC), and for text that was not typed key by key, nothing changes', () {
+      final vnc = _Rig();
+      final soft = ScreenSoftKeyboard(vnc.keyboard);
+      vnc.keyboard.latched.value = {ScreenModifier.ctrl};
+      soft.updateEditingValue(v('  c'));
+      expect(vnc.take(), around(ctrl, [(0x63, 0, true), (0x63, 0, false)]));
+      // A computer's hidden text input (an input method's commit, text another program types).
+      final r = _Rig()..keyboard.shortcutsAsUsKeys = true;
+      final hidden = ScreenSoftKeyboard(r.keyboard, hardwareKeyboard: true);
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      hidden.updateEditingValue(v('  @'));
+      expect(r.take(), around(ctrl, [(0x40, 0, true), (0x40, 0, false)]));
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      r.keyboard.typeText('c');
+      expect(r.take(), around(ctrl, [(0x63, 0, true), (0x63, 0, false)]));
+    });
+  });
+
+  // The bar that shows a held modifier is the only place it is seen and let go: once the bar is
+  // gone the modifier is let go with it. (It stayed held, unseen: the first character of the next
+  // Send text went with Ctrl, and so did every key of a hardware keyboard.)
+  group('the key bar gone', () {
+    test('what it held for the next key is let go, and nothing after goes with it', () {
+      final r = _Rig();
+      r.keyboard.latched.value = {ScreenModifier.ctrl, ScreenModifier.alt};
+      r.keyboard.clearLatched();
+      expect(r.keyboard.latched.value, isEmpty);
+      r.keyboard.typeText('p');
+      r.keyboard.tapKey(ScreenKey.enter);
+      expect(r.take(), [(0x70, 0, true), (0x70, 0, false), (0xff0d, 0x1c, true), (0xff0d, 0x1c, false)]);
+    });
+
+    test('a keyboard that is gone already is left alone', () {
+      final r = _Rig();
+      r.keyboard.latched.value = {ScreenModifier.ctrl};
+      r.keyboard.dispose();
+      r.keyboard.clearLatched();
     });
   });
 

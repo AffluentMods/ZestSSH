@@ -11,10 +11,15 @@ import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/features/orchards/sync/crate_server.dart';
 import 'package:zestssh/features/orchards/sync/item_store.dart';
+import 'package:zestssh/features/orchards/sync/replaced_keys.dart';
 import 'package:zestssh/features/teams/crypto/account_keys.dart';
 import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
+
+// Whoever opens a version and judges it with [checkVersionAnchor] (the
+// engine, the trash, the version history) looks its signer up through this.
+export 'package:zestssh/features/orchards/sync/replaced_keys.dart' show withEarlierKeys;
 
 /// Who writes: the signed-in account and its keys, which sign every record.
 class CrateAuthor {
@@ -605,16 +610,21 @@ class CrateSyncEngine {
   /// version coming back, passed over): what it refused before, as a version
   /// before 3.4 refuses an FTPS host ([kItemRecordFormat]), comes in now. Kept
   /// for each Crate until it was read to its end, through a sync that stopped
-  /// part way.
+  /// part way. The same once this device takes versions it refused before
+  /// for another reason than their format ([_readsMore]).
   Future<void> _readAgainInNewFormat(Map<String, _Crate> crates) async {
     final store = LocalStateStore(db);
     final read = int.tryParse(await store.read(_readFormatState) ?? '') ?? 1;
-    if (read >= readsFormat) return;
+    final more = int.tryParse(await store.read(_readMoreState) ?? '') ?? 0;
+    if (read >= readsFormat && more >= _readsMore) return;
     for (final crate in crates.values) {
       if (crate.lastRevision > 0) await _noteReadAgain(crate.id, 1);
     }
-    await store.write(_readFormatState, '$readsFormat');
-    AppLogger.info('Orchard sync: this version reads more kinds of item; every vault is read again once');
+    if (read < readsFormat) await store.write(_readFormatState, '$readsFormat');
+    if (more < _readsMore) await store.write(_readMoreState, '$_readsMore');
+    AppLogger.info(read < readsFormat
+        ? 'Orchard sync: this version reads more kinds of item; every vault is read again once'
+        : 'Orchard sync: this version takes versions an earlier one refused; every vault is read again once');
   }
 
   /// Whether this device never read [crate] to its end. (Its progress alone
@@ -676,7 +686,7 @@ class CrateSyncEngine {
         'UPDATE crate_items_meta SET server_revision = NULL, server_deleted = 0 WHERE kind = ? AND item_key = ?',
         [kind, key],
       );
-      if (crate.allows(kind == kHostKeyKind ? CrateSwitches.edit : CrateSwitches.add)) {
+      if (crate.allows(kind == kHostKeyKind || kind == kHostCaKind ? CrateSwitches.edit : CrateSwitches.add)) {
         await _queueAgain(kind, key, r.read<int?>('edited_at') ?? 0);
         queued++;
       }
@@ -739,7 +749,10 @@ class CrateSyncEngine {
           crateId: crateId,
           crateKey: crateKey,
           idKey: idKey,
-          signers: signers,
+          // And, for what an author signed before replacing their keys, the
+          // keys of that time as the record holds them ([_checkAnchor] then
+          // holds such a version to the time before the replacement).
+          signers: withEarlierKeys(signers, _record.latest),
           readsFormat: readsFormat);
     } on ItemRejected catch (e) {
       AppLogger.warning('Orchard sync: an item in a Crate was refused (${e.reason})');
@@ -769,6 +782,10 @@ class CrateSyncEngine {
         return null;
       case VersionStanding.notAllowed:
         AppLogger.warning('Orchard sync: an item was written by someone not allowed to');
+        report.rejected++;
+        return null;
+      case VersionStanding.keysReplaced:
+        AppLogger.warning('Orchard sync: an item was signed with keys its author had replaced');
         report.rejected++;
         return null;
     }
@@ -868,7 +885,7 @@ class CrateSyncEngine {
         await _setMeta(rec.kind, rec.key, crateId: c, serverRevision: revision, serverDeleted: rec.deleted, editedAt: held);
         final need = await _store.read(rec.kind, rec.key) == null
             ? CrateSwitches.delete
-            : rec.deleted && rec.kind != kHostKeyKind
+            : rec.deleted && rec.kind != kHostKeyKind && rec.kind != kHostCaKind
                 ? CrateSwitches.add
                 : CrateSwitches.edit;
         if ((await _crates())[c]?.allows(need) ?? false) await _queueAgain(rec.kind, rec.key, held);
@@ -1257,6 +1274,14 @@ class CrateSyncEngine {
   /// The newest item record format this device has read its Crates in.
   static const _readFormatState = 'crate.read_format';
 
+  /// Counts up when a version of the app starts to take versions of items
+  /// that earlier ones refused and passed over for good, whatever their
+  /// format: 1, a version signed with keys its author replaced since
+  /// ([withEarlierKeys]). [_readMoreState] keeps the count this device has
+  /// read its Crates under.
+  static const _readsMore = 1;
+  static const _readMoreState = 'crate.read_more';
+
   static String _leftForState(String kind, String key) => 'crate.left_for.$kind|$key';
 
   static String _tookOverState(String kind, String key) => 'crate.took_over.$kind|$key';
@@ -1332,7 +1357,7 @@ class CrateSyncEngine {
   /// and who wrote it, keeping what a newer app put in it that this one does
   /// not know.
   Future<void> _take(ItemRecord rec, String crateId, int revision) async {
-    await _store.write(rec.kind, rec.key, data: rec.deleted ? null : rec.data, editedAt: rec.editedAt);
+    await _store.write(rec.kind, rec.key, data: rec.deleted ? null : rec.data, editedAt: rec.editedAt, crateId: crateId);
     await _setMeta(rec.kind, rec.key,
         crateId: crateId,
         serverRevision: revision,
@@ -1572,7 +1597,7 @@ class CrateSyncEngine {
       // item the Crate holds a deletion of is adding it.
       final need = record.deleted
           ? CrateSwitches.delete
-          : (meta?.serverRevision == null || meta!.serverDeleted) && record.kind != kHostKeyKind
+          : (meta?.serverRevision == null || meta!.serverDeleted) && record.kind != kHostKeyKind && record.kind != kHostCaKind
               ? CrateSwitches.add
               : CrateSwitches.edit;
       if (!home.allows(need)) {
@@ -2023,6 +2048,10 @@ enum VersionStanding {
   /// Its author was not allowed to write it then.
   notAllowed,
 
+  /// It is signed with keys its author had replaced by then, as far as this
+  /// device can tell ([signedWithKeysOfItsTime]).
+  keysReplaced,
+
   /// It names a record entry this device holds differently.
   otherRecord,
 
@@ -2034,8 +2063,9 @@ enum VersionStanding {
 /// names must be the one this device holds under that number, and its
 /// author must have been allowed to write it then (add or edit; delete for a
 /// deletion). A version written before the record is judged by the record as
-/// it stands. The sync engine, the trash and the version history all
-/// judge versions this way.
+/// it stands. One signed with keys its author has replaced since counts only
+/// from before the replacement ([signedWithKeysOfItsTime]). The sync engine,
+/// the trash and the version history all judge versions this way.
 Future<VersionStanding> checkVersionAnchor(LocalRecord record, ItemRecord rec, String crateId) async {
   final seq = rec.recordSeq;
   final OrchardRecord state;
@@ -2051,16 +2081,28 @@ Future<VersionStanding> checkVersionAnchor(LocalRecord record, ItemRecord rec, S
   // written under and nothing says when, so whether that time had come is
   // the server's to hold to (it refuses the write), not something a reader
   // can tell.
-  final switches = state.switchesAt(rec.author, crateId, 0);
-  return _mayWrite(switches, rec) ? VersionStanding.allowed : VersionStanding.notAllowed;
+  final switches = _writerSwitches(state, rec, crateId, 0);
+  if (!_mayWrite(switches, rec)) return VersionStanding.notAllowed;
+  return await signedWithKeysOfItsTime(record, rec) ? VersionStanding.allowed : VersionStanding.keysReplaced;
 }
 
-/// Whether [switches] let someone write [rec]. A team-pinned host key
-/// is trust for everyone in the Crate: only someone who could edit it wrote
-/// one that counts.
+/// What [rec]'s author may do in [crateId] under [state] at [nowSeconds]
+/// ([OrchardRecord.switchesAt]), as far as writing [rec] goes: a vault's
+/// trusted host certificate authority (kHostCaKind) vouches for its hosts
+/// for everyone in it, so only an owner or an admin writes one that counts;
+/// anyone else may write none, whatever they may do in the vault.
+Set<String> _writerSwitches(OrchardRecord state, ItemRecord rec, String crateId, int nowSeconds) {
+  if (rec.kind == kHostCaKind && !state.isOwner(rec.author) && !state.isAdmin(rec.author)) return const {};
+  return state.switchesAt(rec.author, crateId, nowSeconds);
+}
+
+/// Whether [switches] let someone write [rec]. A team-pinned host key, and a
+/// vault's trusted host certificate authority, are trust for everyone in the
+/// Crate: only someone who could edit it wrote one that counts (and for an
+/// authority, only an owner or an admin: [_writerSwitches]).
 bool _mayWrite(Set<String> switches, ItemRecord rec) => rec.deleted
     ? switches.contains(CrateSwitches.delete)
-    : rec.kind == kHostKeyKind
+    : rec.kind == kHostKeyKind || rec.kind == kHostCaKind
         ? switches.contains(CrateSwitches.edit)
         : switches.contains(CrateSwitches.add) || switches.contains(CrateSwitches.edit);
 
@@ -2078,7 +2120,7 @@ bool _mayWrite(Set<String> switches, ItemRecord rec) => rec.deleted
 /// loss cannot be told from one written then; it still loses to every
 /// version edited since (CrateSyncEngine._receive refuses older versions).
 Future<bool> writtenWhileAllowed(LocalRecord record, ItemRecord rec, String crateId, int nowSeconds) async {
-  if (_mayWrite(record.latest.switchesAt(rec.author, crateId, nowSeconds), rec)) return true;
+  if (_mayWrite(_writerSwitches(record.latest, rec, crateId, nowSeconds), rec)) return true;
   return rec.editedAt <= await _writeLostAt(record, rec, crateId) * 1000;
 }
 
@@ -2091,12 +2133,14 @@ final _writeLostCache = Expando<Map<String, int>>();
 Future<int> _writeLostAt(LocalRecord record, ItemRecord rec, String crateId) async {
   final from = rec.recordSeq ?? record.seq;
   final cache = _writeLostCache[record] ??= <String, int>{};
-  final what = rec.deleted ? 'delete' : (rec.kind == kHostKeyKind ? 'pin' : 'write');
+  final what = rec.deleted
+      ? 'delete'
+      : (rec.kind == kHostKeyKind ? 'pin' : (rec.kind == kHostCaKind ? 'authority' : 'write'));
   final key = '${rec.author}|$crateId|$what|$from';
   final known = cache[key];
   if (known != null) return known;
   var lost = 0;
-  if (_mayWrite(record.latest.switchesAt(rec.author, crateId, 0), rec)) {
+  if (_mayWrite(_writerSwitches(record.latest, rec, crateId, 0), rec)) {
     // Lost by the clock alone.
     lost = _writeEndsAt(record.latest, rec, crateId) ?? 0;
   } else {
@@ -2106,8 +2150,8 @@ Future<int> _writeLostAt(LocalRecord record, ItemRecord rec, String crateId) asy
     for (var i = from; i < record.seq; i++) {
       final next = state.copy();
       await next.append(record.entries[i], trusted: true);
-      if (_mayWrite(state.switchesAt(rec.author, crateId, 0), rec) &&
-          !_mayWrite(next.switchesAt(rec.author, crateId, 0), rec)) {
+      if (_mayWrite(_writerSwitches(state, rec, crateId, 0), rec) &&
+          !_mayWrite(_writerSwitches(next, rec, crateId, 0), rec)) {
         final seen = record.firstSeen[i] ?? 0;
         final ended = _writeEndsAt(state, rec, crateId);
         lost = ended != null && ended < seen ? ended : seen;
@@ -2126,7 +2170,8 @@ int? _writeEndsAt(OrchardRecord state, ItemRecord rec, String crateId) {
   final m = state.members[rec.author];
   if (m == null) return null;
   final ends = m.endsAt;
-  if (_mayWrite(state.switchesOf(rec.author, crateId), rec)) return ends;
+  final roleOk = rec.kind != kHostCaKind || state.isOwner(rec.author) || state.isAdmin(rec.author);
+  if (roleOk && _mayWrite(state.switchesOf(rec.author, crateId), rec)) return ends;
   final until = m.timed[crateId]?.until;
   if (until == null) return ends;
   return ends != null && ends < until ? ends : until;

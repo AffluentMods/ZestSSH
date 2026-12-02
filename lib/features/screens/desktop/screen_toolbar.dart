@@ -1,8 +1,10 @@
 // Remote screens (4.0) on computers: the slim bar above a screen's picture.
-// The scaling, view only, Ctrl+Alt+Del and the other keys the computer's own
-// system would take, a refresh, the clipboard's switch for this host on this
+// The scaling (and the whole screen again while the picture is zoomed in),
+// view only, a tablet's on-screen keyboard, Ctrl+Alt+Del and the
+// other keys the computer's own system would take, a refresh, the clipboard's switch for this host on this
 // device (none on a team host whose editor locked it off), full screen; on the
-// right how the screen is protected, the screen menu (as F8) and Disconnect.
+// right how the screen is protected, the Menu button (the session panel, as
+// F8 and the pull tab on the picture's edge) and Disconnect.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -26,6 +28,9 @@ const kScreenToolbarHeight = 34.0;
 /// computer's shell), so that its buttons are a finger's 48.
 double screenToolbarHeightAt(BuildContext context) => touchSizedAt(context) ? 48 : kScreenToolbarHeight;
 
+/// From this width on the bar's menu button has its word beside the dots.
+const kScreenToolbarLabelledMenuWidth = 560.0;
+
 class ScreenToolbar extends StatelessWidget {
   const ScreenToolbar({
     super.key,
@@ -43,7 +48,25 @@ class ScreenToolbar extends StatelessWidget {
     this.menu,
     this.displays,
     this.onDisplay,
+    this.softKeyboardShown = false,
+    this.onToggleSoftKeyboard,
+    this.zoomed = false,
+    this.onWholeScreen,
   });
+
+  /// The picture is zoomed in (a pinch, a trackpad's pinch): with
+  /// [onWholeScreen] the bar has a button beside the scaling that shows the
+  /// whole screen again, as a phone's bar does.
+  final bool zoomed;
+  final VoidCallback? onWholeScreen;
+
+  /// Whether the on-screen keyboard and its row of keys are up.
+  final bool softKeyboardShown;
+
+  /// Brings the on-screen keyboard and its row of keys up or puts them away
+  /// (a tablet's large screen with no hardware keyboard typed on); null
+  /// where there is none to bring up (a computer): no button then.
+  final VoidCallback? onToggleSoftKeyboard;
 
   final ScreenFit fit;
   final bool viewOnly;
@@ -89,12 +112,31 @@ class ScreenToolbar extends StatelessWidget {
       key: const ValueKey('screen-toolbar'),
       height: screenToolbarHeightAt(context),
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: ZestColors.surfacePanel,
+      color: ZestColors.surfacePanel,
+      // Drawn over the bar, not inside it: the bar's whole height is left
+      // for the buttons' targets, which the sliding part below keeps to.
+      foregroundDecoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: ZestColors.borderDefault)),
       ),
-      child: Row(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final wide = box.maxWidth >= kScreenToolbarLabelledMenuWidth;
+          return Row(
         children: [
+          // The buttons on the left slide sideways where the pane is too
+          // narrow for them all (a tablet's split, at a finger's size); the
+          // lock, the menu and Disconnect stay at the right end. As high as
+          // the bar, so that a button's target taken above and below it is
+          // not cut off where the part ends.
+          Expanded(
+            child: SizedBox(
+              height: double.infinity,
+              child: SingleChildScrollView(
+              key: const ValueKey('screen-toolbar-scroll'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
           // The scaling: its icon and words, a list of the three.
           _MenuButton(
             key: const ValueKey('screen-toolbar-scaling'),
@@ -108,6 +150,17 @@ class ScreenToolbar extends StatelessWidget {
             ],
             onSelected: onAction,
           ),
+          // Zoomed in: the whole screen again, in one tap (a pick of the
+          // scaling does it too, two taps away).
+          if (zoomed && onWholeScreen != null) ...[
+            const SizedBox(width: 2),
+            _ToolButton(
+              key: const ValueKey('screen-toolbar-whole'),
+              icon: LucideIcons.minimize2,
+              tooltip: l10n.screenViewWholeScreen,
+              onTap: onWholeScreen,
+            ),
+          ],
           const SizedBox(width: 2),
           _ToolButton(
             key: const ValueKey('screen-toolbar-viewOnly'),
@@ -128,6 +181,16 @@ class ScreenToolbar extends StatelessWidget {
                   : const SizedBox.shrink(),
             ),
           _divider(),
+          // A tablet's: the soft keyboard a phone's screen has, with its row
+          // of Ctrl, Alt, Esc, Tab and the arrows.
+          if (onToggleSoftKeyboard != null)
+            _ToolButton(
+              key: const ValueKey('screen-toolbar-softKeyboard'),
+              icon: LucideIcons.keyboard,
+              tooltip: l10n.screenOnScreenKeyboard,
+              on: softKeyboardShown,
+              onTap: viewOnly ? null : onToggleSoftKeyboard,
+            ),
           _ToolButton(
             key: const ValueKey('screen-toolbar-sendCtrlAltDel'),
             icon: ScreenAction.sendCtrlAltDel.icon,
@@ -166,7 +229,11 @@ class ScreenToolbar extends StatelessWidget {
             on: fullScreen,
             onTap: () => onAction(ScreenAction.fullScreen),
           ),
-          const Spacer(),
+                ],
+              ),
+              ),
+            ),
+          ),
           if (security != null)
             Tooltip(
               message: security!,
@@ -176,11 +243,13 @@ class ScreenToolbar extends StatelessWidget {
                 child: Icon(LucideIcons.lock, size: 14, color: ZestColors.statusSuccess),
               ),
             ),
+          const SizedBox(width: 2),
           Builder(
-            builder: (context) => _ToolButton(
+            builder: (context) => _PanelButton(
               key: const ValueKey('screen-toolbar-menu'),
-              icon: LucideIcons.moreHorizontal,
               tooltip: l10n.screenMenuTooltipKey(menuKey.label),
+              // Its word where the bar is wide; the dots alone where narrow.
+              label: wide ? l10n.screenMenuButton : null,
               onTap: () {
                 final box = context.findRenderObject() as RenderBox?;
                 if (box == null) return;
@@ -188,6 +257,7 @@ class ScreenToolbar extends StatelessWidget {
               },
             ),
           ),
+          const SizedBox(width: 2),
           _ToolButton(
             key: const ValueKey('screen-toolbar-disconnect'),
             icon: LucideIcons.powerOff,
@@ -196,6 +266,8 @@ class ScreenToolbar extends StatelessWidget {
             onTap: () => onAction(ScreenAction.disconnect),
           ),
         ],
+          );
+        },
       ),
     );
   }
@@ -264,6 +336,83 @@ class _ToolButton extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Icon(icon, size: 15, color: ink),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The bar's menu button, which opens the session panel: drawn as a button
+/// (a raised fill and a border) with larger dots than the other icons, and
+/// its word beside them where the bar is wide ([label]). A pointer's target
+/// at least 32 wide and the bar's height, a finger's 48; never the
+/// keyboard's, as the other buttons of the bar.
+class _PanelButton extends StatefulWidget {
+  const _PanelButton({super.key, required this.tooltip, required this.onTap, this.label});
+
+  final String tooltip;
+  final String? label;
+  final VoidCallback onTap;
+
+  @override
+  State<_PanelButton> createState() => _PanelButtonState();
+}
+
+class _PanelButtonState extends State<_PanelButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = minTapTarget(context);
+    final high = target > 32 ? 40.0 : 26.0;
+    final label = widget.label;
+    final ink = _hovered ? AppColors.accentInk : ZestColors.textPrimary;
+    return Tooltip(
+      message: widget.tooltip,
+      child: HitArea(
+        grow: EdgeInsets.symmetric(vertical: (target - high) / 2),
+        child: Semantics(
+          button: true,
+          label: widget.tooltip,
+          onTap: widget.onTap,
+          excludeSemantics: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: widget.onTap,
+              onHover: (on) => setState(() => _hovered = on),
+              // Never the keyboard's: a click here leaves it where it was.
+              canRequestFocus: false,
+              mouseCursor: SystemMouseCursors.click,
+              borderRadius: BorderRadius.circular(7),
+              child: Container(
+                key: const ValueKey('screen-toolbar-menu-face'),
+                height: high,
+                constraints: BoxConstraints(minWidth: target),
+                padding: EdgeInsets.symmetric(horizontal: label == null ? 4 : 8),
+                decoration: BoxDecoration(
+                  color: _hovered ? ZestColors.surfaceChipStrong : ZestColors.surfaceChip,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: _hovered ? ZestColors.accentPrimary : ZestColors.borderStrong),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.moreHorizontal, size: 20, color: ink),
+                    if (label != null) ...[
+                      const SizedBox(width: 5),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ink),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),

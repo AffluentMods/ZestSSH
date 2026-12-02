@@ -106,30 +106,39 @@ class MoshService implements ShellService {
 
     AppLogger.info('MoshService: Connecting to $username@$host:$port');
 
-    final args = _buildMoshArgs();
+    // The key written for this session is removed by disconnect(), which a
+    // session that never started does not get: where the arguments are
+    // refused or the program cannot be started, it is removed here before
+    // the failure is handed on.
+    try {
+      final args = _buildMoshArgs();
 
-    if (Platform.isWindows) {
-      // Run mosh through WSL
-      AppLogger.info('MoshService: Launching mosh via WSL');
-      _process = await Process.start(
-        windowsSystemProgram('wsl.exe'),
-        windowsArguments(args),
-        mode: ProcessStartMode.normal,
-      );
-    } else {
-      // macOS / Linux - run mosh directly, by its full path, with a PATH that
-      // has where package managers put it (mosh starts mosh-client by name).
-      _process = await Process.start(
-        findTool('mosh') ?? 'mosh',
-        args,
-        mode: ProcessStartMode.normal,
-        environment: {
-          ...Platform.environment,
-          'PATH': toolPath(),
-          // Ensure mosh uses the correct terminal type
-          'TERM': 'xterm-256color',
-        },
-      );
+      if (Platform.isWindows) {
+        // Run mosh through WSL
+        AppLogger.info('MoshService: Launching mosh via WSL');
+        _process = await Process.start(
+          windowsSystemProgram('wsl.exe'),
+          windowsArguments(args),
+          mode: ProcessStartMode.normal,
+        );
+      } else {
+        // macOS / Linux - run mosh directly, by its full path, with a PATH that
+        // has where package managers put it (mosh starts mosh-client by name).
+        _process = await Process.start(
+          findTool('mosh') ?? 'mosh',
+          args,
+          mode: ProcessStartMode.normal,
+          environment: {
+            ...Platform.environment,
+            'PATH': toolPath(),
+            // Ensure mosh uses the correct terminal type
+            'TERM': 'xterm-256color',
+          },
+        );
+      }
+    } catch (_) {
+      await _cleanupTempKeyFile();
+      rethrow;
     }
 
     _isConnected = true;

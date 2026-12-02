@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:path/path.dart' as path;
+import 'package:zestssh/features/sftp/local_places.dart' show localDiskSpace;
 import 'package:zestssh/services/sftp_transfer_safety.dart';
 import 'package:zestssh/services/ssh_service.dart' show shownHostText;
 import 'package:zestssh/services/sudo_file_ops.dart';
@@ -194,6 +195,21 @@ void mustBeAFile(SftpFileAttrs attrs, String remotePath) {
   }
 }
 
+/// Thrown by a rename, or a move within one place, whose new name is held by
+/// something else there: nothing was renamed, and what holds the name is as
+/// it was. [path] is the name that is taken, [name] its last part.
+class SftpNameTakenException implements Exception, HasTypeName {
+  const SftpNameTakenException(this.path, this.name);
+  final String path;
+  final String name;
+
+  @override
+  String toString() => 'SftpNameTakenException: the new name is taken';
+
+  @override
+  String get typeName => 'SftpNameTakenException';
+}
+
 /// Thrown by an upload that could only write a file on the host where it is
 /// (its folder may not be written to, or a new file in its place would be
 /// another owner's or another group's), where that writing broke off: what
@@ -230,6 +246,26 @@ class SftpSetAsideException implements Exception, HasTypeName {
 
   @override
   String get typeName => 'SftpSetAsideException';
+}
+
+/// Thrown by a save or an upload whose whole new content reached the server
+/// beside the file and could not be put in its place (the rename was
+/// refused, or the connection went in between): the file under its name is
+/// as it was, and the new content is kept at [stagedPath], beside it, to be
+/// renamed by hand or removed by the next save or upload of the file that
+/// works. [cause] is what the putting in place ended with.
+class SftpKeptBesideException implements Exception, HasTypeName {
+  const SftpKeptBesideException(this.remotePath, this.stagedPath, this.cause);
+  final String remotePath;
+  final String stagedPath;
+  final Object cause;
+
+  @override
+  String toString() => 'SftpKeptBesideException: "$remotePath" was not replaced; '
+      'the new content is kept at "$stagedPath". It ended with: $cause';
+
+  @override
+  String get typeName => 'SftpKeptBesideException';
 }
 
 /// Thrown by [SftpService.downloadFile] when the remote file is larger than
@@ -276,12 +312,75 @@ Future<({String folder, int entries})> sftpFirstFolder(
   }
 }
 
+/// Looks at the free space of this device's disk as a download whose size
+/// the host does not report goes on ([SftpService.freeBytesAt], every
+/// [SftpService.freeSpaceLookEvery] bytes), and stops it while
+/// [SftpService.keepFreeBytes] are left. Such a file is read to where the
+/// host says it ends, which a broken or hostile host may never say (a device
+/// behind a link): the download filled the disk. Stopped, it is said as a
+/// full disk is ([stopped], with the system's own code for that).
+class FreeSpaceWatch {
+  FreeSpaceWatch(this.localPath, {int from = 0}) : _next = from + SftpService.freeSpaceLookEvery;
+
+  /// Where the download is written.
+  final String localPath;
+
+  int _next;
+  var _looking = false;
+  final _low = Completer<void>();
+
+  /// What the download stopped with, once it did.
+  FileSystemException? stopped;
+
+  /// Completes once too little space is left.
+  Future<void> get low => _low.future;
+
+  /// With [received] bytes come: throws [stopped] where too little space is
+  /// left (a download that can wait for it).
+  Future<void> check(int received) async {
+    if (received < _next) return;
+    _next = received + SftpService.freeSpaceLookEvery;
+    final free = await SftpService.freeBytesAt(path.dirname(localPath));
+    if (free != null && free < SftpService.keepFreeBytes) {
+      stopped ??= FileSystemException(
+        'Stopped with $free bytes free: the host reports no size for this file',
+        localPath,
+        OSError('No space left on device', Platform.isWindows ? 112 : 28),
+      );
+      if (!_low.isCompleted) _low.complete();
+      throw stopped!;
+    }
+  }
+
+  /// [check] for a download that only tells how far it is: it is not waited
+  /// for, and [low] completes where it stops.
+  void saw(int received) {
+    if (_looking || received < _next) return;
+    _looking = true;
+    check(received).catchError((Object _) {}).whenComplete(() => _looking = false);
+  }
+}
+
 /// SFTP file browser and transfer service.
 ///
 /// Uses an existing [SSHClient] connection to open an SFTP subsystem.
 /// Provides directory listing, upload, download, rename, delete operations.
 class SftpService {
   final SSHClient _client;
+
+  /// The free bytes of the disk holding a folder of this device, or null
+  /// where that cannot be told ([localDiskSpace]); for a download whose size
+  /// the host does not report.
+  @visibleForTesting
+  static Future<int?> Function(String directory) freeBytesAt = (directory) async =>
+      (await localDiskSpace(directory))?.free;
+
+  /// How often, in bytes received, such a download looks at the free space.
+  @visibleForTesting
+  static int freeSpaceLookEvery = 64 << 20;
+
+  /// The free space such a download stops at, and leaves to the device.
+  static const int keepFreeBytes = 256 << 20;
 
   /// Path-separator splitter for the traversal guards. Compiled ONCE: the old
   /// inline `RegExp(...)` compiled a fresh pattern on every uploaded file, which
@@ -1010,9 +1109,12 @@ class SftpService {
     // replacement atomic: the original survives intact through any cancel
     // or error, and there is no truncated file left behind. (Same-dir
     // sibling → same filesystem → atomic rename on all target platforms.)
-    final tempFile = File('$normalized.zestpart');
-    final metaFile = File('$normalized.zestpart.meta');
-
+    //
+    // The staging file is this download's own ([claimDownloadPart]): no
+    // other download of this run writes to it, and it is made only where
+    // nothing has its name. Two downloads to one place at the same time
+    // wrote the one `<name>.zestpart` into each other.
+    //
     // ── Resume ────────────────────────────────────────────────────
     // A previous attempt that was cancelled or dropped its connection
     // leaves its `.zestpart` behind together with a sidecar recording which
@@ -1022,51 +1124,32 @@ class SftpService {
     // changed mtime, unreadable sidecar, partial longer than the source -
     // falls back to a clean restart, because a wrong resume corrupts the
     // result silently while a redundant restart only costs bandwidth.
-    final partialExists = await tempFile.exists();
-    final partialLength = partialExists ? await tempFile.length() : 0;
     // Which server this is: its host key and the user signed in as.
     final hostKey = _client.verifiedHostKey;
     final source =
         hostKey == null ? null : transferSource('sftp', [...hostKey, 0, ...utf8.encode(_client.username)]);
-    SftpPartialMeta? partialMeta;
-    if (partialExists) {
-      try {
-        partialMeta = SftpPartialMeta.decode(await metaFile.readAsString());
-      } catch (_) {
-        partialMeta = null; // missing/unreadable sidecar → restart
-      }
-    }
-    final resume = decideResume(
-      allowResume: allowResume,
-      partialExists: partialExists,
-      partialLength: partialLength,
-      meta: partialMeta,
-      remotePath: remotePath,
-      remoteSize: totalSize,
-      remoteMtime: remoteMtime,
-      source: source,
-    );
-    if (resume.discardPartial && partialExists) {
-      try {
-        await tempFile.delete();
-      } catch (_) {}
-    }
-    if (resume.isResume) {
-      AppLogger.info(
-          'SFTP download ${resume.reason} of $totalSize bytes: $remotePath');
-    }
-
-    // Record what this partial belongs to BEFORE moving any bytes, so a
-    // crash (not just a clean cancel) still leaves a resumable staging file.
+    // What the part belongs to is noted beside it before any byte moves, so
+    // a crash (not just a clean cancel) still leaves a resumable staging file.
+    final DownloadPart part;
     try {
-      await metaFile.writeAsString(SftpPartialMeta(
+      part = await claimDownloadPart(
+        target: normalized,
+        allowResume: allowResume,
         remotePath: remotePath,
         remoteSize: totalSize,
         remoteMtime: remoteMtime,
         source: source,
-      ).encode());
+      );
     } catch (_) {
-      // A sidecar we cannot write only costs us resume on the next attempt.
+      remoteFile.close().ignore();
+      rethrow;
+    }
+    final tempFile = part.file;
+    final metaFile = part.meta;
+    final resume = part.resume;
+    if (resume.isResume) {
+      AppLogger.info(
+          'SFTP download ${resume.reason} of $totalSize bytes: $remotePath');
     }
 
     // A file only its owner may read on the host is kept to its owner here
@@ -1074,8 +1157,13 @@ class SftpService {
     // there landed readable by everyone here, as a folder's defaults have
     // it; Windows keeps a person's folders to them).
     if (_keepsOwnerOnly && isOwnerOnly(stat.mode?.value)) {
-      if (!await tempFile.exists()) await tempFile.create();
-      await restrictFileToOwner(tempFile);
+      try {
+        await restrictFileToOwner(tempFile);
+      } catch (_) {
+        part.release();
+        remoteFile.close().ignore();
+        rethrow;
+      }
     }
 
     final sink = tempFile.openWrite(
@@ -1106,6 +1194,9 @@ class SftpService {
       // 50+/s and jank the UI. Emit only when the percent changed AND ≥100ms
       // elapsed (or at 100%), whichever is less frequent.
       var lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+      // A file whose size the host does not report: the free space is
+      // looked at as it comes ([FreeSpaceWatch]).
+      final space = totalSize <= 0 ? FreeSpaceWatch(normalized, from: transferred) : null;
       // Resuming starts the read at the offset already on disk; a fresh
       // transfer starts at 0. The read asks for the bytes up to the size
       // the host reported, so an already-complete partial yields no chunks
@@ -1132,6 +1223,7 @@ class SftpService {
           await sink.flush();
           sinceFlush = 0;
         }
+        await space?.check(transferred);
         // Throttle progress to integer-percent changes. The SFTP read
         // generator yields 32 KB chunks, so firing onProgress every chunk
         // means ~196k UI rebuilds on a 3 GB file - enough to jank/ANR the
@@ -1177,45 +1269,57 @@ class SftpService {
       // reported none): what came is the whole of it, and is told as that.
       if (transferred != totalSize) onProgress?.call(transferred, transferred);
     } finally {
-      // Close the sink first so the file handle is released before we
-      // rename or delete (Windows won't touch an open file).
-      await sink.flush();
-      await sink.close();
-      // (What the host says to the close is nobody's: see [downloadFile].)
-      remoteFile.close().ignore();
-      if (completed) {
-        // Put in place in one step ([publishDownload]): what was there goes
-        // only as the complete new file takes its name.
-        await publishDownload(tempFile, localFile);
-        // The staging file is gone, so its sidecar is now noise.
-        try {
-          if (await metaFile.exists()) await metaFile.delete();
-        } catch (_) {}
-        // Carry the source timestamp across so the copy is recognisably the
-        // same file: mtime is what sync comparisons, build tools and
-        // "sort by date" all key off. Best-effort - a filesystem that
-        // refuses the change must not fail an otherwise-good transfer.
-        if (preserveTimestamp && remoteMtime != null) {
+      try {
+        // Close the sink first so the file handle is released before we
+        // rename or delete (Windows won't touch an open file).
+        await sink.flush();
+        await sink.close();
+        // (What the host says to the close is nobody's: see [downloadFile].)
+        remoteFile.close().ignore();
+        if (completed) {
+          // Put in place in one step ([publishDownload]): what was there goes
+          // only as the complete new file takes its name.
+          await publishDownload(tempFile, localFile);
+          // The staging file is gone, so its sidecar is now noise.
           try {
-            await localFile.setLastModified(
-              DateTime.fromMillisecondsSinceEpoch(remoteMtime * 1000),
-            );
+            if (await metaFile.exists()) await metaFile.delete();
           } catch (_) {}
+          // Carry the source timestamp across so the copy is recognisably the
+          // same file: mtime is what sync comparisons, build tools and
+          // "sort by date" all key off. Best-effort - a filesystem that
+          // refuses the change must not fail an otherwise-good transfer.
+          if (preserveTimestamp && remoteMtime != null) {
+            try {
+              await localFile.setLastModified(
+                DateTime.fromMillisecondsSinceEpoch(remoteMtime * 1000),
+              );
+            } catch (_) {}
+          }
+        } else if (overSizeCap) {
+          // Over the byte ceiling: this is not a resumable state (the whole
+          // point is we refuse to store this file), so drop the staging file and
+          // its sidecar rather than leaving them to be resumed next time.
+          try {
+            if (await tempFile.exists()) await tempFile.delete();
+          } catch (_) {}
+          try {
+            if (await metaFile.exists()) await metaFile.delete();
+          } catch (_) {}
+        } else if (!part.kept || totalSize <= 0) {
+          // Nothing can go on from it: its name is one no later download
+          // looks under, or the host reported no size for the file (a
+          // download of such a file always starts over). Removed, so that
+          // it does not stay beside the file for good.
+          await part.remove();
+        } else {
+          // Cancel or error: KEEP the partial and its sidecar so the next
+          // attempt can resume from here. The user's existing file at
+          // `normalized` is still untouched - nothing was published.
         }
-      } else if (overSizeCap) {
-        // Over the byte ceiling: this is not a resumable state (the whole
-        // point is we refuse to store this file), so drop the staging file and
-        // its sidecar rather than leaving them to be resumed next time.
-        try {
-          if (await tempFile.exists()) await tempFile.delete();
-        } catch (_) {}
-        try {
-          if (await metaFile.exists()) await metaFile.delete();
-        } catch (_) {}
-      } else {
-        // Cancel or error: KEEP the partial and its sidecar so the next
-        // attempt can resume from here. The user's existing file at
-        // `normalized` is still untouched - nothing was published.
+      } finally {
+        // The staging file is let go of only now: until it has its name
+        // or is given up, no other download may take it for a leftover.
+        part.release();
       }
     }
 
@@ -1345,9 +1449,11 @@ class SftpService {
   /// Never straight into the file where it can be helped: opening it with
   /// `truncate` would destroy what it holds the instant the upload starts,
   /// so a cancel or an error in the middle would leave nothing of it. The
-  /// bytes go to `<destination>.zestpart` beside it, which is put in its
-  /// place only when the host has all of them, so the file stays as it was
-  /// through any cancel or error, and is replaced in one step.
+  /// bytes go to a file beside it, which is put in its place only when the
+  /// host has all of them, so the file stays as it was through any cancel or
+  /// error, and is replaced in one step. The file beside it is this upload's
+  /// own ([_openStaged]): `<destination>.zestpart` where nothing has that
+  /// name, else a name with a random tag.
   ///
   /// A file that is replaced stays what it was: where it is (a link that
   /// leads to it stays a link), with its permissions, and its owner's and
@@ -1367,10 +1473,12 @@ class SftpService {
     final place = await _placeOf(sftp, remotePath);
     final destination = place.path;
     final replaced = place.file;
-    final tempPath = '$destination.zestpart';
-    final writing = await _fileToWrite(sftp, destination, tempPath, replaced);
+    await _clearLeftStaged(sftp, destination);
+    final writing = await _fileToWrite(sftp, destination, replaced);
     final remoteFile = writing.file;
     final inPlace = writing.inPlace;
+    // (Where it is written in place, there is no file beside it.)
+    final tempPath = writing.staged ?? destination;
 
     try {
       // ONE writer for the whole file, not one per chunk.
@@ -1449,10 +1557,13 @@ class SftpService {
       // for this is told so.
       if (inPlace) throw SftpWrittenInPlaceException(destination, e);
       // Cancel or error: drop what is beside the file, which is itself
-      // completely untouched.
+      // completely untouched. Where it cannot be removed now (the connection
+      // is gone), the next upload to this place removes it first.
       try {
         await sftp.remove(tempPath);
-      } catch (_) {}
+      } catch (_) {
+        _noteLeftStaged(destination, tempPath);
+      }
       rethrow;
     }
     // Only now that the host has all of it and has closed it. If this fails,
@@ -1506,7 +1617,97 @@ class SftpService {
     return (path: remotePath, file: null);
   }
 
-  /// The file an upload writes to: one beside [destination] ([tempPath]),
+  /// How many names are tried for the file an upload is staged in.
+  static const _stagedNameTries = 5;
+
+  /// A name beside [destination] for an upload to be staged under, which
+  /// nobody can tell beforehand: `<destination>.<tag>.zestpart`. A name so
+  /// long that what is added would pass the 255 bytes a file name may have on
+  /// most servers gets a hidden file of that tag in the same folder instead.
+  /// (The FTPS file source stages under such names too; [tag] is for an
+  /// upload it goes on with, which knows the tag it had.)
+  static String stagedName(String destination, {String? tag, Random? random}) {
+    final r = random ?? Random.secure();
+    final t = tag ?? [for (var i = 0; i < 4; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+    final cut = destination.lastIndexOf('/');
+    final name = destination.substring(cut + 1);
+    if (utf8.encode(name).length + '.$t.zestpart'.length > 255) {
+      return '${destination.substring(0, cut + 1)}.$t.zestpart';
+    }
+    return '$destination.$t.zestpart';
+  }
+
+  /// Makes and opens the file an upload to [destination] is staged in, and
+  /// says where it is: a file this upload made itself, asked for as a new
+  /// file only, so that the host opens nothing that is already under the
+  /// name. `<destination>.zestpart` where that name is free, else a name
+  /// with a random tag ([stagedName]), a few times over.
+  ///
+  /// It was the one name `<destination>.zestpart`, opened with truncation
+  /// whatever was there: two uploads to one place at the same time (two
+  /// people of a team, two drops) wrote into one file, the first to end
+  /// putting it in place while the other still wrote to it; and a symbolic
+  /// link another account of the host had put under that name was followed,
+  /// so the upload emptied and filled the file the link led to (found in a
+  /// review).
+  ///
+  /// A host answers a taken name with "failure" (version 3) or "file already
+  /// exists"; anything else it refuses the first name with goes to the
+  /// caller as it is.
+  Future<({SftpFile file, String path})> _openStaged(
+    SftpClient sftp,
+    String destination, {
+    SftpFileAttrs? attrs,
+  }) async {
+    final onlyNew = SftpFileOpenMode.create | SftpFileOpenMode.write | SftpFileOpenMode.exclusive;
+    for (var i = 0;; i++) {
+      final path = i == 0 ? '$destination.zestpart' : stagedName(destination);
+      try {
+        return (file: await sftp.open(path, mode: onlyNew, attrs: attrs), path: path);
+      } on SftpStatusError catch (e) {
+        if (!_sftpMayBeTaken(e) || i + 1 >= _stagedNameTries) rethrow;
+      }
+    }
+  }
+
+  /// Staged files of uploads of this run that could not be removed when the
+  /// upload failed (the connection was gone), by host, account and place.
+  static final _leftStaged = <String, Set<String>>{};
+
+  /// Forgets the staged files left by this run's failed uploads (they name the
+  /// person's hosts and folders): at a change of profile.
+  static void forgetLeftStaged() => _leftStaged.clear();
+
+  String? _leftStagedKey(String destination) {
+    final hostKey = _client.verifiedHostKey;
+    if (hostKey == null) return null;
+    return '${transferSource('sftp', [...hostKey, 0, ...utf8.encode(_client.username)])} $destination';
+  }
+
+  void _noteLeftStaged(String destination, String staged) {
+    final key = _leftStagedKey(destination);
+    if (key != null) (_leftStaged[key] ??= {}).add(staged);
+  }
+
+  /// Removes what earlier uploads to [destination] in this run left beside
+  /// it and could not remove: the same upload again (Retry) starts with the
+  /// plain name free, as it did when every upload wrote the one name. Only
+  /// names this run made itself are removed, and a name is removed, never
+  /// what a link under it leads to.
+  Future<void> _clearLeftStaged(SftpClient sftp, String destination) async {
+    final key = _leftStagedKey(destination);
+    final left = key == null ? null : _leftStaged.remove(key);
+    if (left == null) return;
+    for (final staged in left) {
+      try {
+        await sftp.remove(staged);
+      } catch (_) {
+        // Gone already, or not to be removed: it stays.
+      }
+    }
+  }
+
+  /// The file an upload writes to: one beside [destination] (at `staged`),
   /// which is put in its place once it is whole, or [destination] itself
   /// where a file beside it could not be the file it replaces ([replaced],
   /// what is there now).
@@ -1520,21 +1721,25 @@ class SftpService {
   /// would be another owner's or another group's than the one it replaces;
   /// unless the file itself may not be written, where it is replaced after
   /// all, as it always was.
-  Future<({SftpFile file, bool inPlace})> _fileToWrite(
+  Future<({SftpFile file, bool inPlace, String? staged})> _fileToWrite(
     SftpClient sftp,
     String destination,
-    String tempPath,
     SftpFileAttrs? replaced,
   ) async {
-    final whole = SftpFileOpenMode.create | SftpFileOpenMode.write | SftpFileOpenMode.truncate;
     final itself = SftpFileOpenMode.write | SftpFileOpenMode.truncate;
-    if (replaced == null) return (file: await sftp.open(tempPath, mode: whole), inPlace: false);
+    if (replaced == null) {
+      final made = await _openStaged(sftp, destination);
+      return (file: made.file, inPlace: false, staged: made.path);
+    }
 
     final permissions = replaced.mode;
     final kept = permissions == null ? null : SftpFileAttrs(mode: SftpFileMode.value(permissions.value & 0x1FF));
     final SftpFile beside;
+    final String tempPath;
     try {
-      beside = await sftp.open(tempPath, mode: whole, attrs: kept);
+      final made = await _openStaged(sftp, destination, attrs: kept);
+      beside = made.file;
+      tempPath = made.path;
     } on SftpStatusError catch (e) {
       // Its folder takes no new file: the file itself is written. It may not
       // be written to; or it is one that the kernel of the host makes up
@@ -1542,7 +1747,7 @@ class SftpService {
       // says of the one that was to be made that there is no such file. (Its
       // folder is there, since the file in it is.)
       if (e.code != SftpStatusCode.permissionDenied && e.code != SftpStatusCode.noSuchFile) rethrow;
-      return (file: await sftp.open(destination, mode: itself), inPlace: true);
+      return (file: await sftp.open(destination, mode: itself), inPlace: true, staged: null);
     }
     try {
       final made = await beside.stat();
@@ -1555,7 +1760,7 @@ class SftpService {
         }
         if (opened != null) {
           await _discard(sftp, beside, tempPath);
-          return (file: opened, inPlace: true);
+          return (file: opened, inPlace: true, staged: null);
         }
       }
       // Its permissions exactly, where the host narrowed what it was made
@@ -1564,7 +1769,7 @@ class SftpService {
       // every file the same.)
       final asMade = made.mode;
       if (kept != null && (asMade == null || asMade.value & 0x1FF != kept.mode!.value)) await beside.setStat(kept);
-      return (file: beside, inPlace: false);
+      return (file: beside, inPlace: false, staged: tempPath);
     } catch (_) {
       await _discard(sftp, beside, tempPath);
       rethrow;
@@ -1633,19 +1838,24 @@ class SftpService {
   /// the second rename fails, the file is put back ([putBack]) and that
   /// failure goes to the caller. Where it cannot be put back either, the
   /// caller gets [setAside]'s exception, which says where both now are.
-  @visibleForTesting
+  ///
+  /// [mayBeTaken] says which refusals of the first rename may be the name
+  /// being taken; by default the SFTP ones above. An FTPS server answers
+  /// every refusal with the same kind of reply, so the FTPS file source
+  /// passes its own (ftps_pane_file_source.dart).
   static Future<void> replaceByRename({
     required Future<void> Function() rename,
     required Future<void> Function() moveAside,
     required Future<void> Function() putBack,
     required Future<void> Function() discard,
     Object Function(Object cause)? setAside,
+    bool Function(Object error)? mayBeTaken,
   }) async {
     try {
       await rename();
       return;
-    } on SftpStatusError catch (e) {
-      if (e.code != SftpStatusCode.failure && e.code != _sftpFileAlreadyExists) rethrow;
+    } catch (e) {
+      if (!(mayBeTaken ?? _sftpMayBeTaken)(e)) rethrow;
       try {
         await moveAside();
       } catch (_) {
@@ -1673,8 +1883,7 @@ class SftpService {
   /// it, under a name of this upload's own. A name so long that the 17
   /// characters added would pass the 255 bytes a file name may have on most
   /// servers is set aside as a hidden file of the upload's own in the same
-  /// folder instead.
-  @visibleForTesting
+  /// folder instead. (The FTPS file source sets aside the same way.)
   static String asideName(String destination, [Random? random]) {
     final r = random ?? Random.secure();
     final tag = [for (var i = 0; i < 4; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
@@ -1688,6 +1897,11 @@ class SftpService {
 
   /// SSH_FX_FILE_ALREADY_EXISTS (SFTP version 5 and later).
   static const _sftpFileAlreadyExists = 11;
+
+  /// Whether an SFTP refusal of a rename may be the target name being taken
+  /// ([replaceByRename]).
+  static bool _sftpMayBeTaken(Object e) =>
+      e is SftpStatusError && (e.code == SftpStatusCode.failure || e.code == _sftpFileAlreadyExists);
 
   /// Copy the local file's timestamp and permission bits onto a freshly
   /// uploaded remote file.
@@ -1910,6 +2124,18 @@ class SftpService {
   Future<void> rename(String oldPath, String newPath) async {
     AppLogger.info('SFTP renaming: $oldPath → $newPath');
     await _sftpClient.rename(oldPath, newPath);
+  }
+
+  /// Whether anything is under [path]: the name itself is asked for, so a
+  /// link counts whether or not it leads anywhere. A path the host will not
+  /// say anything of counts as nothing there.
+  Future<bool> isThere(String path) async {
+    try {
+      await _sftpClient.stat(path, followLink: false);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Get file attributes.

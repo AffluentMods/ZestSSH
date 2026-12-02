@@ -180,12 +180,19 @@ FFI_PLUGIN_EXPORT PtyHandle *pty_create(PtyOptions *options)
             chdir(options->working_directory);
         }
 
-        int ok = execvp(options->executable, options->arguments);
+        execvp(options->executable, options->arguments);
 
-        if (ok < 0)
-        {
-            perror("execvp");
-        }
+        // Only reached where the program could not be started (it is not
+        // there, may not be run, or its interpreter is missing). This is
+        // the child: a copy of the whole process that called pty_create. It
+        // says why on the terminal and ends here, without running the exit
+        // handlers of the process it is a copy of. It must never go on into
+        // the code below, which is the parent's: it would return to the
+        // caller as a second copy of the app, holding every file and socket
+        // the app has open. 127 is what a shell answers for a command it
+        // could not start; the parent gets it as the exit status.
+        perror(options->executable);
+        _exit(127);
     }
 
     PtyHandle *handle = (PtyHandle *)malloc(sizeof(PtyHandle));

@@ -42,6 +42,7 @@ import 'package:zestssh/features/screens/session/screen_shell_service.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
 import 'package:zestssh/features/shortcuts/shortcut_hints.dart';
 import 'package:zestssh/features/shortcuts/shortcut_key.dart';
+import 'package:zestssh/features/scripting/script_service.dart';
 import 'package:zestssh/features/snippets/run_snippet.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart';
@@ -51,6 +52,7 @@ import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
+import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
@@ -147,7 +149,7 @@ String paletteSplitKeyLabel({TargetPlatform? platform}) {
 
 /// What a row is: a host connected to lately (with nothing typed), a host, an
 /// action or a snippet. Each has its section.
-enum _RowKind { recent, host, action, snippet }
+enum _RowKind { recent, host, action, snippet, script }
 
 /// A single rendered palette row. Deliberately palette-local (not the shared
 /// [CommandPaletteItem]) so a host's and a snippet's rows have somewhere to
@@ -169,10 +171,14 @@ class _Row {
     this.onSplit,
     this.fuzzy = const [],
     this.whole = const [],
+    this.keepsOpen = false,
   });
 
   final String id;
   final _RowKind kind;
+
+  /// Enter changes what the palette lists (Run script: the scripts alone) rather than closing it.
+  final bool keepsOpen;
 
   /// The name as shown: an action's, a snippet's, a host's (masked while a
   /// screen is recorded, as its row shows it).
@@ -419,10 +425,29 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     ];
   }
 
+  /// The person's scripts (5.0, step 3): Squeezed's, so none without it (Run script says what it
+  /// takes). Each runs as every script runs ([startScript]).
+  List<_Row> _buildScripts(List<SavedScript> scripts) {
+    if (!ref.read(isProProvider)) return const [];
+    return [
+      for (final s in scripts)
+        _Row(
+          id: 'script_${s.id}',
+          kind: _RowKind.script,
+          icon: LucideIcons.fileCode,
+          title: s.name,
+          subtitle: (s.description ?? '').trim().isNotEmpty ? _firstLine(s.description!) : _firstLine(s.source),
+          subtitleMono: (s.description ?? '').trim().isEmpty,
+          fuzzy: [s.name, s.description],
+          onSelect: () => _runScript(s),
+        ),
+    ];
+  }
+
   List<_Row> _buildActions() {
     // The desktop shell injects its context-aware action set, which REPLACES
     // the built-in list. Map them straight through: each keeps its
-    // accelerator and what it does.
+    // accelerator and what it does. Run script is there either way.
     final injected = widget.injectedActions;
     if (injected != null) {
       return [
@@ -438,9 +463,36 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
             whole: [it.subtitle],
             onSelect: it.onSelect,
           ),
+        _runScriptAction(),
       ];
     }
-    return _builtInActions();
+    return [..._builtInActions(), _runScriptAction()];
+  }
+
+  /// Run script (5.0): lists the scripts alone (as `!` first does); without Squeezed, the upgrade
+  /// page, which says what scripts are.
+  _Row _runScriptAction() {
+    final l10n = AppLocalizations.of(context)!;
+    final squeezed = ref.read(isProProvider);
+    return _Row(
+      id: 'action_run_script',
+      kind: _RowKind.action,
+      icon: LucideIcons.fileCode,
+      title: l10n.paletteRunScript,
+      subtitle: l10n.paletteDescRunScript,
+      fuzzy: [l10n.paletteRunScript],
+      whole: [l10n.paletteDescRunScript],
+      keepsOpen: squeezed,
+      onSelect: squeezed
+          ? () {
+              _controller.value = const TextEditingValue(text: '!', selection: TextSelection.collapsed(offset: 1));
+              setState(() => _selectedIndex = 0);
+            }
+          : () {
+              final router = GoRouter.of(context);
+              router.push(Routes.upgrade);
+            },
+    );
   }
 
   /// The actions that name what was typed: "Open web-01 in SFTP" for the
@@ -607,6 +659,13 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
         listOptions: listOptionsFrom(session));
   }
 
+  // ── Script execution ────────────────────────────────────────────
+
+  Future<void> _runScript(SavedScript script) async {
+    // The palette is already popped: the app's navigator shows the plan, the questions and the run.
+    await startScript(Navigator.of(context, rootNavigator: true).context, script);
+  }
+
   // ── Filtering ───────────────────────────────────────────────────
 
   /// Split a `>` / `#` / `@` prefix off the raw text. Returns the restricted
@@ -615,6 +674,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     if (raw.startsWith('>')) return (_RowKind.action, raw.substring(1).trim());
     if (raw.startsWith('#')) return (_RowKind.snippet, raw.substring(1).trim());
     if (raw.startsWith('@')) return (_RowKind.host, raw.substring(1).trim());
+    if (raw.startsWith('!')) return (_RowKind.script, raw.substring(1).trim());
     return (null, raw.trim());
   }
 
@@ -626,6 +686,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
         const <ConnectionWithDetails>[];
     final snippets =
         ref.read(snippetsProvider).valueOrNull ?? const <Snippet>[];
+    final scripts = ref.read(savedScriptsProvider).valueOrNull ?? const <SavedScript>[];
     final open = openSessionCountsOf(ref.read(activeSessionsProvider));
 
     if (query.isEmpty) {
@@ -638,6 +699,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
             ...(recent.isNotEmpty ? recent : _buildHosts(cwds, open, l10n)),
             ..._buildActions(),
             ..._buildSnippets(snippets),
+            ..._buildScripts(scripts),
           ];
         case _RowKind.host || _RowKind.recent:
           return _buildHosts(cwds, open, l10n);
@@ -645,6 +707,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
           return _buildActions();
         case _RowKind.snippet:
           return _buildSnippets(snippets);
+        case _RowKind.script:
+          return _buildScripts(scripts);
       }
     }
 
@@ -655,6 +719,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       if (mode == null || mode == _RowKind.action)
         ...[..._namedActions(hosts, cwds, query, l10n), ..._rank(_buildActions(), query)].take(cap),
       if (mode == null || mode == _RowKind.snippet) ..._rank(_buildSnippets(snippets), query).take(cap),
+      if (mode == null || mode == _RowKind.script) ..._rank(_buildScripts(scripts), query).take(cap),
     ];
   }
 
@@ -769,7 +834,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   /// press (with no prefix left) closes the palette.
   void _handleEscape() {
     final text = _controller.text;
-    if (text.startsWith('>') || text.startsWith('#') || text.startsWith('@')) {
+    if (text.startsWith('>') || text.startsWith('#') || text.startsWith('@') || text.startsWith('!')) {
       final rest = text.substring(1);
       _controller.value = TextEditingValue(
         text: rest,
@@ -784,6 +849,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   void _dismiss() => Navigator.of(context).pop();
 
   void _select(_Row row) {
+    if (row.keepsOpen) return row.onSelect();
     _dismiss();
     row.onSelect();
   }
@@ -838,6 +904,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     ref.watch(activeSessionsProvider);
     ref.watch(connectionsWithDetailsProvider);
     ref.watch(snippetsProvider);
+    ref.watch(savedScriptsProvider);
+    ref.watch(isProProvider);
 
     final l10n = AppLocalizations.of(context)!;
     final rawText = _controller.text;
@@ -906,7 +974,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
                         cursorColor: ZestTokens.brand,
                         onChanged: (_) => setState(() => _selectedIndex = 0),
                         decoration: InputDecoration(
-                          hintText: l10n.zestPaletteHint,
+                          hintText: ref.watch(isProProvider) ? l10n.zestPaletteHintScripts : l10n.zestPaletteHint,
                           hintStyle: TextStyle(fontSize: 16, color: ZestTokens.textTertiary),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
@@ -1086,6 +1154,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
         _RowKind.host => l10n.zestPaletteConnections,
         _RowKind.snippet => l10n.zestPaletteSnippets,
         _RowKind.action => l10n.zestPaletteActions,
+        _RowKind.script => l10n.zestPaletteScripts,
       };
 }
 

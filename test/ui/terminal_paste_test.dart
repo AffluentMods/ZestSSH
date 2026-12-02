@@ -139,7 +139,6 @@ void main() {
         'lib/ui/screens/desktop/widgets/desktop_terminal_area.dart',
         'lib/ui/screens/tmux/tmux_workspace.dart',
         'lib/ui/screens/replay/session_replay_screen.dart',
-        'lib/main.dart',
         'lib/ui/screens/terminal/terminal_screen.dart',
       ]) {
         final source = read(path);
@@ -148,6 +147,14 @@ void main() {
         expect(source, contains('_copyOnRelease.up('), reason: path);
         expect(source, isNot(contains('& kSecondaryButton != 0) return;')), reason: path);
       }
+      // A terminal window of its own (the old tear-off's terminal in main.dart is gone): each of its
+      // terminals has its own, and copies where the setting it was handed says so.
+      final window = read('lib/features/terminal_windows/terminal_window_app.dart');
+      expect(window, contains('  final CopyOnRelease copyOnRelease = CopyOnRelease();\n'));
+      expect(window, contains('        m.copyOnRelease.down(e);\n'));
+      expect(window,
+          contains('        if (m.copyOnRelease.up(e) && look.copyOnSelect) copySelectionAndClear(m.terminal, m.controller);\n'));
+      expect(read('lib/main.dart'), isNot(contains('TerminalView(')), reason: 'no terminal is drawn there any more');
       expect(
           read('lib/ui/screens/terminal/terminal_screen.dart'),
           contains('        if (_copyOnRelease.up(event)) {\n'

@@ -161,6 +161,12 @@ pub enum X11Event {
     /// Send text to the server's clipboard: UTF-8 through the extended clipboard when the server
     /// has it, else Latin-1 (other characters become '?').
     CopyText(String),
+    /// Whether this device's clipboard is shared with the server from now on. Off: the text
+    /// last given with [X11Event::CopyText] is wiped, the server is told there is none (where it
+    /// was only told there is some), and its requests are answered with no text; text given
+    /// meanwhile is not kept. On again: text given from then on is kept and given as before.
+    /// A client shares until it is told otherwise.
+    ShareClipboard(bool),
     /// A key with its keysym and its XT scancode (extended keys with 0x80 set: 0xE0 0x4D is
     /// 0xCD): QEMU's extended key event once the server confirmed it ([VncEvent::QemuKeyEvents]),
     /// else a plain key event with the keysym.

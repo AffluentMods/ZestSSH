@@ -5,6 +5,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/orchards/guardrails.dart' show hostAllowsIn, keyVaultsOnRouteIn;
+import 'package:zestssh/features/orchards/record/orchard_record.dart' show CrateSwitches;
+import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart' show teamLogCrateIn;
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
@@ -108,6 +111,31 @@ void main() {
     await fromServer('host', 'nas', view, () => insertHost('nas'));
     final copy = await hosts.duplicate(await host('nas'), label: 'nas (copy)');
     expect(await CratePlacement(db).crateOf('host', copy), ops);
+  });
+
+  test("a copy that goes where new items go keeps its source's key, and that key's Crate's rules go with it: "
+      'SFTP, port forwarding and session logs as its Crate has them', () async {
+    await openOrchard();
+    cruds();
+    // The source's Crate: SFTP and port forwarding off, sessions logged.
+    // Where new items go: both on.
+    await db.customStatement('UPDATE orchard_crates SET switches = \'["connect"]\' WHERE crate_id = ?', [view]);
+    await db.customStatement(
+        'UPDATE orchard_crates SET switches = \'["add","connect","edit","forward","reveal","sftp"]\' WHERE crate_id = ?',
+        [ops]);
+    await fromServer('key', 'k-db', view, () => db.into(db.identities).insert(IdentitiesCompanion.insert(
+        id: 'k-db', label: 'db key', username: 'deploy', authMethod: 'publicKey', createdAt: DateTime(2026, 10, 24))));
+    await fromServer('host', 'nas', view, () async {
+      await insertHost('nas');
+      await db.customStatement("UPDATE connections SET identity_id = 'k-db' WHERE id = 'nas'");
+    });
+    final copy = await hosts.duplicate(await host('nas'), label: 'nas (copy)');
+    expect(await CratePlacement(db).crateOf('host', copy), ops);
+    expect((await host(copy)).identityId, 'k-db');
+    expect(await keyVaultsOnRouteIn(db, copy), {view});
+    expect(await hostAllowsIn(db, copy, CrateSwitches.sftp), isFalse);
+    expect(await hostAllowsIn(db, copy, CrateSwitches.forward), isFalse);
+    expect(await teamLogCrateIn(db, copy, (crate) async => crate == view), view);
   });
 
   test('a refused copy leaves nothing behind', () async {

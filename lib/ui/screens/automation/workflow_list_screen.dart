@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/features/automation/widgets/workflow_events_section.dart' show confirmTurnOffWorkflowEvents;
 import 'package:zestssh/features/automation/workflow_run_gate.dart';
+import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
+import 'package:zestssh/providers/core_providers.dart' show activeSpaceProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/models/workflow.dart';
@@ -331,11 +334,25 @@ class _WorkflowCard extends ConsumerWidget {
                   ),
                   const SizedBox(width: 8),
 
-                  // Schedule badge - all workflows are manual/externally-triggered
-                  _Badge(
-                    icon: LucideIcons.pointer,
-                    label: l10n.workflowListManual,
-                  ),
+                  // One that starts by itself on events says so, and a tap on that
+                  // turns it off (asked first); every other is run by hand or from outside.
+                  if (workflow.onEvents.any((t) => t.enabled) && ref.watch(activeSpaceProvider) is! OrchardSpace)
+                    Flexible(
+                      child: InkWell(
+                        key: ValueKey('workflow-events-off-${workflow.id}'),
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () async {
+                          if (!await confirmTurnOffWorkflowEvents(context, workflow.name)) return;
+                          await ref.read(workflowsProvider.notifier).turnOffEvents(workflow.id);
+                        },
+                        child: _Badge(icon: LucideIcons.zap, label: l10n.wfEventsListBadge, shrinks: true),
+                      ),
+                    )
+                  else
+                    _Badge(
+                      icon: LucideIcons.pointer,
+                      label: l10n.workflowListManual,
+                    ),
 
                   const Spacer(),
 
@@ -415,17 +432,19 @@ class _WorkflowCard extends ConsumerWidget {
 class _Badge extends StatelessWidget {
   final IconData icon;
   final String label;
-  final Color? color;
+
+  /// Its words may be cut to the room it has (it stands in a Flexible).
+  final bool shrinks;
 
   const _Badge({
     required this.icon,
     required this.label,
-    this.color,
+    this.shrinks = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? AppColors.onSurfaceDim;
+    final c = AppColors.onSurfaceDim;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -437,10 +456,20 @@ class _Badge extends StatelessWidget {
         children: [
           Icon(icon, size: 12, color: c),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.w500),
-          ),
+          if (shrinks)
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.w500),
+              ),
+            )
+          else
+            Text(
+              label,
+              style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.w500),
+            ),
         ],
       ),
     );

@@ -86,3 +86,10 @@ debug-symbols/
 
 # Git-Bash / Cygwin crash dumps
 *.stackdump
+
+# The ZestSSH Host's RDP server (host/rdp, version B), built where it is
+/host/rdp/target/
+# The ZestSSH Host's MSI build (host/windows/build.ps1)
+/host/windows/out/
+# The ZestSSH Host's Linux packages (host/linux/build.sh)
+/host/linux/out/

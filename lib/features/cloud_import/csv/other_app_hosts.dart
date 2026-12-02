@@ -1,4 +1,5 @@
 import 'package:xml/xml.dart';
+import 'package:zestssh/features/hosts/proxy_import.dart';
 import 'package:zestssh/features/cloud_import/cloud_machine.dart' show cleanCloudText;
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/paste_list.dart';
@@ -250,14 +251,18 @@ CsvHostFile readPuttyRegHosts(String text) {
       host = host.substring(atSign + 1);
     }
     final port = found['PortNumber'];
-    rows.add(importedHostRow(
+    // Its proxy (5.0); a line of the note where the app does not take it.
+    final proxied = proxyFromPutty(found);
+    final row = importedHostRow(
       line: at,
       name: session,
       host: host,
       port: port == null ? null : int.tryParse(port, radix: 16),
       user: user,
       protocol: protocol,
-    ));
+      proxy: proxied.proxy?.encode(),
+    );
+    rows.add(proxied.noteLine == null ? row : row.withNote(proxied.noteLine!));
   }
 
   final lines = text.split(RegExp(r'\r\n|\r|\n'));
@@ -543,7 +548,12 @@ CsvHostFile readWinScpHosts(String text) {
     }
     final parts = session.split('/').map(decode).where((p) => p.trim().isNotEmpty).toList();
     final user = found['UserName'];
-    rows.add(importedHostRow(
+    // Its proxy (5.0), for an SFTP host: WinSCP keeps PuTTY's fields, in
+    // decimal and encoded as its values are.
+    final proxied = taken.protocol == 'sftp'
+        ? proxyFromPutty({for (final e in found.entries) e.key: decode(e.value)}, decimal: true)
+        : (proxy: null, jumpHost: null, noteLine: null);
+    final row = importedHostRow(
       line: at,
       name: parts.isEmpty ? host : parts.last,
       host: decode(host),
@@ -552,7 +562,9 @@ CsvHostFile readWinScpHosts(String text) {
       group: parts.length > 1 ? parts.sublist(0, parts.length - 1).join(' / ') : null,
       protocol: taken.protocol,
       wasPlainFtp: taken.wasPlain,
-    ));
+      proxy: proxied.proxy?.encode(),
+    );
+    rows.add(proxied.noteLine == null ? row : row.withNote(proxied.noteLine!));
   }
 
   final lines = text.split(RegExp(r'\r\n|\r|\n'));

@@ -1,13 +1,23 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/widgets.dart' show Axis;
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/features/screens/session/screen_target.dart' show XProgramTarget;
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/work_tab.dart';
 import 'package:zestssh/features/sftp/sftp_pane_paths.dart';
+import 'package:zestssh/utils/error_kind.dart';
 
 const _uuid = Uuid();
 
 /// The row of `local_state` that holds a profile's saved tab groups.
 const String kSavedTabGroupsKey = 'desktop_saved_tab_groups';
+
+/// Where a stored list of saved tab groups that could not be read whole is
+/// kept aside, before anything is saved over it: this prefix and a digest of
+/// the value, so the same value is kept once.
+const String kSavedTabGroupsUnreadablePrefix = 'desktop_saved_tab_groups_unreadable_';
 
 /// A snapshot of a single [WorkTab] where every session id in the pane tree
 /// has been replaced with its underlying connection id, so the layout can be
@@ -39,20 +49,43 @@ class TabSnapshot {
   /// never part of the sync blob.
   final Map<String, SftpPanePaths> panePaths;
 
+  /// The terminal window of its own the tab was in as the app closed, by
+  /// that window's number (2 and up: tabs with the same number shared a
+  /// window); null for a tab of the main window. Only the open tabs kept
+  /// for the next start say it: a saved workspace's tabs never do.
+  final int? window;
+
+  /// How the sessions of a pane were opened where it was not as their host
+  /// opens by default (signed in as another of its accounts, an X program,
+  /// a console, files only), keyed by the leaf id in [paneTreeOfConnIds]
+  /// as [panePaths] is: each pane's, in the order of its sessions, matched
+  /// to them by host. An entry that says nothing more than its host
+  /// ([SessionLaunch.isDefault]) holds the place of a session opened as its
+  /// host opens. A pane not in it opens its hosts as they open now, as every
+  /// pane of a workspace saved before did.
+  final Map<String, List<SessionLaunch>> launches;
+
   const TabSnapshot({
     this.customName,
     this.colorIndex,
     required this.paneTreeOfConnIds,
     this.panePaths = const {},
+    this.window,
+    this.launches = const {},
   });
 
   Map<String, dynamic> toJson() => {
         if (customName != null) 'customName': customName,
         if (colorIndex != null) 'colorIndex': colorIndex,
+        if (window != null) 'window': window,
         'paneTree': paneTreeOfConnIds.toJson(),
         if (panePaths.isNotEmpty)
           'panePaths': {
             for (final e in panePaths.entries) e.key: e.value.toJson(),
+          },
+        if (launches.isNotEmpty)
+          'launches': {
+            for (final e in launches.entries) e.key: [for (final l in e.value) l.toJson()],
           },
       };
 
@@ -67,14 +100,125 @@ class TabSnapshot {
         if (p != null) paths['${e.key}'] = p;
       }
     }
+    final launches = <String, List<SessionLaunch>>{};
+    final rawLaunches = json['launches'];
+    if (rawLaunches is Map) {
+      for (final e in rawLaunches.entries) {
+        final list = e.value;
+        if (list is! List) continue;
+        final read = [for (final l in list) ?SessionLaunch.fromJson(l)];
+        if (read.isNotEmpty) launches['${e.key}'] = read;
+      }
+    }
+    final window = json['window'];
     return TabSnapshot(
       customName: json['customName'] as String?,
       colorIndex: (json['colorIndex'] as num?)?.toInt(),
       paneTreeOfConnIds: tree,
       panePaths: paths,
+      // (A window's number is 2 or more; anything else is the main window.)
+      window: window is int && window >= 2 && window < 1000 ? window : null,
+      launches: launches,
     );
   }
 }
+
+/// How one session of a workspace's pane was opened, where it was not as its
+/// [host] opens by default: signed in as another of the host's accounts
+/// ([account], an identity id), an X program on it ([xProgram]), the console
+/// of the Proxmox guest it was imported from ([console]), or its files only
+/// ([files]). What a launch opens again; one it cannot ([unreadable], a kind
+/// a newer version saved) is not opened another way in its place.
+class SessionLaunch {
+  const SessionLaunch({
+    required this.host,
+    this.account,
+    this.xProgram,
+    this.console = false,
+    this.files = false,
+    this.unreadable = false,
+  });
+
+  /// The connection id of the session's host.
+  final String host;
+  final String? account;
+  final XProgramTarget? xProgram;
+  final bool console;
+  final bool files;
+
+  /// Saved as something this version cannot open again as it was.
+  final bool unreadable;
+
+  /// Nothing to keep: the host opens as it does by default.
+  bool get isDefault => account == null && xProgram == null && !console && !files && !unreadable;
+
+  Map<String, dynamic> toJson() => {
+        'host': host,
+        if (account != null) 'account': account,
+        if (xProgram != null) 'x': {'program': xProgram!.program, 'width': xProgram!.width, 'height': xProgram!.height},
+        if (console) 'console': true,
+        if (files) 'files': true,
+        if (unreadable) 'unreadable': true,
+      };
+
+  /// What [json] saved, or null where it names no host. A kind it does not
+  /// know, or an X program it cannot read, is [unreadable].
+  static SessionLaunch? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final host = json['host'];
+    if (host is! String || host.isEmpty) return null;
+    const known = {'host', 'account', 'x', 'console', 'files', 'unreadable'};
+    var unreadable = json['unreadable'] == true || json.keys.any((k) => !known.contains(k));
+    final account = json['account'];
+    XProgramTarget? xProgram;
+    final x = json['x'];
+    if (x != null) {
+      try {
+        final m = x as Map;
+        xProgram = XProgramTarget(m['program'] as String, (m['width'] as num).toInt(), (m['height'] as num).toInt());
+      } catch (_) {
+        unreadable = true;
+      }
+    }
+    return SessionLaunch(
+      host: host,
+      account: account is String && account.isNotEmpty ? account : null,
+      xProgram: xProgram,
+      console: json['console'] == true,
+      files: json['files'] == true,
+      unreadable: unreadable,
+    );
+  }
+}
+
+/// The ways each pane of [liveTree] (a LIVE tree, snapshot with `keepIds:
+/// true`) had its sessions opened, keyed by leaf id, in the order of its
+/// sessions ([TabSnapshot.launches]). Only a pane with a session not opened
+/// by default is kept, and then with an entry for every session [launchOf]
+/// knows, a default one ([SessionLaunch.isDefault]) included: a pane stacking
+/// the host's own account and another of its accounts reopens each in its
+/// place (with the default one left out, the other account went to the
+/// first session on the host).
+Map<String, List<SessionLaunch>> collectLaunches(
+  PaneNode liveTree,
+  SessionLaunch? Function(String sessionId) launchOf,
+) {
+  final out = <String, List<SessionLaunch>>{};
+  for (final leaf in liveTree.allLeaves) {
+    if (leaf.isPlaceholder) continue;
+    final list = [
+      for (final sid in leaf.sessionIds) ?launchOf(sid),
+    ];
+    if (list.any((l) => !l.isDefault)) out[leaf.id] = list;
+  }
+  return out;
+}
+
+/// The entries of [all] for the leaves of [tree].
+Map<String, List<SessionLaunch>> _launchesOf(PaneNode tree, Map<String, List<SessionLaunch>> all) => {
+      for (final leaf in tree.allLeaves)
+        if (all[leaf.id] != null) leaf.id: all[leaf.id]!,
+    };
 
 /// [tabs] without the hosts [connIds] (the Telnet hosts of the last run that
 /// the person would not reopen): each leaves the panes it is a tab of, a pane
@@ -101,6 +245,8 @@ class TabSnapshot {
             colorIndex: tab.colorIndex,
             paneTreeOfConnIds: tree,
             panePaths: tab.panePaths,
+            window: tab.window,
+            launches: tab.launches,
           ));
   }
   return (tabs: kept, activeTabIndex: active);
@@ -209,6 +355,48 @@ class SavedTabGroup {
   }
 }
 
+/// The saved tab groups in [raw] (the JSON kept under [kSavedTabGroupsKey]),
+/// each entry read on its own: one that cannot be read is left out and the
+/// others are kept. [damaged] says whether anything was left out, or the list
+/// could not be read at all; such a value is kept aside before it is
+/// written over ([kSavedTabGroupsUnreadablePrefix]). [leftOut] is how many
+/// entries were left out (0 where the list could not be read at all), and
+/// [kind] what was wrong, by kind only (never the content), where anything
+/// was.
+({List<SavedTabGroup> groups, bool damaged, int leftOut, String? kind}) readSavedTabGroups(String? raw) {
+  if (raw == null) return (groups: const [], damaged: false, leftOut: 0, kind: null);
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException {
+    return (groups: const [], damaged: true, leftOut: 0, kind: 'the list is not JSON (FormatException)');
+  }
+  if (decoded is! List) return (groups: const [], damaged: true, leftOut: 0, kind: 'the stored value is not a list');
+  final groups = <SavedTabGroup>[];
+  var leftOut = 0;
+  String? kind;
+  for (final entry in decoded) {
+    SavedTabGroup? group;
+    try {
+      group = entry is Map<String, dynamic> ? SavedTabGroup.fromJson(entry) : null;
+      if (group == null) kind ??= entry is Map ? 'an entry lacks what a workspace needs' : 'an entry is not an object';
+    } catch (e) {
+      group = null;
+      kind ??= 'an entry could not be read (${errorKind(e)})';
+    }
+    if (group == null) {
+      leftOut++;
+    } else {
+      groups.add(group);
+    }
+  }
+  return (groups: groups, damaged: leftOut > 0, leftOut: leftOut, kind: kind);
+}
+
+/// The key [raw] is kept aside under when it cannot be read whole.
+String savedTabGroupsUnreadableKey(String raw) =>
+    '$kSavedTabGroupsUnreadablePrefix${crypto.sha256.convert(utf8.encode(raw)).toString().substring(0, 16)}';
+
 /// A soft-deleted workspace held for the undo window, remembering the list
 /// position so a restore lands it back where it was (keeping its Ctrl+1..9
 /// launch shortcut).
@@ -230,6 +418,7 @@ List<TabSnapshot>? captureTabsAsSnapshots(
   List<WorkTab> tabs,
   String? Function(String sessionId) sessionToConn, {
   SftpPanePaths? Function(String sessionId)? panePathsFor,
+  SessionLaunch? Function(String sessionId)? launchOf,
 }) {
   final out = <TabSnapshot>[];
   for (final tab in tabs) {
@@ -244,6 +433,7 @@ List<TabSnapshot>? captureTabsAsSnapshots(
       panePaths: panePathsFor == null
           ? const {}
           : collectPanePaths(tab.paneTree, panePathsFor),
+      launches: launchOf == null ? const {} : collectLaunches(tab.paneTree, launchOf),
     ));
   }
   return out.isEmpty ? null : out;
@@ -263,6 +453,7 @@ List<TabSnapshot>? capturePanesAsSnapshots(
   String? Function(String sessionId) sessionToConn, {
   Set<String>? keep,
   SftpPanePaths? Function(String sessionId)? panePathsFor,
+  SessionLaunch? Function(String sessionId)? launchOf,
 }) {
   final out = <TabSnapshot>[];
   for (final tab in tabs) {
@@ -276,13 +467,15 @@ List<TabSnapshot>? capturePanesAsSnapshots(
     };
     final pruned = _withoutLeavesOutside(tab.paneTree, kept);
     if (pruned == null || pruned.allLeaves.every((l) => l.isPlaceholder)) continue;
-    final tree = mapPaneTreeIds(_withSessionsThatMap(pruned, sessionToConn), sessionToConn, keepIds: true);
+    final mapped = _withSessionsThatMap(pruned, sessionToConn);
+    final tree = mapPaneTreeIds(mapped, sessionToConn, keepIds: true);
     if (tree == null) continue;
     out.add(TabSnapshot(
       customName: tab.customName,
       colorIndex: tab.colorIndex,
       paneTreeOfConnIds: tree,
       panePaths: panePathsFor == null ? const {} : collectPanePaths(pruned, panePathsFor),
+      launches: launchOf == null ? const {} : collectLaunches(mapped, launchOf),
     ));
   }
   return out.isEmpty ? null : out;
@@ -315,6 +508,7 @@ PaneNode _withSessionsThatMap(PaneNode tree, String? Function(String sessionId) 
 /// following them.
 TabSnapshot _withNewLeafIds(TabSnapshot tab, bool Function(String leafId) renew) {
   final paths = <String, SftpPanePaths>{...tab.panePaths};
+  final launches = <String, List<SessionLaunch>>{...tab.launches};
   PaneNode walk(PaneNode node) {
     if (node is PaneLeaf) {
       if (!renew(node.id)) return node;
@@ -323,6 +517,8 @@ TabSnapshot _withNewLeafIds(TabSnapshot tab, bool Function(String leafId) renew)
           : PaneLeaf(sessionIds: node.sessionIds, activeIndex: node.activeIndex, type: node.type);
       final remembered = paths.remove(node.id);
       if (remembered != null) paths[fresh.id] = remembered;
+      final launched = launches.remove(node.id);
+      if (launched != null) launches[fresh.id] = launched;
       return fresh;
     }
     if (node is PaneSplit) return node.copyWith(first: walk(node.first), second: walk(node.second));
@@ -335,6 +531,7 @@ TabSnapshot _withNewLeafIds(TabSnapshot tab, bool Function(String leafId) renew)
     colorIndex: tab.colorIndex,
     paneTreeOfConnIds: tree,
     panePaths: paths,
+    launches: launches,
   );
 }
 
@@ -354,6 +551,7 @@ List<TabSnapshot> withoutEmptyPlaces(List<TabSnapshot> tabs) => [
               ) ??
               tab.paneTreeOfConnIds,
           panePaths: tab.panePaths,
+          launches: tab.launches,
         ),
     ];
 
@@ -432,7 +630,9 @@ List<TabSnapshot> withPanesNotOpen(List<TabSnapshot> saved, List<TabSnapshot> op
       out.add(open[at]);
       return out.length - 1;
     });
-    if (was.notOpen.isNotEmpty) out[place] = _withPanesAdded(out[place], was.notOpen, was.tab.panePaths);
+    if (was.notOpen.isNotEmpty) {
+      out[place] = _withPanesAdded(out[place], was.notOpen, was.tab.panePaths, was.tab.launches);
+    }
   }
   for (var i = 0; i < open.length; i++) {
     if (!placed.containsKey(i)) out.add(open[i]);
@@ -447,7 +647,12 @@ List<TabSnapshot> withPanesNotOpen(List<TabSnapshot> saved, List<TabSnapshot> op
 
 /// [tab] with [panes] in its empty places, and what is left of them beside
 /// what it holds, keeping each one's remembered folders from [paths].
-TabSnapshot _withPanesAdded(TabSnapshot tab, List<PaneLeaf> panes, Map<String, SftpPanePaths> paths) {
+TabSnapshot _withPanesAdded(
+  TabSnapshot tab,
+  List<PaneLeaf> panes,
+  Map<String, SftpPanePaths> paths,
+  Map<String, List<SessionLaunch>> launches,
+) {
   final rest = [...panes];
   PaneNode fill(PaneNode node) {
     if (node is PaneLeaf) return node.isPlaceholder && rest.isNotEmpty ? rest.removeAt(0) : node;
@@ -476,6 +681,11 @@ TabSnapshot _withPanesAdded(TabSnapshot tab, List<PaneLeaf> panes, Map<String, S
       ...tab.panePaths,
       for (final pane in panes)
         if (paths[pane.id] != null) pane.id: paths[pane.id]!,
+    },
+    launches: {
+      ...tab.launches,
+      for (final pane in panes)
+        if (launches[pane.id] != null) pane.id: launches[pane.id]!,
     },
   );
 }
@@ -529,6 +739,9 @@ List<TabSnapshot> rebuildWorkspaceTabs({
   final allPaths = <String, SftpPanePaths>{
     for (final tab in original.tabs) ...tab.panePaths,
   };
+  final allLaunches = <String, List<SessionLaunch>>{
+    for (final tab in original.tabs) ...tab.launches,
+  };
 
   // Each tab's tree with its removed panes taken out, in the tabs' order.
   final pruned = <(TabSnapshot, PaneNode)>[];
@@ -564,15 +777,22 @@ List<TabSnapshot> rebuildWorkspaceTabs({
         ratio: before / (before + extra.length),
       );
     }
-    out.add(_snapshotOf(rebuilt, tab.customName, tab.colorIndex, allPaths));
+    out.add(_snapshotOf(rebuilt, tab.customName, tab.colorIndex, allPaths, allLaunches));
   }
   if (cursor < orderedLeaves.length) {
-    out.add(_snapshotOf(linearSplitOf(orderedLeaves.sublist(cursor)), null, null, allPaths));
+    out.add(_snapshotOf(linearSplitOf(orderedLeaves.sublist(cursor)), null, null, allPaths, allLaunches));
   }
   return out;
 }
 
-TabSnapshot _snapshotOf(PaneNode tree, String? name, int? color, Map<String, SftpPanePaths> paths) => TabSnapshot(
+TabSnapshot _snapshotOf(
+  PaneNode tree,
+  String? name,
+  int? color,
+  Map<String, SftpPanePaths> paths,
+  Map<String, List<SessionLaunch>> launches,
+) =>
+    TabSnapshot(
       customName: name,
       colorIndex: color,
       paneTreeOfConnIds: tree,
@@ -580,6 +800,7 @@ TabSnapshot _snapshotOf(PaneNode tree, String? name, int? color, Map<String, Sft
         for (final leaf in tree.allLeaves)
           if (paths[leaf.id] != null) leaf.id: paths[leaf.id]!,
       },
+      launches: _launchesOf(tree, launches),
     );
 
 /// [tree] with only the leaves whose ids are in [keep]: a split one side of

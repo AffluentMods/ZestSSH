@@ -21,7 +21,8 @@ import 'package:zestssh/utils/error_translator.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/services/account/device_sessions.dart';
 import 'package:zestssh/services/account_secrets.dart';
-import 'package:zestssh/services/profiles/keychain.dart';
+import 'package:zestssh/services/profiles/keychain.dart';
+import 'package:zestssh/utils/error_kind.dart';
 
 // App version for the X-Client-Version header, so the backend's write-verification
 // log-only phase can tell an old/misbehaving client from a stolen-token attack.
@@ -198,6 +199,32 @@ class ZestServerBackend implements SyncBackend {
 
   static String _truncate(String s) =>
       s.length > 240 ? '${s.substring(0, 240)}…' : s;
+
+  /// [read] of the answer of 200 to [what] ("Pull", "Status check"). An
+  /// answer not in the form read (a field missing or of another type, text
+  /// that is not JSON, base64 that is not) is said as one that could not be
+  /// read, with what was wrong kept for the details: read with unguarded
+  /// casts, it failed as a TypeError, said as a failure on this device.
+  static T _readAnswer<T>(String what, T Function() read) {
+    try {
+      return read();
+    } on SyncException {
+      rethrow;
+    } catch (e) {
+      throw SyncException(gl10n.syncStoreAnswerUnreadable,
+          detail: "$what: the server's answer could not be read (${errorKind(e)}: ${_truncate('$e')})");
+    }
+  }
+
+  /// [body] as a JSON object, or an empty one where it is none.
+  static Map<String, dynamic> _objectOrEmpty(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
 
   static String _parseServerError(http.Response response) => _serverWords(response.statusCode, response.body);
 
@@ -445,10 +472,12 @@ class ZestServerBackend implements SyncBackend {
     );
 
     if (response.statusCode == 409) {
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      // The versions are for the details: an answer that does not say them
+      // is still the conflict it is.
+      final body = _objectOrEmpty(response.body);
       throw SyncConflictException(
-        serverVersion: body['server_version'] as int? ?? -1,
-        expectedVersion: body['expected_version'] as int? ?? -1,
+        serverVersion: body['server_version'] is int ? body['server_version'] as int : -1,
+        expectedVersion: body['expected_version'] is int ? body['expected_version'] as int : -1,
       );
     }
 
@@ -477,17 +506,20 @@ class ZestServerBackend implements SyncBackend {
       throw _answered('Push', response.statusCode, response.body);
     }
 
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    AppLogger.info('Sync push complete, version: ${body['version']}, '
-        'blob: ${encrypted.length} bytes');
-    final written = body['updated_at'];
-    return (
-      version: body['version'] as int,
-      blobSize: encrypted.length,
-      // (A server from before 3.0 does not say when; the device then learns
-      // it the next time it asks how the store stands.)
-      updatedAt: written is String ? DateTime.tryParse(written) : null,
-    );
+    return _readAnswer('Push', () {
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final version = body['version'] as int;
+      AppLogger.info('Sync push complete, version: $version, '
+          'blob: ${encrypted.length} bytes');
+      final written = body['updated_at'];
+      return (
+        version: version,
+        blobSize: encrypted.length,
+        // (A server from before 3.0 does not say when; the device then learns
+        // it the next time it asks how the store stands.)
+        updatedAt: written is String ? DateTime.tryParse(written) : null,
+      );
+    });
   }
 
   @override
@@ -505,27 +537,29 @@ class ZestServerBackend implements SyncBackend {
       throw _answered('Pull', response.statusCode, utf8.decode(response.bodyBytes, allowMalformed: true));
     }
 
-    final body = jsonDecode(utf8.decode(response.bodyBytes))
-        as Map<String, dynamic>;
-    return SyncPullResult(
-      encryptedData: base64Decode(body['encrypted_data'] as String),
-      salt: base64Decode(body['salt'] as String),
-      version: body['version'] as int,
-      updatedAt: DateTime.parse(body['updated_at'] as String),
-      wrappedDekPassword: body['wrapped_dek_password'] != null
-          ? base64Decode(body['wrapped_dek_password'] as String)
-          : null,
-      wrappedDekRecovery: body['wrapped_dek_recovery'] != null
-          ? base64Decode(body['wrapped_dek_recovery'] as String)
-          : null,
-      recoverySalt: body['recovery_salt'] != null
-          ? base64Decode(body['recovery_salt'] as String)
-          : null,
-      // A blob with no params predates the v2 default → treat as legacy 64 MB
-      // everywhere downstream, never the current 128 MB default.
-      argon2Params: (body['argon2_params'] as Map<String, dynamic>?) ??
-          SyncService.legacyArgon2Params,
-    );
+    return _readAnswer('Pull', () {
+      final body = jsonDecode(utf8.decode(response.bodyBytes))
+          as Map<String, dynamic>;
+      return SyncPullResult(
+        encryptedData: base64Decode(body['encrypted_data'] as String),
+        salt: base64Decode(body['salt'] as String),
+        version: body['version'] as int,
+        updatedAt: DateTime.parse(body['updated_at'] as String),
+        wrappedDekPassword: body['wrapped_dek_password'] != null
+            ? base64Decode(body['wrapped_dek_password'] as String)
+            : null,
+        wrappedDekRecovery: body['wrapped_dek_recovery'] != null
+            ? base64Decode(body['wrapped_dek_recovery'] as String)
+            : null,
+        recoverySalt: body['recovery_salt'] != null
+            ? base64Decode(body['recovery_salt'] as String)
+            : null,
+        // A blob with no params predates the v2 default → treat as legacy 64 MB
+        // everywhere downstream, never the current 128 MB default.
+        argon2Params: (body['argon2_params'] as Map<String, dynamic>?) ??
+            SyncService.legacyArgon2Params,
+      );
+    });
   }
 
   @override
@@ -558,8 +592,8 @@ class ZestServerBackend implements SyncBackend {
     );
 
     if (verifyResponse.statusCode == 200) {
-      final verifyBody =
-          jsonDecode(verifyResponse.body) as Map<String, dynamic>;
+      final verifyBody = _readAnswer(
+          'Recovery key check', () => jsonDecode(verifyResponse.body) as Map<String, dynamic>);
       if (verifyBody['valid'] != true) {
         throw const SyncRecoveryKeyWrongException();
       }
@@ -601,7 +635,7 @@ class ZestServerBackend implements SyncBackend {
       throw _answered('Status check', response.statusCode, response.body);
     }
 
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final body = _readAnswer('Status check', () => jsonDecode(response.body) as Map<String, dynamic>);
     // The HTTP Date header is the server's own wall clock - used to warn about a
     // skewed local clock that would corrupt newest-wins conflict resolution.
     DateTime? serverTime;
@@ -611,7 +645,7 @@ class ZestServerBackend implements SyncBackend {
         serverTime = HttpDate.parse(dateHeader).toUtc();
       } catch (_) {}
     }
-    return SyncStatus(
+    return _readAnswer('Status check', () => SyncStatus(
       hasData: body['has_data'] as bool,
       version: body['version'] as int,
       blobSize: body['blob_size'] as int,
@@ -622,7 +656,7 @@ class ZestServerBackend implements SyncBackend {
       serverTime: serverTime,
       // Older servers do not say; the Account screen then asks nothing of it.
       hasRecovery: body['has_recovery'] is bool ? body['has_recovery'] as bool : null,
-    );
+    ));
   }
 
   @override
@@ -643,8 +677,7 @@ class ZestServerBackend implements SyncBackend {
       throw _answered('Verification', response.statusCode, response.body);
     }
 
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    return body['valid'] as bool;
+    return _readAnswer('Verification', () => (jsonDecode(response.body) as Map<String, dynamic>)['valid'] as bool);
   }
 
   @override
@@ -662,8 +695,8 @@ class ZestServerBackend implements SyncBackend {
       throw _answered('Entitlement verification', response.statusCode, response.body);
     }
 
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    final hasCloudSync = body['has_cloud_sync'] as bool? ?? false;
+    final hasCloudSync = _readAnswer('Entitlement verification',
+        () => (jsonDecode(response.body) as Map<String, dynamic>)['has_cloud_sync'] as bool? ?? false);
     // Asked of the server, which reads the purchases again and remembers
     // what it found: a purchase made a moment ago counts from here on.
     if (!hasCloudSync) throw SyncHostingRequiredException(SyncFailure.hostingNotIncluded);

@@ -6,6 +6,13 @@
 // security review). The harness uses names no
 // ZestSSH uses: a ZestSSH that runs is never found, nor handed anything.
 // Skipped where no Visual Studio with the C++ tools is installed.
+//
+// The runner's utils.cpp is built in with it (Utf8FromUtf16, which turns a
+// command line's arguments and a handed-over link into UTF-8), with a
+// stand-in for the one Flutter header it includes: text that is not valid
+// UTF-16 made it ask for 4 GB of memory, on the app's main thread. And what a
+// start does while ZestSSH's setup replaces the app's files
+// (single_instance::SetupIsInstalling).
 
 import 'dart:io';
 
@@ -45,6 +52,11 @@ void main() {
       );
       addTearDown(() => dir.delete(recursive: true));
       final runner = p.absolute('windows', 'runner');
+      // utils.cpp calls into the Flutter library for one thing (a console's
+      // streams): a header of that name with nothing behind it.
+      File(p.join(dir.path, 'flutter_windows.h')).writeAsStringSync(
+        'inline void FlutterDesktopResyncOutputStreams() {}\r\n',
+      );
       final build = File(p.join(dir.path, 'build.cmd'))
         ..writeAsStringSync(
           [
@@ -52,9 +64,10 @@ void main() {
             'call "$vcvars" >nul',
             'cd /d "${dir.path}"',
             'cl /nologo /EHsc /std:c++17 /W4 /WX /wd4100 /DNOMINMAX /DUNICODE /D_UNICODE '
-                '/DZEST_SINGLE_INSTANCE_TEST /I "$runner" '
+                '/DZEST_SINGLE_INSTANCE_TEST /I "$runner" /I "${dir.path}" '
                 '"${p.absolute('test', 'windows_runner', 'single_instance_harness.cpp')}" '
-                '"${p.join(runner, 'single_instance.cpp')}" /Fe:harness.exe',
+                '"${p.join(runner, 'single_instance.cpp')}" '
+                '"${p.join(runner, 'utils.cpp')}" /Fe:harness.exe',
           ].join('\r\n'),
         );
       final built = await Process.run('cmd.exe', ['/d', '/c', build.path]);
@@ -65,9 +78,37 @@ void main() {
       ]).timeout(const Duration(minutes: 2));
       final said = '${run.stdout}';
       expect(run.exitCode, 0, reason: said);
+      expect(said, isNot(contains('FAILED')), reason: said);
+      for (final ok in [
+        'text is converted to UTF-8 as before',
+        'text that is not valid UTF-16 converts to nothing, with no memory to speak of asked for',
+        'a handed-over link that is not valid UTF-16 only shows the window',
+        'text longer than any command line is not converted',
+        'no setup is installing: a start goes on',
+        'while the setup holds its mutex a start is turned away',
+        'once the setup has let go of it a start goes on again',
+        "a setup's mutex this account may not open is seen all the same",
+      ]) {
+        expect(said, contains('ok: $ok'), reason: said);
+      }
       expect(
         said,
         contains('ok: a window of this very program takes the link'),
+      );
+      // ssh:// links (5.0): picked from the command line and handed on as
+      // zestssh:// ones are, the scheme in any case; no other scheme.
+      expect(
+        said,
+        contains(
+          'ok: a zestssh:// or ssh:// link is picked from the command line, no other',
+        ),
+      );
+      expect(said, contains('ok: a handed-over ssh:// link goes on to Dart'));
+      expect(
+        said,
+        contains(
+          'ok: a handed-over link of another scheme only shows the window',
+        ),
       );
       expect(
         said,

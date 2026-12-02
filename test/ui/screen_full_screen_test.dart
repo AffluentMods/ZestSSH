@@ -23,6 +23,7 @@ import 'package:zestssh/features/screens/session/screen_target.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
 import 'package:zestssh/features/screens/model/screen_view_size.dart';
 import 'package:zestssh/features/screens/view/screen_full_screen.dart';
+import 'package:zestssh/features/screens/view/screen_pull_tab.dart';
 import 'package:zestssh/features/screens/view/screen_view.dart';
 import 'package:zestssh/features/screens/view/screen_viewport.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
@@ -310,8 +311,8 @@ void main() {
   });
 
   testWidgets('the handle on the right edge: in the room beside the picture, never over it, faint until the pointer is '
-      'on it, named Session menu, and it opens the session panel; a picture that fills the width keeps it to a slim '
-      'edge', (tester) async {
+      'on it, named Session menu, and it opens the session panel; a picture that fills the width has a narrower, '
+      'fainter tab over its edge', (tester) async {
     final semantics = tester.ensureSemantics();
     final handle = find.byKey(const ValueKey('screen-full-screen-handle'));
     final (shell, _) = await connectScreen(tester);
@@ -325,20 +326,20 @@ void main() {
     final at = tester.getRect(handle);
     expect(at.right, _window.width, reason: 'on the right edge of the monitor');
     expect(at.left, greaterThanOrEqualTo(picture().right), reason: 'in the room beside the picture, not over it');
-    expect(at.size, const Size(ScreenFullScreenFrame.handleWidth, ScreenFullScreenFrame.handleHeight));
+    expect(at.size, const Size(ScreenPullTab.width, ScreenPullTab.height));
     expect(at.center.dy, closeTo(_window.height / 2, 1), reason: 'centred on the edge');
 
     // Faint until the pointer is on it.
     double opacity() =>
         tester.widget<AnimatedOpacity>(find.descendant(of: handle, matching: find.byType(AnimatedOpacity))).opacity;
-    expect(opacity(), lessThan(0.5));
+    expect(opacity(), lessThan(1));
     final pointer = await mouse(tester, const Offset(700, 450));
     await pointer.moveTo(at.center);
     await tester.pump();
     expect(opacity(), 1);
     await pointer.moveTo(const Offset(700, 450));
     await tester.pump();
-    expect(opacity(), lessThan(0.5));
+    expect(opacity(), lessThan(1));
 
     // A screen reader is told it, beside the picture's own name.
     expect(find.semantics.byLabel(en.screenSessionMenu), findsOne);
@@ -353,14 +354,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('screen-panel')), findsNothing);
 
-    // The picture as wide as the monitor (Fill): a slim handle on the very edge.
+    // The picture as wide as the monitor (Fill): a narrower, fainter tab over its edge.
     c.fit = ScreenFit.fill;
     await tester.pump();
     expect(picture().right, greaterThanOrEqualTo(_window.width - 0.5), reason: 'no room left beside it');
     final slim = tester.getRect(handle);
     expect(slim.right, _window.width);
-    expect(slim.width, ScreenFullScreenFrame.handleSlim, reason: 'it covers no more than that of the picture');
-    expect(find.descendant(of: handle, matching: find.byType(Icon)), findsNothing, reason: 'a line, no arrow');
+    expect(slim.width, ScreenPullTab.overWidth, reason: 'it covers no more than that of the picture');
+    expect(opacity(), ScreenPullTab.overOpacity);
+    expect(find.descendant(of: handle, matching: find.byType(Icon)), findsOneWidget, reason: 'its arrow still shows');
     await tester.tap(handle);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('screen-panel')).hitTestable(), findsOneWidget);

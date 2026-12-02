@@ -14,8 +14,9 @@
 /// Nothing here touches the network or the app: [McpProtocol.handle] takes a
 /// request's method, headers and body and answers with a status, headers and
 /// a body, so that every rule of the protocol is tested without a socket.
-/// Who may call (the token, where a request comes from) is the server's
-/// ([McpServer]).
+/// Who may call (a token, where a request comes from) is the server's
+/// ([McpServer]); which token a request came with is handed in, and is who
+/// the caller is.
 library;
 
 import 'dart:async';
@@ -48,14 +49,44 @@ abstract final class McpError {
   static const unsupportedVersion = -32022;
 }
 
-/// Who is calling, as far as the server knows: the name and version the
-/// client gave of itself (an AI app says what it likes; it is shown as what
-/// it says it is, never trusted for anything).
+/// Who is calling. An AI app is its token (5.0, a token per app): [tokenId]
+/// is what its hosts, what it was allowed and its activity go by, and [label]
+/// what the person called that token. The name and version the client gave
+/// of itself are shown after the label and never trusted for anything: an AI
+/// app says what it likes.
 class McpCaller {
-  const McpCaller({this.name, this.version, this.cancelled, this.arrivedAt});
+  const McpCaller({
+    this.name,
+    this.version,
+    this.tokenId,
+    this.label,
+    this.cancelled,
+    this.arrivedAt,
+    this.inApp = false,
+  });
+
+  /// ZestSSH's own AI (lib/features/ai/), which calls these tools in the app, with no transport:
+  /// the same handlers, questions, scopes and activity log as any AI app, under its own name.
+  const McpCaller.inApp({this.cancelled, this.arrivedAt})
+      : name = kInAppAiName,
+        version = null,
+        tokenId = null,
+        label = null,
+        inApp = true;
 
   final String? name;
   final String? version;
+
+  /// The id of the token its request came with (McpAppToken.id). Null: none
+  /// (the in-app AI, which has its own key; anything else with none reaches
+  /// no host and keeps no approval).
+  final String? tokenId;
+
+  /// What the person called that token.
+  final String? label;
+
+  /// The in-app AI ([McpCaller.inApp]): never a client of the server, whatever name a client gives.
+  final bool inApp;
 
   /// Completes when the AI app gives up on the tool call this caller makes
   /// (in the 2025 revisions it says so with `notifications/cancelled`, as
@@ -71,28 +102,58 @@ class McpCaller {
   final DateTime? arrivedAt;
 
   /// This caller for one tool call, which [cancelled] ends.
-  McpCaller during(Future<void> cancelled, {DateTime? arrivedAt}) =>
-      McpCaller(name: name, version: version, cancelled: cancelled, arrivedAt: arrivedAt);
+  McpCaller during(Future<void>? cancelled, {DateTime? arrivedAt}) => McpCaller(
+      name: name,
+      version: version,
+      tokenId: tokenId,
+      label: label,
+      cancelled: cancelled,
+      arrivedAt: arrivedAt,
+      inApp: inApp);
 
-  /// The name to show the person: what the client said, cut short, or null.
-  String? get shownName {
+  /// What the client said it is, cut short; null where it said nothing.
+  String? get givenName {
     final n = name?.trim();
     if (n == null || n.isEmpty) return null;
     // Control characters, and invisible format ones (direction overrides,
     // zero-width characters) that could make the name read as another.
     final clean = n.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]|\p{Cf}', unicode: true), '');
+    if (clean.trim().isEmpty) return null;
     return clean.length > 60 ? '${clean.substring(0, 60)}...' : clean;
   }
 
-  static McpCaller fromInfo(Object? info) {
-    if (info is! Map) return const McpCaller();
+  /// The name to show the person: their own label for the app's token, with
+  /// what the client said it is after it; with no label, what the client
+  /// said; null where there is neither.
+  ///
+  /// A client of the server that would be shown as the in-app AI is called is shown as another app:
+  /// its questions and its activity are never taken for the in-app AI's.
+  String? get shownName {
+    if (inApp) return kInAppAiName;
+    final given = givenName;
+    final own = label?.trim();
+    final shown = own == null || own.isEmpty ? given : (given == null ? own : '$own ($given)');
+    if (shown == null) return null;
+    if (shown.trim().toLowerCase() == kInAppAiName.toLowerCase()) return '$shown (another app)';
+    return shown;
+  }
+
+  /// The caller a client's `clientInfo` ([info]) says it is, with the token
+  /// its request came with.
+  static McpCaller fromInfo(Object? info, {String? tokenId, String? label}) {
+    if (info is! Map) return McpCaller(tokenId: tokenId, label: label);
     final name = info['title'] is String ? info['title'] as String : info['name'];
     return McpCaller(
       name: name is String ? name : null,
       version: info['version'] is String ? info['version'] as String : null,
+      tokenId: tokenId,
+      label: label,
     );
   }
 }
+
+/// The name the in-app AI is shown under: in its questions, its host scope and the activity log.
+const kInAppAiName = 'ZestSSH AI';
 
 /// What a tool gave back: [text] for the model to read, [structured] as the
 /// same in JSON where the tool has some, and [isError] where it could not do
@@ -120,6 +181,7 @@ class McpTool {
     this.readOnly = false,
     this.destructive = false,
     this.idempotent = false,
+    this.openWorld = true,
   });
 
   final String name;
@@ -129,6 +191,10 @@ class McpTool {
   final bool readOnly;
   final bool destructive;
   final bool idempotent;
+
+  /// It reaches past ZestSSH, to hosts (other computers), or gives back what they printed. False for
+  /// a tool that works only with what ZestSSH keeps on this computer.
+  final bool openWorld;
   final Future<McpToolResult> Function(Map<String, Object?> arguments, McpCaller caller) run;
 
   Map<String, Object?> toJson() => {
@@ -141,8 +207,7 @@ class McpTool {
           'readOnlyHint': readOnly,
           'destructiveHint': destructive,
           'idempotentHint': idempotent,
-          // Hosts are other computers: what a tool does reaches past ZestSSH.
-          'openWorldHint': true,
+          'openWorldHint': openWorld,
         },
       };
 }
@@ -166,34 +231,44 @@ class McpProtocol {
     required this.serverVersion,
     required this.instructions,
     required List<McpTool> Function() tools,
+    this.apiVersion,
   }) : _tools = tools;
 
   final String serverName;
   final String serverVersion;
+
+  /// The version of the API its tools are (5.0, step 5.6), named in its server info where given.
+  final int? apiVersion;
+
+  Map<String, Object?> get _serverInfo =>
+      {'name': serverName, 'version': serverVersion, if (apiVersion != null) 'zestsshApiVersion': apiVersion};
   final String instructions;
   final List<McpTool> Function() _tools;
 
   /// Callers that came through `initialize` (2025 revisions), by the session
-  /// id given them, so a later tool call can say who asks. Only for showing
-  /// a name: a request with no session id or an unknown one is served the
-  /// same. The last [_maxSessions] are kept.
+  /// id given them, so a later tool call can say what the app called itself.
+  /// Only for showing that name, and only to the token that gave it: a
+  /// request with no session id, an unknown one or another token's is served
+  /// the same, with no name. Who the caller is comes from its own request's
+  /// token every time. The last [_maxSessions] are kept.
   final _sessions = <String, McpCaller>{};
   static const _maxSessions = 32;
   int _sessionCount = 0;
 
   /// Tool calls still running, each under a number of its own, with the
-  /// session id the client sent and the request's id (what a cancellation
-  /// names) and what ends it. Not keyed by those two: a client of the
-  /// 2026-07-28 revision sends no session id, so two such clients that both
-  /// number their requests from 1 had one call stand in for the other, and
-  /// cancelling all of them missed one.
-  final _calls = <int, ({String? session, String id, Completer<void> cancelled})>{};
+  /// session id the client sent, the request's id (what a cancellation
+  /// names), the token it came with and what ends it. Not keyed by those: a
+  /// client of the 2026-07-28 revision sends no session id, so two such
+  /// clients that both number their requests from 1 had one call stand in
+  /// for the other, and cancelling all of them missed one.
+  final _calls = <int, ({String? session, String id, String? token, Completer<void> cancelled})>{};
   int _callCount = 0;
 
   /// Ends every tool call still running, as if each client cancelled it: the
-  /// server stopped (AI apps turned off, a new token, the plan ended) or
-  /// ZestSSH locked, so a question still waiting for the person is taken
-  /// back and nothing it asked about happens.
+  /// server stopped (AI apps turned off, the plan ended) or ZestSSH locked,
+  /// so a question still waiting for the person is taken back and nothing it
+  /// asked about happens. (An app the person removed has its own calls ended
+  /// alone: [cancelToken].)
   void cancelAll() {
     final calls = [..._calls.values];
     _calls.clear();
@@ -202,15 +277,32 @@ class McpProtocol {
     }
   }
 
+  /// Ends every tool call still running that came with the token [tokenId]:
+  /// the person removed that app, so a question of its still waiting is
+  /// taken back and nothing it asked about happens. The other apps' calls
+  /// go on.
+  void cancelToken(String tokenId) {
+    final ended = [
+      for (final MapEntry(:key, :value) in _calls.entries)
+        if (value.token == tokenId) key,
+    ];
+    for (final key in ended) {
+      final c = _calls.remove(key)!.cancelled;
+      if (!c.isCompleted) c.complete();
+    }
+  }
+
   /// Ends the calls of [session] (none: a client that sends no session id)
-  /// numbered [requestId]. Where two clients without a session id both have
-  /// a call of that number, both end: taking back a question too many is
-  /// safe, leaving one up that its app gave up on is not.
-  void _cancel(String? session, Object requestId) {
+  /// numbered [requestId] that came with the token [tokenId]: an app ends
+  /// its own calls, never another app's. Where two clients with one token
+  /// and no session id both have a call of that number, both end: taking
+  /// back a question too many is safe, leaving one up that its app gave up
+  /// on is not.
+  void _cancel(String? session, Object requestId, String? tokenId) {
     final id = jsonEncode(requestId);
     final ended = [
       for (final MapEntry(:key, :value) in _calls.entries)
-        if (value.session == session && value.id == id) key,
+        if (value.session == session && value.id == id && value.token == tokenId) key,
     ];
     for (final key in ended) {
       final c = _calls.remove(key)!.cancelled;
@@ -221,13 +313,17 @@ class McpProtocol {
   /// Answers one HTTP request to the endpoint. [headers] have lower case
   /// names. [newSessionId] makes the id given to a client that initializes.
   /// [arrivedAt] is when the request reached the server (now where not
-  /// given).
+  /// given). [tokenId] and [tokenLabel] are the token the request came with
+  /// (the server found it among the person's AI apps) and what the person
+  /// called it: who the caller is.
   Future<McpResponse> handle(
     String method,
     Map<String, String> headers,
     String body, {
     required String Function() newSessionId,
     DateTime? arrivedAt,
+    String? tokenId,
+    String? tokenLabel,
   }) async {
     final arrived = arrivedAt ?? DateTime.now();
     if (method == 'GET' || method == 'DELETE') {
@@ -263,7 +359,7 @@ class McpProtocol {
       if (rpcMethod == 'notifications/cancelled') {
         final params = message['params'];
         final requestId = params is Map ? params['requestId'] : null;
-        if (requestId is String || requestId is num) _cancel(headers['mcp-session-id'], requestId!);
+        if (requestId is String || requestId is num) _cancel(headers['mcp-session-id'], requestId!, tokenId);
       }
       return const McpResponse(202);
     }
@@ -279,8 +375,8 @@ class McpProtocol {
     final meta = p['_meta'];
     final modern = meta is Map && meta.containsKey(_metaVersion);
 
-    if (modern) return _handleStateless(rpcMethod, id, p, meta, headers, arrived);
-    return _handleHandshake(rpcMethod, id, p, headers, newSessionId, arrived);
+    if (modern) return _handleStateless(rpcMethod, id, p, meta, headers, arrived, tokenId, tokenLabel);
+    return _handleHandshake(rpcMethod, id, p, headers, newSessionId, arrived, tokenId, tokenLabel);
   }
 
   // ── 2026-07-28 ────────────────────────────────────────────────────
@@ -292,6 +388,8 @@ class McpProtocol {
     Map<dynamic, dynamic> meta,
     Map<String, String> headers,
     DateTime arrived,
+    String? tokenId,
+    String? tokenLabel,
   ) async {
     final version = meta[_metaVersion];
     if (version is! String) {
@@ -317,7 +415,7 @@ class McpProtocol {
         return _error(400, id, McpError.headerMismatch, 'Mcp-Name does not match the request');
       }
     }
-    final caller = McpCaller.fromInfo(meta[_metaClientInfo]);
+    final caller = McpCaller.fromInfo(meta[_metaClientInfo], tokenId: tokenId, label: tokenLabel);
 
     switch (method) {
       case 'server/discover':
@@ -329,7 +427,7 @@ class McpProtocol {
           'cacheScope': 'private',
           'instructions': instructions,
           '_meta': {
-            _metaServerInfo: {'name': serverName, 'version': serverVersion},
+            _metaServerInfo: _serverInfo,
           },
         });
       case 'tools/list':
@@ -368,6 +466,8 @@ class McpProtocol {
     Map<String, String> headers,
     String Function() newSessionId,
     DateTime arrived,
+    String? tokenId,
+    String? tokenLabel,
   ) async {
     if (method == 'initialize') {
       final asked = params['protocolVersion'];
@@ -378,14 +478,14 @@ class McpProtocol {
       // handshake (the client decides whether it can go on).
       final agreed = kMcpHandshakeVersions.contains(asked) ? asked : kMcpHandshakeVersions.first;
       final sessionId = newSessionId();
-      _sessions[sessionId] = McpCaller.fromInfo(params['clientInfo']);
+      _sessions[sessionId] = McpCaller.fromInfo(params['clientInfo'], tokenId: tokenId);
       if (++_sessionCount > _maxSessions) _sessions.remove(_sessions.keys.first);
       return _result(
         id,
         {
           'protocolVersion': agreed,
           'capabilities': {'tools': <String, Object?>{}},
-          'serverInfo': {'name': serverName, 'version': serverVersion},
+          'serverInfo': _serverInfo,
           'instructions': instructions,
         },
         headers: {'mcp-session-id': sessionId},
@@ -399,7 +499,12 @@ class McpProtocol {
       return _error(400, id, McpError.invalidRequest, 'Unsupported MCP-Protocol-Version: $version',
           data: {'supported': kMcpVersions, 'requested': version});
     }
-    final caller = _sessions[headers['mcp-session-id']] ?? const McpCaller();
+    // What the session's app called itself, where this request's token is
+    // the one that started the session: another app that sends that session's
+    // id is not shown under its name.
+    final session = _sessions[headers['mcp-session-id']];
+    final named = session != null && session.tokenId == tokenId ? session : null;
+    final caller = McpCaller(name: named?.name, version: named?.version, tokenId: tokenId, label: tokenLabel);
 
     switch (method) {
       case 'ping':
@@ -429,16 +534,11 @@ class McpProtocol {
     }
     final key = ++_callCount;
     final cancelled = Completer<void>();
-    _calls[key] = (session: session, id: jsonEncode(id), cancelled: cancelled);
+    _calls[key] = (session: session, id: jsonEncode(id), token: caller.tokenId, cancelled: cancelled);
     McpToolResult result;
     try {
-      result = await tool.run(
-          (arguments as Map<String, Object?>?) ?? const {}, caller.during(cancelled.future, arrivedAt: arrived));
-    } on McpArgumentError catch (e) {
-      result = McpToolResult.error(e.message);
-    } catch (e) {
-      // What went wrong inside the app is not the model's to read in full.
-      result = const McpToolResult.error('ZestSSH could not do this. Nothing was sent to a host.');
+      result = await runMcpTool(
+          tool, (arguments as Map<String, Object?>?) ?? const {}, caller.during(cancelled.future, arrivedAt: arrived));
     } finally {
       _calls.remove(key);
     }
@@ -469,6 +569,20 @@ class McpProtocol {
         }),
         headers: const {'content-type': 'application/json'},
       );
+}
+
+/// Runs [tool] for [caller] with [arguments], with no transport: the server's tool calls and the
+/// in-app AI's (lib/features/ai/ai_tools.dart) both come here. A wrong argument is answered with what
+/// is wrong; anything else that fails inside the app is answered without its details.
+Future<McpToolResult> runMcpTool(McpTool tool, Map<String, Object?> arguments, McpCaller caller) async {
+  try {
+    return await tool.run(arguments, caller);
+  } on McpArgumentError catch (e) {
+    return McpToolResult.error(e.message);
+  } catch (e) {
+    // What went wrong inside the app is not the model's to read in full.
+    return const McpToolResult.error('ZestSSH could not do this. Nothing was sent to a host.');
+  }
 }
 
 /// A tool's argument is missing or wrong: the model is told [message].

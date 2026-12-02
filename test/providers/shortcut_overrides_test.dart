@@ -126,6 +126,10 @@ void main() {
           ShortcutKey(keyId: LogicalKeyboardKey.keyZ.keyId, ctrl: true));
       await notifier.unbind(ShortcutAction.quickConnect);
       await notifier.resetAll();
+      // Kept as no rebinds, not removed: a synced setting this device has no
+      // value for takes the store's, and the rebinds came back from the next
+      // pull of another device's push.
+      expect(c.read(sharedPreferencesProvider).getString('shortcut_overrides'), '{}');
       final bindings = c.read(shortcutBindingsProvider);
       for (final a in ShortcutAction.values) {
         expect(bindings.isCustomised(a), isFalse, reason: a.name);

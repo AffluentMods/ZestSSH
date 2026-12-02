@@ -1,0 +1,20 @@
+ZestSSH's copy of ironrdp-async (this folder), for the ZestSSH Host's RDP server spike (host/rdp) only.
+
+  ironrdp-async 0.10.0, https://github.com/Devolutions/IronRDP (crates/ironrdp-async)
+  Copyright (c) Devolutions Inc. and the IronRDP contributors
+  Licensed under MIT OR Apache-2.0: LICENSE-MIT and LICENSE-APACHE beside this file are the crate's own.
+
+Copied on 24 November 2026 from the crate as published on crates.io (its Cargo.toml as published), and
+used in place of it through [patch.crates-io] in host/rdp/Cargo.toml and host/rdp/fuzz/Cargo.toml.
+ironrdp-server 0.13.0, the newest on crates.io that day, depends on ironrdp-async 0.10.0.
+
+What changed against 0.10.0, and nothing else:
+
+  - src/framed.rs, Framed::read_by_hint: the guard ironrdp-async 0.12.0 has, backported word for word
+    (its error kind and message included), marked "ZestSSH". Without it, a PDU the hint sized at 0 bytes
+    and did not match was read (0 bytes), dropped, and sized again over the same bytes, with no await that
+    waits: 19 bytes from a client spun a core for ever and the server never saw the client go (the spike's
+    fuzz find, host/rdp/tests/fuzz_find_hang.rs). The fix was IronRDP's own; nothing was reported.
+
+Drop this folder and the two [patch.crates-io] lines once an ironrdp-server release depends on
+ironrdp-async 0.12 or later.

@@ -54,23 +54,22 @@ void main() {
         contains('    if (Platform.isAndroid) {\n      // The Download folder where Android lets the app write there, else\n'
             '      // the app\'s own folder (androidSaveFolder: Android 8 to 10).\n      return androidSaveFolder();\n'));
     expect(read('lib/services/backup/local_destination.dart'), contains('      dir = await androidSaveFolder();\n'));
-    expect(read('lib/ui/screens/sftp/sftp_browser_screen.dart'),
-        contains('  Future<Directory> _getDownloadDirectory() => downloadSaveFolder();\n'));
-    // (Through downloadSaveFolder now; download_save_folder_test.dart
+    // A phone's files are the two panes (5.0): what is fetched from a host goes into the pane of this device,
+    // which starts where downloads are saved (phone_local_pane_start_test.dart).
+    final pane = read('lib/ui/screens/sftp/widgets/pane_file_source.dart');
+    expect(pane,
+        contains("    if (os == 'android' || os == 'ios') return (await (phoneFolder ?? downloadSaveFolder)()).path;\n"));
+    // (Through downloadSaveFolder; download_save_folder_test.dart
     // says where each platform saves.)
     expect(read('lib/utils/android_save_folder.dart'),
         contains("  if (system == 'android') return (android ?? androidSaveFolder)();\n"));
-    // A download says where it went: Downloads, or the app's own folder by its path (it said Downloads wherever).
-    final pane = read('lib/ui/screens/sftp/sftp_browser_screen.dart');
-    // (Both messages through _placeName since the 4.0 platform comparison, which names iOS's Documents as the
-    // Files app's ZestSSH folder; phone_download_folder_test.dart says what each system's message says.)
-    expect(pane, contains('    if (dir.path == androidDownloadFolder) return l10n.sftpPlaceDownloads;\n'));
-    expect('final location = _placeName(l10n, dir);'.allMatches(pane), hasLength(2));
-    expect(pane, isNot(contains('Platform.isAndroid ? l10n.sftpPlaceDownloads')));
+    // A file a host's sz saved says where it went: Downloads, or the app's own folder by its path.
+    expect(read('lib/features/zmodem/zmodem_words.dart'),
+        contains('  if (folder == androidDownloadFolder) return l10n.sftpPlaceDownloads;\n'));
     for (final path in [
       'lib/services/backup_service.dart',
       'lib/services/backup/local_destination.dart',
-      'lib/ui/screens/sftp/sftp_browser_screen.dart',
+      'lib/ui/screens/sftp/widgets/pane_file_source.dart',
     ]) {
       expect(read(path), isNot(contains("'/storage/emulated/0/Download'")), reason: path);
     }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/session_logs/session_log_editor.dart' show GroupSessionLogRow;
 import 'package:lucide_icons/lucide_icons.dart';
 
 import 'package:zestssh/core/theme/group_color.dart';
@@ -673,6 +674,12 @@ class _GroupEditorPanelState extends ConsumerState<GroupEditorPanel> {
             removeTooltip: l10n.zestGroupRemoveHost,
             onRemove: () => _removeHost(m.connection.id),
           ),
+
+        // Its session log for its hosts (5.0), in a dialog of its own.
+        if (!_isNew) ...[
+          const SizedBox(height: 20),
+          GroupSessionLogRow(groupId: _currentGroupId!),
+        ],
 
         // Delete group - red text action at the bottom of the body.
         if (!_isNew) ...[

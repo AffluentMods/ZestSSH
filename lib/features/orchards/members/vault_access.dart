@@ -218,16 +218,17 @@ OrchardRecord vaultRecordAfter(OrchardRecord record, String uid, Map<String, Vau
 }
 
 /// Whether [changes] (about [uid], by [me]) hand out only what [me] has,
-/// entry by entry, as the record checks them.
+/// entry by entry, as the record checks them: a suspended member judged as
+/// the record's rules judge them ([OrchardRecord.switchesForChange]).
 bool _handsOutOnlyOwn(OrchardRecord record, String me, String uid,
     List<({String type, Map<String, Object?> body})> changes) {
   final sim = record.copy();
   if (sim.members[uid] == null) return false;
   for (final change in changes) {
-    final before = {for (final c in sim.crates.keys) c: sim.switchesOf(uid, c)};
+    final before = {for (final c in sim.crates.keys) c: sim.switchesForChange(uid, c)};
     _applyTo(sim, uid, change);
     for (final c in sim.crates.keys) {
-      final gained = sim.switchesOf(uid, c).difference(before[c]!);
+      final gained = sim.switchesForChange(uid, c).difference(before[c]!);
       if (!record.switchesOf(me, c).containsAll(gained)) return false;
     }
   }

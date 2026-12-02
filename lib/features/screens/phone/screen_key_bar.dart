@@ -168,6 +168,10 @@ class _ScreenKeyBarState extends ConsumerState<ScreenKeyBar> {
   void _detach(ScreenKeyboard kb) {
     kb.latched.removeListener(_changed);
     if (kb.onLatchedUsed == _used) kb.onLatchedUsed = null;
+    // What this bar held for the next key goes with it: nothing else shows
+    // a held modifier or lets go of one, so it would stay held, unseen, for
+    // every key that follows (Send text's first character, a hardware key).
+    kb.clearLatched();
   }
 
   @override

@@ -20,3 +20,15 @@
 "Connect via SSH" = "Подключиться по SSH";
 "Opens ZestSSH and connects to a saved host." = "Открывает ZestSSH и подключается к сохранённому хосту.";
 "Run Snippet" = "Выполнить сниппет";
+"Run Workflow" = "Запустить рабочий процесс";
+"Runs a saved workflow in ZestSSH." = "Запускает сохранённый рабочий процесс в ZestSSH.";
+"Workflow Name" = "Название рабочего процесса";
+"The name of a saved workflow" = "Название сохранённого рабочего процесса";
+"Workflow sent to ZestSSH" = "Рабочий процесс отправлен в ZestSSH";
+"Run Command on Several Hosts" = "Выполнить команду на нескольких хостах";
+"Runs one command on several saved hosts in ZestSSH." = "Выполняет одну команду на нескольких сохранённых хостах в ZestSSH.";
+"Hosts" = "Хосты";
+"The names of saved hosts, or their ids, separated by commas" = "Имена сохранённых хостов или их ID через запятую";
+"All at Once" = "Все одновременно";
+"Run on every host at the same time, or one after another" = "Выполнить на всех хостах одновременно или по очереди";
+"Run on Several Hosts" = "Выполнить на нескольких хостах";

@@ -121,6 +121,13 @@ class PortForwardService {
   final _statusController =
       StreamController<Map<String, bool>>.broadcast();
 
+  /// Starts under way, by forward id, each with a token of its own: a port
+  /// being bound here, or a forward the host has not answered for yet.
+  /// [stopForward] of the id, [stopAll] and [dispose] take them out, and a
+  /// start that ends after that closes what it got and is not registered.
+  final Map<String, Object> _starting = {};
+  bool _disposed = false;
+
   PortForwardService(this._client);
 
   /// How a remote forward connects to where it hands its connections on to,
@@ -185,13 +192,53 @@ class PortForwardService {
     return remoteHost.trim().isEmpty || !isNonLocalBind(remoteHost) ? '0.0.0.0' : remoteHost;
   }
 
-  /// Throws if adding another forward would exceed [maxConcurrentForwards].
+  /// Throws if adding another forward would exceed [maxConcurrentForwards]
+  /// (the ones still starting count).
   void _checkConcurrentLimit() {
-    if (_activeForwards.length >= maxConcurrentForwards) {
+    if (_activeForwards.length + _starting.length >= maxConcurrentForwards) {
       throw StateError(
         'Concurrent port forward limit reached ($maxConcurrentForwards). '
         'Stop an existing forward before starting a new one.',
       );
+    }
+  }
+
+  /// Checks that [forward] may start, and marks it as starting: its token.
+  Object _beginStart(PortForward forward) {
+    if (_disposed) throw StateError('Port forwarding of this session has ended');
+    _checkConcurrentLimit();
+    if (_activeForwards.containsKey(forward.id) || _starting.containsKey(forward.id)) {
+      throw StateError('Forward ${forward.id} is already active');
+    }
+    final token = Object();
+    _starting[forward.id] = token;
+    return token;
+  }
+
+  /// Ends the start [token] of [forward], which goes on where it is still
+  /// wanted. Where it was stopped meanwhile, [release] closes what it got and
+  /// the start is reported cancelled (a [StateError]).
+  Future<void> _finishStart(PortForward forward, Object token, Future<void> Function() release) async {
+    final wanted = !_disposed && identical(_starting[forward.id], token);
+    if (identical(_starting[forward.id], token)) _starting.remove(forward.id);
+    if (wanted) return;
+    try {
+      await release();
+    } catch (_) {
+      // Closed as far as it could be.
+    }
+    AppLogger.info('Port forward stopped before it had started: ${forward.id}');
+    throw StateError('Forward ${forward.id} was stopped before it started');
+  }
+
+  /// [start] of [forward] under its token: one that fails is no longer
+  /// starting.
+  Future<T> _whileStarting<T>(PortForward forward, Object token, Future<T> Function() start) async {
+    try {
+      return await start();
+    } catch (_) {
+      if (identical(_starting[forward.id], token)) _starting.remove(forward.id);
+      rethrow;
     }
   }
 
@@ -202,10 +249,7 @@ class PortForwardService {
   /// [forward.remoteHost]:[forward.remotePort] through the SSH connection
   /// via a `direct-tcpip` channel.
   Future<void> startLocalForward(PortForward forward) async {
-    _checkConcurrentLimit();
-    if (_activeForwards.containsKey(forward.id)) {
-      throw StateError('Forward ${forward.id} is already active');
-    }
+    final token = _beginStart(forward);
 
     if (isNonLocalBind(forward.bindAddress)) {
       AppLogger.warning(
@@ -226,10 +270,11 @@ class PortForwardService {
       onTrouble: (error) => _trouble(forward, error),
       onConnected: () => _saidOf.remove(forward.id),
     );
-    await server.start(
-      bindAddress: forward.bindAddress,
-      bindPort: forward.bindPort,
-    );
+    await _whileStarting(forward, token, () => server.start(
+          bindAddress: forward.bindAddress,
+          bindPort: forward.bindPort,
+        ));
+    await _finishStart(forward, token, server.stop);
 
     _localForwardServers[forward.id] = server;
     _activeForwards[forward.id] = server;
@@ -246,20 +291,19 @@ class PortForwardService {
   /// Binds [remotePort] on the SSH server and tunnels connections
   /// back to [bindAddress]:[bindPort] on the local device.
   Future<void> startRemoteForward(PortForward forward) async {
-    _checkConcurrentLimit();
-    if (_activeForwards.containsKey(forward.id)) {
-      throw StateError('Forward ${forward.id} is already active');
-    }
+    final token = _beginStart(forward);
 
     AppLogger.info(
       'Starting remote forward: ${forward.remoteHost}:${forward.remotePort} → '
       '${forward.bindAddress}:${forward.bindPort}',
     );
 
-    final remoteForward = await _client.forwardRemote(
-      host: forward.remoteHost,
-      port: forward.remotePort,
-    );
+    final remoteForward = await _whileStarting(forward, token, () => _client.forwardRemote(
+          host: forward.remoteHost,
+          port: forward.remotePort,
+        ));
+    // Stopped while the host answered: the port it bound there is let go.
+    await _finishStart(forward, token, () async => remoteForward?.close());
 
     // A server that refuses tcpip-forward returns null. Fail loudly instead of
     // registering a phantom "active" forward that binds nothing and relays
@@ -295,10 +339,7 @@ class PortForwardService {
   /// Starts a local SOCKS5 proxy server on [bindAddress]:[bindPort]
   /// that tunnels all CONNECT requests through the SSH connection.
   Future<void> startDynamicForward(PortForward forward) async {
-    _checkConcurrentLimit();
-    if (_activeForwards.containsKey(forward.id)) {
-      throw StateError('Forward ${forward.id} is already active');
-    }
+    final token = _beginStart(forward);
 
     if (isNonLocalBind(forward.bindAddress)) {
       AppLogger.warning(
@@ -313,11 +354,12 @@ class PortForwardService {
     );
 
     final proxy = Socks5ProxyServer(onRefusedByHost: (error) => _trouble(forward, error));
-    await proxy.start(
-      _client,
-      bindAddress: forward.bindAddress,
-      bindPort: forward.bindPort,
-    );
+    await _whileStarting(forward, token, () => proxy.start(
+          _client,
+          bindAddress: forward.bindAddress,
+          bindPort: forward.bindPort,
+        ));
+    await _finishStart(forward, token, proxy.stop);
 
     _socks5Servers[forward.id] = proxy;
     _activeForwards[forward.id] = proxy;
@@ -341,6 +383,8 @@ class PortForwardService {
   /// Stop a port forward by ID.
   Future<void> stopForward(String id) async {
     _saidOf.remove(id);
+    // One still starting does not start ([_finishStart]).
+    _starting.remove(id);
     // Stop local forward server if this is a local forward
     final localServer = _localForwardServers.remove(id);
     if (localServer != null) {
@@ -379,6 +423,8 @@ class PortForwardService {
 
   /// Stop all active port forwards.
   Future<void> stopAll() async {
+    // Those still starting do not start ([_finishStart]).
+    _starting.clear();
     // Stop all local forward servers
     for (final server in _localForwardServers.values) {
       await server.stop();
@@ -434,6 +480,7 @@ class PortForwardService {
 
   /// Clean up resources.
   Future<void> dispose() async {
+    _disposed = true;
     await stopAll();
     await _statusController.close();
     await _troubleController.close();

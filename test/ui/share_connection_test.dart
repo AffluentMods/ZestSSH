@@ -89,14 +89,27 @@ void main() {
     final temp = await Directory.systemTemp.createTemp('zestssh_temp_');
     addTearDown(() => temp.delete(recursive: true));
     final sep = Platform.pathSeparator;
-    final old = File('${temp.path}${sep}web_01.zest')..writeAsStringSync('{}');
-    final oldUpper = File('${temp.path}${sep}DB_01.ZEST')..writeAsStringSync('{}');
+    // Shared host files an earlier version wrote straight into the folder, in the clear and sealed.
+    final old = File('${temp.path}${sep}web_01.zest')
+      ..writeAsStringSync('{"version":1,"type":"${ConnectionShareService.plainType}","connection":{"host":"192.168.10.5"}}');
+    final oldUpper = File('${temp.path}${sep}DB_01.ZEST')
+      ..writeAsStringSync('{"version":1,"type":"${ConnectionShareService.sealedType}","data":"x"}');
     final shareFolder = Directory('${temp.path}$sep${ConnectionShareService.shareFolderPrefix}abc')..createSync();
     File('${shareFolder.path}${sep}db_01.zest').writeAsStringSync('{}');
     final other = File('${temp.path}${sep}notes.txt')..writeAsStringSync('keep');
     final otherFolder = Directory('${temp.path}${sep}flutter_cache')..createSync();
+    // A .zest file the app did not write there: a backup someone saved in the
+    // system's temporary folder (on a computer it is every program's), and
+    // another program's.
+    final backup = File('${temp.path}${sep}zestssh_backup_2026-11-20T09-00-00-000.zest')
+      ..writeAsBytesSync([0x5A, 0x45, 0x53, 0x54, 3, 0, 2, 0x7B, 0x7D]);
+    final foreign = File('${temp.path}${sep}scene.zest')..writeAsStringSync('{"type":"another-app"}');
 
-    await ConnectionShareService.removeLeftovers(temp.path);
+    for (final phone in [false, true]) {
+      await ConnectionShareService.removeLeftovers(temp.path, phone: phone, android: false);
+      expect(backup.existsSync(), isTrue, reason: 'a backup is never a leftover (phone: $phone)');
+      expect(foreign.existsSync(), isTrue, reason: 'nor another program\'s file (phone: $phone)');
+    }
     expect(old.existsSync(), isFalse);
     expect(oldUpper.existsSync(), isFalse);
     expect(shareFolder.existsSync(), isFalse);

@@ -128,6 +128,8 @@ Map<String, Object?> summarize(OrchardRecord s) {
     'orchard_generation': s.orchardGeneration,
     'orchard_key_commits': {for (final c in s.orchardCommits.entries) '${c.key}': _hex(c.value)},
     'rules': s.rules.toBody(),
+    // Only once raised: summaries from before levels keep their bytes.
+    if (s.recordRules > 0) 'record_rules': s.recordRules,
     // Only when on: summaries from before team recovery keep their bytes.
     if (s.teamRecovery) 'team_recovery': true,
     // Only once team recording is on, likewise.
@@ -530,6 +532,102 @@ Future<Map<String, Object?>> buildCorpus() async {
     await s.attempt(owner, RecordTypes.memberRemove, {'uid': owner.uid});
     await s.attempt(admin, RecordTypes.memberRemove, {'uid': owner.uid});
     await s.attempt(admin, RecordTypes.memberRemove, {'uid': lead.uid});
+    scenarios.add(s);
+  }
+
+  // A change made while a member is suspended. A role "SRE" manages Crate
+  // B, which the lead (who may change roles and remove) only edits: the
+  // lead may not move an active member into it. Under the record's rules
+  // before level 1, the same change made while the member is suspended was
+  // taken, and so was the resume: such records replay as they always did.
+  // From level 1 (an owner's rules.set or a create naming 'record_rules'),
+  // the change is judged as if the member were active, and a resume hands
+  // out what the member comes back with beyond what they held when
+  // suspended.
+  const sre = 'abababab-abab-4bab-8bab-abababababab';
+  Map<String, Object?> plainRules({int? level}) => {
+        ...RecordRules.none.toSetBody(),
+        'record_rules': ?level,
+      };
+  Future<_Scenario> suspendedTeam(String name) async {
+    final s = await team(name);
+    await s.attempt(owner, RecordTypes.roleSet, _role(sre, 300, {_crateB: CrateLevel.manage}));
+    await s.attempt(owner, RecordTypes.roleSet,
+        _role(_lead, 500, {_crateA: CrateLevel.manage, _crateB: CrateLevel.edit},
+            can: [RoleCan.invite, RoleCan.changeRoles, RoleCan.remove]));
+    return s;
+  }
+
+  {
+    final s = await suspendedTeam('a change while suspended, record rules before level 1');
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
+    // A level that is no whole number, or not above the one in force, is
+    // passed over and refuses nothing.
+    await s.attempt(owner, RecordTypes.rulesSet, {...plainRules(), 'record_rules': 'one'});
+    await s.attempt(owner, RecordTypes.rulesSet, plainRules(level: 0));
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': _member});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
+    scenarios.add(s);
+  }
+
+  {
+    final s = await suspendedTeam('a change while suspended, record rules at level 1');
+    await s.attempt(lead, RecordTypes.rulesSet, plainRules(level: 1));
+    await s.attempt(owner, RecordTypes.rulesSet, plainRules(level: 1));
+    // Refused while active, and now while suspended too.
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'grants': {_crateB: switchList(levelSwitches(CrateLevel.manage))}});
+    // What the lead holds, they may hand out.
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': _guest});
+    // An owner may; the lead then resumes her with what the owner gave.
+    await s.attempt(owner, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
+    // A rules.set that names no level, or a lower one, leaves it.
+    await s.attempt(owner, RecordTypes.rulesSet, plainRules());
+    await s.attempt(owner, RecordTypes.rulesSet, plainRules(level: 0));
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(owner, RecordTypes.memberSet, {'uid': alice.uid, 'role': _member});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    scenarios.add(s);
+  }
+
+  {
+    // Changed before the level was raised, resumed after: the resume is
+    // judged against what she held when suspended.
+    final s = await suspendedTeam('a resume after the record rules reach level 1');
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(owner, RecordTypes.rulesSet, plainRules(level: 1));
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
+    await s.attempt(owner, RecordTypes.memberResume, {'uid': alice.uid});
+    // Back as what she held: the lead may resume her.
+    await s.attempt(owner, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(owner, RecordTypes.memberSet, {'uid': alice.uid, 'role': _member});
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
+    scenarios.add(s);
+  }
+
+  {
+    // A team made at level 1: the create names it.
+    final s = _Scenario('a team made at record rules level 1');
+    await s.attempt(owner, RecordTypes.create, {...await _createBody(owner), 'record_rules': 1});
+    await s.attempt(owner, RecordTypes.crateAdd, _crate(_crateB, allow: ['forward', 'sftp']));
+    await s.attempt(owner, RecordTypes.roleSet, _role(sre, 300, {_crateB: CrateLevel.manage}));
+    await s.attempt(owner, RecordTypes.roleSet,
+        _role(_lead, 500, {_crateA: CrateLevel.manage, _crateB: CrateLevel.edit},
+            can: [RoleCan.invite, RoleCan.changeRoles, RoleCan.remove]));
+    await s.attempt(owner, RecordTypes.memberAdd, await _memberBody(lead, _lead));
+    await s.attempt(owner, RecordTypes.memberAdd, await _memberBody(alice, _member));
+    await s.attempt(lead, RecordTypes.memberSuspend, {'uid': alice.uid});
+    await s.attempt(lead, RecordTypes.memberSet, {'uid': alice.uid, 'role': sre});
+    await s.attempt(lead, RecordTypes.memberResume, {'uid': alice.uid});
     scenarios.add(s);
   }
 

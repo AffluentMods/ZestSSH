@@ -128,7 +128,10 @@ class ShortcutBindingsNotifier extends Notifier<ShortcutBindings> {
   Future<void> _persist(Map<ShortcutAction, ShortcutKey> overrides) async {
     final prefs = ref.read(sharedPreferencesProvider);
     if (overrides.isEmpty) {
-      await prefs.remove(_prefsKey);
+      // Written as no rebinds, not removed: a synced setting this device has
+      // no value for takes the one the store holds, so the rebinds came back
+      // from the next pull of another device's push.
+      await prefs.setString(_prefsKey, '{}');
     } else {
       final encoded = <String, dynamic>{
         for (final entry in overrides.entries)

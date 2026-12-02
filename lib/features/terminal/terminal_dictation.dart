@@ -535,16 +535,28 @@ final dictationProvider = NotifierProvider<TerminalDictation, DictationState>(Te
 
 /// Whether [sessionId] is shown in [tab], the tab in front: a terminal of
 /// one of its panes (SFTP's beside it is not one). Speech to text stops for
-/// a session that is not: its words would go where they are not seen.
-bool dictationSessionShown(WorkTab? tab, String sessionId) =>
-    tab != null && tab.paneTree.allLeaves.any((l) => l.type != 'sftp' && l.sessionIdOrNull == sessionId);
+/// a session that is not: its words would go where they are not seen. A
+/// session a terminal window of its own shows ([inWindows]) is on the
+/// screen there, whatever the main window's tab in front is: that window
+/// stops it when its tab goes behind.
+bool dictationSessionShown(WorkTab? tab, String sessionId, {Set<String> inWindows = const {}}) =>
+    inWindows.contains(sessionId) ||
+    (tab != null && tab.paneTree.allLeaves.any((l) => l.type != 'sftp' && l.sessionIdOrNull == sessionId));
 
 /// Speech to text from a control or a key, for [sessionId] (null: no
 /// terminal in front): Squeezed's question first where the account has not
 /// got it, as the phone's mic asks; then listening, or stopped, said to a
-/// screen reader; and why not, where it cannot.
-Future<void> toggleDictation(BuildContext context, WidgetRef ref, String? sessionId) async {
+/// screen reader; and why not, where it cannot: in a notice here, or to
+/// [say] where one is given (asked for in a terminal window of its own: the
+/// words are that window's to show).
+Future<void> toggleDictation(BuildContext context, WidgetRef ref, String? sessionId,
+    {void Function(String text)? say}) async {
   final l10n = AppLocalizations.of(context)!;
+  void notice(String text, {bool isError = false}) {
+    if (say != null) return say(text);
+    if (context.mounted) showTopSnackBar(context, text, isError: isError);
+  }
+
   final dictation = ref.read(dictationProvider.notifier);
   if (ref.read(dictationProvider).listening) {
     await dictation.stop();
@@ -552,7 +564,7 @@ Future<void> toggleDictation(BuildContext context, WidgetRef ref, String? sessio
   }
   if (!ref.read(voiceInputSupportedProvider)) return;
   if (sessionId == null) {
-    showTopSnackBar(context, l10n.dictationOpenTerminal);
+    notice(l10n.dictationOpenTerminal);
     return;
   }
   if (!ref.read(isProProvider)) {
@@ -572,9 +584,9 @@ Future<void> toggleDictation(BuildContext context, WidgetRef ref, String? sessio
   if (!context.mounted) return;
   switch (outcome) {
     case DictationOutcome.unavailable:
-      showTopSnackBar(context, dictationUnavailableMessage(l10n), isError: true);
+      notice(dictationUnavailableMessage(l10n), isError: true);
     case DictationOutcome.noTerminal:
-      showTopSnackBar(context, l10n.dictationOpenTerminal);
+      notice(l10n.dictationOpenTerminal);
     case DictationOutcome.started || DictationOutcome.stopped:
       break;
   }

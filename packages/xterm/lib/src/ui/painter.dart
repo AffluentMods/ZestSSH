@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/painting.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:xterm/src/ui/palette_builder.dart';
 import 'package:xterm/src/ui/paragraph_cache.dart';
@@ -139,11 +140,15 @@ class TerminalPainter {
 
   /// Paints [line] to [canvas] at [offset]. The x offset of [offset] is usually
   /// 0, and the y offset is the top of the line.
+  ///
+  /// The cells [styles] cover are drawn as their style says (a highlight's:
+  /// [TerminalHighlightStyle]), the last one that covers a cell winning.
   void paintLine(
     Canvas canvas,
     Offset offset,
-    BufferLine line,
-  ) {
+    BufferLine line, {
+    List<TerminalCellStyle>? styles,
+  }) {
     final cellData = CellData.empty();
     final cellWidth = _cellSize.width;
 
@@ -151,6 +156,7 @@ class TerminalPainter {
       // Legacy per-cell paint - byte-identical to before the ligature feature.
       for (var i = 0; i < line.length; i++) {
         line.getCellData(i, cellData);
+        if (styles != null) applyCellStyle(cellData, i, styles);
 
         final charWidth = cellData.content >> CellContent.widthShift;
         final cellOffset = offset.translate(i * cellWidth, 0);
@@ -164,7 +170,59 @@ class TerminalPainter {
       return;
     }
 
-    _paintLineLigated(canvas, offset, line, cellData, cellWidth);
+    _paintLineLigated(canvas, offset, line, cellData, cellWidth, styles);
+  }
+
+  /// [cellData], the cell [cell]'s, changed as the last of [styles] that
+  /// covers it says: its foreground (made readable on its background,
+  /// [readableOn]), bold, underline, and reversed (inverse flipped).
+  @visibleForTesting
+  void applyCellStyle(CellData cellData, int cell, List<TerminalCellStyle> styles) {
+    TerminalHighlightStyle? style;
+    for (var k = styles.length - 1; k >= 0; k--) {
+      if (styles[k].covers(cell)) {
+        style = styles[k].style;
+        break;
+      }
+    }
+    if (style == null) return;
+    final fg = style.foreground;
+    if (fg != null) {
+      final readable = readableOn(fg, resolveBackgroundColor(cellData.background));
+      cellData.foreground = CellColor.rgb | (readable.toARGB32() & CellColor.valueMask);
+    }
+    if (style.bold) cellData.flags |= CellFlags.bold;
+    if (style.underline) cellData.flags |= CellFlags.underline;
+    if (style.reverse) cellData.flags ^= CellFlags.inverse;
+  }
+
+  /// The least contrast a highlight's foreground keeps with the background it
+  /// is drawn on (WCAG's for large text and parts of a screen).
+  static const double minHighlightContrast = 3.0;
+
+  /// [color], or where it is too close to [background] to read (under
+  /// [minHighlightContrast]), [color] moved toward the theme's foreground
+  /// (then its background, where that reads better) in steps until it reads:
+  /// a light colour on a light terminal, a dark one on a dark terminal.
+  Color readableOn(Color color, Color background) {
+    if (contrastRatio(color, background) >= minHighlightContrast) return color;
+    final towards = contrastRatio(_theme.foreground, background) >= contrastRatio(_theme.background, background)
+        ? _theme.foreground
+        : _theme.background;
+    for (final t in const [0.25, 0.5, 0.75]) {
+      final c = Color.lerp(color, towards, t)!;
+      if (contrastRatio(c, background) >= minHighlightContrast) return c;
+    }
+    return towards;
+  }
+
+  /// The contrast ratio of two colours, 1 to 21 (WCAG).
+  static double contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final hi = la > lb ? la : lb;
+    final lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
   }
 
   /// Ligature paint path (opt-in). Backgrounds stay per-cell; FOREGROUND glyphs
@@ -181,6 +239,7 @@ class TerminalPainter {
     BufferLine line,
     CellData cellData,
     double cellWidth,
+    List<TerminalCellStyle>? styles,
   ) {
     const styleMask = CellFlags.bold |
         CellFlags.italic |
@@ -212,7 +271,10 @@ class TerminalPainter {
         underline: runStyleFlags & CellFlags.underline != 0,
       );
 
-      final key = Object.hash(runStr, color, runStyleFlags, _textScaler);
+      // The run's own values, compared for equality: a number made of them
+      // (a hash) can be the same for two different runs, and the second
+      // would be drawn as the first.
+      final key = (runStr, color, runStyleFlags);
       var paragraph = _paragraphCache.getLayoutFromCache(key);
       paragraph ??= _paragraphCache.performAndCacheLayout(
         runStr,
@@ -229,6 +291,7 @@ class TerminalPainter {
 
     for (var i = 0; i < line.length; i++) {
       line.getCellData(i, cellData);
+      if (styles != null) applyCellStyle(cellData, i, styles);
 
       final charWidth = cellData.content >> CellContent.widthShift;
       final charCode = cellData.content & CellContent.codepointMask;
@@ -237,7 +300,7 @@ class TerminalPainter {
       // Background is always per-cell (backgrounds never ligate).
       paintCellBackground(canvas, cellOffset, cellData);
 
-      final batchable = charWidth == 1 && charCode >= 0x21 && charCode <= 0x7E;
+      final batchable = charWidth == 1 && charCode >= 0x21 && charCode <= 0x7E && cellData.marks == null;
       if (batchable) {
         final fg = cellData.foreground;
         final bg = cellData.background;
@@ -277,7 +340,7 @@ class TerminalPainter {
     final charCode = cellData.content & CellContent.codepointMask;
     if (charCode == 0) return;
 
-    final cacheKey = cellData.getHash() ^ _textScaler.hashCode;
+    final cacheKey = glyphKey(cellData);
     var paragraph = _paragraphCache.getLayoutFromCache(cacheKey);
 
     if (paragraph == null) {
@@ -308,6 +371,10 @@ class TerminalPainter {
       if (cellFlags & CellFlags.underline != 0 && charCode == 0x20) {
         char = String.fromCharCode(0xA0);
       }
+      // Its accents, its variation selector, the rest of a joined emoji:
+      // drawn with it, as one.
+      final marks = cellData.marks;
+      if (marks != null) char += marks;
 
       paragraph = _paragraphCache.performAndCacheLayout(
         char,
@@ -324,6 +391,63 @@ class TerminalPainter {
     }
     canvas.drawParagraph(paragraph, offset);
   }
+
+  /// What the picture of a cell's character is kept under: everything the
+  /// picture is made from, and nothing else. That is the character with its
+  /// width, the four styles that change how it is drawn (bold, faint, italic,
+  /// underline), the colour it is drawn in (the cell's foreground, or its
+  /// background when the cell is inverse), and its marks.
+  ///
+  /// The key holds those values themselves, so two cells have one key only
+  /// when they are drawn the same. It used to be a hash of the cell (29
+  /// bits), and a picture found under it was drawn unchecked: two different
+  /// cells with one hash, which a host can make, or which happens by chance
+  /// once thousands of colours are on screen, were both drawn as whichever
+  /// came first, so the screen showed one text while the buffer (what is
+  /// copied, searched and logged) held another.
+  ///
+  /// Without marks the key is one number of 56 bits: the content in 24, the
+  /// styles in 4, the colour as the cell has it in 27, and one for inverse.
+  /// Its bits are then mixed, in three steps that can each be undone (so no
+  /// two values give one number), because the map that holds the pictures
+  /// goes by a number's lowest bits, and a picture in thousands of colours
+  /// made of one character would differ in the highest only. With marks the
+  /// key is that number and the marks.
+  /// Cells that differ only in what is not drawn here (the background of a
+  /// cell that is not inverse, a link, blink) share one picture. (The theme,
+  /// the text style and the text scale are not in it: the pictures are all
+  /// dropped when one of those changes.)
+  @visibleForTesting
+  @pragma('vm:prefer-inline')
+  Object glyphKey(CellData cellData) {
+    final flags = cellData.flags;
+    final inverse = flags & CellFlags.inverse != 0;
+    final color = (inverse ? cellData.background : cellData.foreground) &
+        (CellColor.typeMask | CellColor.valueMask);
+    var key = (cellData.content & 0xFFFFFF) |
+        ((flags & _glyphStyleMask) << 24) |
+        (color << 28) |
+        (inverse ? 1 << 55 : 0);
+    // The high half into the low, times an odd number (within 56 bits), the
+    // high half into the low again.
+    key ^= key >> 28;
+    key = (key * _glyphKeyMultiplier) & _glyphKeyMask;
+    key ^= key >> 28;
+    final marks = cellData.marks;
+    return marks == null ? key : (key, marks);
+  }
+
+  static const _glyphKeyMask = (1 << 56) - 1;
+  static const _glyphKeyMultiplier = 0x9E3779B97F4A7;
+
+  static const _glyphStyleMask = CellFlags.bold |
+      CellFlags.faint |
+      CellFlags.italic |
+      CellFlags.underline;
+
+  /// How many pictures of characters are kept.
+  @visibleForTesting
+  int get cachedGlyphs => _paragraphCache.length;
 
   /// Nerd Font icons and powerline separators are Private Use Area code
   /// points (U+E000 to U+F8FF, and planes 15 and 16), one cell each. Most come

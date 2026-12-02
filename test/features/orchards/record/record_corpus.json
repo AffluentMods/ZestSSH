@@ -4107,6 +4107,1777 @@
    }
   },
   {
+   "name": "a change while suspended, record rules before level 1",
+   "steps": [
+    {
+     "entry": {
+      "seq": 1,
+      "prev": "",
+      "type": "create",
+      "body": "{\"crate\":{\"allow\":[\"forward\",\"sftp\"],\"id\":\"22222222-2222-4222-8222-222222222222\",\"key_commit\":\"r6XZ90B72sYXb4EpefALnbw/ZeU8w8QvE9dTlQ7JsBY=\",\"owners_only\":false},\"key_commit\":\"ce2GArgb+7x24tqBkqNW4rMU6JzqaQ5T67JqOGKQrZI=\",\"owner\":{\"created_at\":1790000049,\"ed25519_pub\":\"XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=\",\"key_version\":1,\"self_sig\":\"Hrtjl7K/ZXzeJr/hQwnSiG1Ecq0L9f8hEKRRt75OMsbXCB8eyRmsYk5Aq0UjYI2OR4oz0PVfPnf86vqqXdU3Dg==\",\"uid\":\"uid-owner\",\"x25519_pub\":\"BPXykWLDGo3voY5udCIk7oBvwXGKJ4voWbpWIEArjzo=\"},\"roles\":[{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"55555555-5555-4555-8555-555555555555\",\"name_enc\":\"c2VhbGVkLTU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NQ==\",\"name_gen\":1,\"rank\":200},{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"connect\",\"forward\",\"sftp\"]},\"id\":\"66666666-6666-4666-8666-666666666666\",\"name_enc\":\"c2VhbGVkLTY2NjY2NjY2LTY2NjYtNDY2Ni04NjY2LTY2NjY2NjY2NjY2Ng==\",\"name_gen\":1,\"rank\":100}]}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "263fv3WxEyi81F/Fv87kbFBXFcR/P4W/Ti1/gKcKqAgCwdrybSOggfXofUsLBYqaYWfyxKslem8mn5+oEWhtDQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 2,
+      "prev": "Fp1HNZV7MaO6j8SohSpA8ysmVLFUpcj105Iuk3ZoHgE=",
+      "type": "crate.add",
+      "body": "{\"allow\":[\"forward\",\"sftp\"],\"id\":\"33333333-3333-4333-8333-333333333333\",\"key_commit\":\"ED+gRn1OkpZYAA1bx5z7gqf497giqqN7E4BhcJ3zRjo=\",\"owners_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Hxzq+wH5Y/tJydTuDw0aE7VAlHlclQgCxanxQ7iwD/3xs/6Az1hwfwgOx2rod8dc51HHfCzOLUtHevHNTBVzCQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 3,
+      "prev": "8HbXRsp1O1QwvVEb3tu4+IFkeCofkZ26KMSRe3Xn5U0=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Yg5n5C40o6vJoy5FIBwJoEJzzov3IeNl1o40F0GlRQxEyuUlXQMNKBpSTnDoZvfNN6l2A3mg6qfBkO9afbbxBg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 4,
+      "prev": "NbbPpUxUf5wae7sc2fgtjQI6UaWcZY81wY5gvCO0124=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000053,\"ed25519_pub\":\"aPS2AX0Ph2pVyAqCuDiKVKrSZNNnJp4t6L4HnJNbX5Y=\",\"key_version\":1,\"role\":\"admin\",\"self_sig\":\"0b703jGdsmPZLs8zCdMYTd4Mh+4KbmWg/BXvQuxrAXlcyGVNLiLzaTMClwvvaLz2OzL3kWfSAi72ourBc6DIBA==\",\"uid\":\"uid-admin\",\"x25519_pub\":\"YnlnrIM9B60nS9+2+3uiozZ4DnIegvFEfoWb+QpprWI=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "p68oguBqVje5+UMjTowUq5FoKtDpDLWxXNwa9kscJkOWai1HZ00zYhlL5OhNOrFXRpFCRL/yIP0N8SBSZ77GAA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 5,
+      "prev": "ucQxAzMnk0Jljj1mHVP/gC1GLGimK4wGxYs2FPX9JyE=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000055,\"ed25519_pub\":\"dtgbM7pyHfibjgsO8mw063LpeJUQRHmM1gik9tvy5tY=\",\"key_version\":1,\"role\":\"77777777-7777-4777-8777-777777777777\",\"self_sig\":\"TgX3CQ4yXZgRn4g7SpbsULKkAYVwg2ZKTTF8pl5llGJByaMbfz+JCDDbORo4JJ4dy9v23hGBLVUwcJTjHPPlDA==\",\"uid\":\"uid-lead\",\"x25519_pub\":\"t1Zbba8HScJ9y8b4QsMs8hc3EWW8LSUFFGsw2LNTZDQ=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "QmX+kHUz/nwW8iGJrcrFa30iup2VPbXnaHmd3DyAW19sxCZkvhonyi8h6iKJ89+uDG7sZup+gADVA+qECYcLAQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 6,
+      "prev": "2IZ5K7JkPbwr4Jv+KH/yaKLsiwf75NVSZ5LAhxddq7w=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000057,\"ed25519_pub\":\"A1KKhM818z2+8bMhktk1FE6dYjOE0LB5ymh8ABCbgZY=\",\"key_version\":1,\"role\":\"55555555-5555-4555-8555-555555555555\",\"self_sig\":\"4QTbaccO4kvqemj8hicCuwneg+dU6Vv0LkuYKcpSYWsZfhnQc0qTPIRCwlAMDZ/yD8qprsl1akgqKivkFa7ECg==\",\"uid\":\"uid-alice\",\"x25519_pub\":\"Hz5wolt/Jc7Mx/4SIzeQVzyVCEs+D4+Ac40z5QptaUM=\"}",
+      "by": "uid-admin",
+      "by_key_version": 1,
+      "signature": "Rd8pfDKylMNquf8DyBbrX+QS6xLKwfulZzEZp7Pd5W1tTh4fQlnUZbIgSL8yzH/7bp7izEc6J231fXZCFNz+Ag=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 7,
+      "prev": "Y7pg8Vh5bY4TI8q1Abf8X7t1iZwp3knguaIF/0LPGWM=",
+      "type": "role.set",
+      "body": "{\"can\":[],\"crates\":{\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"]},\"id\":\"abababab-abab-4bab-8bab-abababababab\",\"name_enc\":\"c2VhbGVkLWFiYWJhYmFiLWFiYWItNGJhYi04YmFiLWFiYWJhYmFiYWJhYg==\",\"name_gen\":1,\"rank\":300}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "iwP2EZnIxYtE0NRG06bZCxdCbwjig+eawvif+cuwGb+lSeQp0YnKtJIJehdqIFiLIy7cfBLajYjv24j7OAUeCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 8,
+      "prev": "7AEcH3Xw1vOpRkVxhh8XM4BTmz5e70lgSs9szQY7fWg=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\",\"remove\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "D8XyRaIZnbJ9vJM6uxAMF4b0G30SIXFS7OtBTZuRLGJ5h3TgA7coMpZcp5hp5nD6dnnMdG54JCuhBaNlfTIbAg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 9,
+      "prev": "eIQO45lJqyE17R5NGW7bOepN93cCDeboPVhuhT4cqB0=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "MM/MyYR7ub3iS7DXjECuI00jotuUEEC5hTE1uHYAkv3fnpgH8nbvxbqEnUjU+4U7C/0MMzk+H+4imuPA+MwzBw=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    },
+    {
+     "entry": {
+      "seq": 9,
+      "prev": "eIQO45lJqyE17R5NGW7bOepN93cCDeboPVhuhT4cqB0=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "ieLYjsCw/2dKUmeL7Qt2acAdgZljCzUJq3VnE4uLJ8osuFubv2brFWElVV/NL0Impo3+sL2kF1dx0Q2ncSXgDw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 10,
+      "prev": "2zTMDb4RLBDWqN/S+T4aymC1H2sMnfZ51NdUJcKLtFw=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "TOmJmOtvpCxTc8smc9gWylMPfGa2EqMoCV5eqimcZFADy0cci4o0nDvpPP7QVnP/qRr+1CIUK8QXP1IcC3B9CA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 11,
+      "prev": "UnDqhvJHhFL5GJGko8oyjdekrB8Af4pDZ9lySO944Ac=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "2CpJIiT9S2d05h3H/dEeTVzYJHK9eQevY4z94XMSx9U/knYulxQ37prUCUxbVrJv9Yl7CGmAuTxP3sX4+xxeAQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 12,
+      "prev": "XeYtANAnDI68nH7woNHira/TkF6eu64nMXjoAW28y8I=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":\"one\",\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "iRdv/7wqm7C+yAvMj8AqePS/dlgInGfpnRdf9/B11TNokIXXF02Yrx0rllvQ4xMY1GEQiSgm8K+NaJRzsTtyBQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 13,
+      "prev": "PsX8/HurSrZQKOgSHCiLv0NXxIYIfRU3vauhrOS3Jco=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":0,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "f4O0GgjJa3OOYubGVNSNSLNp/QZtbM7fCpGhEr7PrtNrSAlX3KqrM3Gg7eXLT8lNBzTGTQ32J8XBt1sT67PyAw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 14,
+      "prev": "XLm8Ta9EmL1dISOHoYRkJL1AvFf/OwV3yoNm0ZQ+sgI=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "JWdUf8L/WLzdwr+9/xVmTIlLhVRa1MqQsIjKljZK3NN6313qxw3vdTUsw0vSxfV9ALGJZxmcsg7qBaP8qG0QDg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 15,
+      "prev": "o1p2Wqtb3Eb2cf8QTz3LM+LOVN4Tk5LNI8OUODT+OUc=",
+      "type": "member.set",
+      "body": "{\"role\":\"55555555-5555-4555-8555-555555555555\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "zNqYCDj0WiZds8rK5qvXzbJMTF+Axo0OH4nTi/X3hIbkPEwbJARkZu3UGAh9UGbZ9Sv6LkILx4FJBEDnPN0BCQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 16,
+      "prev": "G3Puw+KNDViXIOX0KAUHKoMZpdHgB2fDA3N/IzkLz/8=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "xdP/+TF01QNGwWzeTk6zycLAkKIk9KzpfATaSCujD/BDmgNSPH9N3h0otfv7MX/TO70p+4HR2FaQfvue5o4xDg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 17,
+      "prev": "xvyCIzebMXdpt2nIOu3emA0ZKVToOdGq2XWl1Rjj4yw=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "6XdVubfRNIwRVCZchgx+MYZIscbZSGYxWPgeP8pAVQzzZQBCcdupZhQkC+ktoa6ZoQuCcF5nxxe2SYxorqpdCg=="
+     },
+     "outcome": "ok"
+    }
+   ],
+   "final": {
+    "seq": 17,
+    "format": 1,
+    "head": "c74e19bfbd2d1c9d84c791ffefe5c85f2bb231cb3f86ed534507b7ab09f4dde7",
+    "orchard_generation": 1,
+    "orchard_key_commits": {
+     "1": "71ed8602b81bfbbc76e2da8192a356e2b314e89cea690e53ebb26a386290ad92"
+    },
+    "rules": {
+     "email_domains": [],
+     "max_lock_minutes": 0,
+     "no_export": false,
+     "offline_hours": 0,
+     "reauth_days": 0,
+     "require_2fa": false,
+     "require_app_lock": false
+    },
+    "members": {
+     "uid-owner": {
+      "role": "owner",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-admin": {
+      "role": "admin",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-lead": {
+      "role": "77777777-7777-4777-8777-777777777777",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-alice": {
+      "role": "abababab-abab-4bab-8bab-abababababab",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     }
+    },
+    "roles": {
+     "55555555-5555-4555-8555-555555555555": {
+      "rank": 200,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "66666666-6666-4666-8666-666666666666": {
+      "rank": 100,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "connect",
+        "forward",
+        "sftp"
+       ]
+      }
+     },
+     "77777777-7777-4777-8777-777777777777": {
+      "rank": 500,
+      "name_gen": 1,
+      "can": [
+       "change_roles",
+       "invite",
+       "remove"
+      ],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ],
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "abababab-abab-4bab-8bab-abababababab": {
+      "rank": 300,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ]
+      }
+     }
+    },
+    "crates": {
+     "22222222-2222-4222-8222-222222222222": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "afa5d9f7407bdac6176f812979f00b9dbc3f65e53cc3c42f13d753950ec9b016"
+      },
+      "confirm_reveal": false
+     },
+     "33333333-3333-4333-8333-333333333333": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "103fa0467d4e929658000d5bc79cfb82a7f8f7b822aaa37b138061709df3463a"
+      },
+      "confirm_reveal": false
+     }
+    },
+    "switches": {
+     "uid-owner": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-admin": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-lead": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-alice": {
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     }
+    },
+    "entitlements": {
+     "uid-owner": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-admin": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-lead": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-alice": [
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a change while suspended, record rules at level 1",
+   "steps": [
+    {
+     "entry": {
+      "seq": 1,
+      "prev": "",
+      "type": "create",
+      "body": "{\"crate\":{\"allow\":[\"forward\",\"sftp\"],\"id\":\"22222222-2222-4222-8222-222222222222\",\"key_commit\":\"r6XZ90B72sYXb4EpefALnbw/ZeU8w8QvE9dTlQ7JsBY=\",\"owners_only\":false},\"key_commit\":\"ce2GArgb+7x24tqBkqNW4rMU6JzqaQ5T67JqOGKQrZI=\",\"owner\":{\"created_at\":1790000049,\"ed25519_pub\":\"XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=\",\"key_version\":1,\"self_sig\":\"Hrtjl7K/ZXzeJr/hQwnSiG1Ecq0L9f8hEKRRt75OMsbXCB8eyRmsYk5Aq0UjYI2OR4oz0PVfPnf86vqqXdU3Dg==\",\"uid\":\"uid-owner\",\"x25519_pub\":\"BPXykWLDGo3voY5udCIk7oBvwXGKJ4voWbpWIEArjzo=\"},\"roles\":[{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"55555555-5555-4555-8555-555555555555\",\"name_enc\":\"c2VhbGVkLTU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NQ==\",\"name_gen\":1,\"rank\":200},{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"connect\",\"forward\",\"sftp\"]},\"id\":\"66666666-6666-4666-8666-666666666666\",\"name_enc\":\"c2VhbGVkLTY2NjY2NjY2LTY2NjYtNDY2Ni04NjY2LTY2NjY2NjY2NjY2Ng==\",\"name_gen\":1,\"rank\":100}]}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "263fv3WxEyi81F/Fv87kbFBXFcR/P4W/Ti1/gKcKqAgCwdrybSOggfXofUsLBYqaYWfyxKslem8mn5+oEWhtDQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 2,
+      "prev": "Fp1HNZV7MaO6j8SohSpA8ysmVLFUpcj105Iuk3ZoHgE=",
+      "type": "crate.add",
+      "body": "{\"allow\":[\"forward\",\"sftp\"],\"id\":\"33333333-3333-4333-8333-333333333333\",\"key_commit\":\"ED+gRn1OkpZYAA1bx5z7gqf497giqqN7E4BhcJ3zRjo=\",\"owners_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Hxzq+wH5Y/tJydTuDw0aE7VAlHlclQgCxanxQ7iwD/3xs/6Az1hwfwgOx2rod8dc51HHfCzOLUtHevHNTBVzCQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 3,
+      "prev": "8HbXRsp1O1QwvVEb3tu4+IFkeCofkZ26KMSRe3Xn5U0=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Yg5n5C40o6vJoy5FIBwJoEJzzov3IeNl1o40F0GlRQxEyuUlXQMNKBpSTnDoZvfNN6l2A3mg6qfBkO9afbbxBg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 4,
+      "prev": "NbbPpUxUf5wae7sc2fgtjQI6UaWcZY81wY5gvCO0124=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000053,\"ed25519_pub\":\"aPS2AX0Ph2pVyAqCuDiKVKrSZNNnJp4t6L4HnJNbX5Y=\",\"key_version\":1,\"role\":\"admin\",\"self_sig\":\"0b703jGdsmPZLs8zCdMYTd4Mh+4KbmWg/BXvQuxrAXlcyGVNLiLzaTMClwvvaLz2OzL3kWfSAi72ourBc6DIBA==\",\"uid\":\"uid-admin\",\"x25519_pub\":\"YnlnrIM9B60nS9+2+3uiozZ4DnIegvFEfoWb+QpprWI=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "p68oguBqVje5+UMjTowUq5FoKtDpDLWxXNwa9kscJkOWai1HZ00zYhlL5OhNOrFXRpFCRL/yIP0N8SBSZ77GAA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 5,
+      "prev": "ucQxAzMnk0Jljj1mHVP/gC1GLGimK4wGxYs2FPX9JyE=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000055,\"ed25519_pub\":\"dtgbM7pyHfibjgsO8mw063LpeJUQRHmM1gik9tvy5tY=\",\"key_version\":1,\"role\":\"77777777-7777-4777-8777-777777777777\",\"self_sig\":\"TgX3CQ4yXZgRn4g7SpbsULKkAYVwg2ZKTTF8pl5llGJByaMbfz+JCDDbORo4JJ4dy9v23hGBLVUwcJTjHPPlDA==\",\"uid\":\"uid-lead\",\"x25519_pub\":\"t1Zbba8HScJ9y8b4QsMs8hc3EWW8LSUFFGsw2LNTZDQ=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "QmX+kHUz/nwW8iGJrcrFa30iup2VPbXnaHmd3DyAW19sxCZkvhonyi8h6iKJ89+uDG7sZup+gADVA+qECYcLAQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 6,
+      "prev": "2IZ5K7JkPbwr4Jv+KH/yaKLsiwf75NVSZ5LAhxddq7w=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000057,\"ed25519_pub\":\"A1KKhM818z2+8bMhktk1FE6dYjOE0LB5ymh8ABCbgZY=\",\"key_version\":1,\"role\":\"55555555-5555-4555-8555-555555555555\",\"self_sig\":\"4QTbaccO4kvqemj8hicCuwneg+dU6Vv0LkuYKcpSYWsZfhnQc0qTPIRCwlAMDZ/yD8qprsl1akgqKivkFa7ECg==\",\"uid\":\"uid-alice\",\"x25519_pub\":\"Hz5wolt/Jc7Mx/4SIzeQVzyVCEs+D4+Ac40z5QptaUM=\"}",
+      "by": "uid-admin",
+      "by_key_version": 1,
+      "signature": "Rd8pfDKylMNquf8DyBbrX+QS6xLKwfulZzEZp7Pd5W1tTh4fQlnUZbIgSL8yzH/7bp7izEc6J231fXZCFNz+Ag=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 7,
+      "prev": "Y7pg8Vh5bY4TI8q1Abf8X7t1iZwp3knguaIF/0LPGWM=",
+      "type": "role.set",
+      "body": "{\"can\":[],\"crates\":{\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"]},\"id\":\"abababab-abab-4bab-8bab-abababababab\",\"name_enc\":\"c2VhbGVkLWFiYWJhYmFiLWFiYWItNGJhYi04YmFiLWFiYWJhYmFiYWJhYg==\",\"name_gen\":1,\"rank\":300}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "iwP2EZnIxYtE0NRG06bZCxdCbwjig+eawvif+cuwGb+lSeQp0YnKtJIJehdqIFiLIy7cfBLajYjv24j7OAUeCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 8,
+      "prev": "7AEcH3Xw1vOpRkVxhh8XM4BTmz5e70lgSs9szQY7fWg=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\",\"remove\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "D8XyRaIZnbJ9vJM6uxAMF4b0G30SIXFS7OtBTZuRLGJ5h3TgA7coMpZcp5hp5nD6dnnMdG54JCuhBaNlfTIbAg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 9,
+      "prev": "eIQO45lJqyE17R5NGW7bOepN93cCDeboPVhuhT4cqB0=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":1,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "s9DQHoamEv1eeXE79k4obAM2GGsN7+h6PGkWPdCkEF78h6svEsAIGGQDpqlBpvt8/3GIsXxMhVSfNBdzfFryBw=="
+     },
+     "outcome": "rejected: only owners set the rules"
+    },
+    {
+     "entry": {
+      "seq": 9,
+      "prev": "eIQO45lJqyE17R5NGW7bOepN93cCDeboPVhuhT4cqB0=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":1,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "m+P87/dDEO0d47+exoFWjj5nH+syHLZOEiRZS1GMgFTaVIEiP6UPNgRxiyeo4a4TNhz0Zlw76ds28wfFN1BNCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 10,
+      "prev": "uHXE0IPf/u4J/rG/KXbKBXfT0IKWYV8eZcW6SGrU+6I=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "AC6jY82Y9YjdmlAYwmKuKgdWmrlVzLNs+lys0KjXSwbSZPkAzH95ifYSEs2oqpT+xrzt+gzBX8QpMbwRyhxaBw=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    },
+    {
+     "entry": {
+      "seq": 10,
+      "prev": "uHXE0IPf/u4J/rG/KXbKBXfT0IKWYV8eZcW6SGrU+6I=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "OgGBEkuIqW0msviGsqnF69lpZTcCixoDGuzb9gBfjaObVZoLqfACGIsbO0rupfKLIE7U4bdYhHatKvbQl4WlCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 11,
+      "prev": "RTzFGvOlIojxgBtjM4ghV7MTXKh4w25Bpg6yfhOUb1c=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "6WJuYZlgli9Jqvb9NKIT6ShxMqOBO+TCJCH0/QFNpmru2b1NYcrRDl+endzum5CGh++gsB+VUUfrBubb8UjcAg=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    },
+    {
+     "entry": {
+      "seq": 11,
+      "prev": "RTzFGvOlIojxgBtjM4ghV7MTXKh4w25Bpg6yfhOUb1c=",
+      "type": "member.set",
+      "body": "{\"grants\":{\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"]},\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "08K0Ja7iEvoIpITJQ4EPCdUHb3p/ZXqBA0xZ12bZE1JSgvk100+NzMkxGuTEOjESeQ5/1K/SEx+XfMsSklX0CA=="
+     },
+     "outcome": "rejected: giving a Crate needs manage on it"
+    },
+    {
+     "entry": {
+      "seq": 11,
+      "prev": "RTzFGvOlIojxgBtjM4ghV7MTXKh4w25Bpg6yfhOUb1c=",
+      "type": "member.set",
+      "body": "{\"role\":\"66666666-6666-4666-8666-666666666666\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "dqSOF8kxl/kEZxKs7MEsvZ6b0ZfjsyfMRb4LRdNqVsQe8I073ZQFHcvI5GNkIDPW0BQfTBRNQNwlIRa3aF2bBw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 12,
+      "prev": "S+T8TpwM5lqf94yz0d0ARnWIWy6065LRyvscHWfTD7Q=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "3NuJTcjw7fwkZUO2pYrVW5nVH6ko4Ypkp8JFrlB6gAmc2FUkzrj9qlQL7iTpJdVDQsUooojdMOZPZgj/dCxuBg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 13,
+      "prev": "QqOyoTnEOx00nQORpFlQtFakT9pgQrBuD2OdGY/lZyw=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "yQP9MqCKYf1VemV0ALp8LJYcVqSIymCQJ25w0+4fUcS7UPvqJ0pR7FnH6UUyJMGoNoEgFto5kGNCgId4BWJlCw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 14,
+      "prev": "SRNAK8fh1jOwGeBmYkWH7AnCywy0dO80tL39l9rUHtU=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "tgsulpcgf+pMm3Bl/AtqpNbifXCbVo+TiBh3cOLQA7yfQdAqD9jdyjt3GHWIU1mZeVW4bqZqVVJHnd4ZZtz/AA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 15,
+      "prev": "wxnCNUsIzft374gzwxENFCJvaeWcWBBFVxxxwciQYro=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":0,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "/U1WT3xRxzMndOFT37Iq4b1wdtqQiWaQt1l8oUyTsGcsQFDtIAg5nfloA3/kIVkQq9x5ACVQwSpJ5BcXecuIDQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 16,
+      "prev": "whn7Mue0S7G2zdbLv5lUS7tgYP0BQjBkd+rox+Il4+Y=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "OEJqbdjnvd0qHh1iGdy9LwqrwY8Zif5GCCSSKt7nwKghrmpOPrGq+cr0Q5yXOYIKogR162k9fqYK4q4gMrL0Cg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 17,
+      "prev": "Qj1A/DdDnlpAyOzDTm+TlQQGkmilj5Rx+9ao3GOI8Bg=",
+      "type": "member.set",
+      "body": "{\"role\":\"55555555-5555-4555-8555-555555555555\",\"uid\":\"uid-alice\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "vXobYiyVFFtphU4qpwf8OXFutxHT485rLFQDfAFw09oQdlhQTE8f+p11HNWBBqxDBq5vYzdDsnmy1MFarvx1DA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 18,
+      "prev": "tjFPYmO3af+5s6plxSrRRTwFOpZYUT/JxA3uRvIZutg=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "A0ASBh8b2cjWv+i79/MIMLzOM8Hvq2CrqmZfVFfiGYwOoMveK2rbcGNWNTlByEPFLfKwCyECFz19qnUG2OUsCg=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    }
+   ],
+   "final": {
+    "seq": 17,
+    "format": 1,
+    "head": "b6314f6263b769ffb9b3aa65c52ad1453c053a9658513fc9c40dee46f219bad8",
+    "orchard_generation": 1,
+    "orchard_key_commits": {
+     "1": "71ed8602b81bfbbc76e2da8192a356e2b314e89cea690e53ebb26a386290ad92"
+    },
+    "rules": {
+     "email_domains": [],
+     "max_lock_minutes": 0,
+     "no_export": false,
+     "offline_hours": 0,
+     "reauth_days": 0,
+     "require_2fa": false,
+     "require_app_lock": false
+    },
+    "record_rules": 1,
+    "members": {
+     "uid-owner": {
+      "role": "owner",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-admin": {
+      "role": "admin",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-lead": {
+      "role": "77777777-7777-4777-8777-777777777777",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-alice": {
+      "role": "55555555-5555-4555-8555-555555555555",
+      "status": "suspended",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     }
+    },
+    "roles": {
+     "55555555-5555-4555-8555-555555555555": {
+      "rank": 200,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "66666666-6666-4666-8666-666666666666": {
+      "rank": 100,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "connect",
+        "forward",
+        "sftp"
+       ]
+      }
+     },
+     "77777777-7777-4777-8777-777777777777": {
+      "rank": 500,
+      "name_gen": 1,
+      "can": [
+       "change_roles",
+       "invite",
+       "remove"
+      ],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ],
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "abababab-abab-4bab-8bab-abababababab": {
+      "rank": 300,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ]
+      }
+     }
+    },
+    "crates": {
+     "22222222-2222-4222-8222-222222222222": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "afa5d9f7407bdac6176f812979f00b9dbc3f65e53cc3c42f13d753950ec9b016"
+      },
+      "confirm_reveal": false
+     },
+     "33333333-3333-4333-8333-333333333333": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "103fa0467d4e929658000d5bc79cfb82a7f8f7b822aaa37b138061709df3463a"
+      },
+      "confirm_reveal": false
+     }
+    },
+    "switches": {
+     "uid-owner": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-admin": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-lead": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-alice": {}
+    },
+    "entitlements": {
+     "uid-owner": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-admin": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-lead": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a resume after the record rules reach level 1",
+   "steps": [
+    {
+     "entry": {
+      "seq": 1,
+      "prev": "",
+      "type": "create",
+      "body": "{\"crate\":{\"allow\":[\"forward\",\"sftp\"],\"id\":\"22222222-2222-4222-8222-222222222222\",\"key_commit\":\"r6XZ90B72sYXb4EpefALnbw/ZeU8w8QvE9dTlQ7JsBY=\",\"owners_only\":false},\"key_commit\":\"ce2GArgb+7x24tqBkqNW4rMU6JzqaQ5T67JqOGKQrZI=\",\"owner\":{\"created_at\":1790000049,\"ed25519_pub\":\"XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=\",\"key_version\":1,\"self_sig\":\"Hrtjl7K/ZXzeJr/hQwnSiG1Ecq0L9f8hEKRRt75OMsbXCB8eyRmsYk5Aq0UjYI2OR4oz0PVfPnf86vqqXdU3Dg==\",\"uid\":\"uid-owner\",\"x25519_pub\":\"BPXykWLDGo3voY5udCIk7oBvwXGKJ4voWbpWIEArjzo=\"},\"roles\":[{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"55555555-5555-4555-8555-555555555555\",\"name_enc\":\"c2VhbGVkLTU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NQ==\",\"name_gen\":1,\"rank\":200},{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"connect\",\"forward\",\"sftp\"]},\"id\":\"66666666-6666-4666-8666-666666666666\",\"name_enc\":\"c2VhbGVkLTY2NjY2NjY2LTY2NjYtNDY2Ni04NjY2LTY2NjY2NjY2NjY2Ng==\",\"name_gen\":1,\"rank\":100}]}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "263fv3WxEyi81F/Fv87kbFBXFcR/P4W/Ti1/gKcKqAgCwdrybSOggfXofUsLBYqaYWfyxKslem8mn5+oEWhtDQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 2,
+      "prev": "Fp1HNZV7MaO6j8SohSpA8ysmVLFUpcj105Iuk3ZoHgE=",
+      "type": "crate.add",
+      "body": "{\"allow\":[\"forward\",\"sftp\"],\"id\":\"33333333-3333-4333-8333-333333333333\",\"key_commit\":\"ED+gRn1OkpZYAA1bx5z7gqf497giqqN7E4BhcJ3zRjo=\",\"owners_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Hxzq+wH5Y/tJydTuDw0aE7VAlHlclQgCxanxQ7iwD/3xs/6Az1hwfwgOx2rod8dc51HHfCzOLUtHevHNTBVzCQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 3,
+      "prev": "8HbXRsp1O1QwvVEb3tu4+IFkeCofkZ26KMSRe3Xn5U0=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Yg5n5C40o6vJoy5FIBwJoEJzzov3IeNl1o40F0GlRQxEyuUlXQMNKBpSTnDoZvfNN6l2A3mg6qfBkO9afbbxBg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 4,
+      "prev": "NbbPpUxUf5wae7sc2fgtjQI6UaWcZY81wY5gvCO0124=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000053,\"ed25519_pub\":\"aPS2AX0Ph2pVyAqCuDiKVKrSZNNnJp4t6L4HnJNbX5Y=\",\"key_version\":1,\"role\":\"admin\",\"self_sig\":\"0b703jGdsmPZLs8zCdMYTd4Mh+4KbmWg/BXvQuxrAXlcyGVNLiLzaTMClwvvaLz2OzL3kWfSAi72ourBc6DIBA==\",\"uid\":\"uid-admin\",\"x25519_pub\":\"YnlnrIM9B60nS9+2+3uiozZ4DnIegvFEfoWb+QpprWI=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "p68oguBqVje5+UMjTowUq5FoKtDpDLWxXNwa9kscJkOWai1HZ00zYhlL5OhNOrFXRpFCRL/yIP0N8SBSZ77GAA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 5,
+      "prev": "ucQxAzMnk0Jljj1mHVP/gC1GLGimK4wGxYs2FPX9JyE=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000055,\"ed25519_pub\":\"dtgbM7pyHfibjgsO8mw063LpeJUQRHmM1gik9tvy5tY=\",\"key_version\":1,\"role\":\"77777777-7777-4777-8777-777777777777\",\"self_sig\":\"TgX3CQ4yXZgRn4g7SpbsULKkAYVwg2ZKTTF8pl5llGJByaMbfz+JCDDbORo4JJ4dy9v23hGBLVUwcJTjHPPlDA==\",\"uid\":\"uid-lead\",\"x25519_pub\":\"t1Zbba8HScJ9y8b4QsMs8hc3EWW8LSUFFGsw2LNTZDQ=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "QmX+kHUz/nwW8iGJrcrFa30iup2VPbXnaHmd3DyAW19sxCZkvhonyi8h6iKJ89+uDG7sZup+gADVA+qECYcLAQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 6,
+      "prev": "2IZ5K7JkPbwr4Jv+KH/yaKLsiwf75NVSZ5LAhxddq7w=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000057,\"ed25519_pub\":\"A1KKhM818z2+8bMhktk1FE6dYjOE0LB5ymh8ABCbgZY=\",\"key_version\":1,\"role\":\"55555555-5555-4555-8555-555555555555\",\"self_sig\":\"4QTbaccO4kvqemj8hicCuwneg+dU6Vv0LkuYKcpSYWsZfhnQc0qTPIRCwlAMDZ/yD8qprsl1akgqKivkFa7ECg==\",\"uid\":\"uid-alice\",\"x25519_pub\":\"Hz5wolt/Jc7Mx/4SIzeQVzyVCEs+D4+Ac40z5QptaUM=\"}",
+      "by": "uid-admin",
+      "by_key_version": 1,
+      "signature": "Rd8pfDKylMNquf8DyBbrX+QS6xLKwfulZzEZp7Pd5W1tTh4fQlnUZbIgSL8yzH/7bp7izEc6J231fXZCFNz+Ag=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 7,
+      "prev": "Y7pg8Vh5bY4TI8q1Abf8X7t1iZwp3knguaIF/0LPGWM=",
+      "type": "role.set",
+      "body": "{\"can\":[],\"crates\":{\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"]},\"id\":\"abababab-abab-4bab-8bab-abababababab\",\"name_enc\":\"c2VhbGVkLWFiYWJhYmFiLWFiYWItNGJhYi04YmFiLWFiYWJhYmFiYWJhYg==\",\"name_gen\":1,\"rank\":300}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "iwP2EZnIxYtE0NRG06bZCxdCbwjig+eawvif+cuwGb+lSeQp0YnKtJIJehdqIFiLIy7cfBLajYjv24j7OAUeCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 8,
+      "prev": "7AEcH3Xw1vOpRkVxhh8XM4BTmz5e70lgSs9szQY7fWg=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\",\"remove\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "D8XyRaIZnbJ9vJM6uxAMF4b0G30SIXFS7OtBTZuRLGJ5h3TgA7coMpZcp5hp5nD6dnnMdG54JCuhBaNlfTIbAg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 9,
+      "prev": "eIQO45lJqyE17R5NGW7bOepN93cCDeboPVhuhT4cqB0=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "ieLYjsCw/2dKUmeL7Qt2acAdgZljCzUJq3VnE4uLJ8osuFubv2brFWElVV/NL0Impo3+sL2kF1dx0Q2ncSXgDw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 10,
+      "prev": "2zTMDb4RLBDWqN/S+T4aymC1H2sMnfZ51NdUJcKLtFw=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "TOmJmOtvpCxTc8smc9gWylMPfGa2EqMoCV5eqimcZFADy0cci4o0nDvpPP7QVnP/qRr+1CIUK8QXP1IcC3B9CA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 11,
+      "prev": "UnDqhvJHhFL5GJGko8oyjdekrB8Af4pDZ9lySO944Ac=",
+      "type": "rules.set",
+      "body": "{\"email_domains\":[],\"max_lock_minutes\":0,\"no_export\":false,\"offline_hours\":0,\"reauth_days\":0,\"record_rules\":1,\"require_2fa\":false,\"require_app_lock\":false,\"screens_lock_redirections\":false,\"screens_ssh_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "XmlSPTZbLAaTqNqNLPcnqlSf/KPD6hd1Y8W9Mf47DB4VeyHsij528bLZGLQj/QT0zI9pTVwoo7mtcZqQh4rABQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 12,
+      "prev": "KJz3nRwmXm+gJR1HQOfzlcioKuy6qqKS6eOzHMQOdY0=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "Jc37O5MXAy+gtcgyxvHQxIF3cxNAGTwNniBEmP3+qMmToTn2BN/7YbuAdpd+as0kTy1lGMRLuRQBQ4fO8H0IDQ=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    },
+    {
+     "entry": {
+      "seq": 12,
+      "prev": "KJz3nRwmXm+gJR1HQOfzlcioKuy6qqKS6eOzHMQOdY0=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "+IMAGiU2Q5hy0kmXgHMvEktxkh0vAOtMKA91mHWVhIwA0PfXV5QQQ/Uf+egDxxqeYXwGC9RoinL/49Cins4VAQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 13,
+      "prev": "4BZSF8ynt/K6fyYkxn13wxKmugp8guTdwd6AxLm6m0M=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "BmqTDOATNDZe/DRCuwf9TiCxOCESzEWqxqvq2zCEiKkzZAMTg9aI1KXdNRaAw9QpsD/FsTthtNLXWezKSNyoCg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 14,
+      "prev": "/GxXt+gujHoUODsIi9zzHB+BB6Y4BPLaGNgaJdDku50=",
+      "type": "member.set",
+      "body": "{\"role\":\"55555555-5555-4555-8555-555555555555\",\"uid\":\"uid-alice\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "Imp5HE1W72h+fHwCt4oRW7qZgKw0AbR4E2he/xrph7U/OmgwX8tPTVExEjRkIDTd9ZZDSCzCAczcXkltcmQeBA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 15,
+      "prev": "AxrtNJJO3a00v0VI8zsqi+e5b+pSD/8+BSXPgf5fxhw=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "dDnN9L5IdrqoOWY2LY9SooiiA2lPRYARFeh5EQidVcxjwDdKJm8Bf6DBBNYzTSOzEeB4/xo9JP20twwXJepRAg=="
+     },
+     "outcome": "ok"
+    }
+   ],
+   "final": {
+    "seq": 15,
+    "format": 1,
+    "head": "c475ba0c3c343f6ebcd88af12df6fd2670d4ec1cc08c21397b71ddbdfe88951e",
+    "orchard_generation": 1,
+    "orchard_key_commits": {
+     "1": "71ed8602b81bfbbc76e2da8192a356e2b314e89cea690e53ebb26a386290ad92"
+    },
+    "rules": {
+     "email_domains": [],
+     "max_lock_minutes": 0,
+     "no_export": false,
+     "offline_hours": 0,
+     "reauth_days": 0,
+     "require_2fa": false,
+     "require_app_lock": false
+    },
+    "record_rules": 1,
+    "members": {
+     "uid-owner": {
+      "role": "owner",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-admin": {
+      "role": "admin",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-lead": {
+      "role": "77777777-7777-4777-8777-777777777777",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-alice": {
+      "role": "55555555-5555-4555-8555-555555555555",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     }
+    },
+    "roles": {
+     "55555555-5555-4555-8555-555555555555": {
+      "rank": 200,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "66666666-6666-4666-8666-666666666666": {
+      "rank": 100,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "connect",
+        "forward",
+        "sftp"
+       ]
+      }
+     },
+     "77777777-7777-4777-8777-777777777777": {
+      "rank": 500,
+      "name_gen": 1,
+      "can": [
+       "change_roles",
+       "invite",
+       "remove"
+      ],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ],
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "abababab-abab-4bab-8bab-abababababab": {
+      "rank": 300,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ]
+      }
+     }
+    },
+    "crates": {
+     "22222222-2222-4222-8222-222222222222": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "afa5d9f7407bdac6176f812979f00b9dbc3f65e53cc3c42f13d753950ec9b016"
+      },
+      "confirm_reveal": false
+     },
+     "33333333-3333-4333-8333-333333333333": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "103fa0467d4e929658000d5bc79cfb82a7f8f7b822aaa37b138061709df3463a"
+      },
+      "confirm_reveal": false
+     }
+    },
+    "switches": {
+     "uid-owner": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-admin": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-lead": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-alice": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     }
+    },
+    "entitlements": {
+     "uid-owner": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-admin": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-lead": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-alice": [
+      "22222222-2222-4222-8222-222222222222",
+      "orchard"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a team made at record rules level 1",
+   "steps": [
+    {
+     "entry": {
+      "seq": 1,
+      "prev": "",
+      "type": "create",
+      "body": "{\"crate\":{\"allow\":[\"forward\",\"sftp\"],\"id\":\"22222222-2222-4222-8222-222222222222\",\"key_commit\":\"r6XZ90B72sYXb4EpefALnbw/ZeU8w8QvE9dTlQ7JsBY=\",\"owners_only\":false},\"key_commit\":\"ce2GArgb+7x24tqBkqNW4rMU6JzqaQ5T67JqOGKQrZI=\",\"owner\":{\"created_at\":1790000049,\"ed25519_pub\":\"XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=\",\"key_version\":1,\"self_sig\":\"Hrtjl7K/ZXzeJr/hQwnSiG1Ecq0L9f8hEKRRt75OMsbXCB8eyRmsYk5Aq0UjYI2OR4oz0PVfPnf86vqqXdU3Dg==\",\"uid\":\"uid-owner\",\"x25519_pub\":\"BPXykWLDGo3voY5udCIk7oBvwXGKJ4voWbpWIEArjzo=\"},\"record_rules\":1,\"roles\":[{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"55555555-5555-4555-8555-555555555555\",\"name_enc\":\"c2VhbGVkLTU1NTU1NTU1LTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NQ==\",\"name_gen\":1,\"rank\":200},{\"can\":[],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"connect\",\"forward\",\"sftp\"]},\"id\":\"66666666-6666-4666-8666-666666666666\",\"name_enc\":\"c2VhbGVkLTY2NjY2NjY2LTY2NjYtNDY2Ni04NjY2LTY2NjY2NjY2NjY2Ng==\",\"name_gen\":1,\"rank\":100}]}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "cFlKi9CflXGBLBUswUw8rE92l9Cbs+0nqclW0UTgZAUZuzwhdbbT+cjLU9lKB8/OrMpiSSH5JbVP3JNSoA8NDw=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 2,
+      "prev": "yX1pfYyeWfBpZ8hPIUkoqKkBHpRm582AkLXEzxQIoFw=",
+      "type": "crate.add",
+      "body": "{\"allow\":[\"forward\",\"sftp\"],\"id\":\"33333333-3333-4333-8333-333333333333\",\"key_commit\":\"ED+gRn1OkpZYAA1bx5z7gqf497giqqN7E4BhcJ3zRjo=\",\"owners_only\":false}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "qGvCqmUXlGFCFMZkPsyV9JhaeXV779JFGCQW3N9WFL0stq6H/KmZVi57GAhsqyPYe+04fvc1W1pDKvg2CkSWDg=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 3,
+      "prev": "YILnAnD1oro2FVPzQuYqG8aJ67GzJqyDJESVHzNt+Fs=",
+      "type": "role.set",
+      "body": "{\"can\":[],\"crates\":{\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"]},\"id\":\"abababab-abab-4bab-8bab-abababababab\",\"name_enc\":\"c2VhbGVkLWFiYWJhYmFiLWFiYWItNGJhYi04YmFiLWFiYWJhYmFiYWJhYg==\",\"name_gen\":1,\"rank\":300}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "DFaKsJxxU+YMe3RcUrRreTzHR883X2EybocmG5DFMVIFM/HYsO5izIZrGa9NvLBCu95IfrQd5mCNqUIzu0QhBQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 4,
+      "prev": "KT+KWspBtOYR08kz2NmDldIUV22lyqhJPvGujDI/HRE=",
+      "type": "role.set",
+      "body": "{\"can\":[\"change_roles\",\"invite\",\"remove\"],\"crates\":{\"22222222-2222-4222-8222-222222222222\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"manage\",\"reveal\",\"sftp\"],\"33333333-3333-4333-8333-333333333333\":[\"add\",\"connect\",\"delete\",\"edit\",\"forward\",\"reveal\",\"sftp\"]},\"id\":\"77777777-7777-4777-8777-777777777777\",\"name_enc\":\"c2VhbGVkLTc3Nzc3Nzc3LTc3NzctNDc3Ny04Nzc3LTc3Nzc3Nzc3Nzc3Nw==\",\"name_gen\":1,\"rank\":500}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "tERYVzVf2iiOQpd2ajxl2YmQO0ej0nKRyvqtUnjZl1e0rouvIFt6/DSMe27sPeOcigbd3TMnfomVhHg8srZ0DQ=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 5,
+      "prev": "5QtgQYHVY/bc8oq36g3ZXjjyIn1KUfj2dTJJdiKh8Y0=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000055,\"ed25519_pub\":\"dtgbM7pyHfibjgsO8mw063LpeJUQRHmM1gik9tvy5tY=\",\"key_version\":1,\"role\":\"77777777-7777-4777-8777-777777777777\",\"self_sig\":\"TgX3CQ4yXZgRn4g7SpbsULKkAYVwg2ZKTTF8pl5llGJByaMbfz+JCDDbORo4JJ4dy9v23hGBLVUwcJTjHPPlDA==\",\"uid\":\"uid-lead\",\"x25519_pub\":\"t1Zbba8HScJ9y8b4QsMs8hc3EWW8LSUFFGsw2LNTZDQ=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "HhnPhOFTtXA8f/7l2PeSAW+bBJ6PqPOhHcXKsdrdZOAdfcFCnJ6X+zHQm6qBATCjXcDUvcdFbmPkqBm1DaBTDA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 6,
+      "prev": "vIUZJRvuZHpOUEbLw9J/G+Pd7ha5H3kGYmh0EgyIDqY=",
+      "type": "member.add",
+      "body": "{\"created_at\":1790000057,\"ed25519_pub\":\"A1KKhM818z2+8bMhktk1FE6dYjOE0LB5ymh8ABCbgZY=\",\"key_version\":1,\"role\":\"55555555-5555-4555-8555-555555555555\",\"self_sig\":\"4QTbaccO4kvqemj8hicCuwneg+dU6Vv0LkuYKcpSYWsZfhnQc0qTPIRCwlAMDZ/yD8qprsl1akgqKivkFa7ECg==\",\"uid\":\"uid-alice\",\"x25519_pub\":\"Hz5wolt/Jc7Mx/4SIzeQVzyVCEs+D4+Ac40z5QptaUM=\"}",
+      "by": "uid-owner",
+      "by_key_version": 1,
+      "signature": "5cdF3MffKifzrEmZqrt1CtdUoiyMrBP+aXXbbjXxx2W1Sxb+Lopg+gHAdZ06w2cXj1lhdmqTA2oXLv11PDuYBA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 7,
+      "prev": "BzukLrHvz3wvIYcayWPMd7w5PqUl1mRzM5odrgX5cXI=",
+      "type": "member.suspend",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "Aaiy9qi3iqA4+qs/2FXbynF2lYogThjvpIp2tC3SqTr9lHvQLGWNEwuG4ZXw5Rsur5b3fLIsTJgTJ5jGPWzXDA=="
+     },
+     "outcome": "ok"
+    },
+    {
+     "entry": {
+      "seq": 8,
+      "prev": "cwX4IVPW9Pmse02JZxyjLiKcliGZE3GiTzWXpP2duGo=",
+      "type": "member.set",
+      "body": "{\"role\":\"abababab-abab-4bab-8bab-abababababab\",\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "CGVOlDya/SglcfxiisJzo9jgJMCfdkA0HmkHxWMcDv/Nj8lKZGDo/atuSvMf2oQyfkjthCyonfXCVFbjVUfWCA=="
+     },
+     "outcome": "rejected: hands out more than they have"
+    },
+    {
+     "entry": {
+      "seq": 8,
+      "prev": "cwX4IVPW9Pmse02JZxyjLiKcliGZE3GiTzWXpP2duGo=",
+      "type": "member.resume",
+      "body": "{\"uid\":\"uid-alice\"}",
+      "by": "uid-lead",
+      "by_key_version": 1,
+      "signature": "ydlJY05aFB8Ir6sh0Yx5ncZJ4kXyb6ygKB2edBvZytYw+9GUO+FXdQdGw7oVYsmBNzbUr4/cuWMWPPC5aHCSAA=="
+     },
+     "outcome": "ok"
+    }
+   ],
+   "final": {
+    "seq": 8,
+    "format": 1,
+    "head": "a22faec0869f4ee7ea46fc1e8f0d16ed4285eb471cdd65ab57d3895db50015a2",
+    "orchard_generation": 1,
+    "orchard_key_commits": {
+     "1": "71ed8602b81bfbbc76e2da8192a356e2b314e89cea690e53ebb26a386290ad92"
+    },
+    "rules": {
+     "email_domains": [],
+     "max_lock_minutes": 0,
+     "no_export": false,
+     "offline_hours": 0,
+     "reauth_days": 0,
+     "require_2fa": false,
+     "require_app_lock": false
+    },
+    "record_rules": 1,
+    "members": {
+     "uid-owner": {
+      "role": "owner",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-lead": {
+      "role": "77777777-7777-4777-8777-777777777777",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     },
+     "uid-alice": {
+      "role": "55555555-5555-4555-8555-555555555555",
+      "status": "active",
+      "keys": [
+       1
+      ],
+      "grants": {}
+     }
+    },
+    "roles": {
+     "55555555-5555-4555-8555-555555555555": {
+      "rank": 200,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "66666666-6666-4666-8666-666666666666": {
+      "rank": 100,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "connect",
+        "forward",
+        "sftp"
+       ]
+      }
+     },
+     "abababab-abab-4bab-8bab-abababababab": {
+      "rank": 300,
+      "name_gen": 1,
+      "can": [],
+      "crates": {
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ]
+      }
+     },
+     "77777777-7777-4777-8777-777777777777": {
+      "rank": 500,
+      "name_gen": 1,
+      "can": [
+       "change_roles",
+       "invite",
+       "remove"
+      ],
+      "crates": {
+       "22222222-2222-4222-8222-222222222222": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "manage",
+        "reveal",
+        "sftp"
+       ],
+       "33333333-3333-4333-8333-333333333333": [
+        "add",
+        "connect",
+        "delete",
+        "edit",
+        "forward",
+        "reveal",
+        "sftp"
+       ]
+      }
+     }
+    },
+    "crates": {
+     "22222222-2222-4222-8222-222222222222": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "afa5d9f7407bdac6176f812979f00b9dbc3f65e53cc3c42f13d753950ec9b016"
+      },
+      "confirm_reveal": false
+     },
+     "33333333-3333-4333-8333-333333333333": {
+      "owners_only": false,
+      "allow": [
+       "forward",
+       "sftp"
+      ],
+      "generation": 1,
+      "key_commits": {
+       "1": "103fa0467d4e929658000d5bc79cfb82a7f8f7b822aaa37b138061709df3463a"
+      },
+      "confirm_reveal": false
+     }
+    },
+    "switches": {
+     "uid-owner": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-lead": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "manage",
+       "reveal",
+       "sftp"
+      ],
+      "33333333-3333-4333-8333-333333333333": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     },
+     "uid-alice": {
+      "22222222-2222-4222-8222-222222222222": [
+       "add",
+       "connect",
+       "delete",
+       "edit",
+       "forward",
+       "reveal",
+       "sftp"
+      ]
+     }
+    },
+    "entitlements": {
+     "uid-owner": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-lead": [
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+      "orchard"
+     ],
+     "uid-alice": [
+      "22222222-2222-4222-8222-222222222222",
+      "orchard"
+     ]
+    }
+   }
+  },
+  {
    "name": "new generations",
    "steps": [
     {

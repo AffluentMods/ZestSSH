@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/quick_target.dart';
+import 'package:zestssh/features/hosts/ssh_link.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
@@ -144,14 +145,22 @@ Future<bool> answerConnectLink(Uri uri, WidgetRef ref, GoRouter router) async {
 /// typed ([QuickTarget.typed]), or null where the link names no host Quick
 /// connect would read; [isLink] false where it is no such link (one naming
 /// a saved host by its id or name is [connectLinkOf]'s).
-({bool isLink, String? text}) quickConnectLinkOf(Uri uri) {
+///
+/// An `ssh://` link comes here in this same form, read by
+/// [connectLinkOfSshLink] (lib/features/hosts/ssh_link.dart), with the same
+/// checks: one that names no host is said to be one too (it was opened from
+/// outside), and `partsIgnored` is true where it carried more than its host,
+/// user and port (a password, a path, a query), which are not used.
+({bool isLink, String? text, bool partsIgnored}) quickConnectLinkOf(Uri uri) {
   if (uri.scheme != 'zestssh' || (uri.host + uri.path) != 'connect' || connectLinkOf(uri) != null) {
-    return (isLink: false, text: null);
+    return (isLink: false, text: null, partsIgnored: false);
   }
+  final fromSsh = uri.queryParameters[sshLinkFromKey] == sshLinkFromValue;
+  final ignored = fromSsh && uri.queryParameters[sshLinkIgnoredKey] == '1';
   // An IPv6 host may come between brackets; Quick connect's text puts
   // them on itself (they were put on twice, and the link named no host).
   final host = unbracketHost(uri.queryParameters['host']?.trim() ?? '');
-  if (host.isEmpty) return (isLink: false, text: null);
+  if (host.isEmpty) return (isLink: fromSsh, text: null, partsIgnored: false);
   final user = uri.queryParameters['user']?.trim();
   final named = user == null || user.isEmpty ? null : user;
   // A user that would read as more than a user, or other than it is (as a
@@ -160,17 +169,19 @@ Future<bool> answerConnectLink(Uri uri, WidgetRef ref, GoRouter router) async {
       (named.contains('@') ||
           named.length > 64 ||
           named.runes.any((r) => (r >= 0x80 && r <= 0x9f) || ConnectionShareUrlService.isSpoofingControl(r)))) {
-    return (isLink: true, text: null);
+    return (isLink: true, text: null, partsIgnored: false);
   }
   final portGiven = uri.queryParameters['port']?.trim() ?? '';
-  final port = portGiven.isEmpty ? null : int.tryParse(portGiven);
-  // (One out of range Quick connect does not read, below.)
-  if (portGiven.isNotEmpty && port == null) return (isLink: true, text: null);
+  // Digits only (int.tryParse also took a sign: `+22`). One out of range
+  // Quick connect does not read, below.
+  final port = RegExp(r'^[0-9]{1,5}$').hasMatch(portGiven) ? int.parse(portGiven) : null;
+  if (portGiven.isNotEmpty && port == null) return (isLink: true, text: null, partsIgnored: false);
   final target = QuickTarget(user: named, host: host, port: port ?? 22, portTyped: port != null);
   // What Quick connect reads back as this same host, or no host at all (an
   // address that is no name or address it takes, or longer than one may be).
   final typed = target.typed;
-  return (isLink: true, text: parseQuickTarget(typed) == target ? typed : null);
+  final read = parseQuickTarget(typed) == target;
+  return (isLink: true, text: read ? typed : null, partsIgnored: read && ignored);
 }
 
 /// The text a quick connect link asked Quick connect to be opened with,
@@ -199,5 +210,13 @@ bool answerQuickConnectLink(Uri uri, GoRouter router) {
   // A phone's quick connect bar is on its list of hosts; a computer's shell
   // opens Quick connect over whatever it shows.
   if (!(debugConnectLinkOnComputer ?? desktopShellInUse)) router.go(Routes.home);
+  // An ssh:// link that carried more (a password, a path, a query): only its
+  // host, user and port are used, and the person is told so.
+  if (link.partsIgnored) {
+    final context = router.routerDelegate.navigatorKey.currentContext;
+    if (context != null && context.mounted) {
+      showTopSnackBar(context, AppLocalizations.of(context)!.sshLinkPartsIgnored, isInfo: true);
+    }
+  }
   return true;
 }

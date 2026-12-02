@@ -23,6 +23,8 @@ flutter test --no-pub --dart-define=ZEST_ORCHARDS=true
 - Run the tests before you open a pull request, and add a test with every fix: one that fails without your change
   and passes with it.
 - `flutter analyze` must report no new issue.
+- The CI (`.github/workflows/ci.yml`) runs the analyzer, the tests and the Rust library's tests on every pull
+  request. A pull request is reviewed once they pass.
 - Some tests need local test servers (`tool/test_sshd.sh` and others) and skip themselves without them.
   BUILDING.md lists them.
 - In `packages/zest_ssh_core`, run `dart test -x integration`: the tests tagged `integration` connect to public test

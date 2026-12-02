@@ -153,6 +153,7 @@ final connectionResolverProvider = Provider<ConnectionResolver>((ref) {
     networks: ref.watch(networkRepositoryProvider),
     detector: ref.watch(networkDetectorProvider),
     manualOverride: ref.watch(manualNetworkOverrideProvider),
+    database: ref.watch(connectionsDaoProvider).attachedDatabase,
   );
 });
 
@@ -166,6 +167,7 @@ ConnectionResolver connectionResolverOver(Ref ref, AppDatabase db) => Connection
       networks: NetworkRepository(db.networksDao),
       detector: ref.read(networkDetectorProvider),
       manualOverride: ref.read(manualNetworkOverrideProvider),
+      database: db,
     );
 
 /// The route the given host resolves to on the CURRENT effective network -

@@ -5,6 +5,8 @@
 // change (one added or dropped mid-session, the one shown changed by a key or
 // by three fingers) and hands a pick to [onDisplay] (null: all displays). With
 // one display there is nothing to choose, and nothing is drawn.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -373,7 +375,21 @@ class _AllTile extends StatelessWidget {
 
 /// The bar's button: "2 of 3" (or "All"), opening the list.
 class ScreenDisplayButton extends StatelessWidget {
-  const ScreenDisplayButton({super.key, required this.displays, required this.onDisplay, this.ink});
+  const ScreenDisplayButton({super.key, required this.displays, required this.onDisplay, this.ink, this.onSheet});
+
+  /// Told true as the list opens over the picture and false once it has
+  /// gone, however it went (the phone's bar stays shown meanwhile, as for
+  /// the other things it opens).
+  final ValueChanged<bool>? onSheet;
+
+  Future<void> _open(BuildContext context) async {
+    onSheet?.call(true);
+    try {
+      await showScreenDisplayPicker(context, displays: displays, onDisplay: onDisplay);
+    } finally {
+      onSheet?.call(false);
+    }
+  }
 
   final ValueListenable<ScreenDisplays> displays;
   final ValueChanged<int?> onDisplay;
@@ -398,7 +414,7 @@ class ScreenDisplayButton extends StatelessWidget {
             child: InkWell(
               key: const ValueKey('screen-display-button'),
               borderRadius: BorderRadius.circular(10),
-              onTap: () => showScreenDisplayPicker(context, displays: displays, onDisplay: onDisplay),
+              onTap: () => unawaited(_open(context)),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(

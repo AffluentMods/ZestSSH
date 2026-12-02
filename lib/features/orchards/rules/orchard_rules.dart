@@ -42,6 +42,18 @@ const int kMemberEndMaxSeconds = (5 * 366 + 1) * 24 * 60 * 60;
 /// one may be.
 bool memberEndTooFar(int? endsAt, int nowSeconds) => endsAt != null && endsAt > nowSeconds + kMemberEndMaxSeconds;
 
+/// An end date this close ahead, or already past, ends the member's access
+/// now: in all but name a removal, so it is set only by someone who may
+/// also remove (the server's END_SOON_SECONDS, lib/orchard_rules.js). The
+/// record cannot say (it holds no clock): the server decides it when the
+/// entry comes in, and the app before sending it.
+const int kMemberEndSoonSeconds = 10 * 60;
+
+/// Whether the end date [endsAt] (0 or null for none), set at [nowSeconds],
+/// ends access now ([kMemberEndSoonSeconds]).
+bool memberEndsNow(int? endsAt, int nowSeconds) =>
+    endsAt != null && endsAt != 0 && endsAt <= nowSeconds + kMemberEndSoonSeconds;
+
 /// The rule "approved devices only" as the server names it.
 const String kTrustedDeviceRule = 'trusted_device';
 

@@ -151,6 +151,16 @@ bool passwordManagerToolRunnable(String path, {required bool Function(String pat
 /// is never given the shell's. [listDir] names what is in a folder (none
 /// when it is not there): it finds a winget package's folder, whose name
 /// carries its source, and the versions of Node that nvm keeps.
+///
+/// On Windows a tool that ZestSSH finds by itself is used only where
+/// [placeTrusted] says nobody but the person and the PC's administrators can
+/// change the file or its folder: any account may make a folder under
+/// ProgramData (Chocolatey's, on a PC without Chocolatey) or write to a
+/// folder of the PATH that was left open, and a tool planted there would be
+/// run as this person and handed what unlocks their password manager. One
+/// found in such a place is told to [setAside] and passed over. The path the
+/// person chose themselves ([configured]) is theirs to choose, and is used
+/// as it is.
 String? findPasswordManagerCli(
   PasswordManagerKind kind, {
   String? configured,
@@ -159,9 +169,19 @@ String? findPasswordManagerCli(
   required bool isWindows,
   required bool isMacOS,
   List<String> Function(String dir)? listDir,
+  bool Function(String path)? placeTrusted,
+  void Function(String path)? setAside,
 }) {
   final sep = isWindows ? r'\' : '/';
   bool runnable(String path) => passwordManagerToolRunnable(path, exists: exists, isWindows: isWindows);
+  bool usable(String path) {
+    if (!runnable(path)) return false;
+    if (isWindows && placeTrusted != null && !placeTrusted(path)) {
+      setAside?.call(path);
+      return false;
+    }
+    return true;
+  }
 
   if (configured != null && configured.trim().isNotEmpty) {
     final c = configured.trim();
@@ -246,7 +266,7 @@ String? findPasswordManagerCli(
     ],
   ];
   for (final c in candidates) {
-    if (runnable(c)) return c;
+    if (usable(c)) return c;
   }
   final path = environment[isWindows ? 'Path' : 'PATH'] ?? environment['PATH'] ?? '';
   for (final dir in path.split(isWindows ? ';' : ':')) {
@@ -255,7 +275,7 @@ String? findPasswordManagerCli(
     // was started.
     if (d.isEmpty || !_absolute(d, isWindows)) continue;
     final c = d.endsWith(sep) ? '$d$file' : '$d$sep$file';
-    if (runnable(c)) return c;
+    if (usable(c)) return c;
   }
   return null;
 }

@@ -99,13 +99,36 @@ Future<({String command, List<String> secrets, String shown})?> commandReadyToRu
   String? doneLabel,
   CommandExecutor? listOptions,
   bool literal = false,
+}) =>
+    commandReadyToRunWith(
+      context,
+      ref.read,
+      command: command,
+      label: label,
+      confirmFirst: confirmFirst,
+      doneLabel: doneLabel,
+      listOptions: listOptions,
+      literal: literal,
+    );
+
+/// [commandReadyToRun] for a caller with no widget of its own (a trigger
+/// that runs a snippet, 5.0): the settings are read with [read].
+Future<({String command, List<String> secrets, String shown})?> commandReadyToRunWith(
+  BuildContext context,
+  T Function<T>(ProviderListenable<T> provider) read, {
+  required String command,
+  String? label,
+  bool confirmFirst = false,
+  String? doneLabel,
+  CommandExecutor? listOptions,
+  bool literal = false,
 }) async {
   // Captured before any await: the caller's context may be a popup that is
   // gone by the time a dialog returns.
   final navigator = Navigator.of(context, rootNavigator: true);
   final l10n = AppLocalizations.of(context)!;
-  final protectionOn = ref.read(dangerousCommandProtectionProvider);
-  final settingsUpdater = ref.read(settingsUpdaterProvider);
+  final protectionOn = read(dangerousCommandProtectionProvider);
+  final settingsUpdater = read(settingsUpdaterProvider);
 
   final toPrompt = literal ? const <ParsedVariable>[] : variablesToPrompt(command);
   final Map<String, String> values;

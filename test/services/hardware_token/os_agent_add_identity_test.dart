@@ -32,6 +32,9 @@ void main() {
       server = null;
       return;
     }
+    // As ssh-agent makes its socket: for its owner only. Under a umask of 002 (an account whose group
+    // is its own, as on Ubuntu) the socket would be group-writable, which the app refuses.
+    if (!Platform.isWindows) Process.runSync('chmod', ['600', path]);
     server!.listen((socket) {
       final buffer = <int>[];
       socket.listen((chunk) {

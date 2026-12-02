@@ -103,6 +103,8 @@ struct View {
     dirty: Vec<bool>,
     any_dirty: bool,
     first_change_us: i64,
+    /// Who opened it (0: nobody said): [Framebuffer::views_close_of] closes an owner's views.
+    owner: u64,
 }
 
 impl View {
@@ -427,6 +429,12 @@ impl Framebuffer {
     /// rectangle may reach past the picture: the view shows what of it is inside, and more when
     /// the picture grows.
     pub fn view_open(&mut self, x: u32, y: u32, width: u32, height: u32, divide: u32) -> Option<u32> {
+        self.view_open_for(0, x, y, width, height, divide)
+    }
+
+    /// As [Self::view_open], the view [owner]'s (a number other than 0 its opener picks, a
+    /// window's): [Self::views_close_of] closes them all for whoever knows that number.
+    pub fn view_open_for(&mut self, owner: u64, x: u32, y: u32, width: u32, height: u32, divide: u32) -> Option<u32> {
         if width == 0 || height == 0 || divide == 0 || divide > MAX_VIEW_DIVIDE {
             return None;
         }
@@ -453,6 +461,7 @@ impl Framebuffer {
             dirty: Vec::new(),
             any_dirty: false,
             first_change_us: 0,
+            owner,
         };
         view.fit(self.width, self.height, self.side());
         self.views[place] = Some(view);
@@ -464,6 +473,33 @@ impl Framebuffer {
         if let Some(place) = (view as usize).checked_sub(1).and_then(|i| self.views.get_mut(i)) {
             *place = None;
         }
+    }
+
+    /// Closes the view of that number where it is [owner]'s; nothing where it is another's or
+    /// nobody's. An owner's views may be closed behind its back ([Self::views_close_of]) and
+    /// the place taken by another view since: closing by the number alone would close that one.
+    pub fn view_close_of(&mut self, owner: u64, view: u32) {
+        if let Some(place) = (view as usize).checked_sub(1).and_then(|i| self.views.get_mut(i)) {
+            if place.as_ref().is_some_and(|v| v.owner == owner) {
+                *place = None;
+            }
+        }
+    }
+
+    /// Closes every view [owner] opened ([Self::view_open_for]); none for an owner of 0, which
+    /// is nobody's. Returns how many it closed.
+    pub fn views_close_of(&mut self, owner: u64) -> usize {
+        if owner == 0 {
+            return 0;
+        }
+        let mut closed = 0;
+        for place in &mut self.views {
+            if place.as_ref().is_some_and(|v| v.owner == owner) {
+                *place = None;
+                closed += 1;
+            }
+        }
+        closed
     }
 
     /// Whether there is an open view of that number.

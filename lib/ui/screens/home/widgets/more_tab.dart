@@ -127,6 +127,13 @@ class MoreTab extends ConsumerWidget {
             subtitle: l10n.utilitiesAutomationDesc,
             onTap: () => context.push(Routes.automationSettings),
           ),
+          PhoneListRow(
+            key: const ValueKey('more-scripts'),
+            icon: LucideIcons.fileCode,
+            title: Text(l10n.scriptsTitle, style: PhoneListRow.titleStyle),
+            subtitle: l10n.scriptsMoreDesc,
+            onTap: () => context.push(Routes.scripts),
+          ),
         ]),
         PhoneListGroup(l10n.phoneMoreGroupApp),
         PhoneListCard(children: [

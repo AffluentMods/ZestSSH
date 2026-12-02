@@ -7,6 +7,7 @@ import 'package:zestssh/services/profiles/locked_copies.dart';
 import 'package:zestssh/services/profiles/profile_manager.dart';
 
 import 'profile_world.dart';
+import '../../helpers/contract_sign_in.dart';
 
 /// The app's client for locked copies against the REAL server routes
 /// (ZestSSH Cloud's routes/locked_copies.js) on a real Postgres, so both sides
@@ -43,9 +44,7 @@ void main() {
   String copyId(String tag) => 'copy-$tag-${now()}0000000';
 
   Future<String> desktopSession(String uid, {int? authTime}) async {
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'id_token': firebaseToken(uid, authTime: authTime)}));
+    final r = await contractSignIn(client, base, firebaseToken(uid, authTime: authTime));
     expect(r.statusCode, 200, reason: r.body);
     return (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
   }

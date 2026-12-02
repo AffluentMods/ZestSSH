@@ -22,7 +22,8 @@ import 'package:zestssh/features/teams/crypto/account_keys.dart';
 
 import '../../helpers/contract_run.dart';
 
-import 'fake_stream_server.dart' show eventually;
+import 'fake_stream_server.dart' show eventually;
+import '../../helpers/contract_sign_in.dart';
 
 /// Trusted devices (3.0) against the REAL server routes on a real
 /// Postgres: each device signs in for a session of its own and says which
@@ -135,8 +136,7 @@ void main() {
   /// A device signs in the way a computer does through the browser: a
   /// session of its own, named by the token it gets.
   Future<String> signIn(String uid) async {
-    final r = await client.post(Uri.parse('$base/auth/session'),
-        headers: {'Content-Type': 'application/json'}, body: jsonEncode({'id_token': firebaseToken(uid)}));
+    final r = await contractSignIn(client, base, firebaseToken(uid));
     expect(r.statusCode, 200, reason: r.body);
     return (jsonDecode(r.body) as Map<String, dynamic>)['session_token'] as String;
   }

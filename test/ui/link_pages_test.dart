@@ -19,6 +19,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/connect_link.dart';
+import 'package:zestssh/features/hosts/ssh_link.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -282,6 +283,34 @@ void main() {
     expect(quickConnectLinkText.value, isNull);
     // And one that is none is left to the rest.
     expect(answerQuickConnectLink(Uri.parse('zestssh://connect?id=h-web'), router), isFalse);
+    await tester.pump(const Duration(seconds: 10));
+    await finish(tester);
+  });
+
+  testWidgets('an ssh:// link types its host, user and port in the same way; one that carried more (a password, a '
+      'path) says only those are used, and nothing connects by itself', (tester) async {
+    debugConnectLinkOnComputer = false;
+    debugTopSnackBarOnPhone = true;
+    final router = await pumpPhone(tester);
+    expect(answerQuickConnectLink(connectLinkOfSshLink('ssh://deploy@web-01.example.com:2222')!, router), isTrue);
+    await settle(tester);
+    expect(barField(tester).controller!.text, 'deploy@web-01.example.com:2222');
+    expect(find.text(l10n.sshLinkPartsIgnored), findsNothing, reason: 'it carried nothing more');
+    await tester.pump(const Duration(seconds: 10));
+
+    expect(answerQuickConnectLink(connectLinkOfSshLink('ssh://ops:hunter2@192.0.2.10/srv?x=1')!, router), isTrue);
+    await settle(tester);
+    expect(barField(tester).controller!.text, 'ops@192.0.2.10');
+    expect(find.text(l10n.sshLinkPartsIgnored), findsOneWidget);
+    expect(find.textContaining('hunter2'), findsNothing);
+    expect(find.textContaining('route /terminal'), findsNothing, reason: 'nothing connects by itself');
+    await tester.pump(const Duration(seconds: 10));
+
+    // One that names no host is said to, as the app's own link is.
+    expect(answerQuickConnectLink(connectLinkOfSshLink('ssh://web-01:ssh')!, router), isTrue);
+    await tester.pump();
+    expect(find.text(l10n.connectLinkNotHost), findsOneWidget);
+    expect(barField(tester).controller!.text, 'ops@192.0.2.10');
     await tester.pump(const Duration(seconds: 10));
     await finish(tester);
   });

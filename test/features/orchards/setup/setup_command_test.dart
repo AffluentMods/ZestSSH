@@ -33,6 +33,8 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   final l10n = lookupAppLocalizations(const Locale('en'));
+  // A terminal is told every name in quotes, as a setup file writes one.
+  const show = SetupShow.inTerminal();
 
   AdminCommand? typed(List<String> args) => parseAdminCommand(args).command;
   String? notUnderstood(List<String> args) => parseAdminCommand(args).unknown;
@@ -266,7 +268,7 @@ void main() {
       test('writes the Orchard to the file, which reads and changes nothing where it came from', () async {
         final result = await run(['export', 'northwind.json']);
         expect(result.code, AdminExit.ok);
-        expect(result.lines, ['Team: Northwind Ops', 'Saved to northwind.json']);
+        expect(result.lines, ['Team: "Northwind Ops"', 'Saved to northwind.json']);
         expect(files['northwind.json'], exportSetup(await owner.snapshot(o.id)).text);
         final back = readSetupFile(files['northwind.json']!);
         expect(back.problems, isEmpty);
@@ -274,7 +276,7 @@ void main() {
 
         final plan = await run(['plan', 'northwind.json']);
         expect(plan.code, AdminExit.ok);
-        expect(plan.lines, ['Team: Northwind Ops', 'File: northwind.json', l10n.setupPlanNothing]);
+        expect(plan.lines, ['Team: "Northwind Ops"', 'File: northwind.json', l10n.setupPlanNothing]);
       });
 
       test('says what the file does not hold, for someone who cannot see all of it', () async {
@@ -285,17 +287,17 @@ void main() {
         final leftOut = exportSetup(await ada.snapshot(o.id)).leftOut;
         expect(leftOut, isNotEmpty);
         expect(result.lines, [
-          'Team: Northwind Ops',
+          'Team: "Northwind Ops"',
           'Saved to mine.json',
           l10n.setupLeftOutTitle,
-          for (final x in leftOut) '  - ${setupLeftOutWords(x, l10n)}',
+          for (final x in leftOut) '  - ${setupLeftOutWords(x, l10n, show: show)}',
         ]);
       });
 
       test('a file that cannot be written is said, and nothing else is', () async {
         final result = await run(['export', 'readonly/northwind.json']);
         expect(result.code, AdminExit.failed);
-        expect(result.lines, ['Team: Northwind Ops', 'readonly/northwind.json could not be written.']);
+        expect(result.lines, ['Team: "Northwind Ops"', 'readonly/northwind.json could not be written.']);
         expect(files, isEmpty);
       });
     });
@@ -309,11 +311,11 @@ void main() {
         final plan = await planOf('setup.json');
         expect(plan.steps, hasLength(2));
         expect(result.lines, [
-          'Team: Northwind Ops',
+          'Team: "Northwind Ops"',
           'File: setup.json',
-          ...setupPlanText(plan, l10n).split('\n'),
+          ...setupPlanText(plan, l10n, show: show).split('\n'),
         ]);
-        expect(result.lines, contains('  + ${setupStepWords(plan.steps.first, l10n).title}'));
+        expect(result.lines, contains('  + ${setupStepWords(plan.steps.first, l10n, show: show).title}'));
         expect(world.server.recordOf(o.id).seq, before);
         expect(await owner.hosts(o.id), isEmpty);
       });
@@ -354,9 +356,9 @@ void main() {
           final result = await run([verb, 'setup.json']);
           expect(result.code, AdminExit.inTheWay, reason: verb);
           expect(result.lines, [
-            'Team: Northwind Ops',
+            'Team: "Northwind Ops"',
             'File: setup.json',
-            ...setupPlanText(plan, l10n).split('\n'),
+            ...setupPlanText(plan, l10n, show: show).split('\n'),
           ]);
           expect(result.lines[2], l10n.setupPlanInTheWay(plan.problems.length));
         }
@@ -368,14 +370,14 @@ void main() {
       test('makes the changes, says each as it is made, and ends with 0; again, there is nothing to do', () async {
         put('setup.json', changes);
         final plan = await planOf('setup.json');
-        final titles = [for (final s in plan.steps) setupStepWords(s, l10n).title];
+        final titles = [for (final s in plan.steps) setupStepWords(s, l10n, show: show).title];
         final progress = <String>[];
         final result = await run(['apply', 'setup.json'], progress: progress);
         expect(result.code, AdminExit.ok);
         expect(result.lines, [
-          'Team: Northwind Ops',
+          'Team: "Northwind Ops"',
           'File: setup.json',
-          ...setupPlanText(plan, l10n).split('\n'),
+          ...setupPlanText(plan, l10n, show: show).split('\n'),
           '1 of 2: ${titles[0]}',
           '2 of 2: ${titles[1]}',
           '2 changes made.',
@@ -387,12 +389,12 @@ void main() {
         final again = await run(['apply', 'setup.json']);
         expect(again.code, AdminExit.ok);
         expect(again.lines, [
-          'Team: Northwind Ops',
+          'Team: "Northwind Ops"',
           'File: setup.json',
-          ...setupPlanText(await planOf('setup.json'), l10n).split('\n'),
+          ...setupPlanText(await planOf('setup.json'), l10n, show: show).split('\n'),
         ]);
         expect(again.lines[2], l10n.setupPlanNothing);
-        expect(again.lines, contains('  - The vault Staging is not in the file. It stays as it is.'),
+        expect(again.lines, contains('  - The vault "Staging" is not in the file. It stays as it is.'),
             reason: 'what the file leaves alone is still said');
       });
 
@@ -404,14 +406,14 @@ void main() {
           ],
         });
         final plan = await planOf('setup.json');
-        final titles = [for (final s in plan.steps) setupStepWords(s, l10n).title];
+        final titles = [for (final s in plan.steps) setupStepWords(s, l10n, show: show).title];
         expect(titles, hasLength(3));
         // A sign-in from the last few minutes is wanted for a change to what
         // a Crate asks; adding one needs none.
         world.server.requireRecentSignIn = true;
         final result = await run(['apply', 'setup.json']);
         expect(result.code, AdminExit.stopped);
-        final said = result.lines.sublist(2 + setupPlanText(plan, l10n).split('\n').length);
+        final said = result.lines.sublist(2 + setupPlanText(plan, l10n, show: show).split('\n').length);
         expect(said.first, l10n.setupCliNeedsSignIn, reason: 'said before anything is made');
         expect(said.sublist(1, 3), ['1 of 3: ${titles[0]}', '2 of 3: ${titles[1]}']);
         expect(said[3], 'Stopped at: ${titles[1]}');
@@ -436,7 +438,7 @@ void main() {
         expect(result.code, AdminExit.stopped);
         expect(result.lines, isNot(contains('  ${l10n.setupCliSignInFirst}')));
         expect(result.lines.last, l10n.setupStopped(1, 0));
-        expect(result.lines[result.lines.length - 2], '  ! ${setupErrorWords(failing.error, l10n)}');
+        expect(result.lines[result.lines.length - 2], '  ! ${setupErrorWords(failing.error, l10n, show: show)}');
       });
 
       test('hosts that are saved here and did not reach ZestSSH Cloud are said', () async {
@@ -446,6 +448,95 @@ void main() {
             runner: SetupRunner(snapshot: (id) => owner.snapshot(id), actions: (_) => offline));
         expect(result.code, AdminExit.ok);
         expect(result.lines.sublist(result.lines.length - 2), ['2 changes made.', l10n.setupSyncLater]);
+      });
+    });
+
+    group('names the team chose', () {
+      // A host named with what a terminal acts on (clear the screen, set the
+      // window's title), a line break, a line made to read as the command's
+      // own, a line separator and a mark that turns the reading around.
+      const evil = 'x\x1b[2J\x1b]0;owned\x07\n  + Remove the member ada\nDone\x9b31m\u2028\u202e"';
+      // What a terminal acts on, or ends a line by.
+      final acts = RegExp('[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]');
+      const file = {
+        'crates': [
+          {
+            'name': 'Production',
+            'hosts': [
+              {'name': 'web-1', 'address': '10.50.0.11'},
+            ],
+          },
+        ],
+      };
+
+      test('are quoted as a setup file writes them: nothing a terminal acts on, and a line break forges no line',
+          () async {
+        await owner.addHost(o.id, evil, crateId: o.production);
+        put('setup.json', file);
+        final result = await run(['plan', 'setup.json']);
+        expect(result.code, AdminExit.changes);
+        for (final line in result.lines) {
+          expect(acts.hasMatch(line), isFalse, reason: line);
+        }
+        // One step is planned, and one line says so: the name made none.
+        expect(result.lines.where((l) => l.trimLeft().startsWith('+ ')), ['  + Add the host "web-1" in "Production"']);
+        expect(result.lines, isNot(contains('Done')));
+        final quoted = setupQuotedName(evil);
+        expect(quoted, r'"x\u001b[2J\u001b]0;owned\u0007\n  + Remove the member ada\nDone\u009b31m\u2028\u202e\""');
+        expect(result.lines.last, '  - ${l10n.setupNoteHosts('"Production"', quoted)}');
+        // A name with nothing odd in it reads as itself, in quotes; one with a
+        // quote or a backslash in it cannot end its own quotes.
+        expect(setupQuotedName('web-1'), '"web-1"');
+        expect(setupQuotedName(r'a", "b\'), r'"a\", \"b\\"');
+        expect(setupQuotedName('del\x7f'), r'"del\u007f"');
+      });
+
+      test('apply and --out: what is kept in the file has as many lines as were said, none of them a name\'s',
+          () async {
+        await owner.addHost(o.id, evil, crateId: o.production);
+        put('setup.json', file);
+        final out = <String>[];
+        final code = await runAdminHosted(
+          ['apply', 'setup.json', '--out', 'said.txt', '--orchard', 'Northwind Ops'],
+          words: () => l10n,
+          held: () async => null,
+          orchards: () async => [(id: o.id, name: 'Northwind Ops')],
+          runner: () => runnerOf(owner),
+          readFile: read,
+          writeFile: write,
+          out: out.add,
+        );
+        expect(code, AdminExit.ok);
+        final kept = files['said.txt']!;
+        expect(acts.hasMatch(kept.replaceAll('\n', '')), isFalse);
+        expect(kept.split('\n'), [...out, '']);
+        expect(out.where((l) => l == 'Done' || l.trimLeft().startsWith('+ Remove')), isEmpty);
+        expect(out.last, l10n.setupDone(1));
+      });
+
+      test('a team\'s own name, and names an export leaves out, are quoted too', () async {
+        // Two hosts of one vault that share a name: a file cannot say which.
+        await owner.addHost(o.id, evil, crateId: o.production);
+        await owner.addHost(o.id, evil, crateId: o.production, address: '192.168.10.12');
+        final result = await run(['export', 'northwind.json'], orchards: [(id: o.id, name: 'Acme\x1b[31m\nDone')]);
+        expect(result.code, AdminExit.ok);
+        expect(result.lines.first, r'Team: "Acme\u001b[31m\nDone"');
+        for (final line in result.lines) {
+          expect(acts.hasMatch(line), isFalse, reason: line);
+        }
+        expect(result.lines.join('\n'), contains(setupQuotedName(evil)));
+
+        // More than one team here, none named: each is listed, quoted.
+        put('plain.json', {});
+        final which = await run(['plan', 'plain.json'],
+            orchards: [(id: o.id, name: 'Acme\x1b[31m'), (id: 'other', name: 'Lab\nDone')]);
+        expect(which.code, AdminExit.failed);
+        expect(which.lines.single, l10n.setupCliWhichOrchard(r'"Acme\u001b[31m", "Lab\nDone"'));
+      });
+
+      test('whatever else a line holds, a control character in it is shown and never sent', () {
+        expect(adminLineShown('It could not run: \x1b[2Jgone\r\nDone\x9b\u2028'), r'It could not run: \e[2Jgone\r\nDone\u009b\u2028');
+        expect(adminLineShown('  + Add the vault "Lab"'), '  + Add the vault "Lab"');
       });
     });
 
@@ -470,9 +561,9 @@ void main() {
           final result = await run([verb, 'setup.json']);
           expect(result.code, AdminExit.inTheWay, reason: verb);
           expect(result.lines, [
-            'Team: Northwind Ops',
+            'Team: "Northwind Ops"',
             'File: setup.json',
-            ...setupPlanText(plan, l10n).split('\n'),
+            ...setupPlanText(plan, l10n, show: show).split('\n'),
             l10n.setupCliNewKindsInApp(kNewRecordKindsVersion),
           ]);
         }
@@ -503,7 +594,7 @@ void main() {
         final before = world.server.recordOf(o.id).seq;
         final result = await run(['apply', 'setup.json']);
         expect(result.code, AdminExit.inTheWay);
-        final step = l10n.setupStepLimitNone('Production', SetupWorld.emailOf(SetupWorld.ada));
+        final step = l10n.setupStepLimitNone('"Production"', '"${SetupWorld.emailOf(SetupWorld.ada)}"');
         expect(result.lines, contains('  ! ${l10n.setupPair(step, l10n.vaultAccessNotYet(kNewRecordKindsVersion))}'));
         expect(world.server.recordOf(o.id).seq, before);
       });
@@ -528,7 +619,7 @@ void main() {
         expect(result.lines, [
           'File: notes.json',
           l10n.setupFileProblemsTitle,
-          for (final p in problems) '  ! ${setupFileProblemWords(p, l10n)}',
+          for (final p in problems) '  ! ${setupFileProblemWords(p, l10n, show: show)}',
         ]);
         expect(asked, 0);
 
@@ -548,27 +639,27 @@ void main() {
         put('setup.json', {});
         final result = await run(['plan', 'setup.json']);
         expect(result.code, AdminExit.ok);
-        expect(result.lines.first, 'Team: Northwind Ops');
+        expect(result.lines.first, 'Team: "Northwind Ops"');
       });
 
       test('the one the file is for, when the device holds more', () async {
         put('setup.json', {'orchard': 'northwind ops'});
         final result = await run(['plan', 'setup.json'], orchards: both());
         expect(result.code, AdminExit.ok);
-        expect(result.lines.first, 'Team: Northwind Ops');
+        expect(result.lines.first, 'Team: "Northwind Ops"');
       });
 
       test('the one named with --orchard, in small or capital letters', () async {
         put('setup.json', {});
         final result = await run(['plan', 'setup.json', '--orchard', ' NORTHWIND OPS '], orchards: both());
         expect(result.code, AdminExit.ok);
-        expect(result.lines.first, 'Team: Northwind Ops');
+        expect(result.lines.first, 'Team: "Northwind Ops"');
       });
 
       test('--orchard is whom the command is for; a file that is for another one is in its own way', () async {
         put('setup.json', {'orchard': 'Contoso Lab'});
         final result = await run(['plan', 'setup.json', '--orchard', 'Northwind Ops'], orchards: both());
-        expect(result.lines.first, 'Team: Northwind Ops');
+        expect(result.lines.first, 'Team: "Northwind Ops"');
         expect(result.code, AdminExit.inTheWay);
         expect((await planOf('setup.json')).problems.single.kind, SetupProblemKind.otherOrchard);
       });
@@ -578,7 +669,7 @@ void main() {
         final result = await run(['plan', 'setup.json'], orchards: both());
         expect(result.code, AdminExit.failed);
         expect(result.lines,
-            ['This device holds more than one team. Say which with --orchard: Northwind Ops, Contoso Lab']);
+            ['This device holds more than one team. Say which with --orchard: "Northwind Ops", "Contoso Lab"']);
       });
 
       test('none here, none of that name, or two of that name', () async {
@@ -589,25 +680,25 @@ void main() {
 
         result = await run(['export', 'out.json', '--orchard', 'Fabrikam'], orchards: both());
         expect(result.code, AdminExit.failed);
-        expect(result.lines, ['No team on this device is called Fabrikam.']);
+        expect(result.lines, ['No team on this device is called "Fabrikam".']);
         expect(files.containsKey('out.json'), isFalse);
 
         put('named.json', {'orchard': 'Fabrikam'});
         result = await run(['plan', 'named.json']);
         expect(result.code, AdminExit.failed);
-        expect(result.lines, ['No team on this device is called Fabrikam.']);
+        expect(result.lines, ['No team on this device is called "Fabrikam".']);
 
         result = await run(['plan', 'setup.json', '--orchard', 'Northwind Ops'],
             orchards: [...both(), (id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'northwind ops')]);
         expect(result.code, AdminExit.failed);
-        expect(result.lines, ['More than one team on this device is called Northwind Ops.']);
+        expect(result.lines, ['More than one team on this device is called "Northwind Ops".']);
       });
 
       test('one that cannot be read from this account is said', () async {
         put('setup.json', {});
         final result = await run(['plan', 'setup.json', '--orchard', 'Contoso Lab'], orchards: both());
         expect(result.code, AdminExit.failed);
-        expect(result.lines, ['Team: Contoso Lab', l10n.setupNotOpen]);
+        expect(result.lines, ['Team: "Contoso Lab"', l10n.setupNotOpen]);
       });
 
       test('Orchards that cannot be listed are said', () async {
@@ -686,7 +777,7 @@ void main() {
         put('setup.json', changes);
         expect(await hosted(['plan', 'setup.json'], held: nothing), AdminExit.changes);
         expect(waits, isEmpty);
-        expect(out.first, 'Team: Northwind Ops');
+        expect(out.first, 'Team: "Northwind Ops"');
         expect(out, isNot(contains(l10n.setupCliWaiting('120'))));
       });
 
@@ -699,7 +790,7 @@ void main() {
         expect(waits, List.filled(3, const Duration(milliseconds: 500)));
         expect(out, [
           'Waiting for ZestSSH to be unlocked and signed in (--wait 120).',
-          'Team: Northwind Ops',
+          'Team: "Northwind Ops"',
           'File: setup.json',
           l10n.setupPlanNothing,
         ]);

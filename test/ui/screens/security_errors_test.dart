@@ -358,8 +358,9 @@ void main() {
     testWidgets("a PIN change left half done asks for the PIN before in the app's own dialog, and what fails after says so",
         (tester) async {
       final vault = _Vault();
+      final lock = _Lock();
       await pump(tester, (context, ref) => const SecurityLockScreen(),
-          lock: _Lock(),
+          lock: lock,
           locks: (ref) => _Locks(ref, failWith: StateError('file is not a database'), vaultLockedFirst: true),
           vault: vault,
           prefs: {'security_lock_enabled': true, 'encrypting_lock_enabled': true});
@@ -374,12 +375,43 @@ void main() {
       await tester.tap(find.text(l10n.lockUnlock).last);
       await tester.pumpAndSettle();
       expect(vault.unlockedWith, ['9876']);
+      expect(lock.counted, 1, reason: 'the PIN before counts toward the wait as every other PIN does');
       expect(vault.changedTo, ['1234']);
       final panel = find.byKey(const ValueKey('lock-open-failure'));
       expect(panel, findsOneWidget);
       await tester.tap(find.descendant(of: panel, matching: find.byType(CopyDetailsButton)));
       await tester.pump();
       expect(copied.single, contains('Error: Bad state: file is not a database'));
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('the PIN before, asked to finish a PIN change, is held to the wait: during one it is not tried, and '
+        'the wait is said', (tester) async {
+      final vault = _Vault();
+      final lock = _Lock();
+      await pump(tester, (context, ref) => const SecurityLockScreen(),
+          lock: lock,
+          locks: (ref) => _Locks(ref, vaultLockedFirst: true),
+          vault: vault,
+          prefs: {'security_lock_enabled': true, 'encrypting_lock_enabled': true});
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '1234');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.securityLockFinishPinChangeTitle), findsOneWidget);
+      lock.isLockedOut = true;
+      final field = find.descendant(of: find.byType(ZestTextField), matching: find.byType(TextField));
+      await tester.enterText(field, '9876');
+      await tester.tap(find.text(l10n.lockUnlock).last);
+      await tester.pump();
+      await tester.pump();
+      expect(vault.unlockedWith, isEmpty, reason: 'nothing is tried on the vault during a wait');
+      expect(vault.changedTo, isEmpty);
+      expect(lock.counted, 1);
+      expect(find.text(l10n.securityLockPreviousPinIncorrect), findsNothing, reason: 'the PIN was not wrong: it waits');
+      expect(find.text(l10n.lockWait(30)), findsOneWidget);
+      lock.isLockedOut = false;
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 3));
     });
   });
@@ -413,10 +445,21 @@ class _Lock implements SecurityLockService {
   Object? setPinError;
   final verified = <String>[];
 
+  /// A wait after too many wrong PINs is on: a PIN tried on the vault is refused before it is tried.
+  bool isLockedOut = false;
+
+  /// The PINs tried on the vault itself through the count ([countedPinUse]).
+  int counted = 0;
+
   @override
-  bool get isLockedOut => false;
+  Future<T> countedPinUse<T>(Future<T> Function() open) async {
+    counted++;
+    if (isLockedOut) throw const VaultLockedException('too many wrong PINs: wait 30 s');
+    return open();
+  }
+
   @override
-  int get remainingLockoutSeconds => 0;
+  int get remainingLockoutSeconds => isLockedOut ? 30 : 0;
   @override
   int get failedAttempts => pinRight ? 0 : 1;
   @override

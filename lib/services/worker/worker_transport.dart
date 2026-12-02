@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:zestssh/services/ssh_auth_prompts.dart' show AuthDeadline;
 import 'package:zestssh/services/worker/ssh_callback_router.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
 
@@ -49,11 +50,12 @@ class WorkerTransportHooks {
   /// answer, for the single login.
   final Future<String?> Function() passwordRequest;
 
-  /// Ask the main isolate to answer keyboard-interactive prompts. The main
-  /// isolate applies the fail-closed rule ([isRealPasswordPrompt]); the
-  /// transport just relays the returned responses.
-  final Future<List<String>> Function(
-      String name, List<WorkerAuthPrompt> prompts) userInfoRequest;
+  /// Ask the main isolate to answer keyboard-interactive prompts, with the
+  /// server's [instruction]. The main isolate applies the fail-closed rule
+  /// ([isRealPasswordPrompt]) and puts the rest to the person where someone
+  /// watches; the transport just relays the returned responses.
+  final Future<List<String>> Function(String name, List<WorkerAuthPrompt> prompts, [String instruction])
+      userInfoRequest;
 
   /// A human-readable progress line for the connection log.
   final void Function(String message) log;
@@ -91,6 +93,26 @@ class WorkerTransportHooks {
     required this.error,
     required this.signInNotice,
   });
+
+  /// These hooks with the sign-in's clock ([deadline]) stopped while each
+  /// question is answered on the main isolate: the host key, the password
+  /// and the server's questions can each wait on a person, which takes a
+  /// person's time and not the server's, as on the main isolate
+  /// (SshService). Unwrapped, a person reading a fingerprint ran out the
+  /// server's 15 seconds and the connection closed under the question.
+  WorkerTransportHooks offTheClock(AuthDeadline deadline) => WorkerTransportHooks(
+        verifyHostKey: (type, keyBlob) => deadline.whileAsking(() => verifyHostKey(type, keyBlob)),
+        passwordRequest: () => deadline.whileAsking(passwordRequest),
+        userInfoRequest: (name, prompts, [instruction = '']) =>
+            deadline.whileAsking(() => userInfoRequest(name, prompts, instruction)),
+        log: log,
+        state: state,
+        stdout: stdout,
+        stderr: stderr,
+        exited: exited,
+        error: error,
+        signInNotice: signInNotice,
+      );
 }
 
 /// Builds a [WorkerTransport] for a connection. Injected into

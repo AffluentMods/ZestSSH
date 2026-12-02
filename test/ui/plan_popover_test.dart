@@ -93,10 +93,10 @@ void main() {
   testWidgets('Juiced: the chip says it, and the popover marks Juiced as yours and offers Squeezed at its price',
       (tester) async {
     await pump(tester, AccountPlan.juiced);
-    expect(find.text('Juiced'), findsOneWidget, reason: 'the chip');
-    expect(find.bySemanticsLabel(en.planPopoverTitle('Juiced')), findsOneWidget, reason: "the chip's label");
+    expect(find.text(en.narrowSidebarTierJuiced), findsOneWidget, reason: 'the chip');
+    expect(find.bySemanticsLabel(en.planPopoverTitle(en.narrowSidebarTierJuiced)), findsOneWidget, reason: "the chip's label");
     await open(tester);
-    expect(find.text(en.planPopoverTitle('Juiced')), findsOneWidget);
+    expect(find.text(en.planPopoverTitle(en.narrowSidebarTierJuiced)), findsOneWidget);
     expect(find.text(en.planPaidOnce), findsOneWidget);
     expect(yoursIn('juiced'), findsOneWidget);
     expect(yoursIn('squeezed'), findsNothing);
@@ -106,7 +106,7 @@ void main() {
     expect(find.text(en.planJuicedLine), findsOneWidget);
     expect(find.text(en.planBundleHasJuiced), findsOneWidget);
     expect(find.text(en.planSyncFreeNote), findsOneWidget, reason: 'sync itself is free');
-    expect(find.descendant(of: buy(), matching: find.text('Get Squeezed, \$9.99')), findsOneWidget);
+    expect(find.descendant(of: buy(), matching: find.text('Get Personal Pro - Squeezed, \$9.99')), findsOneWidget);
     // A check against a dash, beside a word: not by colour alone.
     Finder icon(String row, IconData data) =>
         find.descendant(of: find.byKey(ValueKey('plan-row-$row')), matching: find.byIcon(data));
@@ -117,13 +117,13 @@ void main() {
 
   testWidgets('Squeezed: Squeezed is yours, and Juiced is offered', (tester) async {
     await pump(tester, AccountPlan.squeezed);
-    expect(find.text('Squeezed'), findsOneWidget);
+    expect(find.text(en.narrowSidebarTierSqueezed), findsOneWidget);
     await open(tester);
-    expect(find.text(en.planPopoverTitle('Squeezed')), findsOneWidget);
+    expect(find.text(en.planPopoverTitle(en.narrowSidebarTierSqueezed)), findsOneWidget);
     expect(yoursIn('squeezed'), findsOneWidget);
     expect(yoursIn('juiced'), findsNothing);
     expect(find.text(en.planBundleHasSqueezed), findsOneWidget);
-    expect(find.descendant(of: buy(), matching: find.text('Get Juiced, \$24.99')), findsOneWidget);
+    expect(find.descendant(of: buy(), matching: find.text('Get Hosted Sync - Juiced, \$24.99')), findsOneWidget);
   });
 
   testWidgets('the Bundle: all three are yours, and nothing is offered', (tester) async {
@@ -224,7 +224,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await open(tester);
-    expect(find.text(de.planPopoverTitle('Juiced')), findsOneWidget);
+    expect(find.text(de.planPopoverTitle(de.narrowSidebarTierJuiced)), findsOneWidget);
     expect(find.text(de.planBundleHasJuiced), findsOneWidget);
   });
 
@@ -255,8 +255,10 @@ void main() {
         for (final plan in AccountPlan.values) {
           expect(plan.nameIn(l10n).trim(), isNotEmpty, reason: '${locale.languageCode} $plan');
         }
-        expect(AccountPlan.squeezed.nameIn(l10n), 'Squeezed');
-        expect(AccountPlan.juiced.nameIn(l10n), 'Juiced');
+        // The full name: what the plan is, in the language, then the brand.
+        expect(AccountPlan.squeezed.nameIn(l10n), endsWith(' - Squeezed'));
+        expect(AccountPlan.juiced.nameIn(l10n), endsWith(' - Juiced'));
+        expect(AccountPlan.bundle.nameIn(l10n), endsWith(' - Bundle'));
       }
     });
   });

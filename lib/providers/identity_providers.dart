@@ -1,14 +1,18 @@
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/daos/identities_dao.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
+import 'package:zestssh/features/password_managers/password_manager_approvals.dart';
+import 'package:zestssh/features/password_managers/password_manager_ref.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
+import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
 import 'package:zestssh/services/key_import_service.dart' show publicKeyLineNamed, publicKeyLineOf;
 
 // ── Identity search + list ───────────────────────────────────────
@@ -83,10 +87,19 @@ final identityLastUsedProvider =
 // ── CRUD notifier ────────────────────────────────────────────────
 
 final identityCrudProvider = Provider<IdentityCrudNotifier>((ref) {
+  SharedPreferences? prefs;
+  try {
+    prefs = ref.read(sharedPreferencesProvider);
+  } catch (_) {
+    // (A test with no preferences: nothing is agreed, a reference asks first.)
+  }
   return IdentityCrudNotifier(
     ref.watch(identitiesDaoProvider),
     ref.watch(identitySecretsProvider),
     ref.watch(connectionsDaoProvider),
+    // The screens' own: a reference saved through it was set on this device
+    // by its person.
+    passwordRefTrust: prefs == null ? null : LocalProgramTrust(prefs),
   );
 });
 
@@ -131,7 +144,33 @@ class IdentityCrudNotifier {
   final IdentitySecretStore _secrets;
   final ConnectionsDao _connectionsDao;
 
-  IdentityCrudNotifier(this._dao, this._secrets, this._connectionsDao);
+  /// What this device agreed to, where this is what the person's own screens
+  /// save keys through: a personal key's password manager reference written
+  /// here was set on this device by its person, and is fetched without the
+  /// question a reference from sync, a backup or an import gets
+  /// (allowPasswordRefUse). None for what writes keys that arrive from
+  /// outside (a shared host file): those ask.
+  final LocalProgramTrust? _passwordRefTrust;
+
+  IdentityCrudNotifier(this._dao, this._secrets, this._connectionsDao, {LocalProgramTrust? passwordRefTrust})
+      : _passwordRefTrust = passwordRefTrust;
+
+  /// Notes that the reference [passwordRef] of the key [id] was set here.
+  /// Only for a key of the person's own: a team's is asked about for each
+  /// address, whoever set it.
+  Future<void> _agreePasswordRef(String id, String? passwordRef) async {
+    final trust = _passwordRefTrust;
+    if (trust == null || passwordRef == null || _dao.attachedDatabase.isOrchard) return;
+    await agreePasswordRefHere(trust, id, passwordRef);
+  }
+
+  /// Refuses, before anything is written, a secret longer than a backup or a
+  /// sync restores ([kMaxIdentitySecretLength]).
+  static void _checkSecretLengths(String? password, String? privateKeyPem, String? keyPassphrase) {
+    checkIdentitySecretLength(IdentitySecret.password, password);
+    checkIdentitySecretLength(IdentitySecret.privateKey, privateKeyPem);
+    checkIdentitySecretLength(IdentitySecret.passphrase, keyPassphrase);
+  }
 
   /// Create a new identity with optional password or key.
   Future<String> create({
@@ -151,6 +190,7 @@ class IdentityCrudNotifier {
     String? agentSource,
     bool passwordAfterKey = false,
   }) async {
+    _checkSecretLengths(password, privateKeyPem, keyPassphrase);
     final id = const Uuid().v4();
 
     await _dao.insertIdentity(IdentitiesCompanion(
@@ -174,16 +214,33 @@ class IdentityCrudNotifier {
     if (allowUnattended) {
       _auditUnattended(id, label, enabled: true);
     }
+    await _agreePasswordRef(id, passwordRef);
 
-    // Store the secrets where this space keeps them
-    if (password != null) {
-      await _secrets.write(id, IdentitySecret.password, password);
-    }
-    if (privateKeyPem != null) {
-      await _secrets.write(id, IdentitySecret.privateKey, privateKeyPem);
-    }
-    if (keyPassphrase != null) {
-      await _secrets.write(id, IdentitySecret.passphrase, keyPassphrase);
+    // Store the secrets where this space keeps them. Whole or not at all: a
+    // secret that could not be kept leaves no key behind (it would be listed
+    // as a key, and sign in with nothing).
+    try {
+      if (password != null) {
+        await _secrets.write(id, IdentitySecret.password, password);
+      }
+      if (privateKeyPem != null) {
+        await _secrets.write(id, IdentitySecret.privateKey, privateKeyPem);
+      }
+      if (keyPassphrase != null) {
+        await _secrets.write(id, IdentitySecret.passphrase, keyPassphrase);
+      }
+    } catch (_) {
+      try {
+        await _dao.deleteIdentity(id);
+      } catch (_) {
+        // Its row stays where it cannot be taken away; the failure is said either way.
+      }
+      try {
+        await _secrets.deleteAll(id);
+      } catch (_) {
+        // The store that refused the write may refuse this too.
+      }
+      rethrow;
     }
 
     return id;
@@ -210,6 +267,7 @@ class IdentityCrudNotifier {
     bool? passwordAfterKey,
     bool clearPassword = false,
   }) async {
+    _checkSecretLengths(password, privateKeyPem, keyPassphrase);
     // Audit an unattended-runs change (only when it actually flips), reading the
     // stored row so a no-op save never logs a spurious security event.
     if (allowUnattended != null) {
@@ -258,6 +316,7 @@ class IdentityCrudNotifier {
     );
 
     await _dao.updateIdentity(companion);
+    if (!clearPasswordRef) await _agreePasswordRef(id, passwordRef);
 
     // Update secrets if provided; [clearPassword] removes the one saved (a
     // key's own password taken off it).
@@ -307,6 +366,11 @@ class IdentityCrudNotifier {
     final privateKeyPem = method == 'publicKey' ? await getPrivateKey(source.id) : null;
     final keyPassphrase = method == 'publicKey' ? await getKeyPassphrase(source.id) : null;
     final db = _dao.attachedDatabase;
+    // A copy of a key whose reference this device never agreed to (it came
+    // from outside and was not used here yet) is asked about as its source is.
+    final sourceRef = PasswordRef.decode(source.passwordRef);
+    final agreed = sourceRef != null &&
+        (_passwordRefTrust?.agreed(passwordRefTrustKey(source.id), passwordRefFingerprint(sourceRef)) ?? false);
     // Written whole or not at all: the copy, and the Crate it is in.
     return db.transaction(() async {
       final id = await create(
@@ -324,6 +388,7 @@ class IdentityCrudNotifier {
         colorValue: source.colorValue,
         passwordRef: method == 'passwordManager' ? source.passwordRef : null,
       );
+      if (!agreed) await _passwordRefTrust?.forget(passwordRefTrustKey(id));
       if (db.isOrchard) await CratePlacement(db).placeCopy('key', source.id, id);
       return id;
     });
@@ -350,6 +415,8 @@ class IdentityCrudNotifier {
       if (secretsInDatabase) await _secrets.deleteAll(id);
     });
     if (!secretsInDatabase) await _secrets.deleteAll(id);
+    // What this device agreed to for its password manager reference goes with it.
+    await _passwordRefTrust?.forget(passwordRefTrustKey(id));
   }
 
   /// Set an identity as the default.

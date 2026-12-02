@@ -2,13 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/orchards/guardrails.dart' show keyVaultsOnRouteIn;
 import 'package:zestssh/features/orchards/orchard_service.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/utils/logger.dart';
 
 /// Starts logging [sessionId] for its team when [db] (the database the
-/// session works in) is an Orchard's and the host [connectionId]'s Crate
-/// logs sessions, as this device's record says: its output waits from now
+/// session works in) is an Orchard's and the host [connectionId]'s Crate,
+/// or the Crate of a key it signs in with away from that key's own Crate
+/// ([teamLogCrateIn]), logs sessions, as this device's record says: its
+/// log is filed in that Crate, and its output waits from now
 /// on, and goes in once the log has started (in the background: a slow
 /// server never holds the session up). Never throws. [kind]: the header's
 /// SessionLogHeader.kind, kScreenLogKind for a remote screen (4.0), whose
@@ -28,8 +31,9 @@ Future<void> startTeamSessionLogFor(
   try {
     final info = await db.customSelect('SELECT orchard_id FROM orchard_info WHERE id = 1').getSingleOrNull();
     final orchardId = info?.read<String>('orchard_id');
-    final crateId = await CratePlacement(db).crateOf('host', connectionId);
-    if (orchardId == null || crateId == null || !await service.sessionLogsOn(orchardId, crateId)) return;
+    if (orchardId == null) return;
+    final crateId = await teamLogCrateIn(db, connectionId, (crate) => service.sessionLogsOn(orchardId, crate));
+    if (crateId == null) return;
     TeamSessionLogs.expect(sessionId);
     unawaited(service
         .startTeamSessionLog(orchardId, crateId,
@@ -40,13 +44,34 @@ Future<void> startTeamSessionLogFor(
   }
 }
 
+/// The Crate a session to the host [connectionId] of [db] is logged in,
+/// where one logs it ([logs] says whether a Crate logs sessions): the host's
+/// own Crate where it does, else the Crate of a key that signs in on the way
+/// away from its own Crate's hosts ([keyVaultsOnRouteIn]) where that one
+/// does. A Crate's key carries its Crate's rules wherever it is used, so a
+/// copy of a host in another Crate is logged as the original is. Null when
+/// none of them logs sessions.
+Future<String?> teamLogCrateIn(AppDatabase db, String connectionId, Future<bool> Function(String crateId) logs) async {
+  final own = await CratePlacement(db).crateOf('host', connectionId);
+  if (own != null && await logs(own)) return own;
+  final carried = (await keyVaultsOnRouteIn(db, connectionId)).toList()..sort();
+  for (final crateId in carried) {
+    if (crateId != own && await logs(crateId)) return crateId;
+  }
+  return null;
+}
+
 /// The team session logs open in this run (3.0), by session id:
 /// what the terminal, its tmux panes and snippets feed. A session to a host
 /// whose Crate logs sessions is [expect]ed as it connects, and what it shows
 /// waits here (up to [kEarlyOutputMax]) until its log has [started]; a log
 /// that does not start (the server says session logs are off) keeps
 /// nothing. [logged] is what the session header's "logged" chip shows, and
-/// [waiting] which of those logs have not reached ZestSSH Cloud yet.
+/// [waiting] which of those logs have not reached ZestSSH Cloud yet. A log
+/// that stops while its session goes on (it is full, or ZestSSH Cloud stops
+/// taking it: the team's logs are full, this member's are for the day) is
+/// no longer [logged]: it is in [stoppedLogs], with when and why, and the
+/// chip says that instead.
 abstract final class TeamSessionLogs {
   static final _writers = <String, TeamSessionLogWriter>{};
   static final _early = <String, StringBuffer>{};
@@ -71,6 +96,34 @@ abstract final class TeamSessionLogs {
   /// ([TeamSessionLogWriter.onDevice]). The chip says so.
   static final waiting = ValueNotifier<Set<String>>(const {});
 
+  /// Sessions whose team log stopped while they went on, with when and why
+  /// ([TeamSessionLogWriter.endedEarly]): what they show from then on is not
+  /// logged, and the chip says so until the session ends or connects again.
+  static final stoppedLogs = ValueNotifier<Map<String, TeamLogStop>>(const {});
+
+  static void _markStopped(String sessionId, TeamLogStop? stop) {
+    if (stoppedLogs.value[sessionId] == stop) return;
+    final now = {...stoppedLogs.value};
+    if (stop == null) {
+      now.remove(sessionId);
+    } else {
+      now[sessionId] = stop;
+    }
+    stoppedLogs.value = now;
+  }
+
+  /// [sessionId]'s log, [writer], stopped early ([stop]): the session is no
+  /// longer logged, and says when and why. A log the server stopped taking
+  /// is let go; a full one stays, to be closed properly when the session
+  /// ends.
+  static void _stoppedEarly(String sessionId, TeamLogStop stop) {
+    final writer = _writers[sessionId];
+    if (writer != null && writer.stopped) _writers.remove(sessionId);
+    _markStopped(sessionId, stop);
+    _mark(sessionId, false);
+    _forgetIfIdle();
+  }
+
   /// What follows each session's writer, to stop following it by.
   static final _following = <String, (TeamSessionLogWriter, void Function())>{};
 
@@ -91,15 +144,24 @@ abstract final class TeamSessionLogs {
 
   /// [sessionId]'s log is [writer]'s: whether it waits is followed from now.
   static void _follow(String sessionId, TeamSessionLogWriter writer) {
-    void follow() => _markWaiting(sessionId, writer.onDevice.value);
+    void follow() {
+      final stop = writer.endedEarly.value;
+      if (stop != null) return _stoppedEarly(sessionId, stop);
+      _markWaiting(sessionId, writer.onDevice.value);
+    }
+
     _following[sessionId] = (writer, follow);
     writer.onDevice.addListener(follow);
+    writer.endedEarly.addListener(follow);
     follow();
   }
 
   static void _unfollow(String sessionId) {
     final was = _following.remove(sessionId);
-    if (was != null) was.$1.onDevice.removeListener(was.$2);
+    if (was != null) {
+      was.$1.onDevice.removeListener(was.$2);
+      was.$1.endedEarly.removeListener(was.$2);
+    }
     _markWaiting(sessionId, false);
   }
 
@@ -109,6 +171,7 @@ abstract final class TeamSessionLogs {
   static void expect(String sessionId) {
     if (_writers.containsKey(sessionId)) return;
     _endedStarting.remove(sessionId);
+    _markStopped(sessionId, null);
     _early.putIfAbsent(sessionId, StringBuffer.new);
     _mark(sessionId, true);
   }
@@ -127,6 +190,15 @@ abstract final class TeamSessionLogs {
     for (final s in _secrets) {
       writer.addSecret(s);
     }
+    // Refused as it started, for a reason the session says (the team's
+    // logs are full): not logged, and said so.
+    final stop = writer.endedEarly.value;
+    if (stop != null && writer.stopped) {
+      if (!ended) _markStopped(sessionId, stop);
+      _mark(sessionId, false);
+      _forgetIfIdle();
+      return;
+    }
     // The session ended meanwhile: what it showed, and the log is over.
     if (ended) {
       if (early.isNotEmpty) writer.append(early.toString());
@@ -144,7 +216,9 @@ abstract final class TeamSessionLogs {
     final writer = _writers[sessionId];
     if (writer != null) {
       writer.append(text);
-      if (writer.stopped) {
+      if (writer.stopped && _writers.containsKey(sessionId)) {
+        final stop = writer.endedEarly.value;
+        if (stop != null) return _stoppedEarly(sessionId, stop);
         _writers.remove(sessionId);
         _mark(sessionId, false);
         _forgetIfIdle();
@@ -155,11 +229,14 @@ abstract final class TeamSessionLogs {
     if (early != null && early.length < kEarlyOutputMax) early.write(text);
   }
 
-  /// A value typed into a session that must not reach any team log (a
-  /// masked snippet variable's): every open log leaves it out, and so does
-  /// one still starting. Kept only while a log is open or starting, and
-  /// forgotten when the last one ends: with none, there is nothing to keep
-  /// it from.
+  /// A value the app knows to be secret in a session, which must not reach
+  /// any team log wherever a session shows it (a masked snippet variable's,
+  /// a saved password the app typed for its person, the password or
+  /// passphrase a session signed in with, a sudo password typed for the
+  /// files: keepOutOfSessionLogs): every open log leaves it out, and so
+  /// does one still starting. Kept only while a log is open or starting,
+  /// and forgotten when the last one ends: with none, there is nothing to
+  /// keep it from.
   static void addSecret(String value) {
     if (value.isEmpty || (_writers.isEmpty && _early.isEmpty)) return;
     _secrets.add(value);
@@ -171,6 +248,7 @@ abstract final class TeamSessionLogs {
   /// [sessionId] ended: its log is closed. One still starting is closed
   /// once it has started, with what the session showed ([started]).
   static Future<void> end(String sessionId) async {
+    _markStopped(sessionId, null);
     final writer = _writers.remove(sessionId);
     if (writer == null && _early.containsKey(sessionId)) {
       _endedStarting.add(sessionId);
@@ -207,5 +285,6 @@ abstract final class TeamSessionLogs {
     _secrets.clear();
     logged.value = const {};
     waiting.value = const {};
+    stoppedLogs.value = const {};
   }
 }

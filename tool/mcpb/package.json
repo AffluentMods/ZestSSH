@@ -1,0 +1,14 @@
+{
+  "name": "zestssh-mcpb-tooling",
+  "private": true,
+  "description": "Builds and tests ZestSSH's Claude Desktop extension (bundle/) and Claude plugin (plugin/). The bridge itself (bundle/server/index.js, CommonJS, as Node takes a .js file with no package.json beside it) has no dependencies; these are for packing and testing only (the scripts here are .mjs).",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

@@ -89,6 +89,8 @@ void main() {
 
   Finder tab(String id) => find.byKey(ValueKey(id));
 
+  // The tab menu's Detach to new window (terminal windows of their own): pill_bar_detach_test.
+
   testWidgets('each tab starts with what it holds, with its status on the corner, and says it to a screen reader',
       (tester) async {
     final semantics = tester.ensureSemantics();

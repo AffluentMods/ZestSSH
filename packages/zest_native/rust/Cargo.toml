@@ -74,6 +74,19 @@ mosh = [
   "dep:flate2",
   "dep:ring",
 ]
+# Scripting (5.0): JavaScript built in, in a sandbox (src/script): QuickJS-ng through rquickjs (MIT),
+# its sys crate forked into vendor/ for Android's and iOS's bindings. Chosen over Boa (pure Rust) for
+# its memory limit and its interrupt check, which Boa 0.22 has neither of, and its size (about 0.9 MB
+# against Boa's 5 to 6 MB). In the app's cargo features since 5.0.
+script = [
+  "dep:rquickjs",
+  "dep:oxc_allocator",
+  "dep:oxc_ast",
+  "dep:oxc_ast_visit",
+  "dep:oxc_diagnostics",
+  "dep:oxc_parser",
+  "dep:oxc_span",
+]
 # Developer probes, never in the app's builds: `zest_vnc_probe` and `zest_rdp_probe` (with `vnc` or
 # `rdp`) and examples/*.rs. Only for measuring against the test servers
 # (tool/remote_screens_test_servers.sh); a test in the app checks its library has no probe symbol.
@@ -157,6 +170,18 @@ md-5 = { version = "0.11", optional = true, default-features = false }
 aes = { version = "0.9", optional = true, default-features = false }
 # Mosh (4.0, feature "mosh"): OCB3 (RFC 7253), the mode Mosh seals its datagrams with.
 ocb3 = { version = "=0.2.0", optional = true, default-features = false }
+# Scripting (5.0, feature "script"): the JavaScript engine. Only `std`: no loader of modules, no
+# Rust futures, no allocator of ours; quickjs-libc (files, processes, timers) is never compiled.
+rquickjs = { version = "=0.14.0", optional = true, default-features = false, features = ["std"] }
+# Scripting (5.0, feature "script"): TypeScript, read by oxc's parser (MIT) only to find what is a type,
+# which src/script/typescript.rs turns into blanks before QuickJS runs the rest. Pinned together (one
+# oxc release); the parser without its regular expression checker (QuickJS checks them as it runs).
+oxc_allocator = { version = "=0.160.0", optional = true, default-features = false }
+oxc_ast = { version = "=0.160.0", optional = true, default-features = false }
+oxc_ast_visit = { version = "=0.160.0", optional = true, default-features = false }
+oxc_diagnostics = { version = "=0.160.0", optional = true, default-features = false }
+oxc_parser = { version = "=0.160.0", optional = true, default-features = false }
+oxc_span = { version = "=0.160.0", optional = true, default-features = false }
 
 # Windows (3.4, stage 2): a certificate Windows trusts for the host (its store, with the roots a
 # company deploys through Group Policy, and its own revocation checks) counts as an authority's,
@@ -184,6 +209,12 @@ windows = { version = "=0.62.2", optional = true, default-features = false, feat
 # "rdp"): upstream fixes carried before IronRDP releases them (RDS licensing on Windows Server 2022,
 # GNOME Remote Desktop's channels and sound), each in its folder's NOTICE-ZESTSSH.
 [patch.crates-io]
+# rquickjs-sys (feature "script"): the bindings of Android's and iOS's targets, which the crate does not
+# ship (vendor/rquickjs-sys/NOTICE-ZESTSSH).
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
+# oxc_parser (feature "script"): a limit on how deep in the stack a parse may go, which upstream does
+# not have (vendor/oxc_parser/NOTICE-ZESTSSH).
+oxc_parser = { path = "vendor/oxc_parser" }
 ironrdp-connector = { path = "vendor/ironrdp-connector" }
 ironrdp-dvc = { path = "vendor/ironrdp-dvc" }
 ironrdp-graphics = { path = "vendor/ironrdp-graphics" }

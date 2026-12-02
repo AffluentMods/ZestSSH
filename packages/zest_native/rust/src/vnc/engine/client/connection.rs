@@ -70,8 +70,8 @@ pub(super) struct Shared {
     qemu_keys: AtomicBool,
     /// The server's extended clipboard caps (None: it has no extended clipboard).
     clipboard_caps: std::sync::Mutex<Option<u32>>,
-    /// The text the app last copied, for the server's requests.
-    clipboard_text: std::sync::Mutex<Option<String>>,
+    /// The text the app last copied, for the server's requests, and whether it is shared.
+    clipboard: std::sync::Mutex<clipboard::Own>,
     /// Continuous updates were offered (the caller wants them, with Fence).
     cu_wanted: AtomicBool,
     /// The server sent a Fence (it takes fences, which TigerVNC needs for continuous updates).
@@ -325,7 +325,9 @@ impl ClientState {
             X11Event::PointerEvent(mouse) => {
                 ClientMsg::PointerEvent(mouse.position_x, mouse.position_y, mouse.bottons)
             }
-            X11Event::CopyText(mut text) => {
+            X11Event::CopyText(text) => {
+                // Wiped when it goes, kept or not.
+                let mut text = zeroize::Zeroizing::new(text);
                 // Our side's text is cut at the limit (at a character's boundary), never a
                 // reason to end the session.
                 if text.len() > crate::vnc::engine::limits::MAX_TEXT {
@@ -336,22 +338,43 @@ impl ClientState {
                     text.truncate(end);
                 }
                 let caps = *self.shared.clipboard_caps.lock().unwrap();
+                let mut own = self.shared.clipboard.lock().unwrap();
                 match caps {
                     // The server takes notify: announce, and provide when it asks.
                     Some(caps) if caps & clipboard::NOTIFY != 0 => {
-                        *self.shared.clipboard_text.lock().unwrap() = Some(text);
+                        // Not shared: nothing is kept and nothing said.
+                        if !own.keep(text) {
+                            return Ok(Vec::new());
+                        }
                         ClientMsg::ExtendedCutText(clipboard::notify(true))
                     }
                     Some(caps) if caps & clipboard::PROVIDE != 0 => {
-                        let body = clipboard::provide(Some(&text));
-                        *self.shared.clipboard_text.lock().unwrap() = Some(text);
-                        ClientMsg::ExtendedCutText(body)
+                        if !own.keep(text) {
+                            return Ok(Vec::new());
+                        }
+                        ClientMsg::ExtendedCutText(own.provided())
                     }
                     _ => {
-                        *self.shared.clipboard_text.lock().unwrap() = Some(text.clone());
-                        ClientMsg::ClientCutText(text)
+                        let latin = String::clone(&text);
+                        if !own.keep(text) {
+                            drop(zeroize::Zeroizing::new(latin));
+                            return Ok(Vec::new());
+                        }
+                        ClientMsg::ClientCutText(latin)
                     }
                 }
+            }
+            X11Event::ShareClipboard(on) => {
+                // Off: the text is wiped here, and a server that was told there is text (it
+                // takes notify) is told there is none. One that was given it has it.
+                let had = self.shared.clipboard.lock().unwrap().share(on);
+                let caps = *self.shared.clipboard_caps.lock().unwrap();
+                return Ok(match caps {
+                    Some(caps) if had && caps & clipboard::NOTIFY != 0 => {
+                        vec![ClientMsg::ExtendedCutText(clipboard::notify(false))]
+                    }
+                    _ => Vec::new(),
+                });
             }
             X11Event::ScancodeKey { keysym, scancode, down } => {
                 if self.shared.qemu_keys.load(Ordering::Acquire) {
@@ -691,7 +714,7 @@ async fn handle_clipboard(ctx: &LoopCtx, body: &[u8]) -> Result<Option<String>, 
             *ctx.shared.clipboard_caps.lock().unwrap() = Some(flags);
             send_request(ctx, ClientMsg::ExtendedCutText(clipboard::caps())).await?;
             // Text the app copied before the caps came went as Latin-1: announce it again.
-            if flags & clipboard::NOTIFY != 0 && ctx.shared.clipboard_text.lock().unwrap().is_some() {
+            if flags & clipboard::NOTIFY != 0 && ctx.shared.clipboard.lock().unwrap().has_text() {
                 send_request(ctx, ClientMsg::ExtendedCutText(clipboard::notify(true))).await?;
             }
         }
@@ -699,12 +722,14 @@ async fn handle_clipboard(ctx: &LoopCtx, body: &[u8]) -> Result<Option<String>, 
             send_request(ctx, ClientMsg::ExtendedCutText(clipboard::request_text())).await?;
         }
         clipboard::Message::Notify { text: false } => {}
-        clipboard::Message::Request { .. } => {
-            let text = ctx.shared.clipboard_text.lock().unwrap().clone();
-            send_request(ctx, ClientMsg::ExtendedCutText(clipboard::provide(text.as_deref()))).await?;
+        clipboard::Message::Request { text } => {
+            // The text a few times a second at most, and none of it once the app stopped
+            // sharing: a request is 12 bytes, its answer up to the whole text.
+            let body = ctx.shared.clipboard.lock().unwrap().answer(text, std::time::Instant::now());
+            send_request(ctx, ClientMsg::ExtendedCutText(body)).await?;
         }
         clipboard::Message::Peek => {
-            let has = ctx.shared.clipboard_text.lock().unwrap().is_some();
+            let has = ctx.shared.clipboard.lock().unwrap().has_text();
             send_request(ctx, ClientMsg::ExtendedCutText(clipboard::notify(has))).await?;
         }
         clipboard::Message::Provide { text } => return Ok(text),
@@ -1142,7 +1167,13 @@ where
                 tokio::select! {
                     biased;
                     _ = &mut stop_ch => break NetworkEnd::Closed,
-                    result = message.write(&mut stream) => {
+                    // Flushed: a stream that took only part of a write at once (TLS over a
+                    // stream that held it back) sends the rest here, not with the next message.
+                    result = async {
+                        message.write(&mut stream).await?;
+                        stream.flush().await?;
+                        Ok::<(), VncError>(())
+                    } => {
                         if let Err(e) = result {
                             break match e {
                                 VncError::IoError(e) => NetworkEnd::Failed(e.kind(), e.to_string()),

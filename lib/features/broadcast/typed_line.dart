@@ -39,6 +39,11 @@ class TypedLine {
     return entered;
   }
 
+  /// Something was typed into the line that is not followed and not kept: a
+  /// saved password typed for its person (5.0). The line is what the screen
+  /// shows from here to its end, and none of what was typed is in [text].
+  void passOver() => _followed = false;
+
   /// The first line [input] would enter were it typed now, or null when it
   /// enters none. Changes nothing.
   EnteredLine? firstEntered(String input) {
@@ -122,5 +127,55 @@ class TypedLine {
     // is ESC and one character (a key with Alt).
     if (kind == 0x4f && at + 1 < input.length) return at + 2;
     return at + 1;
+  }
+}
+
+/// What every hand sent into ONE shell since its last line end: the
+/// person's keys, a broadcast's, and what the app sent for them (a snippet,
+/// a host's start-up command, an AI app's command). A command an AI app
+/// types is typed after it and run with it at its Enter, so it is typed only
+/// where this line is [clear]. Keys that went to a full-screen program
+/// (vim, less, top: the terminal's alternate screen) are that program's,
+/// not the shell's line, and leave it as the shell gives it back.
+///
+/// [stamp] changes with everything sent, and is never the same for two
+/// lines (a session that connects again has a new one): a question asked
+/// about the line can tell whether anything was typed while it was up.
+class ShellLine {
+  ShellLine() : _stamp = ++_clock;
+
+  static var _clock = 0;
+
+  var _line = TypedLine();
+  int _stamp;
+
+  /// What was typed since the last line end (as far as typing tells it).
+  String get text => _line.text;
+
+  /// Whether [text] is the whole line ([TypedLine.followed]).
+  bool get followed => _line.followed;
+
+  /// Nothing stands in the line, as far as can be known: nothing typed
+  /// since its last line end, and no key whose effect only the shell knows.
+  bool get clear => _line.followed && _line.text.isEmpty;
+
+  /// Changes with everything sent into the shell.
+  int get stamp => _stamp;
+
+  /// [input] was sent into the shell; [toProgram] where a full-screen
+  /// program had the screen, which takes it as its own keys.
+  void feed(String input, {bool toProgram = false}) {
+    _stamp = ++_clock;
+    if (toProgram) {
+      _line = TypedLine();
+    } else {
+      _line.feed(input);
+    }
+  }
+
+  /// Something not kept was typed into the line (a saved password).
+  void passOver() {
+    _stamp = ++_clock;
+    _line.passOver();
   }
 }

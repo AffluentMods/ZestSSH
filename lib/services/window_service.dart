@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:zestssh/services/app_quit.dart';
 import 'package:zestssh/services/tray_service.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
@@ -17,10 +18,26 @@ const bool kNativeWindowFrame = bool.fromEnvironment('ZEST_NATIVE_FRAME');
 
 /// Closes the app's window for good, once whatever closing does is done:
 /// the tray icon goes first, since on Windows the process ends with the
-/// window (windows/runner/main.cpp) and the tray plugin is never told.
-Future<void> destroyAppWindow() async {
+/// window (windows/runner/main.cpp) and the tray plugin is never told. Then
+/// every database is closed (AppQuit), before the window goes: with the window
+/// the engine shuts the Dart VM down, and a database still closing then
+/// crashed the app. (The three functions are a test's.)
+Future<void> destroyAppWindow({
+  Future<void> Function()? removeTrayIcon,
+  Future<void> Function()? closeDatabases,
+  Future<void> Function()? destroy,
+}) async {
+  try {
+    await (removeTrayIcon ?? _removeTrayIcon)();
+  } catch (e) {
+    AppLogger.warning('Quit: the tray icon was not removed ($e)');
+  }
+  await (closeDatabases ?? AppQuit.closeDatabases)();
+  await (destroy ?? windowManager.destroy)();
+}
+
+Future<void> _removeTrayIcon() async {
   await TrayService.instance?.removeIcon();
-  await windowManager.destroy();
 }
 
 /// Manages the desktop window - size, fullscreen, always-on-top.

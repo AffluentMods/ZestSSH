@@ -1,0 +1,267 @@
+#!/usr/bin/python3
+"""The ZestSSH Host's attended mode on Linux (5.0, step 6.3; docs/host/zestssh-host-design.md).
+
+Run by `zestssh-host vnc` where host.conf says MODE=attended, as the account whose screen it is. It holds
+the screen's socket (~/.zestssh-host/vnc.sock) itself; no VNC server runs until someone is let in:
+
+1. A connection comes (ZestSSH, through SSH as this account).
+2. The person at the screen is asked, with the desktop's own dialog (zenity, Deny its default button): who
+   asks (the SSH sessions of this account and where they come from), Allow or Deny. No answer in 30
+   seconds is Deny; so is a desktop without zenity, where no mark could show that the screen is seen. After
+   a Deny nothing is asked for 30 seconds, and after three in ten minutes for an hour: what comes then is
+   closed unasked, so a stream of questions cannot catch someone pressing Enter.
+3. Allowed: the VNC server starts for that one connection, on a socket of its own beside this one, and
+   the bytes go between them. A mark shows while it lasts (zenity's notification icon: "being viewed",
+   click to stop), and it ends at the time limit (ATTEND_LIMIT minutes, 60 by default), when the mark is
+   clicked, or when either side closes. One connection at a time: another waits until this one ends, and
+   is then asked about in turn.
+
+Every question and its answer, and every end, is logged to the journal (tag zestssh-host).
+
+For tests, ZESTSSH_HOST_ASK, ZESTSSH_HOST_MARK and ZESTSSH_HOST_LIMIT_SECONDS stand in for the question
+(a command: exit 0 is Allow), the mark (a command: its exit is Stop) and the limit; the installed helper
+(root's, as the package installs it) reads none of them.
+
+What it is not: a control against someone who can sign in as this account (or as root), who can run a
+screen server of their own. It asks the person at the screen for an honest admin; version B's question is
+to be drawn by a process the account cannot change.
+"""
+
+import os
+import select
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+ASK_SECONDS = 30
+
+# After a Deny (or no answer), nothing is asked for this long; after DENIES_IN_A_ROW of them within
+# DENIES_WINDOW seconds, for DENIES_PAUSE.
+DENY_PAUSE = 30
+DENIES_IN_A_ROW = 3
+DENIES_WINDOW = 600
+DENIES_PAUSE = 3600
+
+# The installed helper is root's (the package's): it reads no test stand-in, so neither the account nor
+# an admin signed in as it can make it answer Allow by itself through its environment (the security pass
+# of 5.0, S8). A copy of the account's own, as the tests run, does.
+INSTALLED = os.stat(os.path.realpath(__file__)).st_uid == 0
+
+
+def stand_in(name):
+    return None if INSTALLED else os.environ.get(name)
+
+# A stop asked for (SIGTERM, SIGHUP) while a session is being ended is kept until it has ended: the
+# session's server is never left running.
+ending = False
+stop_asked = False
+
+
+def log(text):
+    sys.stderr.write('zestssh-host: %s\n' % text)
+    sys.stderr.flush()
+    if shutil.which('logger') and not os.environ.get('ZESTSSH_HOST_ROOT'):
+        subprocess.call(['logger', '-t', 'zestssh-host', '--', text])
+
+
+def who_asks(user):
+    """This account's SSH sessions and where they come from, as logind knows them ('' where it does not)."""
+    if not shutil.which('loginctl'):
+        return ''
+    try:
+        out = subprocess.run(['loginctl', 'list-sessions', '--no-legend'], capture_output=True, text=True,
+                             timeout=5).stdout
+        places = []
+        for line in out.splitlines():
+            fields = line.split()
+            if not fields:
+                continue
+            props = subprocess.run(['loginctl', 'show-session', fields[0], '-p', 'Name', '-p', 'Service', '-p',
+                                    'RemoteHost'], capture_output=True, text=True, timeout=5).stdout
+            p = dict(l.split('=', 1) for l in props.splitlines() if '=' in l)
+            if p.get('Name') == user and p.get('Service', '').startswith('sshd') and p.get('RemoteHost'):
+                places.append(p['RemoteHost'])
+        return ', '.join(sorted(set(places)))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ''
+
+
+def ask(user, where):
+    """Whether the person at the screen lets this connection in."""
+    question = ('Someone signed in to this computer as %s through SSH%s asks to see and use this screen '
+                'with ZestSSH. Allow it?' % (user, ' (from %s)' % where if where else ''))
+    asking = stand_in('ZESTSSH_HOST_ASK')
+    if asking:
+        command = shlex.split(asking)
+    elif shutil.which('zenity'):
+        # Deny is the default button: Enter, pressed for something else as it opens, says No.
+        command = ['zenity', '--question', '--default-cancel', '--title', 'ZestSSH Host', '--text', question,
+                   '--ok-label', 'Allow', '--cancel-label', 'Deny', '--timeout', str(ASK_SECONDS)]
+    else:
+        # (kdialog could ask, but nothing would show that the screen is seen: attended mode promises that.)
+        log('attended: no way to ask the person at the screen and show that it is seen (zenity): refused')
+        return False
+    try:
+        # (zenity's own --timeout says no; kdialog has none, so the wait is ended here too.)
+        allowed = subprocess.run(command, timeout=ASK_SECONDS + 2).returncode == 0
+    except subprocess.TimeoutExpired:
+        allowed = False
+    except OSError:
+        allowed = False
+    log('attended: %s%s asked to see the screen: %s' % (user, ' from ' + where if where else '',
+                                                         'allowed' if allowed else 'denied'))
+    return allowed
+
+
+def mark(user, where):
+    """The mark that shows while the screen is seen; its process ends when the person clicks Stop."""
+    showing = stand_in('ZESTSSH_HOST_MARK')
+    if showing:
+        command = shlex.split(showing)
+    elif shutil.which('zenity'):
+        command = ['zenity', '--notification', '--text',
+                   'Your screen is being seen through ZestSSH by %s%s. Click here to stop.' %
+                   (user, ' from ' + where if where else '')]
+    else:
+        return None
+    try:
+        return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+def server_command(inner):
+    if os.environ.get('WAYLAND_DISPLAY'):
+        return ['wayvnc', '--unix-socket', inner]
+    # (-norc: never the account's ~/.x11vncrc, which could open a TCP port or a log of its own. No
+    # -localhost: it refuses the socket's connections, and -rfbport 0 opens no TCP port anyway.)
+    return ['x11vnc', '-norc', '-display', os.environ.get('DISPLAY', ':0'), '-unixsock', inner, '-rfbport', '0',
+            '-nopw', '-quiet', '-xkb']
+
+
+def serve(conn, folder, user, where, limit):
+    inner = os.path.join(folder, 'session.sock')
+    if os.path.lexists(inner):
+        os.unlink(inner)
+    server = subprocess.Popen(server_command(inner), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shown = mark(user, where)
+    upstream = None
+    ended = 'closed'
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and server.poll() is None:
+            if os.path.exists(inner):
+                try:
+                    upstream = socket.socket(socket.AF_UNIX)
+                    upstream.connect(inner)
+                    break
+                except OSError:
+                    upstream.close()
+                    upstream = None
+            time.sleep(0.1)
+        if upstream is None:
+            log('attended: the VNC server did not start')
+            return
+        log('attended: %s sees the screen' % user)
+        until = time.monotonic() + limit
+        pair = {conn: upstream, upstream: conn}
+        while True:
+            left = until - time.monotonic()
+            if left <= 0:
+                ended = 'the time limit'
+                break
+            if shown is not None and shown.poll() is not None:
+                ended = 'stopped at the screen'
+                break
+            ready, _, _ = select.select(list(pair), [], [], min(left, 0.5))
+            done = False
+            for s in ready:
+                data = s.recv(65536)
+                if not data:
+                    done = True
+                    break
+                pair[s].sendall(data)
+            if done:
+                break
+    except OSError:
+        pass
+    finally:
+        global ending
+        ending = True
+        for s in (upstream, conn):
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        for p in (server, shown):
+            if p is not None and p.poll() is None:
+                p.terminate()
+        # (x11vnc can take its time over a SIGTERM: two seconds, then it is killed.)
+        for p in (server, shown):
+            if p is not None:
+                try:
+                    p.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+        if os.path.lexists(inner):
+            os.unlink(inner)
+        log('attended: %s no longer sees the screen (%s)' % (user, ended))
+        ending = False
+        if stop_asked:
+            raise SystemExit(0)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.stderr.write('Usage: zestssh-host-attend <socket> <limit minutes>\n')
+        return 2
+    path, minutes = sys.argv[1], sys.argv[2]
+    # Stopped (the person signs out, the desktop ends it): the session's server and the mark go with it,
+    # through serve's own ending, never left running.
+    def stop(signum, frame):
+        global stop_asked
+        stop_asked = True
+        if not ending:
+            raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    limit = int(stand_in('ZESTSSH_HOST_LIMIT_SECONDS') or 0) or int(minutes) * 60
+    folder = os.path.dirname(path)
+    user = os.environ.get('USER') or str(os.getuid())
+    if os.path.lexists(path):
+        os.unlink(path)
+    os.umask(0o077)
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen(4)
+    log('attended: waiting on %s for %s (limit %d minutes)' % (path, user, limit // 60))
+    denies = []
+    quiet_until = 0.0
+    while True:
+        conn, _ = listener.accept()
+        now = time.monotonic()
+        if now < quiet_until:
+            conn.close()
+            log('attended: a connection came while questions are paused after a Deny: closed without asking '
+                '(%d s more)' % (quiet_until - now))
+            continue
+        where = who_asks(user)
+        if not ask(user, where):
+            conn.close()
+            now = time.monotonic()
+            denies = [t for t in denies if now - t < DENIES_WINDOW] + [now]
+            quiet_until = now + (DENIES_PAUSE if len(denies) >= DENIES_IN_A_ROW else DENY_PAUSE)
+            continue
+        # One at a time: what comes while this one is on waits, then is asked about in turn.
+        serve(conn, folder, user, where, limit)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

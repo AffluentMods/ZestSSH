@@ -12,7 +12,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:zest_ssh_core/dartssh2.dart' show SftpFileAttrs;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/cloud_import/putty_sessions.dart';
 import 'package:zestssh/features/onboarding/data/lan_scan_service.dart';
@@ -26,7 +25,6 @@ import 'package:zestssh/providers/monitoring_providers.dart' show monitorHistory
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/services/connection_health_service.dart';
-import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/automation/scheduled_tasks_screen.dart';
@@ -39,7 +37,6 @@ import 'package:zestssh/ui/screens/purchase/desktop_upgrade_view.dart';
 import 'package:zestssh/ui/screens/purchase/upgrade_screen.dart';
 import 'package:zestssh/ui/screens/replay/session_replay_screen.dart';
 import 'package:zestssh/ui/screens/security/pin_setup_screen.dart';
-import 'package:zestssh/ui/screens/sftp/sftp_browser_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcript_viewer_screen.dart';
 import 'package:zestssh/ui/screens/transcripts/transcripts_screen.dart';
 
@@ -47,8 +44,8 @@ import '../helpers/monitor_table_fixture.dart';
 import 'shots_util.dart';
 
 /// Pictures of the screens no other picture draws (found in a
-/// review), so that the next review sees them too: a phone's
-/// SFTP browser, the Upgrade page on a computer and on a phone, PIN setup,
+/// review), so that the next review sees them too:
+/// the Upgrade page on a computer and on a phone, PIN setup,
 /// the local network scan, the QR scan as far as a test draws it with no
 /// camera, PuTTY's import, the Guides, a session's replay and its saved
 /// transcripts, Scheduled tasks and a host's page in Server monitor. With
@@ -80,44 +77,6 @@ class _Cloud extends StateNotifier<bool> implements CloudSyncStatusNotifier {
 
 /// Health checks that never run.
 class _Health extends ConnectionHealthNotifier {}
-
-/// deploy's home folder on web-01, as a phone's SFTP browser lists it.
-class _DemoSftp implements SftpService {
-  static final _at = DateTime(2026, 11, 12, 9, 28);
-
-  SftpEntry _dir(String name, DateTime at) =>
-      SftpEntry(name: name, path: '/home/deploy/$name', isDirectory: true, size: 4096, modifiedAt: at, permissions: 'drwxr-xr-x');
-  SftpEntry _file(String name, int size, DateTime at) =>
-      SftpEntry(name: name, path: '/home/deploy/$name', isDirectory: false, size: size, modifiedAt: at, permissions: '-rw-r--r--');
-
-  late final List<SftpEntry> _entries = [
-    _dir('.config', DateTime(2026, 10, 2, 14, 11)),
-    _dir('app', DateTime(2026, 11, 12, 8, 41)),
-    _dir('backups', DateTime(2026, 11, 11, 23, 0)),
-    _dir('logs', DateTime(2026, 11, 12, 9, 30)),
-    _dir('releases', DateTime(2026, 11, 8, 17, 20)),
-    _file('deploy.sh', 2150, DateTime(2026, 11, 8, 17, 22)),
-    _file('docker-compose.yml', 1843, _at),
-    _file('nginx.conf', 3120, DateTime(2026, 11, 5, 10, 2)),
-    _file('notes.md', 4710, DateTime(2026, 11, 2, 11, 5)),
-    _file('shop-3.4.1.tar.gz', 48234112, DateTime(2026, 11, 12, 8, 10)),
-  ];
-
-  @override
-  Future<String> getHomeDirectory() async => '/home/deploy';
-
-  @override
-  Future<List<SftpEntry>> listDirectory(String path) async => path == '/home/deploy' ? _entries : const [];
-
-  @override
-  Future<SftpFileAttrs?> statOrNull(String path) async => null;
-
-  @override
-  bool get isOpen => true;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('not in a picture');
-}
 
 /// A made-up home network: its scope is fixed, and a scan finds four SSH
 /// servers at once, with the names the network gives them and the lines their
@@ -246,17 +205,6 @@ void main() {
   }
 
   for (final themeId in _themes) {
-    testWidgets('a phone: the SFTP browser, and a file\'s actions, $themeId', (tester) async {
-      final (key, _) = await pumpScreen(tester, themeId, SftpBrowserScreen(sftp: _DemoSftp(), connectionLabel: 'web-01'),
-          phone: true);
-      expect(find.text('docker-compose.yml'), findsOneWidget);
-      await shot(tester, key, 'phone-sftp-browser-$themeId', phone: true);
-      await tester.tap(find.text('docker-compose.yml'));
-      await settle(tester);
-      await shot(tester, key, 'phone-sftp-file-actions-$themeId', phone: true);
-      await finish(tester);
-    }, skip: !shotsEnabled);
-
     testWidgets('a computer: the Upgrade page, nothing owned, then owning Squeezed, $themeId', (tester) async {
       final (key, container) = await pumpScreen(tester, themeId, const Scaffold(body: DesktopUpgradeView()), extra: [
         isProProvider.overrideWith((ref) => _Plan(false)),

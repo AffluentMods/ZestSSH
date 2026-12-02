@@ -250,6 +250,7 @@ class ScreenConnectOptions {
     this.scale,
     this.rdpRelativeMouse = false,
     this.gateway,
+    this.rdpHostSecret = false,
   });
 
   /// An RDP session: always inside TLS, the certificate pinned by [tlsPin]. With [nla] (the
@@ -279,10 +280,12 @@ class ScreenConnectOptions {
     int? scale,
     bool relativeMouse = false,
     ScreenGatewayOptions? gateway,
+    bool hostSecret = false,
   }) : this(
          protocol: ScreenProtocol.rdp,
          username: username,
-         password: nla ? password : null,
+         // (The ZestSSH Host's one-time secret goes with TLS alone, to the pinned certificate only.)
+         password: nla || hostSecret ? password : null,
          domain: domain,
          serverName: serverName,
          tlsPin: tlsPin,
@@ -298,6 +301,7 @@ class ScreenConnectOptions {
          scale: scale,
          rdpRelativeMouse: relativeMouse,
          gateway: gateway,
+         rdpHostSecret: hostSecret,
        );
 
   /// A VNC session. [requireTls] refuses every security type but VeNCrypt (a VNC server reached
@@ -397,6 +401,12 @@ class ScreenConnectOptions {
   /// RDP: the RD Gateway it goes through (4.0), or null for none.
   final ScreenGatewayOptions? gateway;
 
+  /// RDP: the ZestSSH Host's own screen server (5.0, the Host's version B), and only it. TLS alone is
+  /// asked for and [password], the Host's one-time secret, goes in the Client Info PDU inside that TLS;
+  /// the engine refuses to start without [tlsPin] and gives the secret to no certificate but that one.
+  /// Both come from the Host's administrators-only connect file, read through SSH just before.
+  final bool rdpHostSecret;
+
   /// [gatewayPin]: the gateway's pin ([ScreenGatewayOptions.tlsPin]).
   ScreenConnectOptions copyWith({String? tlsPin, String? gatewayPin}) => ScreenConnectOptions(
     protocol: protocol,
@@ -422,6 +432,7 @@ class ScreenConnectOptions {
     scale: scale,
     rdpRelativeMouse: rdpRelativeMouse,
     gateway: gatewayPin == null ? gateway : gateway?.copyWith(tlsPin: gatewayPin),
+    rdpHostSecret: rdpHostSecret,
   );
 
   /// rust/src/screen/mod.rs OpenRequest. Holds the password: never log it.
@@ -448,6 +459,7 @@ class ScreenConnectOptions {
     if (scale != null && scale != 0) 'scale': scale,
     if (rdpRelativeMouse) 'rdp_relative_mouse': true,
     if (protocol == ScreenProtocol.rdp && gateway != null) 'rdp_gateway': gateway!.toRequest(),
+    if (protocol == ScreenProtocol.rdp && rdpHostSecret) 'rdp_host_secret': true,
   };
 
   @override
@@ -844,11 +856,15 @@ abstract interface class ScreenTrust {
 /// false and [takeFrame] null. Close it when its reader goes; one left open costs the engine a
 /// few flags until its session ends.
 class ScreenViewReader {
-  ScreenViewReader._(this._native, this.sessionHandle, this.id, this.x, this.y, this.width, this.height);
+  ScreenViewReader._(this._native, this.sessionHandle, this.id, this.x, this.y, this.width, this.height, this._owner);
 
   /// Opens a view on [x], [y], [width], [height] of the picture of session [sessionHandle], its
   /// own picture [divide] times smaller a side (1: as it is; up to 16). Null where the engine
   /// opened none: no such session, an empty rectangle, sixteen views open already.
+  ///
+  /// [owner] (not 0) names who opens it, for a reader that may end without closing it: a
+  /// window with an engine of its own, shut down with its window, runs no code that could.
+  /// The session's owner closes what it left ([ScreenSession.closeViewsOf]).
   static ScreenViewReader? open(
     int sessionHandle, {
     required int x,
@@ -856,16 +872,22 @@ class ScreenViewReader {
     required int width,
     required int height,
     int divide = 1,
+    int owner = 0,
     ScreenNative? native,
   }) {
     if (sessionHandle == 0 || x < 0 || y < 0 || width <= 0 || height <= 0 || divide < 1 || divide > 16) return null;
     final n = native ?? RustScreenNative();
-    final id = n.viewOpen(sessionHandle, x, y, width, height, divide);
-    return id == 0 ? null : ScreenViewReader._(n, sessionHandle, id, x, y, width, height);
+    final id = n.viewOpen(sessionHandle, x, y, width, height, divide, owner: owner);
+    return id == 0 ? null : ScreenViewReader._(n, sessionHandle, id, x, y, width, height, owner);
   }
 
   final ScreenNative _native;
   final int sessionHandle;
+
+  // Who it was opened as (0: nobody): closed as that owner's, so a close that comes after the
+  // session's owner closed it ([ScreenSession.closeViewsOf]) never closes whichever view has
+  // its number by then.
+  final int _owner;
 
   /// The engine's number for this view (from 1).
   final int id;
@@ -890,7 +912,7 @@ class ScreenViewReader {
   void close() {
     if (_closed) return;
     _closed = true;
-    _native.viewClose(sessionHandle, id);
+    _native.viewClose(sessionHandle, id, owner: _owner);
   }
 }
 
@@ -927,7 +949,14 @@ class ScreenSession {
   /// ([ScreenSession.reader]): it never ends that session.
   final bool isReader;
 
+  /// Where a line about this session goes that belongs with what its owner logged of it (the
+  /// app's connection log): set by whoever opened the session, said by what draws it (a view
+  /// whose drawing changed its way). Null: nowhere.
+  void Function(String line)? onLog;
+
   // A reader's: its view on the picture, the frame it found waiting, and the timer that looks.
+  // Its views are opened as [_viewOwner]'s (0: nobody's), so its owner can close what it leaves.
+  int _viewOwner = 0;
   ScreenViewReader? _view;
   ScreenFrame? _waiting;
   Timer? _look;
@@ -969,6 +998,12 @@ class ScreenSession {
   /// server; the clipboard stays the owner's; [close] lets go of the view and leaves the
   /// session running.
   ///
+  ///
+  /// [viewOwner] (not 0) is a number the session's owner knows this reader by (its window's):
+  /// the reader's views are opened as that owner's, and [closeViewsOf] on the owner's session
+  /// closes them where the reader ended without closing them (its engine shut down with its
+  /// window).
+  ///
   /// A session that is gone already gives a session that is closed.
   factory ScreenSession.reader(
     int handle, {
@@ -976,13 +1011,15 @@ class ScreenSession {
     Map<String, Object?> info = const {},
     ScreenNative? native,
     Duration every = const Duration(milliseconds: 8),
+    int viewOwner = 0,
   }) {
     final n = native ?? RustScreenNative();
     final session = ScreenSession._(n, ScreenConnectOptions(protocol: protocol), reader: true);
     session._handle = handle;
+    session._viewOwner = viewOwner;
     session._state = ScreenSessionState.connected;
     session._connected.complete(ScreenConnected(info));
-    session._view = ScreenViewReader.open(handle, x: 0, y: 0, width: _all, height: _all, native: n);
+    session._view = ScreenViewReader.open(handle, x: 0, y: 0, width: _all, height: _all, owner: viewOwner, native: n);
     if (session._view == null) {
       session._finish(const ScreenClosed(ScreenCloseReason.local, 'the session is gone'));
     } else {
@@ -1013,7 +1050,7 @@ class ScreenSession {
     _view?.close();
     _waiting?.free();
     _waiting = null;
-    _view = ScreenViewReader.open(_handle, x: x, y: y, width: width, height: height, native: _native);
+    _view = ScreenViewReader.open(_handle, x: x, y: y, width: width, height: height, owner: _viewOwner, native: _native);
     if (_view == null) _finish(const ScreenClosed(ScreenCloseReason.local, 'the session ended'));
   }
 
@@ -1242,10 +1279,11 @@ class ScreenSession {
   }
 
   /// Whether the clipboard is shared with the remote from now on (the app's switch for this
-  /// screen). For an RDP session with the clipboard's channel: off wipes the text last given
-  /// with [sendClipboard], tells the server there is none and takes none of the server's; on
-  /// asks for the server's text where it has some. VNC has nothing to do: its text comes and
-  /// goes as the app lets it.
+  /// screen). Off: the engine wipes the text last given with [sendClipboard], tells the server
+  /// there is none, answers a server that asks for it with no text, and keeps none that is
+  /// given meanwhile. An RDP session with the clipboard's channel also takes none of the
+  /// server's while it is off, and on asks for the server's text where it has some. What a VNC
+  /// server sends still comes while it is off: the app drops it.
   void shareClipboard({required bool on}) {
     if (!isClosed && !isReader) _native.clipboardShare(_handle, on: on);
   }
@@ -1297,7 +1335,20 @@ class ScreenSession {
   /// A view on a rectangle of this session's picture, or null (closed, an empty rectangle,
   /// sixteen views open already).
   ScreenViewReader? openView({required int x, required int y, required int width, required int height, int divide = 1}) =>
-      isClosed ? null : ScreenViewReader.open(_handle, x: x, y: y, width: width, height: height, divide: divide, native: _native);
+      isClosed
+      ? null
+      // A reader's views are all its owner's, so all of them go with it.
+      : ScreenViewReader.open(_handle,
+            x: x, y: y, width: width, height: height, divide: divide, owner: _viewOwner, native: _native);
+
+  /// Closes every view of this session that [owner] opened as its own (a reader's
+  /// `viewOwner`) and left open: a window that closed with an engine of its own ran nothing
+  /// that could. Returns how many. A session has sixteen places for views; one left by each
+  /// window that closed would leave none for the next.
+  int closeViewsOf(int owner) => isClosed || owner == 0 ? 0 : _native.viewsClose(_handle, owner);
+
+  /// How many views the session has open now (0 once it is closed).
+  int get openViews => isClosed ? 0 : _native.viewsOpen(_handle);
 
   /// Asks the server for the whole screen again.
   void fullRefresh() {

@@ -126,8 +126,10 @@ class PlanComparisonTable extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                     color: AppColors.brandOrange.withValues(alpha: 0.15),
                   ),
+                  // A plan's full name, centred on two lines where narrow.
                   child: Text(
                     name,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 11,

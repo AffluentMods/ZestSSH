@@ -52,6 +52,7 @@ import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
 import 'package:zestssh/ui/widgets/responsive_scaffold.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/services/google_desktop_oauth.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/ui/widgets/recording_masked_field.dart';
 import 'package:zestssh/models/redactable.dart';
@@ -78,10 +79,22 @@ Future<void> confirmResetAllSettings(BuildContext context, WidgetRef ref) async 
     confirmLabel: l10n.settingsInlineReset,
   );
   if (confirmed == true) {
-    await ref.read(settingsServiceProvider).resetAllToDefaults();
+    if (await ref.read(settingsServiceProvider).resetAllToDefaults()) nudgeSyncAfterReset(ref);
     if (context.mounted) {
       showTopSnackBar(context, l10n.settingsInlineSettingsResetRestart);
     }
+  }
+}
+
+/// After "Reset all settings" wrote synced settings at their defaults: sync
+/// sends them to the person's other devices (debounced; nothing without
+/// sync). Best effort: the reset is saved already, and the sync engine
+/// reaches the database, which may be closed behind the app lock.
+void nudgeSyncAfterReset(WidgetRef ref) {
+  try {
+    ref.read(autoSyncServiceProvider).notifyLocalChange();
+  } catch (_) {
+    // Sync unavailable: the change goes with the next one.
   }
 }
 
@@ -211,6 +224,8 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
         context.push(Routes.sftpSettings);
       case PhoneSettingsPage.screens:
         context.push(Routes.screenSettings);
+      case PhoneSettingsPage.ai:
+        context.push(Routes.aiSettings);
       case PhoneSettingsPage.automation:
         context.push(Routes.automationSettings);
       case PhoneSettingsPage.data:
@@ -464,6 +479,14 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
               subtitle: l10n.settingsScreensRowDesc,
               subtitleMaxLines: null,
               onTap: () => context.push(Routes.screenSettings),
+            ),
+            PhoneListRow(
+              key: const ValueKey('settings-ai'),
+              icon: LucideIcons.sparkles,
+              title: name(l10n.settingsPageAi),
+              subtitle: l10n.settingsPageAiDesc,
+              subtitleMaxLines: null,
+              onTap: () => context.push(Routes.aiSettings),
             ),
           ]),
 
@@ -860,6 +883,13 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
         trailing: const Icon(LucideIcons.chevronRight),
         onTap: () => context.push(Routes.knownHosts),
       ),
+      ListTile(
+        title: Text(l10n.hostCasTitle),
+        subtitle: Text(l10n.hostCasSettingSubtitle),
+        leading: const Icon(LucideIcons.badgeCheck),
+        trailing: const Icon(LucideIcons.chevronRight),
+        onTap: () => context.push(Routes.hostCas),
+      ),
       SwitchListTile(
         title: Row(
           children: [
@@ -1237,7 +1267,7 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
       confirmLabel: l10n.settingsClearAll,
     );
     if (confirmed == true) {
-      await ref.read(knownHostsDaoProvider).deleteAll();
+      await ref.read(knownHostsDaoProvider).forgetAll();
       if (context.mounted) {
         showTopSnackBar(context, l10n.settingsTrustedKeysCleared);
       }
@@ -1696,15 +1726,21 @@ Future<void> showBackupPlacesDialog(BuildContext context) {
   );
 }
 
+/// Whether Google Drive can be a backup place here: a phone (the system's
+/// Google sign-in), or a computer whose build has the desktop Google client
+/// (the browser sign-in Drive sync uses). A computer had none (platform parity
+/// audit, November 2026).
+bool googleDriveBackupOffered({required bool mobile, required bool desktopFlow, required bool desktopConfigured}) =>
+    mobile || (desktopFlow && desktopConfigured);
+
 /// The places automatic backups go: this device always, and each place added
-/// (a WebDAV or Nextcloud server anywhere; Google Drive on a phone, where its
-/// sign-in works), each with Remove; and the buttons that add them.
+/// (a WebDAV or Nextcloud server anywhere; Google Drive where its sign-in
+/// works: [googleDriveBackupOffered]), each with Remove; and the buttons that add them.
 /// [offerGoogleDrive] and [connectGoogleDrive] are for tests.
 class BackupPlaces extends ConsumerWidget {
   const BackupPlaces({super.key, this.offerGoogleDrive, this.connectGoogleDrive});
 
-  /// Whether Google Drive can be added here: a phone (the backup's Google
-  /// sign-in is the system's, which a computer does not have).
+  /// Whether Google Drive can be added here ([googleDriveBackupOffered]).
   final bool? offerGoogleDrive;
 
   /// Signs in to Google and gives the place; throws when it did not.
@@ -1723,7 +1759,11 @@ class BackupPlaces extends ConsumerWidget {
       await ref.read(backupDestinationNotifierProvider).add(drive);
       if (context.mounted) showTopSnackBar(context, l10n.settingsMobBackupLocationAdded, isSuccess: true);
     } catch (e) {
-      if (context.mounted) showTopSnackBar(context, l10n.backupGoogleDriveNotAdded, isError: true, details: '$e');
+      // What Google's sign-in said, in words for backups, where it said why.
+      final why = e is GoogleAuthException ? ' ${e.message}' : '';
+      if (context.mounted) {
+        showTopSnackBar(context, '${l10n.backupGoogleDriveNotAdded}$why', isError: true, details: '$e');
+      }
     }
   }
 
@@ -1778,7 +1818,12 @@ class BackupPlaces extends ConsumerWidget {
               label: Text(l10n.settingsMobAddWebDavNextcloud),
             ),
             // One Google Drive place: it is one account's folder.
-            if ((offerGoogleDrive ?? isMobilePlatform) && !hasDrive)
+            if ((offerGoogleDrive ??
+                    googleDriveBackupOffered(
+                        mobile: isMobilePlatform,
+                        desktopFlow: GoogleDesktopOAuth.usedOnThisPlatform,
+                        desktopConfigured: GoogleDesktopOAuth.instance.isConfigured)) &&
+                !hasDrive)
               OutlinedButton.icon(
                 key: const ValueKey('backup-add-google-drive'),
                 onPressed: () => _addGoogleDrive(context, ref),

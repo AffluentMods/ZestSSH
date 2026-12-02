@@ -10,7 +10,11 @@ import 'package:zestssh/database/daos/port_forward_rules_dao.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/logon_actions/logon_actions.dart' show LogonActions, logonActionsTrustKey;
+import 'package:zestssh/features/session_logs/host_log_setting.dart' show HostLogSetting, SessionLogFolders;
+import 'package:zestssh/services/local_program_failure.dart'
+    show LocalProgramTrust, proxyCommandTrustKey, ruleProxyCommandTrustKey;
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 
@@ -83,7 +87,16 @@ final connectionCrudProvider =
     ref.watch(portForwardRulesDaoProvider),
     ref.watch(connectionTagsDaoProvider),
     // What this device agreed a local host may run (4.2) goes with the host.
-    onDeleted: (id) => LocalProgramTrust(ref.read(sharedPreferencesProvider)).forget(id),
+    onDeleted: (id) async {
+      final trust = LocalProgramTrust(ref.read(sharedPreferencesProvider));
+      await trust.forget(id);
+      // And its proxy command's (5.0), and its logon actions'.
+      await trust.forget(proxyCommandTrustKey(id));
+      await trust.forgetStartingWith(ruleProxyCommandTrustKey(id, ''));
+      await trust.forget(logonActionsTrustKey(id));
+      // And the folder this device chose for its session logs (5.0).
+      await ref.read(settingsServiceProvider).setSessionLogFolder(SessionLogFolders.hostScope(id), '');
+    },
   );
 });
 
@@ -128,6 +141,13 @@ class ConnectionCrudNotifier {
     // What a local session runs (LocalProgram's JSON, 4.2); kept on a Local
     // shell host only.
     String? localProgram,
+    // How it is reached through a proxy (ProxySetting's JSON, 5.0).
+    String? proxy,
+    // What its session waits for and types as it connects (LogonActions'
+    // JSON, 5.0).
+    String? logonActions,
+    // Its own session log (HostLogSetting's JSON, 5.0).
+    String? sessionLog,
   }) async {
     final id = const Uuid().v4();
     final now = DateTime.now();
@@ -163,6 +183,9 @@ class ConnectionCrudNotifier {
       iconColor: Value(iconColor),
       screenOptions: Value(screenOptions),
       localProgram: Value(protocol == 'localShell' ? LocalProgram.sanitize(localProgram) : null),
+      proxy: Value(ProxySetting.keepFromOutside(proxy)),
+      logonActions: Value(LogonActions.sanitize(logonActions)),
+      sessionLog: Value(HostLogSetting.sanitize(sessionLog)),
       sortOrder: const Value(0),
       createdAt: Value(now),
       updatedAt: Value(now),
@@ -213,6 +236,18 @@ class ConnectionCrudNotifier {
     // so only written when [setLocalProgram] is true.
     String? localProgram,
     bool setLocalProgram = false,
+    // How it is reached through a proxy (ProxySetting's JSON, 5.0); null
+    // clears it, so only written when [setProxy] is true.
+    String? proxy,
+    bool setProxy = false,
+    // What its session waits for and types as it connects (LogonActions'
+    // JSON, 5.0); null clears them, so only written when [setLogonActions].
+    String? logonActions,
+    bool setLogonActions = false,
+    // Its own session log (HostLogSetting's JSON, 5.0); null clears it, so
+    // only written when [setSessionLog].
+    String? sessionLog,
+    bool setSessionLog = false,
     bool clearIdentityId = false,
     bool clearGroupId = false,
     bool clearConnectViaId = false,
@@ -229,6 +264,9 @@ class ConnectionCrudNotifier {
       iconColor: setIconColor ? Value(iconColor) : const Value.absent(),
       screenOptions: setScreenOptions ? Value(screenOptions) : const Value.absent(),
       localProgram: setLocalProgram ? Value(LocalProgram.sanitize(localProgram)) : const Value.absent(),
+      proxy: setProxy ? Value(ProxySetting.keepFromOutside(proxy)) : const Value.absent(),
+      logonActions: setLogonActions ? Value(LogonActions.sanitize(logonActions)) : const Value.absent(),
+      sessionLog: setSessionLog ? Value(HostLogSetting.sanitize(sessionLog)) : const Value.absent(),
       label: label != null ? Value(label) : const Value.absent(),
       host: host != null ? Value(host) : const Value.absent(),
       port: port != null ? Value(port) : const Value.absent(),
@@ -404,8 +442,13 @@ class ConnectionCrudNotifier {
       iconColor: Value(source.iconColor),
       // A screen's options are the host's own, as its address is.
       screenOptions: Value(source.screenOptions),
-      // And what a local session runs.
+      // And what a local session runs, and its logon actions (5.0); the
+      // copy, a host of another id, asks before its logon actions first run.
       localProgram: Value(source.localProgram),
+      logonActions: Value(source.logonActions),
+      // Its session log setting (5.0); the folder this device chose for the
+      // original is its own, and the copy uses the app-wide one.
+      sessionLog: Value(source.sessionLog),
       // So are a team's shared SFTP bookmarks: the copy is the same server
       // (none on a personal host).
       sharedPins: Value(source.sharedPins),
@@ -459,6 +502,9 @@ final groupCrudProvider = Provider<GroupCrudNotifier>((ref) {
   return GroupCrudNotifier(
     ref.watch(connectionGroupsDaoProvider),
     ref.watch(connectionsDaoProvider),
+    // The folder this device chose for the group's session logs (5.0) goes
+    // with the group.
+    onDeleted: (id) => ref.read(settingsServiceProvider).setSessionLogFolder(SessionLogFolders.groupScope(id), ''),
   );
 });
 
@@ -466,7 +512,10 @@ class GroupCrudNotifier {
   final ConnectionGroupsDao _dao;
   final ConnectionsDao _connectionsDao;
 
-  GroupCrudNotifier(this._dao, this._connectionsDao);
+  GroupCrudNotifier(this._dao, this._connectionsDao, {this.onDeleted});
+
+  /// What goes with a group once it is deleted, on this device.
+  final Future<void> Function(String id)? onDeleted;
 
   /// Create a group. The optional accent + icon + [sortOrder] let the group
   /// editor's "New group" flow persist a fully-configured folder in one write
@@ -510,14 +559,24 @@ class GroupCrudNotifier {
 
   /// Deletes the group [id] and takes its hosts out of it, in one
   /// transaction: a team vault refusing the group leaves its hosts in it.
-  Future<void> delete(String id) => _dao.transaction(() async {
-        // Clear group reference from connections that use this group
-        await _connectionsDao.clearGroupReferences(id);
-        await _dao.deleteGroup(id);
-      });
+  Future<void> delete(String id) async {
+    await _dao.transaction(() async {
+      // Clear group reference from connections that use this group
+      await _connectionsDao.clearGroupReferences(id);
+      await _dao.deleteGroup(id);
+    });
+    await onDeleted?.call(id);
+  }
 
   Future<void> toggleExpanded(String id, bool expanded) =>
       _dao.toggleExpanded(id, expanded);
+
+  /// Sets the group's own session log for its hosts (HostLogSetting's JSON,
+  /// 5.0); null for none.
+  Future<void> setSessionLog(String id, String? sessionLog) => _dao.updateGroup(ConnectionGroupsCompanion(
+        id: Value(id),
+        sessionLog: Value(HostLogSetting.sanitize(sessionLog)),
+      ));
 
   /// Set the group's accent color (index into AppColors.v3GroupColors),
   /// or null to revert to the legacy name-hash-derived color. A non-null

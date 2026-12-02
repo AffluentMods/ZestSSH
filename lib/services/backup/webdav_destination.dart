@@ -1,10 +1,13 @@
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:http/http.dart' as http;
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/services/backup/backup_destination.dart';
+import 'package:zestssh/services/backup_service.dart' show BackupService;
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
 
@@ -31,10 +34,10 @@ class WebDavBackupDestination extends BackupDestination {
   /// Optional user-assigned label (e.g. "Home Nextcloud").
   final String label;
 
-  /// Where the requests go (a stand-in server in tests), as given.
-  final http.Client _inner;
+  /// Where the requests go (a stand-in server in tests), as given; null for the app's own.
+  final http.Client? _given;
 
-  /// [_inner], refusing every request that is not https ([WebDavHttpsRequired]).
+  /// [_given] (else a client of its own), refusing every request that is not https ([WebDavHttpsRequired]).
   final http.Client _client;
 
   /// The folder backups go to when none is given.
@@ -49,7 +52,7 @@ class WebDavBackupDestination extends BackupDestination {
     http.Client? client,
   })  : remotePath = _normalizePath(remotePath),
         label = label ?? 'WebDAV',
-        _inner = client ?? http.Client(),
+        _given = client,
         _client = _HttpsOnlyClient(client ?? http.Client());
 
   /// [path] as a folder: starting and ending with `/`. An empty one (the
@@ -241,64 +244,7 @@ class WebDavBackupDestination extends BackupDestination {
     }
 
     final body = await streamed.stream.bytesToString();
-    return _parsePropfindResponse(body);
-  }
-
-  /// Parse a WebDAV PROPFIND (Depth: 1) multistatus XML response.
-  ///
-  /// Extracts `.zest` files with their size and last-modified date.
-  /// Uses simple string parsing instead of an XML dependency.
-  List<BackupFileInfo> _parsePropfindResponse(String xml) {
-    final results = <BackupFileInfo>[];
-
-    // Split on <d:response> or <D:response> (case varies by server).
-    final responsePattern = RegExp(
-      r'<(?:d|D):response>(.*?)</(?:d|D):response>',
-      dotAll: true,
-    );
-
-    for (final match in responsePattern.allMatches(xml)) {
-      final block = match.group(1) ?? '';
-
-      // Extract href.
-      final hrefMatch = RegExp(
-        r'<(?:d|D):href>(.*?)</(?:d|D):href>',
-      ).firstMatch(block);
-      final href = hrefMatch?.group(1) ?? '';
-
-      // Skip the collection itself and non-.zest files.
-      final decodedHref = Uri.decodeFull(href);
-      if (!decodedHref.endsWith('.zest')) continue;
-
-      // Extract filename from href.
-      final filename = Uri.parse(decodedHref).pathSegments.last;
-
-      // Extract content length.
-      final lengthMatch = RegExp(
-        r'<(?:d|D):getcontentlength>(.*?)</(?:d|D):getcontentlength>',
-      ).firstMatch(block);
-      final sizeBytes =
-          int.tryParse(lengthMatch?.group(1) ?? '0') ?? 0;
-
-      // Extract last modified (RFC 2822 format from WebDAV).
-      final modifiedMatch = RegExp(
-        r'<(?:d|D):getlastmodified>(.*?)</(?:d|D):getlastmodified>',
-      ).firstMatch(block);
-      final modifiedStr = modifiedMatch?.group(1) ?? '';
-      final createdAt =
-          HttpDate.parse(modifiedStr);
-
-      results.add(BackupFileInfo(
-        filename: filename,
-        createdAt: createdAt,
-        sizeBytes: sizeBytes,
-        destinationId: id,
-      ));
-    }
-
-    // Sort newest first.
-    results.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return results;
+    return _parseWebDavListing(body, destinationId: id);
   }
 
   @override
@@ -368,7 +314,7 @@ class WebDavBackupDestination extends BackupDestination {
         password: pw,
         remotePath: remotePath,
         label: label,
-        client: _inner,
+        client: _given,
       );
 }
 
@@ -394,22 +340,97 @@ class WebDavHttpsRequired implements Exception, HasTypeName {
 
 /// Sends a request only where it is https; anything else fails with
 /// [WebDavHttpsRequired], and nothing is sent. A server that takes a request
-/// and never answers fails it ([webDavAnswerTimeout]).
+/// and never answers fails it ([webDavAnswerTimeout]), and so does one whose
+/// answer stops coming, takes longer than its size allows, or is larger than
+/// [webDavBodyLimit] ([boundWebDavBody]).
 class _HttpsOnlyClient extends http.BaseClient {
   _HttpsOnlyClient(this._inner);
 
   final http.Client _inner;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (!request.url.isScheme('https')) {
-      return Future.error(WebDavHttpsRequired(request.url), StackTrace.current);
+      throw WebDavHttpsRequired(request.url);
     }
-    return _inner.send(request).timeout(webDavAnswerTimeout(request.contentLength, base: webDavAnswerBase));
+    final response =
+        await _inner.send(request).timeout(webDavAnswerTimeout(request.contentLength, base: webDavAnswerBase));
+    return http.StreamedResponse(
+      boundWebDavBody(response.stream, request.url, contentLength: response.contentLength),
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
   }
 
   @override
   void close() => _inner.close();
+}
+
+/// The most a WebDAV answer is read to: the largest backup a restore reads
+/// ([BackupService.maxBackupBytes]); a listing is far smaller.
+const webDavBodyLimitDefault = BackupService.maxBackupBytes;
+
+/// [webDavBodyLimitDefault], or a test's.
+@visibleForTesting
+int webDavBodyLimit = webDavBodyLimitDefault;
+
+/// [body] of an answer from [url], read within bounds: it fails with an
+/// [HttpException] once it is larger than [webDavBodyLimit] (at once when
+/// [contentLength] says so), and with a [TimeoutException] when nothing comes
+/// for [webDavAnswerBase] or the whole takes longer than [webDavAnswerTimeout]
+/// allows for its size. Only the headers had a time: a server that sent them
+/// and then nothing, or an endless answer, held a backup for good.
+Stream<List<int>> boundWebDavBody(Stream<List<int>> body, Uri url, {int? contentLength}) {
+  final limit = webDavBodyLimit;
+  HttpException tooLarge(int size) =>
+      HttpException('WebDAV answer is larger than the most read ($size bytes, at most $limit)', uri: url);
+  if (contentLength != null && contentLength > limit) {
+    // Not read: let the connection go.
+    body.listen(null, cancelOnError: true).cancel();
+    return Stream.error(tooLarge(contentLength));
+  }
+  final whole = webDavAnswerTimeout(contentLength ?? limit, base: webDavAnswerBase);
+  late final StreamController<List<int>> out;
+  StreamSubscription<List<int>>? reading;
+  Timer? deadline;
+  var seen = 0;
+  void fail(Object error) {
+    deadline?.cancel();
+    reading?.cancel();
+    if (out.isClosed) return;
+    out.addError(error);
+    out.close();
+  }
+
+  out = StreamController<List<int>>(
+    onListen: () {
+      deadline = Timer(whole, () => fail(TimeoutException('WebDAV answer not read in time', whole)));
+      reading = body.timeout(webDavAnswerBase).listen(
+        (chunk) {
+          seen += chunk.length;
+          if (seen > limit) return fail(tooLarge(seen));
+          out.add(chunk);
+        },
+        onError: (Object e, StackTrace _) => fail(e),
+        onDone: () {
+          deadline?.cancel();
+          if (!out.isClosed) out.close();
+        },
+      );
+    },
+    onPause: () => reading?.pause(),
+    onResume: () => reading?.resume(),
+    onCancel: () {
+      deadline?.cancel();
+      return reading?.cancel();
+    },
+  );
+  return out.stream;
 }
 
 /// How long a WebDAV backup request waits for the server's answer: 30
@@ -423,3 +444,69 @@ Duration webDavAnswerTimeout(int? bodyBytes, {Duration base = const Duration(sec
 /// The base of [webDavAnswerTimeout] the destination uses; for tests.
 @visibleForTesting
 Duration webDavAnswerBase = const Duration(seconds: 30);
+
+/// The `.zest` files in a WebDAV PROPFIND (Depth: 1) multistatus answer
+/// [xml], newest first, with their size and last-modified date. The DAV:
+/// elements are read under whatever prefix the answer binds to `DAV:` (or
+/// none, where `DAV:` is the default namespace), with or without attributes.
+/// A date that is missing or not readable leaves the entry undated (it sorts
+/// last); an entry whose address cannot be read is left out. Before, only
+/// `<d:response>` and `<D:response>` without attributes were read, and a
+/// missing or unusual date threw, ending the listing and the clearing of old
+/// automatic backups with it. Simple string reading, with no XML dependency.
+List<BackupFileInfo> _parseWebDavListing(String xml, {required String destinationId}) {
+  final prefixes = <String>{
+    for (final m in RegExp(r'''xmlns:([A-Za-z_][\w.-]*)\s*=\s*["']DAV:["']''').allMatches(xml)) '${m.group(1)}:',
+    if (RegExp(r'''xmlns\s*=\s*["']DAV:["']''').hasMatch(xml)) '',
+  };
+  if (prefixes.isEmpty) return const [];
+  final prefix = '(?:${prefixes.map(RegExp.escape).join('|')})';
+  RegExp element(String name) =>
+      RegExp('<$prefix$name(?:\\s[^>]*)?>(.*?)</$prefix$name\\s*>', dotAll: true);
+  String? first(String name, String block) => element(name).firstMatch(block)?.group(1)?.trim();
+
+  final results = <BackupFileInfo>[];
+  for (final match in element('response').allMatches(xml)) {
+    final block = match.group(1) ?? '';
+    final String filename;
+    try {
+      final href = Uri.decodeFull(_xmlText(first('href', block) ?? ''));
+      // The collection itself and anything but a backup are skipped.
+      if (!href.endsWith('.zest')) continue;
+      filename = Uri.parse(href).pathSegments.last;
+    } on FormatException {
+      continue;
+    } on ArgumentError {
+      continue;
+    }
+    results.add(BackupFileInfo(
+      filename: filename,
+      createdAt: _webDavDate(first('getlastmodified', block)),
+      sizeBytes: int.tryParse(first('getcontentlength', block) ?? '') ?? 0,
+      destinationId: destinationId,
+    ));
+  }
+  results.sort(BackupFileInfo.newestFirst);
+  return results;
+}
+
+/// [text] with the five XML entities read.
+String _xmlText(String text) => text
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+/// A getlastmodified value: the HTTP date WebDAV says it is, else an ISO 8601
+/// one some servers send, else none.
+DateTime? _webDavDate(String? text) {
+  if (text == null || text.isEmpty) return null;
+  try {
+    return HttpDate.parse(text);
+  } on FormatException {
+    return DateTime.tryParse(text);
+  } on HttpException {
+    return DateTime.tryParse(text);
+  }
+}

@@ -3,10 +3,13 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:zestssh/services/ssh_auth_prompts.dart' show SignInNotice, SignInNoticeShower, SshPromptCancelled, kSignInLinkPatience;
+import 'package:zest_ssh_core/dartssh2.dart' show SSHError;
+import 'package:zestssh/services/ssh_auth_prompts.dart'
+    show ServerQuestionAsker, SignInNotice, SignInNoticeShower, SshPromptCancelled, kServerQuestionPatience, kSignInLinkPatience;
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/services/worker/ssh_callback_router.dart';
 import 'package:zestssh/services/worker/worker_connection_isolate.dart';
+import 'package:zestssh/services/worker/worker_failure.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/type_name.dart';
@@ -74,6 +77,13 @@ class WorkerSshService implements ShellService, ShellEndReason {
   /// sign-in no more time for a banner.
   final SignInNoticeShower? onSignInNotice;
 
+  /// As [SshService.onServerQuestion]: a server's own question at sign-in
+  /// (a 2FA code) is put to the person through this, with the same dialog
+  /// as on the in-isolate path, off the sign-in's clock; for a run with
+  /// nobody there it stops the sign-in, saying so. Null: nobody to ask, and
+  /// anything but a real password prompt is answered empty.
+  final ServerQuestionAsker? onServerQuestion;
+
   /// Runs the worker on this isolate instead of its own, for tests: a
   /// played server's connection cannot cross to another isolate. The worker
   /// is the same code, through the same ports.
@@ -95,6 +105,7 @@ class WorkerSshService implements ShellService, ShellEndReason {
     this.onLog,
     this.onAgentSigned,
     this.onSignInNotice,
+    this.onServerQuestion,
   });
 
   final _stdoutController = StreamController<Uint8List>.broadcast();
@@ -125,8 +136,13 @@ class WorkerSshService implements ShellService, ShellEndReason {
   bool _noticeShown = false;
 
   /// The backstop on a worker that never reports ([connect]): 45 seconds,
-  /// and longer once a notice gave the server more time.
+  /// and longer once a notice gave the server more time. It stands still
+  /// while a host key is put to the person ([_questions]), as the worker's
+  /// own clock does: a person reading a fingerprint for longer timed the
+  /// connection out under the question.
   Timer? _backstop;
+  Duration? _backstopAfter;
+  int _questions = 0;
 
   @override
   Future<void> connect() async {
@@ -159,13 +175,40 @@ class WorkerSshService implements ShellService, ShellEndReason {
       rethrow;
     } finally {
       _backstop?.cancel();
+      _backstopAfter = null;
       if (!_signInOver.isCompleted) _signInOver.complete();
     }
     _isConnected = true;
   }
 
-  void _armBackstop(Duration after) {
+  /// [connect]'s wait for the worker with a backstop of [after], for a test
+  /// (which has no worker isolate): events go in through [debugHandle].
+  @visibleForTesting
+  Future<void> debugAwaitConnect(Duration after) {
+    _router ??= _newRouter();
+    _armBackstop(after);
+    return _connectResult.future;
+  }
+
+  /// A question for the person stops the backstop ([_backstop]); the last
+  /// one answered starts it again, in full.
+  void _questionAsked() {
+    _questions++;
     _backstop?.cancel();
+    _backstop = null;
+  }
+
+  void _questionAnswered() {
+    _questions--;
+    final after = _backstopAfter;
+    if (_questions == 0 && after != null && !_connectResult.isCompleted) _armBackstop(after);
+  }
+
+  void _armBackstop(Duration after) {
+    _backstopAfter = after;
+    _backstop?.cancel();
+    _backstop = null;
+    if (_questions > 0) return;
     _backstop = Timer(after, () {
       if (!_connectResult.isCompleted) {
         _connectResult.completeError(WorkerConnectionException('Connection timed out'));
@@ -190,14 +233,27 @@ class WorkerSshService implements ShellService, ShellEndReason {
     }, onError: (Object _) {});
   }
 
+  SshCallbackRouter _newRouter() => SshCallbackRouter(
+        host: params.host,
+        port: params.port,
+        onHostKeyVerify: onHostKeyVerify,
+        password: password,
+        onLog: onLog,
+        ask: onServerQuestion,
+        // A question still showing closes once the sign-in is over.
+        withdrawn: _signInOver.future,
+      );
+
+  /// The sign-in ends with [error], which the main isolate decided (a host
+  /// key its person turned down, a question cancelled or stopped): the same
+  /// error the in-isolate path ends with, not what the worker makes of the
+  /// answer it was given.
+  void _failWith(Object error) {
+    if (!_connectResult.isCompleted) _connectResult.completeError(error);
+  }
+
   Future<void> _startWorkerInfra() async {
-    _router = SshCallbackRouter(
-      host: params.host,
-      port: params.port,
-      onHostKeyVerify: onHostKeyVerify,
-      password: password,
-      onLog: onLog,
-    );
+    _router = _newRouter();
 
     final fromWorker = ReceivePort();
     _fromWorker = fromWorker;
@@ -219,6 +275,9 @@ class WorkerSshService implements ShellService, ShellEndReason {
       password != null,
       // Whether someone watches the sign-in, to be shown a login banner's link.
       onSignInNotice != null,
+      // Whether a server's questions can be put to someone, so the worker
+      // offers keyboard-interactive without a saved password too.
+      onServerQuestion != null,
     ];
 
     if (debugInProcess) {
@@ -281,14 +340,37 @@ class WorkerSshService implements ShellService, ShellEndReason {
         }
       case WorkerHostKeyRequest(:final id, :final type, :final keyBlob):
         // Decide HERE, on the isolate that owns the known-hosts DB + prompt UI.
-        _router!.verifyHostKey(type, keyBlob).then(
+        _questionAsked();
+        _router!.verifyHostKey(type, keyBlob).whenComplete(_questionAnswered).then(
           (accepted) => _send(WorkerHostKeyReply(id, accepted)),
-          onError: (_) => _send(WorkerHostKeyReply(id, false)),
+          onError: (Object e) {
+            _send(WorkerHostKeyReply(id, false));
+            // What the verifier refused the key with (HostKeyNotAccepted:
+            // turned down by its person, a team's pin) ends the sign-in, as
+            // on the main isolate, where it ends the key exchange. Any other
+            // failure of the check is the worker's refused key.
+            if (e is SSHError) _failWith(e);
+          },
         );
       case WorkerPasswordRequest(:final id):
         _send(WorkerPasswordReply(id, _router!.passwordRequest()));
-      case WorkerUserInfoRequest(:final id, :final name, :final prompts):
-        _send(WorkerUserInfoReply(id, _router!.userInfoResponse(name, prompts)));
+      case WorkerUserInfoRequest(:final id, :final name, :final instruction, :final prompts):
+        // The worker gave the server longer once it asked (a push approval
+        // may be waited on): so does the backstop. A question put to the
+        // person stops it while it is answered, as the worker's clock stops.
+        final patience = kServerQuestionPatience + const Duration(seconds: 45);
+        final after = _backstopAfter;
+        if (after == null || after < patience) _armBackstop(patience);
+        _questionAsked();
+        _router!.answer(name, instruction, prompts).whenComplete(_questionAnswered).then(
+          (answers) => _send(WorkerUserInfoReply(id, answers)),
+          onError: (Object e) {
+            _send(WorkerUserInfoReply(id, const []));
+            // Cancelled by the person (SshPromptCancelled), or stopped (a
+            // run with nobody there): the sign-in ends with that.
+            _failWith(e);
+          },
+        );
       case WorkerExited(:final clean):
         // The worker does not say why; an error it said first stands.
         _ended(null);
@@ -301,9 +383,12 @@ class WorkerSshService implements ShellService, ShellEndReason {
         }
       case WorkerSignInNotice(:final text, :final link):
         _showNotice(text, link);
-      case WorkerError(:final message):
+      case WorkerError(:final message, :final failure):
         if (!_connectResult.isCompleted) {
-          _connectResult.completeError(WorkerConnectionException(message));
+          // The error the worker's client failed with, rebuilt where it
+          // crossed with its kind ([decodeWorkerFailure]), so it is said, and
+          // acted on, as on the main isolate; else its text.
+          _connectResult.completeError(decodeWorkerFailure(failure) ?? WorkerConnectionException(message));
         } else {
           // A fatal error AFTER connect: surface it and tear the session down
           // (unclean drop) rather than leaving the UI showing "connected".

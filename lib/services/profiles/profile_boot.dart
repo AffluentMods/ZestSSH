@@ -37,6 +37,7 @@ Future<ProfileBoot> bootProfiles({
   ProfileManager Function(ProfilePreferences helper)? manager,
 }) async {
   if (!profilesOnThisPlatform) return ProfileBoot(rawPrefs, null);
+  await ProfilePreferences.dropDeviceCopies(rawPrefs);
   final helper = ProfilePreferences(rawPrefs);
   ProfilePreferences.instance = helper;
   final made = manager?.call(helper) ??

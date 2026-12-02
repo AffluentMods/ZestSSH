@@ -291,6 +291,9 @@ pub fn inputs(flags: u8) -> Vec<X11Event> {
     if flags & 32 != 0 {
         v.push(X11Event::FullRefresh);
     }
+    if flags & 64 != 0 {
+        v.push(X11Event::ShareClipboard(false));
+    }
     v
 }
 

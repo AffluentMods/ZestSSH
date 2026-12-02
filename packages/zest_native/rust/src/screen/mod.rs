@@ -37,6 +37,8 @@ mod rdp_session;
 #[cfg(feature = "sound")]
 mod rdp_sound;
 pub mod texture;
+#[cfg(target_os = "android")]
+pub mod texture_android;
 #[cfg(feature = "vnc")]
 mod vnc_session;
 
@@ -327,9 +329,9 @@ pub enum Command {
     Key { keysym: u32, scancode: u32, down: bool },
     /// Text for the remote clipboard.
     Clipboard(String),
-    /// The clipboard is shared with the remote from now on, or no longer (RDP, where the session
-    /// has the clipboard's channel: off wipes this device's text and takes nothing of the
-    /// server's; VNC has nothing to do, the app drops what comes).
+    /// The clipboard is shared with the remote from now on, or no longer. Off wipes this device's
+    /// text in the engine and gives a server that asks for it none (RDP's channel also takes
+    /// nothing of the server's; what a VNC server sends still comes, and the app drops it).
     ClipboardShare(bool),
     /// The remote's sound is played from now on, or not (RDP, where the session has the sound
     /// channel: muted, the app locked, recording mode, a phone's app in the background; off
@@ -403,8 +405,8 @@ pub struct OpenRequest {
     pub kind: String,
     #[serde(default)]
     pub username: Option<String>,
-    /// Wiped from memory when it goes (the VNC engine lets it go after the handshake); printed
-    /// as `<redacted>`.
+    /// Wiped from memory when it goes (each engine lets it go once its handshake has what it
+    /// needs of it); printed as `<redacted>`.
     #[serde(default)]
     pub password: Option<crate::secret::Secret>,
     /// The TLS certificate's SHA-256 (hex) the person accepted (VeNCrypt, RDP).
@@ -469,6 +471,12 @@ pub struct OpenRequest {
     /// is sent); true, or not given, asks for Network Level Authentication and nothing less.
     #[serde(default)]
     pub rdp_nla: Option<bool>,
+    /// RDP: true for the ZestSSH Host's own screen server (the Host's version B), and only for
+    /// it: TLS alone is asked for, the certificate must be the one `tls_pin` names (there must
+    /// be one), and `password` (the Host's one-time secret) goes in the Client Info PDU inside
+    /// that TLS. Both were read through SSH from the Host's administrators-only connect file.
+    #[serde(default)]
+    pub rdp_host_secret: Option<bool>,
     /// RDP: the clipboard's channel. "on": the session has it and the clipboard is shared from
     /// the start; "off": it has it, shared once the app says so (`zest_screen_clipboard_share`);
     /// "none", or not given: the session has no clipboard channel at all, so the server has
@@ -713,6 +721,16 @@ pub fn close(handle: u64) {
             }
         }
     }
+}
+
+/// Ends every session, as [close] ends one (each waited on for [CLOSE_WAIT] at most): for when
+/// what opened them is gone and can end none of them. Returns how many there were.
+pub fn close_all() -> usize {
+    let handles: Vec<u64> = sessions().held().keys().copied().collect();
+    for handle in &handles {
+        close(*handle);
+    }
+    handles.len()
 }
 
 #[cfg(all(test, feature = "vnc"))]

@@ -448,6 +448,21 @@ class ProfileKeychain extends FlutterSecureStorage {
     return (ProfileKeychain(_device, profile: () => profile, tree: () => tree), tree);
   }
 
+  /// This keychain bound to the profile open now and to [tree], its database,
+  /// whatever opens later: for work bound to that database, which reads and
+  /// writes that profile's secrets to the end even where another profile is
+  /// put on screen meanwhile (a sign-out from elsewhere, an unprompted
+  /// change of profile). While that profile is on screen it is read as it is
+  /// now (whose account it is can be learnt or let go while its database stays
+  /// open).
+  ProfileKeychain boundFor(AppDatabase tree) {
+    final fixed = _profile();
+    return ProfileKeychain(_device, profile: () {
+      final now = _profile();
+      return fixed == null || now?.id == fixed.id ? now : fixed;
+    }, tree: () => tree);
+  }
+
   /// The names [readAll] would look at, with nothing read: what wants to know
   /// which there are never brings up a question about each.
   Future<List<String>> names() async {

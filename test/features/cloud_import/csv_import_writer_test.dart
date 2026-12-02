@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_import_writer.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart';
 import 'package:zestssh/features/orchards/record/local_record.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
@@ -86,6 +87,18 @@ void main() {
         expect(place.keyNamed('plain').key!.holdsPassword, isFalse);
         expect(place.keyNamed('empty').key!.holdsPassword, isFalse, reason: 'it asks each time, and has nothing to send');
       });
+    });
+
+    test('a proxy command is kept on a host of one\'s own, the note as it was', () async {
+      const command = ProxySetting(kind: ProxyKind.command, command: '/usr/bin/nc -x 10.50.0.2:1080 %h %p');
+      await applyCsvImport(
+        CsvImportTarget(db: db, userKeyLabel: userKey),
+        [CsvHostRow(line: 2, name: 'cmd', host: '192.168.10.40', note: 'rack 4', proxy: command.encode())],
+        newId: ids,
+      );
+      final host = (await db.connectionsDao.getAll()).single;
+      expect(ProxySetting.decode(host.proxy)?.command, command.command);
+      expect(host.note, 'rack 4');
     });
 
     test('Compatibility mode on every new host where the import asks for it, off otherwise', () async {
@@ -222,6 +235,25 @@ void main() {
       expect(await crateOf('host', host.id), _canAdd);
       expect(await crateOf('group', host.groupId!), _canAdd);
       expect(await crateOf('key', host.identityId!), _canAdd);
+    });
+
+    test('a proxy as a team\'s host may keep one: a command is not kept and is said in the note; '
+        'an HTTP or SOCKS5 proxy is kept', () async {
+      const command = ProxySetting(kind: ProxyKind.command, command: '/usr/bin/nc -x 10.50.0.2:1080 %h %p');
+      const socks = ProxySetting(kind: ProxyKind.socks5, host: '10.50.0.2', port: 1080);
+      final out = await applyCsvImport(
+        CsvImportTarget(db: db, crateId: _canAdd, userKeyLabel: userKey),
+        [
+          CsvHostRow(line: 2, name: 'cmd', host: '192.168.10.40', note: 'rack 4', proxy: command.encode()),
+          CsvHostRow(line: 3, name: 'socks', host: '192.168.10.41', proxy: socks.encode()),
+        ],
+        newId: ids,
+      );
+      expect(out.failures, isEmpty);
+      final hosts = {for (final c in await db.connectionsDao.getAll()) c.label: c};
+      expect(hosts['cmd']!.proxy, isNull, reason: 'it would run a program on every member\'s device');
+      expect(hosts['cmd']!.note, 'rack 4\nProxyCommand: /usr/bin/nc -x 10.50.0.2:1080 %h %p');
+      expect(ProxySetting.decode(hosts['socks']!.proxy)?.kind, ProxyKind.socks5);
     });
 
     test('a Crate that does not allow adding refuses each host; nothing is left half-made', () async {

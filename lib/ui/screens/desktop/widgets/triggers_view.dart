@@ -5,7 +5,11 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/highlights/highlight_sets_ui.dart';
+import 'package:zestssh/features/highlights/highlight_style.dart';
 import 'package:zestssh/features/triggers/alert_presets.dart';
+import 'package:zestssh/features/triggers/trigger_act_editor.dart';
+import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart';
 import 'package:zestssh/features/triggers/trigger_runtime.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -267,6 +271,13 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
                 variant: ZestButtonVariant.primary,
                 onPressed: () => _new(narrow),
               );
+              // Named highlight sets for some hosts or groups (5.0).
+              final sets = IconButton(
+                key: const ValueKey('alerts-highlight-sets'),
+                tooltip: l10n.hlSetsTitle,
+                icon: Icon(LucideIcons.layers, size: 18, color: ZestTokens.textSecondary),
+                onPressed: () => showHighlightSets(context),
+              );
               final search = ZestListSearchField(
                 controller: _search,
                 hintText: l10n.trgFilterHint,
@@ -288,7 +299,9 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
                     title,
                     const SizedBox(width: 16),
                     newAlert,
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 4),
+                    sets,
+                    const SizedBox(width: 8),
                     Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360), child: search)),
                     const Spacer(),
                     const SizedBox(width: 12),
@@ -299,7 +312,7 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(children: [Expanded(child: title), newAlert]),
+                  Row(children: [Expanded(child: title), sets, const SizedBox(width: 4), newAlert]),
                   const SizedBox(height: 10),
                   Row(children: [Expanded(child: search), const SizedBox(width: 12), filter]),
                 ],
@@ -710,6 +723,8 @@ class AlertKeptEdit {
     required this.highlightColor,
     required this.connectionId,
     required this.initial,
+    this.style = TriggerHighlightStyle.plain,
+    this.act = TriggerAct.none,
   });
 
   /// The alert being edited (or the one this form made); null for a new one.
@@ -726,6 +741,8 @@ class AlertKeptEdit {
   final bool highlight;
   final int? highlightColor;
   final String? connectionId;
+  final TriggerHighlightStyle style;
+  final TriggerAct act;
 
   /// The alert as it was opened or last saved, which the dot compares with.
   final AlertForm initial;
@@ -745,6 +762,8 @@ typedef _AlertFields = ({
   bool highlight,
   int? highlightColor,
   String? connectionId,
+  TriggerHighlightStyle style,
+  TriggerAct act,
 });
 
 /// A snapshot of the form, for the dirty check.
@@ -757,6 +776,8 @@ typedef AlertForm = ({
   bool highlight,
   int? highlightColor,
   String? connectionId,
+  TriggerHighlightStyle style,
+  TriggerAct act,
 });
 
 /// The name a preset gives a new alert, in the person's language.
@@ -813,6 +834,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
   late bool _highlight;
   late int? _highlightColor;
   late String? _connectionId;
+  late TriggerHighlightStyle _style;
+  late TriggerAct _act;
 
   /// What was last saved (or opened): what the dot compares the form with.
   late AlertForm _initial;
@@ -846,6 +869,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
     _highlight = t?.highlight ?? false;
     _highlightColor = t?.highlightColor ?? kTriggerHighlightPresets.first;
     _connectionId = t?.connectionId;
+    _style = TriggerHighlightStyle.decode(t?.highlightStyle) ?? TriggerHighlightStyle.plain;
+    _act = TriggerAct.decode(t?.triggerAction) ?? TriggerAct.none;
     _initial = _form;
     final kept = widget.kept;
     if (kept != null) {
@@ -861,6 +886,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
       _highlight = kept.highlight;
       _highlightColor = kept.highlightColor;
       _connectionId = kept.connectionId;
+      _style = kept.style;
+      _act = kept.act;
       _initial = kept.initial;
       if (t == null) _createdId = kept.triggerId;
     }
@@ -885,6 +912,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
         highlight: _highlight,
         highlightColor: _highlightColor,
         connectionId: _connectionId,
+        style: _style,
+        act: _act,
       );
 
   /// Whether the form holds what the person changed and did not save.
@@ -914,6 +943,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
         highlight: false,
         highlightColor: kTriggerHighlightPresets.first,
         connectionId: null,
+        style: TriggerHighlightStyle.plain,
+        act: TriggerAct.none,
       );
     }
     for (final c in [_name, _pattern, _ownText, _test]) {
@@ -941,6 +972,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
         highlight: _highlight,
         highlightColor: _highlightColor,
         connectionId: _connectionId,
+        style: _style,
+        act: _act,
         initial: _initial,
       ));
     }
@@ -969,6 +1002,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
         highlight: _highlight,
         highlightColor: _highlight ? _highlightColor : null,
         connectionId: _connectionId,
+        style: _highlight ? _style : TriggerHighlightStyle.plain,
+        act: _act,
       );
 
   bool get _dirty => _isNew || _form != _initial;
@@ -981,7 +1016,11 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
   }
 
   bool get _canSave =>
-      _name.text.trim().isNotEmpty && _effectivePattern.isNotEmpty && _patternError == null && (_notify || _highlight);
+      _name.text.trim().isNotEmpty &&
+      _effectivePattern.isNotEmpty &&
+      _patternError == null &&
+      (_notify || _highlight || !_act.isNone) &&
+      triggerActReady(_act);
 
   void _pickPreset(AlertPreset p) {
     final l10n = AppLocalizations.of(context)!;
@@ -1039,6 +1078,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           highlightColor: f.highlightColor,
           playSound: f.playSound,
           connectionId: f.connectionId,
+          highlightStyle: f.style,
+          act: f.act,
         );
       } else {
         id = existing;
@@ -1053,6 +1094,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           playSound: f.playSound,
           connectionId: f.connectionId,
           enabled: widget.trigger?.enabled ?? true,
+          highlightStyle: f.style,
+          act: f.act,
         );
       }
       if (!mounted) return;
@@ -1150,6 +1193,14 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
             const SizedBox(height: 6),
             _highlightBox(l10n),
             const SizedBox(height: 10),
+            // What it does when it matches (5.0): a reply, a snippet, a
+            // script or a workflow, under its cooldown and cap.
+            _box(TriggerActEditor(
+              value: _act,
+              labelWidth: _labelWidth(l10n),
+              onChanged: (a) => setState(() => _act = a),
+            )),
+            const SizedBox(height: 10),
             // The engine's one limit: the same line of the same alert is told
             // once in ten seconds (TriggerCoalescer). Said, not offered.
             ZestField.custom(
@@ -1158,7 +1209,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
               child: Text(l10n.alertsThrottleValue,
                   style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary)),
             ),
-            if (!_notify && !_highlight) ...[
+            if (!_notify && !_highlight && _act.isNone) ...[
               const SizedBox(height: 8),
               Text(l10n.trgPickAction, style: TextStyle(fontSize: 12, color: ZestTokens.statusWarning)),
             ],
@@ -1420,6 +1471,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
                     ),
                 ],
               ),
+              const SizedBox(height: 12),
+              HighlightStylePicker(value: _style, onChanged: (s) => setState(() => _style = s)),
             ],
           ],
         ),

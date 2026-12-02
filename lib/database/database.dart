@@ -3,13 +3,15 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/open.dart' as sqlite_open;
 import 'package:sqlcipher_flutter_libs/sqlcipher_flutter_libs.dart';
+import 'package:zestssh/database/background_database.dart';
+import 'package:zestssh/database/daos/button_bars_dao.dart';
+import 'package:zestssh/database/daos/highlight_sets_dao.dart';
 import 'package:zestssh/database/daos/connection_groups_dao.dart';
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
@@ -20,6 +22,7 @@ import 'package:zestssh/database/daos/automation_history_dao.dart';
 import 'package:zestssh/database/daos/monitor_samples_dao.dart';
 import 'package:zestssh/database/daos/networks_dao.dart';
 import 'package:zestssh/database/daos/port_forward_rules_dao.dart';
+import 'package:zestssh/database/daos/scripts_dao.dart';
 import 'package:zestssh/database/daos/snippets_dao.dart';
 import 'package:zestssh/database/daos/scheduled_tasks_dao.dart';
 import 'package:zestssh/database/daos/snippet_categories_dao.dart';
@@ -29,6 +32,9 @@ import 'package:zestssh/database/daos/terminal_triggers_dao.dart';
 import 'package:zestssh/database/daos/tombstones_dao.dart';
 import 'package:zestssh/database/daos/workflows_dao.dart';
 import 'package:zestssh/database/tables/automation_history.dart';
+import 'package:zestssh/database/tables/button_bars.dart';
+import 'package:zestssh/database/tables/highlight_sets.dart';
+import 'package:zestssh/database/tables/host_cas.dart';
 import 'package:zestssh/database/tables/connection_groups.dart';
 import 'package:zestssh/database/tables/connection_tags.dart';
 import 'package:zestssh/database/tables/host_accounts.dart';
@@ -42,6 +48,9 @@ import 'package:zestssh/database/tables/orchard_sync.dart';
 import 'package:zestssh/database/tables/port_forward_rules.dart';
 import 'package:zestssh/database/tables/scheduled_tasks.dart';
 import 'package:zestssh/database/tables/snippet_categories.dart';
+import 'package:zestssh/database/tables/scripts.dart';
+import 'package:zestssh/database/tables/activity_log.dart';
+import 'package:zestssh/database/daos/activity_log_dao.dart';
 import 'package:zestssh/database/tables/snippets.dart';
 import 'package:zestssh/database/tables/sftp_sync_manifest.dart';
 import 'package:zestssh/database/tables/feedback_queue.dart';
@@ -165,6 +174,11 @@ class DatabaseNewerThanApp implements Exception, HasTypeName {
 /// The Orchard item kind of a team-pinned host key (3.0).
 const String kHostKeyKind = 'hostkey';
 
+/// The Orchard item kind of a vault's trusted host certificate authority
+/// (5.0, table host_cas): only an owner or an admin who may edit the vault
+/// writes one.
+const String kHostCaKind = 'hostca';
+
 /// What an Orchard database's write guard says when a change would move a
 /// team's host to another kind class (ConnectionProtocol.kindClassOf): from
 /// FTPS or a remote screen into another kind of host, or the other way
@@ -215,6 +229,13 @@ FlutterSecureStorage get _secureStorage => appKeychain;
     TeamHostKeys,
     SupportTickets,
     TicketOutbox,
+    Scripts,
+    ScriptRecords,
+    ScriptDrafts,
+    ActivityLog,
+    ButtonBars,
+    HighlightSets,
+    HostCas,
   ],
   daos: [
     ConnectionsDao,
@@ -225,6 +246,7 @@ FlutterSecureStorage get _secureStorage => appKeychain;
     SnippetCategoriesDao,
     PortForwardRulesDao,
     AutomationHistoryDao,
+    ActivityLogDao,
     WorkflowsDao,
     ScheduledTasksDao,
     NetworksDao,
@@ -235,6 +257,9 @@ FlutterSecureStorage get _secureStorage => appKeychain;
     SftpSyncManifestDao,
     TerminalTriggersDao,
     CommandHistoryDao,
+    ScriptsDao,
+    ButtonBarsDao,
+    HighlightSetsDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -272,7 +297,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// This app's schema version, for what must know it before a database opens
   /// (whether opening one will upgrade it: [MigrationBackupService]).
-  static const int currentSchemaVersion = 57;
+  static const int currentSchemaVersion = 65;
 
   /// What every connection to the app's own database file is set to as it
   /// opens: write-ahead logging, and a wait of up to five seconds for a lock
@@ -294,6 +319,17 @@ class AppDatabase extends _$AppDatabase {
       await _createUpdatedAtTriggers();
     },
     beforeOpen: (details) async {
+      // What came into version 58 after a build had made it (5.0, unshipped: the drafts of step 5, the
+      // events of 5.5, the activity log of 5.7): a database a test or a development build made at 58
+      // before them gets them here, as its version does not move (a security review: a
+      // guest's Bring failed whole on "no such table"). Before an Orchard's triggers are made.
+      if (!details.wasCreated) {
+        final m = createMigrator();
+        await _createTableIfAbsent(m, scriptDrafts);
+        await _createTableIfAbsent(m, activityLog);
+        await customStatement('CREATE INDEX IF NOT EXISTS idx_activity_log_at ON activity_log (at)');
+        await _addColumnIfAbsent(m, workflows, workflows.eventsJson);
+      }
       // A host's other accounts are looked up by their identity: the index
       // a new install has (3.0, 17 October 2026: the step that made the
       // table did not make it, so a database upgraded from 2.3.0 or a test
@@ -856,6 +892,76 @@ class AppDatabase extends _$AppDatabase {
         // again when the database opens.
         await _addColumnIfAbsent(m, connections, connections.localProgram);
       }
+      if (from < 58) {
+        // Scripts a person keeps (5.0) and the records of their last runs on
+        // this device: two new tables, empty. Scripts sync in the Tree as
+        // snippets do; the records never leave the device. Neither is in a
+        // team's record.
+        await _createTableIfAbsent(m, scripts);
+        await _createTableIfAbsent(m, scriptRecords);
+        // What AI apps proposed as scripts (5.0, step 5), on this device only.
+        await _createTableIfAbsent(m, scriptDrafts);
+        // The events that start a workflow (5.0, step 5.5).
+        await _addColumnIfAbsent(m, workflows, workflows.eventsJson);
+        // The one activity log (5.0, step 5.7), on this device only.
+        await _createTableIfAbsent(m, activityLog);
+        await customStatement('CREATE INDEX IF NOT EXISTS idx_activity_log_at ON activity_log (at)');
+        await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_script_records_script ON script_records (script_id)');
+      }
+      if (from < 59) {
+        // Outbound proxies (5.0): how a host is reached through an HTTP or
+        // a SOCKS5 proxy or a program, and a network rule's proxy. Null for
+        // every host and rule there is, so each connects as it did, and
+        // left out of what syncs and of a team's record while null.
+        // Additive; the triggers that carry a record's columns are made
+        // again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.proxy);
+        await _addColumnIfAbsent(m, hostNetworkOverrides, hostNetworkOverrides.proxy);
+      }
+      if (from < 60) {
+        // Logon actions (5.0): what a host's session waits for and types as
+        // it connects. Null for every host there is, so each connects as it
+        // did, and left out of what syncs and of a team's record while null.
+        // Additive; the triggers that carry a record's columns are made again
+        // when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.logonActions);
+      }
+      if (from < 61) {
+        // Button bars (5.0): the person's default bar and the bars of hosts
+        // and groups, a new table, empty. Synced in the Tree as snippets are;
+        // never in a team's record.
+        await _createTableIfAbsent(m, buttonBars);
+      }
+      if (from < 62) {
+        // Triggers that act and richer highlighting (5.0): what an alert
+        // does when it matches and how its highlight draws, null for every
+        // alert there is, so each works as it did and travels as it did; and
+        // named highlight sets, a new table, empty, synced in the Tree as
+        // button bars are and never in a team's record. Additive; the
+        // triggers that carry a record's columns are made again when the
+        // database opens.
+        await _addColumnIfAbsent(m, terminalTriggers, terminalTriggers.highlightStyle);
+        await _addColumnIfAbsent(m, terminalTriggers, terminalTriggers.triggerAction);
+        await _createTableIfAbsent(m, highlightSets);
+      }
+      if (from < 63) {
+        // Session logs per host and group (5.0): null on every host and
+        // group there is, so each logs as the app-wide setting says, as it
+        // did, and travels as it did. Kept on the device in a team's record.
+        // Additive; the triggers that carry a record's columns are made
+        // again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.sessionLog);
+        await _addColumnIfAbsent(m, connectionGroups, connectionGroups.sessionLog);
+      }
+      if (from < 65) {
+        // OpenSSH host certificates (5.0): the trusted host certificate
+        // authorities, a new table, empty. In the Tree it stays on this
+        // device; in a team's database it is an Orchard item (kind hostca)
+        // whose triggers are made again when the database opens. (Schema 63
+        // and 64 are other changes of this version.)
+        await _createTableIfAbsent(m, hostCas);
+      }
 
       // Verify migration didn't corrupt data.
       await _verifyMigrationIntegrity(m, from, to, preMigrationCounts);
@@ -967,6 +1073,10 @@ class AppDatabase extends _$AppDatabase {
       'pins',
       'sort_order',
       'size_tier',
+      // A member's own session log for a team host (5.0): whether this
+      // device writes one, and how, is theirs; the team's own logging is
+      // the Crate's session logs.
+      'session_log',
     }),
     'connection_tags': ('host', 'connection_id', {}),
     'host_network_overrides': ('host', 'connection_id', {'updated_at'}),
@@ -978,7 +1088,8 @@ class AppDatabase extends _$AppDatabase {
       'agent_socket_path',
     }),
     'orchard_secrets': ('key', 'identity_id', {}),
-    'connection_groups': ('group', 'id', {'updated_at', 'sort_order', 'is_expanded'}),
+    // And a member's own session log for a team group's hosts (5.0).
+    'connection_groups': ('group', 'id', {'updated_at', 'sort_order', 'is_expanded', 'session_log'}),
     'snippets': ('snippet', 'id', {'updated_at', 'sort_order'}),
     'snippet_categories': ('category', 'name', {'updated_at', 'sort_order', 'hidden'}),
     // Where a forward listens, gateway ports and extra ssh flags are each
@@ -988,9 +1099,15 @@ class AppDatabase extends _$AppDatabase {
     'port_forward_rules': ('forward', 'id', {'updated_at', 'auto_start', 'bind_address', 'gateway_ports', 'ssh_flags'}),
     'port_forward_network_overrides': ('forward', 'rule_id', {'updated_at'}),
     'networks': ('network', 'id', {'updated_at', 'sort_order'}),
-    'terminal_triggers': ('trigger', 'id', {'updated_at', 'sort_order', 'enabled'}),
+    // What an alert does when it matches (5.0) stays on each device: a
+    // teammate's alert never types into another member's sessions. So does
+    // how its highlight draws (5.0), which older members could not read.
+    'terminal_triggers': ('trigger', 'id', {'updated_at', 'sort_order', 'enabled', 'trigger_action', 'highlight_style'}),
     // Team-pinned host keys: writing one needs edit, not add.
     'team_host_keys': (kHostKeyKind, 'id', {}),
+    // A vault's trusted host certificate authorities (5.0): writing one
+    // needs an owner or an admin who may edit the vault.
+    'host_cas': (kHostCaKind, 'id', {'updated_at'}),
   };
 
   /// The columns of an Orchard item table that travel in its record: every
@@ -1084,10 +1201,16 @@ class AppDatabase extends _$AppDatabase {
         'AND server_revision IS NOT NULL AND server_deleted = 0)';
     // A team-pinned host key is trust for everyone in the Crate: only
     // someone who may edit it writes one, new or not.
+    // A vault's trusted host certificate authority vouches for its hosts for
+    // everyone in it: only an owner or an admin writes one, and only where
+    // they may edit (removing it: delete) in that vault.
+    const ownerOrAdmin = "(SELECT role FROM orchard_info WHERE id = 1) IN ('owner', 'admin')";
     String may(String kind, String key, String what) => kind == kHostKeyKind
         ? has(kind, key, what)
-        : '((NOT ${onServer(kind, key)} AND ${has(kind, key, 'add')}) OR '
-            '(${onServer(kind, key)} AND ${has(kind, key, what)}))';
+        : kind == kHostCaKind
+            ? '($ownerOrAdmin AND ${has(kind, key, what)})'
+            : '((NOT ${onServer(kind, key)} AND ${has(kind, key, 'add')}) OR '
+                '(${onServer(kind, key)} AND ${has(kind, key, what)}))';
     const refuse = "SELECT RAISE(ABORT, 'orchard-access');";
     final mainTables = <String>{};
     final kinds = <String>{};
@@ -1171,6 +1294,11 @@ class AppDatabase extends _$AppDatabase {
     for (final e in orchardItemTables.entries) {
       final (kind, column, _) = e.value;
       if (!kinds.add(kind)) continue;
+      // A kind whose table a later step makes (host_cas, schema 65) has no
+      // item yet in a database this step upgrades.
+      final there = await customSelect("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+          variables: [Variable<String>(e.key)]).get();
+      if (there.isEmpty) continue;
       await customStatement(
         'UPDATE crate_items_meta SET server_deleted = 1 '
         "WHERE kind = '$kind' AND server_revision IS NOT NULL "
@@ -1249,8 +1377,11 @@ class AppDatabase extends _$AppDatabase {
     // try to migrate it to unencrypted. Otherwise just open normally.
     final dbExists = await file.exists();
 
-    final executor = NativeDatabase.createInBackground(
+    // On an isolate of its own, closed and its isolate ended before the app
+    // quits (background_database.dart says why).
+    final background = openBackgroundDatabase(
       file,
+      closeWhenAppIsolateEnds: kDebugMode,
       isolateSetup: () async {
         sqlite_open.open.overrideFor(
           sqlite_open.OperatingSystem.android,
@@ -1277,7 +1408,8 @@ class AppDatabase extends _$AppDatabase {
       },
     );
 
-    final db = build(executor);
+    final db = build(background.executor);
+    background.closeWith(db.close);
 
     // Verify we can actually read the database
     if (dbExists) {
@@ -1407,8 +1539,11 @@ class AppDatabase extends _$AppDatabase {
     required bool dbExists,
     AppDatabase Function(QueryExecutor) build = AppDatabase.new,
   }) async {
-    final executor = NativeDatabase.createInBackground(
+    // On an isolate of its own, closed and its isolate ended before the app
+    // quits (background_database.dart says why).
+    final background = openBackgroundDatabase(
       file,
+      closeWhenAppIsolateEnds: kDebugMode,
       isolateSetup: () async {
         sqlite_open.open.overrideFor(
           sqlite_open.OperatingSystem.android,
@@ -1453,7 +1588,8 @@ class AppDatabase extends _$AppDatabase {
       },
     );
 
-    final db = build(executor);
+    final db = build(background.executor);
+    background.closeWith(db.close);
 
     // Verify the database is actually readable (catches wrong encryption key)
     if (dbExists) {
@@ -1468,40 +1604,17 @@ class AppDatabase extends _$AppDatabase {
     return db;
   }
 
-  /// Expected user-data tables after all migrations have run.
+  /// Expected user-data tables after all migrations have run: every table
+  /// this database declares, each made by createAll on a new install and by
+  /// a step of [migration] on an upgrade
+  /// (test/database/migration_v40_released_to_latest_test.dart). A list kept
+  /// by hand stopped at schema v53, so an upgrade that left out a later
+  /// table passed this check and failed at the table's first query.
   ///
   /// Drift internal tables (`_drift_schema_version`, `sqlite_sequence`) and
   /// indices are excluded - they are implementation details.
-  static const _expectedTables = [
-    'connections',
-    'identities',
-    'connection_groups',
-    'known_hosts',
-    'snippets',
-    'snippet_categories',
-    'port_forward_rules',
-    'port_forward_network_overrides',
-    'automation_history',
-    'workflows',
-    'scheduled_tasks',
-    'networks',
-    'host_network_overrides',
-    'connection_tags',
-    'monitor_samples',
-    // v33: created by the `from < 33` step on every upgrade path and by
-    // createAll on a fresh install, so it is always present afterwards.
-    'sftp_sync_manifest',
-    // v35: unsent in-app reports, same rule (from < 35 step + createAll).
-    'feedback_queue',
-    // v36: device-local key-value state, same rule (from < 36 + createAll).
-    'local_state',
-    // v37: synced trigger / highlight rules (from < 37 step + createAll).
-    'terminal_triggers',
-    // v38: synced command history (from < 38 step + createAll).
-    'command_history',
-    // v53: a host's other accounts (from < 53 step + createAll).
-    'host_accounts',
-  ];
+  static List<String> _expectedTables(GeneratedDatabase db) =>
+      [for (final table in db.allTables) table.actualTableName];
 
   /// Record the row count of every existing user-data table.
   ///
@@ -1566,7 +1679,7 @@ class AppDatabase extends _$AppDatabase {
       failures.add('Cannot query sqlite_master: $e');
     }
 
-    for (final table in _expectedTables) {
+    for (final table in _expectedTables(m.database)) {
       if (!existingTables.contains(table)) {
         failures.add('Missing table: $table');
       }
@@ -1596,7 +1709,7 @@ class AppDatabase extends _$AppDatabase {
     }
 
     // 3. Verify each table is queryable.
-    for (final table in _expectedTables) {
+    for (final table in _expectedTables(m.database)) {
       if (!existingTables.contains(table)) continue;
       try {
         await m.database.customSelect('SELECT * FROM "$table" LIMIT 1').get();

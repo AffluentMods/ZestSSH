@@ -23,6 +23,7 @@ import 'package:zestssh/providers/terminal_providers.dart' hide ConnectionError;
 import 'package:zestssh/services/key_generation_service.dart';
 import 'package:zestssh/services/ssh_cert/ssh_cert_signer.dart';
 import 'package:zestssh/services/ssh_cert/ssh_certificate.dart';
+import 'package:zestssh/services/ssh_connection_factory.dart';
 import 'package:zestssh/utils/error_translator.dart';
 
 /// A saved sign-in that cannot be made ready is said as that, and no
@@ -256,6 +257,28 @@ void main() {
           ['identity: ERROR - the certificate cannot be used with this key ($kind)'],
           reason: identity);
       expect(wentOn(it.log), isFalse, reason: identity);
+    }
+  });
+
+  // Server Monitor's sign-in with nobody to ask: the same two certificates
+  // threw out of it (the wrapper refuses a certificate made for another key),
+  // which stopped the monitor's round for every host after it.
+  test('Server Monitor: a certificate made for another key, or one that cannot be read, is not polled, as an '
+      'expired one is not; the key is not tried without it', () async {
+    final at = DateTime(2026, 10, 1);
+    final factory = container.read(sshConnectionFactoryProvider);
+    for (final identity in ['id-cert-other', 'id-cert-damaged']) {
+      await tree.into(tree.connections).insert(ConnectionsCompanion.insert(
+            id: 'h-$identity',
+            label: 'web-01',
+            host: '192.0.2.10',
+            identityId: Value(identity),
+            createdAt: at,
+            updatedAt: at,
+          ));
+      final host = (await tree.connectionsDao.getById('h-$identity'))!;
+      expect(await factory.resolveCredentialsSilently(host), isNull, reason: identity);
+      expect(await factory.canPollSilently(host), isFalse, reason: '$identity: needs credentials');
     }
   });
 

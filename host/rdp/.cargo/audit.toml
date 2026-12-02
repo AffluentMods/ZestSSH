@@ -1,0 +1,15 @@
+# cargo audit's settings for the Host's screen server (`cargo audit` from host/rdp reads this file).
+#
+# A vulnerability in any package fails the audit, except the one named below, which this program cannot
+# reach. Look at it again whenever an ironrdp package changes version, and remove it once nothing pulls
+# in an rsa older than its fix.
+[advisories]
+ignore = [
+  # rsa 0.10.0-rc (the Marvin attack: an RSA private key recovered by timing its use). It comes in only
+  # through ironrdp-connector's CredSSP code (picky, sspi, winscard), and the server never runs CredSSP:
+  # it is built with TLS alone (server.rs, tls_server), so the acceptor selects TLS or refuses, and
+  # ironrdp-server calls CredSSP only for its Hybrid security (tests/a_client_sees_the_screen.rs,
+  # a_client_that_asks_for_credssp_is_given_tls_alone_or_refused). The server's own key is rcgen and
+  # rustls with aws-lc-rs, not the rsa package.
+  "RUSTSEC-2023-0071",
+]

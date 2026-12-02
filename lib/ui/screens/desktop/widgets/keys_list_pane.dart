@@ -46,6 +46,8 @@ import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
 import 'package:zestssh/ui/widgets/zest_a11y.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
+import 'package:zestssh/providers/fido_providers.dart';
+import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
 
 /// The Keys page's list on a computer, as the design
 /// draws it: the page's line (its title, New identity, the filter box,
@@ -504,6 +506,8 @@ class _NewIdentityMenu extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     // In a team, only where a vault lets this account add (3.0).
     if (!mayAddScreenSpace(ref)) return const SizedBox.shrink();
+    // Asked as the page is built: the menu's items are made as it opens.
+    final onSecurityKey = ref.watch(makesKeysOnSecurityKeysProvider).valueOrNull ?? false;
     PopupMenuItem<String> item(String value, IconData icon, String label) =>
         PopupMenuItem(value: value, height: 36, child: _MenuRow(icon: icon, label: label));
     return PopupMenuButton<String>(
@@ -527,6 +531,10 @@ class _NewIdentityMenu extends ConsumerWidget {
         item('ed25519', LucideIcons.sparkles, l10n.keysListGenerateSshKeyEd25519),
         item('ecdsa', LucideIcons.sparkles, l10n.keysListGenerateSshKeyEcdsa),
         item('rsa4096', LucideIcons.sparkles, l10n.keysListGenerateSshKeyRsa4096),
+        // A tablet's large screen makes one on a security key, as its phone's
+        // screen does (it was not in this menu: platform parity audit,
+        // November 2026); where there is a way to reach one.
+        if (onSecurityKey) item('security_key', LucideIcons.nfc, l10n.fidoMakeOption),
         const PopupMenuDivider(),
         if (PasswordManagers.supported) item('pm', LucideIcons.listChecks, l10n.pmAddFrom),
         // A computer's SSH agent: none on a phone or a tablet.
@@ -570,6 +578,8 @@ class _NewIdentityMenu extends ConsumerWidget {
         KeyGenerationScreen.showAdaptive(context, initialFormat: KeyGenerationFormatHint.ecdsa);
       case 'rsa4096':
         KeyGenerationScreen.showAdaptive(context, initialFormat: KeyGenerationFormatHint.rsa);
+      case 'security_key':
+        IdentityEditScreen.showAdaptive(context, onSecurityKey: true);
       case 'pm':
         addFromPasswordManager(context, ref);
       case 'agent':

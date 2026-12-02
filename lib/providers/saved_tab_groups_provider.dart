@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart' show Connection;
+import 'package:zestssh/features/screens/proxmox/proxmox_guest_of.dart';
 import 'package:zestssh/features/workspaces/models/workspace_view.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
@@ -15,6 +16,8 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/features/sftp/sftp_pane_paths.dart';
 import 'package:zestssh/services/local_state_store.dart';
+import 'package:zestssh/utils/error_kind.dart';
+import 'package:zestssh/utils/logger.dart';
 
 
 /// Where the command palette's Save workspace kept what it saved before 3.0:
@@ -82,6 +85,60 @@ final savedTabGroupsProvider =
   (ref) => SavedTabGroupsNotifier(ref),
 );
 
+/// Where it is noted that the person was told of a stored list kept aside
+/// ([SavedWorkspacesKeptAside]): this prefix and the digest of the kept
+/// value, so each value kept aside is told of once.
+const String kSavedTabGroupsKeptAsideToldPrefix = 'desktop_saved_tab_groups_kept_aside_told_';
+
+/// Saved workspaces that could not be read as the list was read, and were
+/// kept aside unchanged in the local state under [key]
+/// ([savedTabGroupsUnreadableKey]): what the person is told, once for each
+/// value kept aside, with Copy details ([details]).
+class SavedWorkspacesKeptAside {
+  const SavedWorkspacesKeptAside({required this.key, required this.leftOut, required this.kind});
+
+  /// The local state key the stored value is kept under.
+  final String key;
+
+  /// How many entries were left out; 0 where the list could not be read at all.
+  final int leftOut;
+
+  /// What was wrong, by kind only ([readSavedTabGroups]).
+  final String kind;
+
+  /// What Copy details holds: the kind, how many, and the key. Never the
+  /// content (it names hosts and folders).
+  String get details => 'Saved workspaces that could not be read were kept aside unchanged.\n'
+      'What was wrong: $kind\n'
+      'Left out: ${leftOut == 0 ? 'the whole list' : '$leftOut ${leftOut == 1 ? 'entry' : 'entries'}'}\n'
+      'Kept in the local state under: $key';
+
+  /// The local state key that notes the person was told.
+  String get toldKey => '$kSavedTabGroupsKeptAsideToldPrefix${key.substring(kSavedTabGroupsUnreadablePrefix.length)}';
+}
+
+/// A stored list kept aside that the person has not been told of yet; the
+/// desktop shell tells them and calls [SavedTabGroupsNotifier.keptAsideTold].
+final savedWorkspacesKeptAsideProvider = StateProvider<SavedWorkspacesKeptAside?>((ref) => null);
+
+/// How the live session [sessionId] on [host] was opened ([SessionLaunch]),
+/// as [sessions] knows it; null where it has no host. One opened as its host
+/// opens is [SessionLaunch.isDefault].
+SessionLaunch? sessionLaunchOf(ActiveSessionsNotifier sessions, String? host, String sessionId) {
+  if (host == null) return null;
+  final xProgram = sessions.xProgramOf(sessionId);
+  final console = sessions.isConsole(sessionId);
+  final screen = xProgram != null || console;
+  return SessionLaunch(
+    host: host,
+    // (An X program or a console signs in as its host does.)
+    account: screen ? null : sessions.accountOf(sessionId),
+    xProgram: xProgram,
+    console: console,
+    files: !screen && sessions.isFilesOnly(sessionId),
+  );
+}
+
 /// The Telnet hosts among [connIds] (one that is gone is not among them).
 Future<List<Connection>> telnetHostsAmong(ConnectionsDao dao, Iterable<String> connIds) async {
   final found = <Connection>[];
@@ -99,6 +156,7 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
   // True once the stored list has been read. Nothing is written back before
   // that: with the vault locked at start-up the database is closed, and an
   // early persist would overwrite the user's workspaces with an empty list.
+  // A workspace saved meanwhile stays in memory and is added to the list read.
   bool _restored = false;
   ProviderSubscription<bool>? _readySub;
 
@@ -125,31 +183,45 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
         () => prefs.getString(kSavedTabGroupsKey),
         () => prefs.remove(kSavedTabGroupsKey),
       );
-      _restored = true;
-      _readySub?.close();
-      _readySub = null;
       if (!mounted) return;
-      final restored = <SavedTabGroup>[];
-      if (raw != null) {
-        final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-        for (final m in list) {
-          final g = SavedTabGroup.fromJson(m);
-          if (g != null) restored.add(g);
-        }
+      // Each entry is read on its own: one that cannot be read is left out
+      // and the others are kept. The stored value as it was is kept aside
+      // first, so that the next save cannot take the entries left out (or a
+      // list that could not be read at all) with it.
+      final read = readSavedTabGroups(raw);
+      SavedWorkspacesKeptAside? keptAside;
+      if (read.damaged && raw != null) {
+        final key = savedTabGroupsUnreadableKey(raw);
+        await store.write(key, raw);
+        AppLogger.warning('Saved workspaces: part of the stored list could not be read; '
+            'it is kept aside unchanged and the rest is used');
+        final notice = SavedWorkspacesKeptAside(key: key, leftOut: read.leftOut, kind: read.kind ?? 'unknown');
+        // The person is told once for each value kept aside.
+        if (await store.read(notice.toldKey) == null) keptAside = notice;
       }
       // The command palette's own workspaces, from before it saved here:
       // brought in once, kept in this (encrypted) store, then taken out of
       // the plain preferences they were in.
-      final withPalette = withPaletteWorkspaces(restored, prefs.getString(kPaletteWorkspacesKey));
-      if (withPalette.length != restored.length) {
-        await store.write(kSavedTabGroupsKey, jsonEncode(withPalette.map((g) => g.toJson()).toList()));
+      final withPalette = withPaletteWorkspaces(read.groups, prefs.getString(kPaletteWorkspacesKey));
+      if (!mounted) return;
+      // Workspaces saved while the list was being read are kept, after it.
+      final merged = [...withPalette, ...state.where((g) => !withPalette.any((w) => w.id == g.id))];
+      if (merged.length != read.groups.length) {
+        await store.write(kSavedTabGroupsKey, jsonEncode(merged.map((g) => g.toJson()).toList()));
       }
       if (prefs.containsKey(kPaletteWorkspacesKey)) await prefs.remove(kPaletteWorkspacesKey);
       if (!mounted) return;
-      state = withPalette;
-    } catch (_) {
-      // Database closed or corrupt data: keep what is in memory and try again
-      // on the next ready signal; never persist over the stored list.
+      final saved = [...merged, ...state.where((g) => !merged.any((w) => w.id == g.id))];
+      _restored = true;
+      _readySub?.close();
+      _readySub = null;
+      state = saved;
+      if (saved.length != merged.length) _persist();
+      if (keptAside != null) _ref.read(savedWorkspacesKeptAsideProvider.notifier).state = keptAside;
+    } catch (e) {
+      // Database closed: keep what is in memory and try again on the next
+      // ready signal; never persist over the stored list.
+      AppLogger.warning('Saved workspaces not read yet (${errorKind(e)})');
     }
   }
 
@@ -165,6 +237,17 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
   void dispose() {
     _readySub?.close();
     super.dispose();
+  }
+
+  /// The person was told of [notice]: noted, so that it is not told again.
+  Future<void> keptAsideTold(SavedWorkspacesKeptAside notice) async {
+    final pending = _ref.read(savedWorkspacesKeptAsideProvider.notifier);
+    if (pending.state?.key == notice.key) pending.state = null;
+    try {
+      await _ref.read(localStateStoreProvider).write(notice.toldKey, 'told');
+    } catch (e) {
+      AppLogger.warning('Saved workspaces: that the person was told was not noted (${errorKind(e)})');
+    }
   }
 
   /// Save the tab with [tabId] as a new workspace. Returns the saved id.
@@ -206,6 +289,7 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
         paneTreeOfConnIds: snapTree,
         // Each SFTP pane's folder rides along (remember-last-folder spec).
         panePaths: collectPanePaths(tab.paneTree, (sid) => panePaths[sid]),
+        launches: collectLaunches(tab.paneTree, _launchOf),
       ));
     }
     if (snapshots.isEmpty) return null;
@@ -285,6 +369,7 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       // a launch opens the pane there again (3.0 docs check: the save of the
       // Hosts page's workspaces had stopped keeping them).
       panePathsFor: (sid) => panePaths[sid],
+      launchOf: _launchOf,
     );
     if (snaps == null) return null;
     final byId = _connectionsById();
@@ -299,6 +384,13 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
     }
     return (tabs: snaps, hostNames: names);
   }
+
+  /// How the live session [sessionId] was opened ([SessionLaunch]): what a
+  /// workspace keeps of it, so that it opens again the same way. One opened
+  /// as its host opens is [SessionLaunch.isDefault]; null where the session
+  /// has no host.
+  SessionLaunch? _launchOf(String sessionId) =>
+      sessionLaunchOf(_ref.read(activeSessionsProvider.notifier), _ref.read(activeSessionsProvider)[sessionId]?.connectionId, sessionId);
 
   Map<String, ConnectionWithDetails> _connectionsById() {
     final conns =
@@ -325,6 +417,7 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       },
       keep: keep,
       panePathsFor: (sid) => panePaths[sid],
+      launchOf: _launchOf,
     );
     if (snaps == null) return null;
     final names = <String, String>{};
@@ -510,6 +603,8 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
 
     var launched = 0;
     final unresolved = <String>[]; // display names, in encounter order
+    final refused = <String>[];
+    final notAsSaved = <String>[];
     final opened = <String>{};
 
     for (final snap in group.tabs) {
@@ -517,26 +612,51 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       final leaves = snap.paneTreeOfConnIds.allLeaves;
       final hosts = <String, Connection?>{};
       final missing = <String>{};
-      // The first session opened on each host in this tab.
+      // The first terminal session opened on each host in this tab.
       final firstOn = <String, String>{};
+      // Whether anything at all opened in this tab.
+      var any = false;
 
-      // A session on [cid], or null (its host was deleted, or it could not
-      // start: recorded once per tab).
-      Future<String?> open(String cid) async {
+      // A session on [cid] opened as [launch] says (as the host opens where
+      // null), or null (its host was deleted, the plan's limit was reached,
+      // or it cannot be opened as it was saved: recorded once per tab).
+      Future<String?> open(String cid, SessionLaunch? launch) async {
         // A Telnet host the person would not open: an empty place, and not
         // among those named as gone.
         if (leftOut.contains(cid)) return null;
         final conn = hosts.containsKey(cid) ? hosts[cid] : (hosts[cid] = await dao.getById(cid));
-        String? sid;
-        if (conn != null) {
-          workTabsNotifier.expectSplitSession();
-          sid = sessionsNotifier.startSession(conn, allowDuplicate: true);
-        }
-        if (sid == null) {
-          if (missing.add(cid)) unresolved.add(group.hostNames[cid] ?? cid);
+        String name() => group.hostNames[cid] ?? conn?.label ?? cid;
+        if (conn == null) {
+          if (missing.add(cid)) unresolved.add(name());
           return null;
         }
-        firstOn.putIfAbsent(cid, () => sid!);
+        // Saved as something that cannot be opened that way now: its place
+        // stays empty, and the person is told; it is never opened another
+        // way (the host's own account, or its default kind) in its place.
+        if (launch != null && (launch.unreadable || (launch.console && proxmoxGuestOf(conn) == null))) {
+          if (!notAsSaved.contains(name())) notAsSaved.add(name());
+          return null;
+        }
+        // The session goes into the tab built here: no tab of its own, and
+        // nothing left expected where it does not open.
+        final sid = workTabsNotifier.startWithoutTab(() {
+          final x = launch?.xProgram;
+          if (x != null) return sessionsNotifier.startXProgram(conn, x);
+          if (launch?.console ?? false) return sessionsNotifier.startConsole(conn);
+          if (launch?.files ?? false) return sessionsNotifier.startFilesOnly(conn, asAccount: launch?.account);
+          return sessionsNotifier.startSession(conn, allowDuplicate: true, asAccount: launch?.account);
+        });
+        if (sid == null) {
+          if (missing.add(cid)) {
+            unresolved.add(name());
+            refused.add(name());
+          }
+          return null;
+        }
+        any = true;
+        if (launch == null || (launch.xProgram == null && !launch.console && !launch.files)) {
+          firstOn.putIfAbsent(cid, () => sid);
+        }
         return sid;
       }
 
@@ -544,19 +664,35 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       // tab was saved: two panes on one host (a shell beside htop) are two
       // shells, not one shown twice. An SFTP pane works in the session of
       // the first terminal on its host, as the SFTP dock does, or in one of
-      // its own when the tab has none.
+      // its own when the tab has none. Each session opens as it was opened
+      // when the workspace was saved ([TabSnapshot.launches]): signed in as
+      // the same account, an X program again, files only.
       final liveOf = Map<PaneLeaf, List<String>>.identity();
       for (final sftp in [false, true]) {
         for (final leaf in leaves) {
           if ((leaf.type == 'sftp') != sftp) continue;
-          liveOf[leaf] = [
-            for (final cid in leaf.sessionIds) ?((sftp ? firstOn[cid] : null) ?? await open(cid)),
-          ];
+          final launches = [...?snap.launches[leaf.id]];
+          // The next entry for [cid], in order; one that holds the place of
+          // a session opened as its host opens is none.
+          SessionLaunch? launchFor(String cid) {
+            final at = launches.indexWhere((l) => l.host == cid);
+            if (at < 0) return null;
+            final launch = launches.removeAt(at);
+            return launch.isDefault ? null : launch;
+          }
+
+          final live = <String>[];
+          for (final cid in leaf.sessionIds) {
+            final launch = launchFor(cid);
+            final sid = (sftp && launch == null ? firstOn[cid] : null) ?? await open(cid, launch);
+            if (sid != null) live.add(sid);
+          }
+          liveOf[leaf] = live;
         }
       }
 
-      // Nothing in this tab resolved; skip creating an all-placeholder tab.
-      if (firstOn.isEmpty) continue;
+      // Nothing in this tab opened; skip creating an all-placeholder tab.
+      if (!any && firstOn.isEmpty) continue;
 
       // Seed each SFTP pane's remembered folders before its leaf mounts, so
       // the pane opens where it was (remember-last-folder spec, section 1).
@@ -598,6 +734,8 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       workspaceFound: true,
       launchedTabCount: launched,
       unresolvedHostNames: unresolved,
+      refusedHostNames: refused,
+      notAsSavedHostNames: notAsSaved,
     );
   }
 

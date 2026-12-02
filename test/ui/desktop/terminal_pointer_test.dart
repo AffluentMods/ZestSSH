@@ -33,8 +33,11 @@ import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
+import 'package:zestssh/services/clipboard_manager.dart';
 import 'package:zestssh/services/connection_health_service.dart';
+import 'package:zestssh/services/volume_keys.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/desktop_terminal_area.dart';
+import 'package:zestssh/ui/screens/snippets/widgets/snippet_edit_dialog.dart';
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../../visual/shots_util.dart';
@@ -332,6 +335,128 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
       await finish(tester);
     });
+
+    // The platform parity audit (November 2026): the phone's terminal menu had Share, Save as snippet and
+    // the clipboard history; a finger's menu here had Copy, Paste and Send file only.
+    Future<void> holdOn(WidgetTester tester, Terminal terminal, int col) async {
+      final finger = await tester.startGesture(cell(tester, terminal, col, 0), kind: ui.PointerDeviceKind.touch);
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await settle(tester);
+    }
+
+    testWidgets('held on a word: Share and Save as snippet too, and the clipboard history', (tester) async {
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      await holdOn(tester, terminal, 10);
+      for (final key in ['pane-touch-share', 'pane-touch-snippet', 'pane-touch-history']) {
+        expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+      }
+      // Save as snippet: the snippet editor, the word as its command.
+      await tester.tap(find.byKey(const ValueKey('pane-touch-snippet')));
+      await settle(tester);
+      expect(tester.widget<SnippetEditor>(find.byType(SnippetEditor)).initialCommand, 'hello');
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    testWidgets('Share hands the selected word to the system, where the finger was', (tester) async {
+      final shared = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('dev.fluttercommunity.plus/share'),
+          (call) async {
+        shared.add(call.arguments as Map<Object?, Object?>);
+        return 'dev.fluttercommunity.plus/share/unavailable';
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('dev.fluttercommunity.plus/share'), null));
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      await holdOn(tester, terminal, 10);
+      await tester.tap(find.byKey(const ValueKey('pane-touch-share')));
+      await settle(tester);
+      expect(shared, hasLength(1));
+      expect(shared.single['text'], 'hello');
+      expect(shared.single['originX'], isNotNull, reason: 'an iPad shows the sheet over a place');
+      expect(selectionOf(tester).selection, isNull);
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    testWidgets('with nothing selected the clipboard history is there, and one picked is pasted', (tester) async {
+      final terminal = await pumpTablet(tester);
+      terminal.write('prompt# hello world');
+      await tester.pump();
+      container.read(clipboardManagerProvider.notifier).add('uptime');
+      // On a blank: nothing selected.
+      await holdOn(tester, terminal, 40);
+      expect(find.byKey(const ValueKey('pane-touch-share')), findsNothing);
+      expect(find.byKey(const ValueKey('pane-touch-snippet')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('pane-touch-history')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('clipboard-history-sheet')), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('clipboard-history-sheet')), matching: find.text('uptime')));
+      await settle(tester);
+      expect(typed, ['uptime']);
+      debugDefaultTargetPlatformOverride = null;
+      await finish(tester);
+    });
+
+    // The platform parity audit (November 2026): the phone's terminal pages with the volume keys where
+    // Settings says so (Keyboard, Volume keys); an Android tablet's large screen did nothing with them.
+    // (An iPad has no way to take them: there, nothing asks for them.)
+    for (final (platform, setting) in [
+      (TargetPlatform.android, true),
+      (TargetPlatform.android, false),
+      (TargetPlatform.iOS, true),
+    ]) {
+      final on = platform == TargetPlatform.android && setting;
+      testWidgets(
+          on
+              ? 'with Volume keys on, the volume keys page the terminal with the keyboard, and go back as it goes'
+              : "on ${platform.name} with Volume keys ${setting ? 'on' : 'off'}, the volume keys stay the system's",
+          (tester) async {
+        const keys = MethodChannel('com.affluentlabs.zestssh/volume_keys');
+        const events = EventChannel('com.affluentlabs.zestssh/volume_keys/events');
+        final enabled = <bool>[];
+        MockStreamHandlerEventSink? sink;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keys, (call) async {
+          if (call.method == 'setEnabled') enabled.add((call.arguments as Map)['enabled'] as bool);
+          return null;
+        });
+        tester.binding.defaultBinaryMessenger
+            .setMockStreamHandler(events, MockStreamHandler.inline(onListen: (_, s) {
+          sink = s;
+        }));
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keys, null);
+          tester.binding.defaultBinaryMessenger.setMockStreamHandler(events, null);
+        });
+        debugTouchLayout = true;
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugTouchLayout = null);
+        await pumpTerminal(tester, settings: {'volume_keys_enabled': setting});
+        await settle(tester);
+        if (!on) {
+          expect(VolumeKeys.holder, isNull);
+          expect(enabled, isEmpty);
+          expect(sink, isNull);
+        } else {
+          expect(VolumeKeys.holder, isNotNull);
+          expect(enabled, [true]);
+          sink!.success('volume_up');
+          await tester.pump();
+          sink!.success('volume_down');
+          await tester.pump();
+          expect(typed, ['\x1b[5~', '\x1b[6~']);
+        }
+        debugDefaultTargetPlatformOverride = null;
+        await finish(tester);
+        expect(VolumeKeys.holder, isNull);
+        expect(enabled, on ? [true, false] : isEmpty, reason: 'the keys are the volume again');
+      });
+    }
 
     testWidgets('a finger that moves (a scroll) opens no menu, and a quick tap none', (tester) async {
       final terminal = await pumpTablet(tester);

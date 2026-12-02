@@ -522,38 +522,50 @@ void main() {
 
       final rogue = Rogue(w, 'uid-sam');
       await rogue.connect();
+      // (Each join a while after the one before: a flood of them is not answered.)
       // Signed by someone else, in sam's name.
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, eve), refusal);
       // Naming someone else, or another share, or another invitation.
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam, viewerUid: 'uid-kit'), notAccepted);
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam, share: '99999999-9999-4999-8999-999999999999'), notAccepted);
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam, digest: Uint8List(32)), notAccepted);
       // Not a join at all.
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam, rawWire: Uint8List.fromList(List.filled(200, 7))), notAccepted);
       // A key no honest device sends (the all-zero point).
       final zero = ShareJoin(
           x25519Key: Uint8List(32), kemCiphertext: (await ShareViewerKeys.generate(forSam.invitation.offer!)).join.kemCiphertext);
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam, keys: zero), notAccepted);
       expect(w.guest('uid-sam').state, ShareGuestState.connected, reason: 'none of them got in');
 
       // Their keys changed since dana compared them.
       w.pinned['uid-sam'] = partyOf('uid-sam', sam, keysChanged: true);
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam), refusal);
       // No keys pinned for them at all.
       w.pinned.remove('uid-sam');
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam), refusal);
       w.pinned['uid-sam'] = partyOf('uid-sam', sam);
       // Removed from the Crate since they were invited.
       w.record = teamRecord(orchardId, crateId, {'uid-dana': dana, 'uid-kit': kit});
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam), refusal);
       w.record = teamRecord(orchardId, crateId, {'uid-dana': dana, 'uid-sam': sam, 'uid-kit': kit});
       // The invitation ran out.
       final later = w.clock;
       w.clock = w.clock.add(const Duration(hours: 13));
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await rogue.join(forSam, sam), notAccepted);
       w.clock = later;
 
       // The honest join is accepted, once: the same bytes again are not.
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect((await rogue.join(forSam, sam))[0], ShareWire.accept);
       final accepted = w.relay.passed.lastWhere((p) => !p.fromHost && p.bytes[0] == ShareWire.join).bytes;
       final before = rogue.heard.length;
@@ -564,6 +576,7 @@ void main() {
       // Someone else's invitation does not get kit's place for sam.
       final other = Rogue(w, 'uid-kit');
       await other.connect();
+      w.clock = w.clock.add(ShareHostController.joinEvery);
       expect(await other.join(forSam, sam, viewerUid: 'uid-sam'), notAccepted,
           reason: 'on kit\'s lane, sam\'s join answers the wrong invitation');
       expect(w.terminal.typed, isEmpty);

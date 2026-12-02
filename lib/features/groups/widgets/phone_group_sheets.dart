@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/session_logs/session_log_editor.dart' show GroupSessionLogRow;
 import 'package:lucide_icons/lucide_icons.dart';
 
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
@@ -503,7 +504,13 @@ class _EditGroupSheetState extends ConsumerState<_EditGroupSheet> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 26),
+                  const SizedBox(height: 22),
+                  // Its session log for its hosts (5.0), in a sheet of its own.
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: GroupSessionLogRow(groupId: widget.groupId),
+                  ),
+                  const SizedBox(height: 18),
                   // Delete group: inside the sheet, never on a row; it asks.
                   InkWell(
                     key: const ValueKey('group-edit-delete'),

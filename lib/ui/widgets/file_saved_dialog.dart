@@ -42,13 +42,15 @@ Future<void> showFileSavedDialog(
 }
 
 /// The dialog of [showFileSavedDialog], on its own for a dialog that ends in
-/// it in place (Export a backup: the same dialog, not a second one).
+/// it in place (Export a backup: the same dialog, not a second one). [note]:
+/// what the person should know of what was saved, above the file.
 ZestDialogShell fileSavedShell(
   BuildContext context, {
   required String title,
   required String? subtitle,
   required String path,
   required VoidCallback onDone,
+  Widget? note,
 }) {
   final l10n = AppLocalizations.of(context)!;
   return ZestDialogShell(
@@ -58,7 +60,13 @@ ZestDialogShell fileSavedShell(
     title: title,
     subtitle: subtitle,
     onClose: onDone,
-    body: FileSavedBody(path: path, showInFolder: false),
+    body: note == null
+        ? FileSavedBody(path: path, showInFolder: false)
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [note, const SizedBox(height: 12), FileSavedBody(path: path, showInFolder: false)],
+          ),
     secondaryKey: const ValueKey('file-saved-show'),
     secondaryAction: isDesktopPlatform
         ? (label: l10n.fileSavedShowInFolder, onPressed: () => unawaited(revealFileInFileManager(path)))

@@ -35,6 +35,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:zestssh/utils/error_kind.dart' show errorKind;
 import 'package:zestssh/utils/logger.dart';
@@ -396,7 +397,13 @@ class StoreHandover {
   }
 
   /// Puts what [stage] holds in [to]: the folder renamed where [to] is not
-  /// there, else each file moved in over the one of its name.
+  /// there, else each file moved in over the one of its name, in one rename
+  /// that replaces it. The file there is never deleted first: when the rename
+  /// was then refused (the staged file held open by another program, as a
+  /// scanner can), the file was gone and the new one not in its place.
+  @visibleForTesting
+  static Future<void> moveInto(Directory stage, Directory to) => _moveInto(stage, to);
+
   static Future<void> _moveInto(Directory stage, Directory to) async {
     if (!to.existsSync()) {
       await to.parent.create(recursive: true);
@@ -407,7 +414,6 @@ class StoreHandover {
       if (e is! File) continue;
       final target = File(p.join(to.path, p.relative(e.path, from: stage.path)));
       await target.parent.create(recursive: true);
-      if (target.existsSync()) await target.delete();
       await e.rename(target.path);
     }
     await stage.delete(recursive: true);

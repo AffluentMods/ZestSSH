@@ -97,6 +97,10 @@ class IncomingShareDialog extends ConsumerWidget {
     final host = shared?.host ?? link!.host;
     final port = shared?.port ?? link!.port;
     final user = shared != null ? shared.username : link!.user;
+    // A file says how the host is reached (a link always adds an SSH host):
+    // anything but SSH is shown, and Telnet with what it means for a
+    // password.
+    final protocol = shared?.protocol ?? 'ssh';
     final tags = link?.tags ?? const <String>[];
     final List<_Forward> forwards = [
       for (final f in link?.forwards ?? const <SharedForward>[])
@@ -138,6 +142,12 @@ class IncomingShareDialog extends ConsumerWidget {
                         : hostWithPort(host, port))
                     .displayIn(ref),
                 mono: true),
+            if (protocol != 'ssh')
+              _row(l10n.incomingShareFieldProtocol, _protocolName(protocol),
+                  key: const ValueKey('incoming-share-protocol')),
+            if (protocol == 'telnet')
+              _carried(LucideIcons.shieldAlert, l10n.connectionEditTelnetWarning,
+                  key: const ValueKey('incoming-share-telnet')),
             if (user != null)
               _row(l10n.incomingShareFieldUser,
                   Redactable.username(user).displayIn(ref)),
@@ -258,8 +268,18 @@ class IncomingShareDialog extends ConsumerWidget {
     );
   }
 
-  Widget _row(String label, String value, {bool mono = false}) {
+  /// How [protocol] (one a share carries) is named.
+  static String _protocolName(String protocol) => switch (protocol) {
+        'sftp' => 'SFTP',
+        'telnet' => 'Telnet',
+        'mosh' => 'Mosh',
+        'et' => 'Eternal Terminal',
+        _ => protocol.toUpperCase(),
+      };
+
+  Widget _row(String label, String value, {bool mono = false, Key? key}) {
     return Padding(
+      key: key,
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -290,8 +310,9 @@ class IncomingShareDialog extends ConsumerWidget {
   }
 
   /// A line saying what came with the host ([text]), under [icon].
-  Widget _carried(IconData icon, String text) {
+  Widget _carried(IconData icon, String text, {Key? key}) {
     return Padding(
+      key: key,
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

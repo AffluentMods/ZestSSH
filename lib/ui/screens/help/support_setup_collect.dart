@@ -135,6 +135,13 @@ String? _mouse(MouseMode mode) => switch (mode) {
       MouseMode.upDownScrollMove => 'every move',
     };
 
+/// The session whose terminal is in front, on a computer or a phone; null where none is (the in-app AI's
+/// "attach the session in front", 5.0).
+String? sessionIdInFront(WidgetRef ref) {
+  if (!ref.exists(activeSessionsProvider)) return null;
+  return desktopShellInUse ? _shellFront(ref) : TerminalsShown.front;
+}
+
 /// The computer layout's session in front: the focused pane's, the tab's
 /// chosen one, else the first of the tab's panes that has a session (as the
 /// shell's Find in terminal picks it), connected or not.

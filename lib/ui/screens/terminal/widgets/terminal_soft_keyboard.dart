@@ -47,6 +47,15 @@ class TerminalSoftKeyboard extends ConsumerStatefulWidget {
   /// longer does then.
   final VoidCallback? onShowKeyboard;
 
+  /// Where set, a key at the row's end opens the command window (5.0): a
+  /// sheet over the row to write a long command in calmly, and send it. (The
+  /// row has no overflow of its own: the key is its way there.)
+  final VoidCallback? onCommandWindow;
+
+  /// Where set, the session's button bar (5.0) is a page of the row: a key at
+  /// the row's end turns to it and back. Built at the rows' height.
+  final Widget Function(double height)? buttonsPage;
+
   /// Only the keys a laptop-style keyboard lacks (F1 to F12, INS, DEL, HOME,
   /// END, PgUp, PgDn): a hardware keyboard is typed on, and Settings keeps
   /// those (the default on a tablet, 3.2.1).
@@ -66,6 +75,8 @@ class TerminalSoftKeyboard extends ConsumerStatefulWidget {
     this.mic = true,
     this.modifierNotifier,
     this.onShowKeyboard,
+    this.onCommandWindow,
+    this.buttonsPage,
     this.onlyMissingKeys = false,
   });
 
@@ -78,6 +89,9 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
   bool _ctrlActive = false;
   bool _altActive = false;
   bool _fnMode = false;
+
+  /// The row shows the session's button bar ([TerminalSoftKeyboard.buttonsPage]).
+  bool _buttonsMode = false;
   Timer? _repeatTimer;
 
   @override
@@ -86,6 +100,29 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
     // Listen for external modifier resets (e.g. when terminal_providers
     // consumes Ctrl+key from the system keyboard and resets the modifier).
     widget.modifierNotifier?.addListener(_onExternalModifierChange);
+    // A key held already (Ctrl tapped on another terminal's row, on the
+    // row before the screen was folded or unfolded, or before the row hid
+    // and came back) is shown held: the row showed it let go while the next
+    // letter typed still went as its control character ("v" as Ctrl+V).
+    _takeHeld();
+  }
+
+  @override
+  void didUpdateWidget(TerminalSoftKeyboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.modifierNotifier != oldWidget.modifierNotifier) {
+      oldWidget.modifierNotifier?.removeListener(_onExternalModifierChange);
+      widget.modifierNotifier?.addListener(_onExternalModifierChange);
+      _takeHeld();
+    }
+  }
+
+  /// Ctrl and Alt as the notifier holds them, with no rebuild asked.
+  void _takeHeld() {
+    final held = widget.modifierNotifier?.value;
+    if (held == null) return;
+    _ctrlActive = held == SoftKeyModifier.ctrl;
+    _altActive = held == SoftKeyModifier.alt;
   }
 
   void _onExternalModifierChange() {
@@ -207,15 +244,37 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
       final top = page(row1), bottom = page(row2);
       layout = _filledGrid(_landscape ? [_oneRow(top, bottom)] : [top, bottom], side: _fnMode ? 'back' : 'fn');
     }
-    Widget body = KeyedSubtree(key: ValueKey('softkeys-${_style.name}'), child: layout);
+    final buttonsPage = widget.buttonsPage;
+    final buttonsShown = _buttonsMode && buttonsPage != null && !widget.onlyMissingKeys;
+    Widget body = buttonsShown
+        ? buttonsPage(_gridHeight(_landscape ? 1 : 2) + 2 * _gap)
+        : KeyedSubtree(key: ValueKey('softkeys-${_style.name}'), child: layout);
     final showKeyboard = widget.onShowKeyboard;
-    if (showKeyboard != null) {
+    final commandWindow = widget.onCommandWindow;
+    if (showKeyboard != null || commandWindow != null || (buttonsPage != null && !widget.onlyMissingKeys)) {
       body = IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: body),
-            _showKeyboardKey(showKeyboard),
+            // The button bar's page (5.0), and the way back to the keys.
+            if (buttonsPage != null && !widget.onlyMissingKeys)
+              _endKey(
+                key: const ValueKey('keys-row-button-bar'),
+                icon: buttonsShown ? LucideIcons.keyboard : LucideIcons.layoutGrid,
+                label: buttonsShown
+                    ? AppLocalizations.of(context)!.buttonBarBackToKeys
+                    : AppLocalizations.of(context)!.buttonBarTitle,
+                onTap: () => setState(() => _buttonsMode = !_buttonsMode),
+              ),
+            if (commandWindow != null)
+              _endKey(
+                key: const ValueKey('keys-row-command-window'),
+                icon: LucideIcons.textCursorInput,
+                label: AppLocalizations.of(context)!.commandWindowTitle,
+                onTap: commandWindow,
+              ),
+            if (showKeyboard != null) _showKeyboardKey(showKeyboard),
           ],
         ),
       );
@@ -275,8 +334,16 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
 
   /// The key at the row's end that brings up the on-screen keyboard, as tall
   /// as the row and 44 wide.
-  Widget _showKeyboardKey(VoidCallback onTap) {
-    final label = AppLocalizations.of(context)!.hwKeysShowKeyboard;
+  Widget _showKeyboardKey(VoidCallback onTap) => _endKey(
+        key: const ValueKey('keys-row-show-keyboard'),
+        icon: LucideIcons.keyboard,
+        label: AppLocalizations.of(context)!.hwKeysShowKeyboard,
+        onTap: onTap,
+      );
+
+  /// A key at the row's end, as tall as the row and 44 wide: an icon, named
+  /// by [label] to a screen reader and in its tooltip.
+  Widget _endKey({required Key key, required IconData icon, required String label, required VoidCallback onTap}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 3, 4, 3),
       child: Semantics(
@@ -286,7 +353,7 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
         child: Tooltip(
           message: label,
           child: Material(
-            key: const ValueKey('keys-row-show-keyboard'),
+            key: key,
             color: AppColors.surfaceLight,
             borderRadius: BorderRadius.circular(6),
             child: InkWell(
@@ -297,7 +364,7 @@ class _TerminalSoftKeyboardState extends ConsumerState<TerminalSoftKeyboard> {
               },
               child: SizedBox(
                 width: 44,
-                child: Icon(LucideIcons.keyboard, size: _iconSize, color: _keyInk),
+                child: Icon(icon, size: _iconSize, color: _keyInk),
               ),
             ),
           ),

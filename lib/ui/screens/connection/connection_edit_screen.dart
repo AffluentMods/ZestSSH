@@ -2,6 +2,11 @@ import 'dart:io' show Platform;
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/session_logs/host_log_setting.dart';
+import 'package:zestssh/features/session_logs/session_log_editor.dart';
+import 'package:zestssh/features/logon_actions/logon_actions.dart';
+import 'package:zestssh/services/proxy_failure_text.dart' show proxyCommandProblemText;
 import 'package:zestssh/services/connection_share_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -486,6 +491,78 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     return typed.isDefault ? typed : typed.copyWith(runsOn: _localRunsOn);
   }
 
+  // How the host is reached through a proxy (5.0): its kind, the proxy's
+  // address and port, the key that signs in to it and whether that sign-in
+  // may go unencrypted, or the command on a computer.
+  ProxyKind _proxyKind = ProxyKind.none;
+  final _proxyHostController = TextEditingController();
+  final _proxyPortController = TextEditingController();
+  final _proxyCommandController = TextEditingController();
+  String? _proxyIdentityId;
+  bool _proxyPlainSignIn = false;
+
+  /// Whether the host's proxy as loaded is one this version cannot read (of a
+  /// kind a later version made): kept as it is on Save until a proxy is
+  /// chosen here or it is removed, so the host stays refused (ZS-1028) rather
+  /// than becoming one dialled directly.
+  bool _proxyUnreadable = false;
+
+  /// The form's proxy, as it would be saved.
+  ProxySetting get _proxyOfForm => switch (_proxyKind) {
+        ProxyKind.http || ProxyKind.socks5 => ProxySetting(
+            kind: _proxyKind,
+            host: _proxyHostController.text.trim(),
+            port: int.tryParse(_proxyPortController.text.trim()) ?? 0,
+            identityId: _proxyIdentityId,
+            plainSignIn: _proxyPlainSignIn,
+          ),
+        ProxyKind.command => ProxySetting(kind: ProxyKind.command, command: _proxyCommandController.text.trim()),
+        _ => ProxySetting.none,
+      };
+
+  // Logon actions (5.0): the steps as the form holds them, each with its
+  // fields, and whether a saved password may be typed over Telnet.
+  final List<_LogonStepDraft> _logonSteps = [];
+  bool _logonTelnetPasswords = false;
+  int _logonStepKeys = 0;
+
+  /// Whether the host's kind runs logon actions (SSH, Telnet, Serial).
+  bool get _logonOffered => logonActionsFor(_protocol.name);
+
+  // Its own session log (5.0), as the form holds it, and the folder this
+  // device chose for it (null for the app-wide one; never synced).
+  HostLogSetting _sessionLog = HostLogSetting.inherit;
+  String? _sessionLogFolder;
+
+  /// Whether the host's sessions can write a log: one with a terminal (not
+  /// a remote screen, nor a host that is SFTP only).
+  bool get _sessionLogOffered => !_screen && !_filesOnly;
+
+  /// The host's session log as Save writes it: the column as it was where
+  /// the form's is the one it read; none while none was ever set.
+  String? _sessionLogToSave() {
+    final loaded = _loadedRow?.sessionLog;
+    if (loaded != null && HostLogSetting.decode(loaded) == _sessionLog) return loaded;
+    if (loaded != null && HostLogSetting.decode(loaded) == null && _sessionLog == HostLogSetting.inherit) return loaded;
+    return HostLogSetting.toKeep(_sessionLog, loaded);
+  }
+
+  /// The form's logon actions, as they would be saved.
+  LogonActions get _logonActionsOfForm => LogonActions(
+        steps: [for (final d in _logonSteps) d.toStep()],
+        passwordsOverTelnet: _logonTelnetPasswords,
+      );
+
+  void _setLogonSteps(LogonActions actions) {
+    for (final d in _logonSteps) {
+      d.dispose();
+    }
+    _logonSteps
+      ..clear()
+      ..addAll([for (final s in actions.steps) _LogonStepDraft(_logonStepKeys++, s)]);
+    _logonTelnetPasswords = actions.passwordsOverTelnet;
+  }
+
   /// RDP through an RD Gateway (4.0), chosen under "Reach through":
   /// the gateway's address and port, and the key its sign-in uses (null:
   /// the PC's own).
@@ -836,6 +913,21 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         _groupId = connection.groupId;
         _snippetId = connection.snippetId;
         _connectViaId = connection.connectViaId;
+        final logon = LogonActions.decode(connection.logonActions);
+        _logonUnreadable = connection.logonActions != null && logon == null;
+        _sessionLog = HostLogSetting.decode(connection.sessionLog) ?? HostLogSetting.inherit;
+        _sessionLogFolder = ref.read(settingsServiceProvider).sessionLogFolders[SessionLogFolders.hostScope(connection.id)];
+        _setLogonSteps(logon ?? LogonActions.empty);
+        final proxy = ProxySetting.decode(connection.proxy);
+        _proxyUnreadable = ProxySetting.isOfLaterKind(connection.proxy);
+        if (proxy != null && proxy.isProxy) {
+          _proxyKind = proxy.kind;
+          _proxyHostController.text = proxy.host;
+          _proxyPortController.text = proxy.port > 0 ? '${proxy.port}' : '';
+          _proxyCommandController.text = proxy.command;
+          _proxyIdentityId = proxy.identityId;
+          _proxyPlainSignIn = proxy.plainSignIn;
+        }
         _colorIndex = connection.colorIndex;
         _colorValue = connection.colorValue;
         _iconId = connection.iconId;
@@ -909,11 +1001,17 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     _localProgramController.dispose();
     _localArgumentsController.dispose();
     _localStartInController.dispose();
+    _proxyHostController.dispose();
+    _proxyPortController.dispose();
+    _proxyCommandController.dispose();
     _gatewayHostController.dispose();
     _gatewayPortController.dispose();
     _portController.dispose();
     _noteController.dispose();
     _startupController.dispose();
+    for (final d in _logonSteps) {
+      d.dispose();
+    }
     _wolMacController.dispose();
     _wolBroadcastController.dispose();
     for (final entry in _envVars) {
@@ -1204,10 +1302,12 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                           else
                             _buildNetworkSection(
                                 connectionsAsync: connectionsAsync),
-                          // Rules per network: what SSH reads as it connects
-                          // (address, port, account, jump hosts, skip); an
-                          // FTPS host reads none of them, so none are shown.
-                          if (!_ftps && !_screen) ...[
+                          // Rules per network: what the host's protocol
+                          // reads as it connects (address, port and skip for
+                          // all, account, key, jump hosts and proxy where it
+                          // follows them); a remote screen reads none of
+                          // them, so none are shown.
+                          if (!_screen) ...[
                             const SizedBox(height: 24),
                             _buildHostNetworkOverridesSection(
                                 identitiesAsync: identitiesAsync),
@@ -1234,6 +1334,17 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                               snippetsAsync: snippetsAsync,
                               groupsAsync: groupsAsync,
                             ),
+                          // What its session waits for and types as it
+                          // connects (5.0): SSH, Telnet and Serial hosts.
+                          if (_logonOffered) ...[
+                            const SizedBox(height: 24),
+                            _buildLogonActionsSection(identitiesAsync),
+                          ],
+                          // Its own session log (5.0).
+                          if (_sessionLogOffered) ...[
+                            const SizedBox(height: 24),
+                            _buildSessionLogSection(),
+                          ],
                           const SizedBox(height: 24),
                           _buildWakeOnLanSection(),
                           if (!_filesOnly) ...[
@@ -3487,9 +3598,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       _buildTerminalThemeDropdown(),
       const SizedBox(height: 24),
       if (_screen) _screenNetworkNote() else _buildNetworkSection(connectionsAsync: connectionsAsync),
-      // (No rules per network for an FTPS host or a remote screen: they
-      // read none of them.)
-      if (!_ftps && !_screen) ...[
+      // (No rules per network for a remote screen: it reads none of them.)
+      if (!_screen) ...[
         const SizedBox(height: 24),
         _buildHostNetworkOverridesSection(identitiesAsync: identitiesAsync),
       ],
@@ -3499,6 +3609,16 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           snippetsAsync: snippetsAsync,
           groupsAsync: groupsAsync,
         ),
+      ],
+      // What its session waits for and types as it connects (5.0).
+      if (_logonOffered) ...[
+        const SizedBox(height: 24),
+        _buildLogonActionsSection(identitiesAsync),
+      ],
+      // Its own session log (5.0).
+      if (_sessionLogOffered) ...[
+        const SizedBox(height: 24),
+        _buildSessionLogSection(),
       ],
       const SizedBox(height: 24),
       _buildWakeOnLanSection(),
@@ -4543,6 +4663,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       identityKeyId: _identityId,
       jumpChain:
           _connectViaId == null ? const <String>[] : <String>[_connectViaId!],
+      // Through the form's proxy (5.0), as a session would go.
+      proxy: _proxyOfForm.isProxy ? _proxyOfForm : null,
     );
   }
 
@@ -4693,6 +4815,15 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           const SizedBox(height: 16),
         ],
 
+        // Its proxy (5.0): how SSH reaches it, so a console server's too
+        // (serial over SSH goes through it as an SSH host does). Mosh and
+        // Eternal Terminal go through none, and a host of theirs set to go
+        // through one is not opened (ZS-1029).
+        if (_protocol == ConnectionProtocol.ssh || _sftpOnly || _protocol == ConnectionProtocol.serial) ...[
+          _buildProxyFields(l10n),
+          const SizedBox(height: 16),
+        ],
+
         // Keep-Alive interval: SSH alone uses the host's, and SFTP only (Mosh
         // and Eternal Terminal keep their own sessions alive, and Serial
         // sends one every 15 seconds whatever is set).
@@ -4772,6 +4903,171 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     ));
   }
 
+  String? _proxyHostError(AppLocalizations l10n, String v) =>
+      (_proxyKind == ProxyKind.http || _proxyKind == ProxyKind.socks5) && ProxySetting.proxyHostProblem(v) != null
+          ? l10n.proxyAddressInvalid
+          : null;
+
+  /// Proxy (5.0): None, an HTTP or a SOCKS5 proxy (its address, port and an
+  /// optional sign-in, sent unencrypted only where the switch allows it), or
+  /// on a computer a proxy command. A team's host offers no sign-in and no
+  /// command, and says so.
+  Widget _buildProxyFields(AppLocalizations l10n) {
+    final team = ref.read(databaseProvider).isOrchard;
+    final commandHere = isDesktopPlatform && !team;
+    final kinds = [
+      ProxyKind.none,
+      ProxyKind.http,
+      ProxyKind.socks5,
+      // One saved before stays shown where it cannot run (it is refused at
+      // connect, said as that).
+      if (commandHere || _proxyKind == ProxyKind.command) ProxyKind.command,
+    ];
+    final identities = ref.watch(identitiesProvider).valueOrNull ?? const [];
+    final signIn = identities.any((i) => i.id == _proxyIdentityId) ? _proxyIdentityId : null;
+    String kindName(ProxyKind k) => switch (k) {
+          ProxyKind.http => l10n.proxyKindHttp,
+          ProxyKind.socks5 => l10n.proxyKindSocks5,
+          ProxyKind.command => l10n.proxyKindCommand,
+          _ => l10n.proxyKindNone,
+        };
+    Widget field(String label, Widget child) => ZestField.custom(label: label, child: child);
+    return Column(
+      key: const ValueKey('host-edit-proxy'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ZestSelect<ProxyKind>(
+          key: const ValueKey('host-edit-proxy-kind'),
+          value: _proxyKind,
+          items: [for (final k in kinds) ZestSelectItem(k, kindName(k))],
+          onChanged: (v) {
+            if (v == _proxyKind && !_proxyUnreadable) return;
+            setState(() {
+              _proxyKind = v;
+              _proxyUnreadable = false;
+            });
+            _markDirty();
+          },
+          frame: (value) => ZestField.custom(label: l10n.proxyLabel, child: value),
+        ),
+        if (_proxyUnreadable) ...[
+          _screenNote(l10n.proxyUnreadableNote, key: const ValueKey('host-edit-proxy-unreadable'), warn: true),
+          TextButton(
+            key: const ValueKey('host-edit-proxy-unreadable-remove'),
+            onPressed: () {
+              setState(() {
+                _proxyKind = ProxyKind.none;
+                _proxyUnreadable = false;
+              });
+              _markDirty();
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: ZestTokens.brandInk,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsetsDirectional.only(end: 8),
+            ),
+            child: Text(l10n.proxyUnreadableRemove),
+          ),
+        ],
+        _screenNote(l10n.proxyHint),
+        if (team) _screenNote(l10n.proxyTeamNote, key: const ValueKey('host-edit-proxy-team')),
+        if (_proxyKind == ProxyKind.http || _proxyKind == ProxyKind.socks5) ...[
+          const SizedBox(height: 11),
+          field(
+            l10n.proxyAddress,
+            // Masked as a host's address is while recording mode is on;
+            // validation still runs on the real text.
+            RecordingMaskedFormField(
+              controller: _proxyHostController,
+              mask: (raw) => Redactable.address(raw).display,
+              style: _kValMonoStyle,
+              decoration: _fieldDecoration(hintText: 'proxy.example.com'),
+              validate: () => _proxyHostError(l10n, _proxyHostController.text),
+              child: TextFormField(
+                key: const ValueKey('host-edit-proxy-host'),
+                controller: _proxyHostController,
+                style: _kValMonoStyle,
+                decoration: _fieldDecoration(hintText: 'proxy.example.com'),
+                autocorrect: false,
+                onChanged: (_) => _markDirty(),
+                validator: (v) => _proxyHostError(l10n, v ?? ''),
+              ),
+            ),
+          ),
+          const SizedBox(height: 11),
+          field(
+            l10n.proxyPort,
+            TextFormField(
+              key: const ValueKey('host-edit-proxy-port'),
+              controller: _proxyPortController,
+              style: _kValMonoStyle,
+              decoration: _fieldDecoration(hintText: '${ProxySetting.defaultPortOf(_proxyKind)}'),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onChanged: (_) => _markDirty(),
+              validator: (v) {
+                final t = (v ?? '').trim();
+                if (t.isEmpty) return null;
+                final n = int.tryParse(t);
+                return n != null && n >= 1 && n <= 65535 ? null : l10n.connectionEditPortRange1To65535;
+              },
+            ),
+          ),
+          if (!team) ...[
+            const SizedBox(height: 11),
+            ZestSelect<String?>(
+              key: const ValueKey('host-edit-proxy-sign-in'),
+              value: signIn,
+              items: [
+                ZestSelectItem(null, l10n.proxySignInNone),
+                for (final i in identities)
+                  // Masked label; the item's value stays the real id.
+                  ZestSelectItem(
+                    i.id,
+                    '${Redactable.keyName(i.label).displayIn(ref)} (${Redactable.username(i.username).displayIn(ref)})',
+                  ),
+              ],
+              onChanged: (v) {
+                if (v == _proxyIdentityId) return;
+                setState(() => _proxyIdentityId = v);
+                _markDirty();
+              },
+              frame: (value) => ZestField.custom(label: l10n.proxySignIn, child: value),
+            ),
+            if (signIn != null)
+              _MToggleRow(
+                key: const ValueKey('host-edit-proxy-plain'),
+                label: l10n.proxyPlainSignIn,
+                value: _proxyPlainSignIn,
+                note: l10n.proxyPlainSignInHint,
+                warnWhenOn: true,
+                onChanged: (v) {
+                  setState(() => _proxyPlainSignIn = v);
+                  _markDirty();
+                },
+              ),
+          ],
+        ],
+        if (_proxyKind == ProxyKind.command) ...[
+          const SizedBox(height: 11),
+          field(
+            l10n.proxyKindCommand,
+            TextFormField(
+              key: const ValueKey('host-edit-proxy-command'),
+              controller: _proxyCommandController,
+              style: _kValMonoStyle,
+              decoration: _fieldDecoration(hintText: 'nc -X connect -x proxy.example.com:8080 %h %p'),
+              autocorrect: false,
+              onChanged: (_) => _markDirty(),
+              validator: (v) => _proxyKind != ProxyKind.command ? null : proxyCommandProblemText(l10n, v ?? ''),
+            ),
+          ),
+          _screenNote(l10n.proxyCommandHint),
+        ],
+      ],
+    );
+  }
+
   /// Per-network overrides section. Lets the user adjust address / port /
   /// username / identity / jump chain for this host depending on which
   /// network is currently matched. The widget itself is self-contained;
@@ -4805,6 +5101,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       baseIdentityKeyId: _identityId,
       baseJumpChain: baseJumpChain,
       accentColor: _accentColor,
+      // Only the fields of a rule the protocol follows as it connects.
+      fields: RuleFields.of(_protocol.name),
       // Per-network "Test as this network" reuses the SAME probes as the
       // footer buttons, composed against each row's resolved effective config.
       isTesting: _isTesting,
@@ -4867,6 +5165,246 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         ),
         // Group + tags moved to Basic → ORGANISE (they're metadata, not
         // automation).
+      ],
+    ));
+  }
+
+  /// What is wrong with [problem] of a logon step, in the person's words.
+  String _logonProblemText(AppLocalizations l10n, LogonStepProblem problem) => switch (problem) {
+        LogonStepProblem.empty => l10n.logonProblemEmpty,
+        LogonStepProblem.long => l10n.logonProblemLong,
+        LogonStepProblem.hidden => l10n.logonProblemHidden,
+        LogonStepProblem.timeout => l10n.logonProblemTimeout,
+        LogonStepProblem.patternInvalid => l10n.logonProblemPatternInvalid,
+        LogonStepProblem.patternRefused => l10n.logonProblemPatternRefused,
+      };
+
+  /// Its own session log (5.0): whether its sessions write one and how,
+  /// beating its group's and the app-wide setting; the folder on this
+  /// device, on a computer. A team's host: the choice is this device's, and
+  /// the team's own logging goes on whatever it is.
+  Widget _buildSessionLogSection() {
+    final l10n = AppLocalizations.of(context)!;
+    return Column(
+      key: const ValueKey('host-edit-session-log'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ZestSectionHeader(label: l10n.sessionLogHostSection),
+        const SizedBox(height: 4),
+        Text(l10n.sessionLogHostSectionSub, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        const SizedBox(height: 10),
+        SessionLogFields(
+          value: _sessionLog,
+          team: ref.watch(databaseProvider).isOrchard,
+          folder: _sessionLogFolder,
+          onChanged: (v) {
+            setState(() => _sessionLog = v);
+            _markDirty();
+          },
+          onFolderChanged: sessionLogFoldersHere
+              ? (f) {
+                  setState(() => _sessionLogFolder = f);
+                  _markDirty();
+                }
+              : null,
+        ),
+      ],
+    );
+  }
+
+  /// Logon actions (5.0): the ordered steps a session of the host runs as
+  /// it connects (wait for a text or a pattern, type a text, type a saved
+  /// password by its name, press Enter), added, removed and moved here. A
+  /// team's host types no saved password; a Telnet host's tick lets one go
+  /// over Telnet, which carries it unencrypted, and says so.
+  Widget _buildLogonActionsSection(AsyncValue<List<dynamic>> identitiesAsync) {
+    final l10n = AppLocalizations.of(context)!;
+    final team = ref.watch(databaseProvider).isOrchard;
+    final telnet = _protocol == ConnectionProtocol.telnet;
+    // The person's own keys that keep a password, by name, once each; a name
+    // a step holds that is not among them (it came by sync) is offered too.
+    final names = <String>{
+      for (final i in identitiesAsync.valueOrNull ?? const [])
+        if (i is Identity && passwordInUseBy(i)) i.label,
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    void changed(VoidCallback change) {
+      setState(change);
+      _markDirty();
+    }
+
+    void addStep() => changed(() => _logonSteps.add(_LogonStepDraft(_logonStepKeys++, const LogonStep.wait(''))));
+
+    Widget step(int i) {
+      final d = _logonSteps[i];
+      final kinds = [
+        LogonStepKind.wait,
+        LogonStepKind.send,
+        if (!team || d.kind == LogonStepKind.password) LogonStepKind.password,
+        LogonStepKind.enter,
+      ];
+      final problem = d.toStep().problem;
+      final textField = TextFormField(
+        key: ValueKey('logon-step-text-${d.key}'),
+        controller: d.text,
+        style: _kValMonoStyle,
+        decoration: _fieldDecoration(
+            hintText: d.kind == LogonStepKind.wait ? l10n.logonStepWaitHint : l10n.logonStepSendHint),
+        autocorrect: false,
+        enableSuggestions: false,
+        maxLines: 1,
+        onChanged: (_) => changed(() {}),
+      );
+      return Container(
+        key: ValueKey('logon-step-${d.key}'),
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(11, 6, 8, 8),
+        decoration: BoxDecoration(
+          color: ZestTokens.surfaceElevated,
+          borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
+          border: Border.all(color: problem == null ? ZestTokens.border : AppColors.warning, width: 0.5),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: ZestSelect<LogonStepKind>(
+                    key: ValueKey('logon-step-kind-${d.key}'),
+                    value: d.kind,
+                    items: [
+                      for (final k in kinds)
+                        ZestSelectItem(
+                          k,
+                          switch (k) {
+                            LogonStepKind.wait => l10n.logonStepWait,
+                            LogonStepKind.send => l10n.logonStepSend,
+                            LogonStepKind.password => l10n.logonStepPassword,
+                            LogonStepKind.enter => l10n.logonStepEnter,
+                          },
+                        ),
+                    ],
+                    onChanged: (k) {
+                      if (k == d.kind) return;
+                      changed(() => d.kind = k);
+                    },
+                    frame: (value) => ZestField.custom(label: l10n.logonStepNumber(i + 1), child: value),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                if (i > 0)
+                  _HeaderIconButton(
+                    icon: LucideIcons.arrowUp,
+                    tooltip: l10n.logonStepMoveUp,
+                    onTap: () => changed(() => _logonSteps.insert(i - 1, _logonSteps.removeAt(i))),
+                  ),
+                if (i < _logonSteps.length - 1)
+                  _HeaderIconButton(
+                    icon: LucideIcons.arrowDown,
+                    tooltip: l10n.logonStepMoveDown,
+                    onTap: () => changed(() => _logonSteps.insert(i + 1, _logonSteps.removeAt(i))),
+                  ),
+                _HeaderIconButton(
+                  icon: LucideIcons.x,
+                  tooltip: l10n.logonStepRemove,
+                  hoverColor: ZestTokens.statusCritical,
+                  onTap: () => changed(() => _logonSteps.removeAt(i).dispose()),
+                ),
+              ],
+            ),
+            if (d.kind == LogonStepKind.wait) ...[
+              const SizedBox(height: 6),
+              ZestField.custom(label: l10n.logonStepWait, child: textField),
+              const SizedBox(height: 6),
+              ZestField.custom(
+                label: l10n.logonStepTimeout,
+                child: TextFormField(
+                  key: ValueKey('logon-step-timeout-${d.key}'),
+                  controller: d.timeout,
+                  style: _kValMonoStyle,
+                  decoration: _fieldDecoration(hintText: '$kLogonDefaultTimeout'),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => changed(() {}),
+                ),
+              ),
+              _MToggleRow(
+                key: ValueKey('logon-step-regex-${d.key}'),
+                label: l10n.logonStepRegex,
+                value: d.regex,
+                onChanged: (v) => changed(() => d.regex = v),
+              ),
+              _MToggleRow(
+                key: ValueKey('logon-step-case-${d.key}'),
+                label: l10n.logonStepAnyCase,
+                value: !d.caseSensitive,
+                onChanged: (v) => changed(() => d.caseSensitive = !v),
+              ),
+            ],
+            if (d.kind == LogonStepKind.send) ...[
+              const SizedBox(height: 6),
+              ZestField.custom(label: l10n.logonStepSend, child: textField),
+            ],
+            if (d.kind == LogonStepKind.password) ...[
+              const SizedBox(height: 6),
+              ZestSelect<String?>(
+                key: ValueKey('logon-step-password-${d.key}'),
+                value: d.passwordName,
+                hint: l10n.logonStepPasswordPick,
+                items: [
+                  for (final n in {...names, ?d.passwordName})
+                    // Masked as a key's name in recording mode; the value
+                    // stays the name.
+                    ZestSelectItem(n, Redactable.keyName(n).displayIn(ref)),
+                ],
+                onChanged: (v) {
+                  if (v == d.passwordName) return;
+                  changed(() => d.passwordName = v);
+                },
+                frame: (value) => ZestField.custom(label: l10n.logonStepPassword, child: value),
+              ),
+              if (names.isEmpty && d.passwordName == null) _screenNote(l10n.logonStepPasswordNone),
+            ],
+            if (d.kind == LogonStepKind.send || d.kind == LogonStepKind.password)
+              _MToggleRow(
+                key: ValueKey('logon-step-enter-${d.key}'),
+                label: l10n.logonStepThenEnter,
+                value: d.enter,
+                onChanged: (v) => changed(() => d.enter = v),
+              ),
+            if (problem != null && (problem != LogonStepProblem.empty || d.touched))
+              _screenNote(_logonProblemText(l10n, problem), key: ValueKey('logon-step-problem-${d.key}'), warn: true),
+          ],
+        ),
+      );
+    }
+
+    final typesPasswords = _logonSteps.any((d) => d.kind == LogonStepKind.password);
+    return _withSecondaryLabels(Column(
+      key: const ValueKey('host-edit-logon-actions'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ZestSectionHeader(
+          label: l10n.logonActionsTitle,
+          count: _logonSteps.isEmpty ? null : _logonSteps.length,
+          actionLabel: _logonUnreadable || _logonSteps.length >= kLogonMaxSteps ? null : l10n.logonActionsAddStep,
+          onAction: _logonUnreadable || _logonSteps.length >= kLogonMaxSteps ? null : addStep,
+        ),
+        _screenNote(_logonUnreadable ? l10n.logonActionsUnreadable : l10n.logonActionsHelp),
+        const SizedBox(height: 8),
+        if (!_logonUnreadable) for (var i = 0; i < _logonSteps.length; i++) step(i),
+        if (team) _screenNote(l10n.logonTeamNoPasswords, key: const ValueKey('host-edit-logon-team')),
+        if (telnet && typesPasswords && !team)
+          _MToggleRow(
+            key: const ValueKey('host-edit-logon-telnet'),
+            label: l10n.logonTelnetPasswords,
+            value: _logonTelnetPasswords,
+            note: l10n.logonTelnetPasswordsHelp,
+            warnWhenOn: true,
+            onChanged: (v) => changed(() => _logonTelnetPasswords = v),
+          ),
       ],
     ));
   }
@@ -5065,10 +5603,73 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     await LocalProgramTrust(ref.read(sharedPreferencesProvider)).agree(hostId, run.fingerprint);
   }
 
+  /// A proxy command typed or changed in this form (5.0) is agreed to on
+  /// this device, as a local host's program is ([_agreeToLocalRun]): its
+  /// person typed it. Only where what was saved is what the form shows, and
+  /// it is not the one the form read (a save for a new name is no reading of
+  /// a command that came from somewhere else).
+  Future<void> _agreeToProxyCommand(String hostId) async {
+    final form = _proxyOfForm;
+    if (form.kind != ProxyKind.command) return;
+    final saved = ProxySetting.decode((await ref.read(connectionsDaoProvider).getById(hostId))?.proxy);
+    if (saved != form) return;
+    final loaded = ProxySetting.decode(_loadedRow?.proxy);
+    if (loaded == form) return;
+    await LocalProgramTrust(ref.read(sharedPreferencesProvider))
+        .agree(proxyCommandTrustKey(hostId), ProxyCommandLine.fingerprint(form.command));
+  }
+
+  /// Whether the host's logon actions as loaded are of a later version, which
+  /// this form cannot show: they are kept as they are.
+  bool _logonUnreadable = false;
+
+  /// The host's logon actions as Save writes them (5.0): those of the form
+  /// (a team's host never types a saved password over Telnet); the column as
+  /// it was where they are the ones it read, or where this version cannot
+  /// read them; none while none were ever set ([LogonActions.toKeep]).
+  String? _logonActionsToSave() {
+    final loaded = _loadedRow?.logonActions;
+    if (_logonUnreadable) return loaded;
+    var form = _logonActionsOfForm;
+    if (ref.read(databaseProvider).isOrchard) form = form.copyWith(passwordsOverTelnet: false);
+    if (loaded != null && form == LogonActions.decode(loaded)) return loaded;
+    return LogonActions.toKeep(form, loaded);
+  }
+
+  /// Logon actions typed or changed in this form (5.0) are agreed to on this
+  /// device, as a local host's program is ([_agreeToLocalRun]): its person
+  /// wrote them, so they run here without a question. Only where what was
+  /// saved is what the form shows, and they are not the ones the form read (a
+  /// save for a new name is no reading of actions that came from somewhere
+  /// else, which ask before they first run here).
+  Future<void> _agreeToLogonActions(String hostId) async {
+    if (_logonUnreadable) return;
+    final saved = LogonActions.decode((await ref.read(connectionsDaoProvider).getById(hostId))?.logonActions);
+    if (saved == null || saved.isEmpty) return;
+    var form = _logonActionsOfForm;
+    if (ref.read(databaseProvider).isOrchard) form = form.copyWith(passwordsOverTelnet: false);
+    if (saved != form) return;
+    if (LogonActions.decode(_loadedRow?.logonActions) == form) return;
+    await LocalProgramTrust(ref.read(sharedPreferencesProvider)).agree(logonActionsTrustKey(hostId), form.fingerprint);
+  }
+
   /// A host's overrides per network, tags and other accounts, from the
-  /// editor's fields, written for [resolvedHostId].
-  Future<void> _writeHostParts(String resolvedHostId) async {
+  /// editor's fields, written for [resolvedHostId]. For a host that was
+  /// there ([fresh] false), each only where the person changed it: the
+  /// editor stays open while its host is selected, and writing what it
+  /// loaded put back a tag, an account or an override another device had
+  /// added or removed meanwhile (all three sync).
+  Future<void> _writeHostParts(String resolvedHostId, {required bool fresh}) async {
     if (_protocol == ConnectionProtocol.localShell) await _agreeToLocalRun(resolvedHostId);
+    await _agreeToProxyCommand(resolvedHostId);
+    await _agreeToLogonActions(resolvedHostId);
+    // The folder this device chose for its session logs (5.0): this
+    // device's, by the host's id.
+    if (sessionLogFoldersHere) {
+      await ref
+          .read(settingsUpdaterProvider)
+          .setSessionLogFolder(SessionLogFolders.hostScope(resolvedHostId), _sessionLogFolder ?? '');
+    }
     // Per-network overrides - bake the in-memory drafts and ask the
     // repository to atomically replace the host's row set. Safe to call
     // even when the user hasn't touched the section: the bake returns an
@@ -5082,7 +5683,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     // otherwise a fast save would bake an empty draft list and wipe the
     // host's real overrides.
     final overridesState = _networkOverridesKey.currentState;
-    if (overridesState != null && overridesState.isLoaded) {
+    if (overridesState != null && overridesState.isLoaded && (fresh || overridesState.changed)) {
       final drafts = overridesState.bakeDrafts(resolvedHostId);
       await ref
           .read(hostNetworkOverridesRepositoryProvider)
@@ -5092,14 +5693,14 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     // Replace the tag set wholesale. Empty list clears tags. Only persist
     // once the async tag load has resolved (_tagsLoaded) - otherwise a
     // fast save before the load finishes would clear the host's tags.
-    if (_tagsLoaded) {
+    if (_tagsLoaded && (fresh || _tagsDirty)) {
       await ref
           .read(tagsCrudProvider)
           .setTagsForConnection(resolvedHostId, _tags);
     }
 
     // The other accounts, the same way: only once they were loaded.
-    if (_otherAccountsLoaded) {
+    if (_otherAccountsLoaded && (fresh || _otherAccountsDirty)) {
       await ref.read(hostAccountsDaoProvider).setOtherAccounts(resolvedHostId, _otherAccounts);
     }
   }
@@ -5138,6 +5739,25 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           isError: true,
         );
       }
+      return;
+    }
+    // Logon actions (5.0) are saved only as they can run: a step with nothing
+    // in it, a hidden character, a timeout out of bounds or a pattern the
+    // alert rules' checks refuse is said, and nothing is saved.
+    if (_logonOffered && !_logonUnreadable && _logonActionsOfForm.firstProblem != null) {
+      if (mounted) {
+        setState(() {
+          for (final d in _logonSteps) {
+            d.touched = true;
+          }
+        });
+        showTopSnackBar(context, AppLocalizations.of(context)!.logonActionsFix, isError: true);
+      }
+      return;
+    }
+    // A session log's file name with a problem (5.0) is said, and nothing is saved.
+    if (_sessionLogOffered && _sessionLog.mode == HostLogMode.on && HostLogSetting.templateProblem(_sessionLog.template) != null) {
+      if (mounted) showTopSnackBar(context, AppLocalizations.of(context)!.sessionLogFileNameProblem, isError: true);
       return;
     }
     // An RD Gateway chosen with an address or port that is none (its field not drawn in this
@@ -5272,6 +5892,19 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           // a sync left it where the form's is still the one it read.
           localProgram: kept(_localProgramOfForm.encode(), (c) => LocalProgram.decode(c.localProgram).encode()),
           setLocalProgram: true,
+          // Its proxy (5.0): kept as a sync left it where the form's is still
+          // the one it read; none is kept where none was ever set.
+          proxy: kept(
+              _proxyUnreadable ? _loadedRow?.proxy : ProxySetting.toKeep(_proxyOfForm, _loadedRow?.proxy), (c) => c.proxy),
+          setProxy: true,
+          // Its logon actions (5.0): kept as a sync left them where the
+          // form's are still the ones it read.
+          logonActions: kept(_logonActionsToSave(), (c) => c.logonActions),
+          setLogonActions: true,
+          // Its session log (5.0): kept as a sync left it where the form's is
+          // still the one it read.
+          sessionLog: kept(_sessionLogToSave(), (c) => c.sessionLog),
+          setSessionLog: true,
           colorIndex: kept(_colorIndex, (c) => c.colorIndex),
           colorValue: colorValue,
           clearColorValue: colorValue == null,
@@ -5311,6 +5944,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             connectViaId: _connectViaId,
             screenOptions: _screenOptionsToSave(),
             localProgram: _localProgramOfForm.encode(),
+            proxy: ProxySetting.toKeep(_proxyOfForm, null),
+            logonActions: _logonActionsToSave(),
+            sessionLog: _sessionLogToSave(),
             colorIndex: _colorIndex,
             colorValue: _colorValue,
             iconId: _iconId,
@@ -5335,7 +5971,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           if (_terminalThemeId != null) {
             await prefs.setString('terminal_theme_$id', _terminalThemeId!);
           }
-          await _writeHostParts(id);
+          await _writeHostParts(id, fresh: true);
           return id;
         }
 
@@ -5352,7 +5988,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         partsWritten = true;
       }
 
-      if (!partsWritten) await _writeHostParts(resolvedHostId);
+      if (!partsWritten) await _writeHostParts(resolvedHostId, fresh: false);
 
       // Persisted. Flip _dirty through setState so the mobile screen's
       // PopScope (canPop: !_dirty) rebuilds to PERMIT the close - a synchronous
@@ -5671,6 +6307,50 @@ enum _HostTestKind { reachability, full }
 /// Understated icon button for the inspector header (move or copy, share).
 /// Ghost by default, tinting to [hoverColor] on hover. (The close beside them
 /// is a [ZestCloseButton].)
+/// One logon step as the host form holds it (5.0): its kind, and the fields
+/// of every kind, so that switching kind keeps what was typed.
+class _LogonStepDraft {
+  _LogonStepDraft(this.key, LogonStep step)
+      : kind = step.kind,
+        text = TextEditingController(text: step.kind == LogonStepKind.password ? '' : step.text),
+        timeout = TextEditingController(text: '${step.timeoutSeconds}'),
+        regex = step.regex,
+        caseSensitive = step.caseSensitive,
+        enter = step.kind == LogonStepKind.wait ? true : step.enter,
+        passwordName = step.kind == LogonStepKind.password ? step.text : null,
+        touched = step.text.isNotEmpty;
+
+  /// Stays with the step as it moves, for its widgets' keys.
+  final int key;
+  LogonStepKind kind;
+  final TextEditingController text;
+  final TextEditingController timeout;
+  bool regex;
+  bool caseSensitive;
+  bool enter;
+  String? passwordName;
+
+  /// Whether it held anything, so a step just added does not open on a
+  /// problem.
+  bool touched;
+
+  LogonStep toStep() {
+    if (text.text.isNotEmpty) touched = true;
+    return switch (kind) {
+      LogonStepKind.wait => LogonStep.wait(text.text,
+          regex: regex, caseSensitive: caseSensitive, timeoutSeconds: int.tryParse(timeout.text.trim()) ?? 0),
+      LogonStepKind.send => LogonStep.send(text.text, enter: enter),
+      LogonStepKind.password => LogonStep.password(passwordName ?? '', enter: enter),
+      LogonStepKind.enter => const LogonStep.enter(),
+    };
+  }
+
+  void dispose() {
+    text.dispose();
+    timeout.dispose();
+  }
+}
+
 class _HeaderIconButton extends StatefulWidget {
   const _HeaderIconButton({
     required this.icon,
@@ -6737,6 +7417,7 @@ class _MChoicePill extends StatelessWidget {
 /// `.note` (11px #78766f) below.
 class _MToggleRow extends StatelessWidget {
   const _MToggleRow({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:zestssh/models/workflow.dart' show WorkflowEvent;
+import 'package:zestssh/models/workflow_event.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -10,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
 import 'package:zestssh/services/profiles/mac_keychain.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show KeySecretLeftOut;
 import 'package:zestssh/services/settings_service.dart';
 import 'package:zestssh/services/sync/sync_backend.dart';
 import 'package:zestssh/services/sync/sync_failure.dart';
@@ -20,6 +23,46 @@ import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/services/account_secrets.dart';
 import 'package:zestssh/services/secret_seal.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:drift/drift.dart' show TableInfo;
+
+/// The Tree's tables that sync as the personal blob: a write to one nudges auto-sync (app.dart
+/// listens to them). Only these, so that automation's, scheduled tasks' and known hosts' churn never
+/// schedules a cycle (that unfiltered firing, with the echo loop, froze the window in 1.5.26).
+/// Left out of what the blob carries, on purpose: known hosts (every connect writes when a key was
+/// last seen) and the command history (every command typed), which ride the next cycle; tombstones,
+/// which come with a deletion from a table here; this device's own state.
+/// test/services/sync/tree_tables_that_sync_test.dart fails where a table the blob carries is
+/// neither here nor left out by name.
+List<TableInfo> treeTablesThatSync(AppDatabase db) => [
+      db.connections,
+      db.identities,
+      db.connectionGroups,
+      db.snippets,
+      db.snippetCategories,
+      db.portForwardRules,
+      // Terminal triggers and a host's other accounts travel in the blob too: a change to one
+      // alone pushes.
+      db.terminalTriggers,
+      db.hostAccounts,
+      // Networks feature tables (v1.6): a network-only edit must also mark sync dirty so it
+      // pushes promptly ("everything should sync"), not just ride along on the next other-table
+      // change.
+      db.networks,
+      db.hostNetworkOverrides,
+      db.portForwardNetworkOverrides,
+      // Connection tags (blob v13): a tag-only edit must mark sync dirty so it pushes, otherwise
+      // tags never propagate.
+      db.connectionTags,
+      // Scripts (5.0): a new one, an edit and a delete push (a security review: they
+      // waited for an unrelated edit or a Sync now, and another device kept running a deleted one).
+      // Their last run's columns are written here too and are not in what syncs: the cycle's
+      // fingerprint ends it with no push.
+      db.scripts,
+      // Button bars (5.0): a new bar, an edit and a delete push, as scripts do.
+      db.buttonBars,
+      // Highlight sets (5.0), the same.
+      db.highlightSets,
+    ];
 
 /// What the background sync is doing and how its last run ended, for the
 /// status bar and the Account screen ([AutoSyncService.activity]).
@@ -241,6 +284,26 @@ class AutoSyncService {
   /// or someone who can write to it keeping an old copy. What is newer here
   /// was kept and sent back; the UI tells its person.
   final ValueNotifier<int> storeWentBack = ValueNotifier<int>(0);
+
+  /// The names of the scripts the last push had no room for (5.0: a blob
+  /// carries 4 MB of scripts, SyncDataService.kScriptsSyncedMax), or null when
+  /// every one went. They stay on the devices that have them; the UI tells
+  /// its person once for each change of the list.
+  final ValueNotifier<String?> scriptsNotSynced = ValueNotifier<String?>(null);
+
+  /// The secrets of keys the last push left out for being longer than a
+  /// restore takes (SyncDataService.keySecretsLeftOut), or null when none
+  /// was. They stay on this device; the UI tells its person once for each
+  /// change of the list ([noteKeySecretsLeftOut]).
+  final ValueNotifier<List<KeySecretLeftOut>?> keySecretsNotSynced = ValueNotifier<List<KeySecretLeftOut>?>(null);
+
+  /// [leftOut] noted in [keySecretsNotSynced], where it is another list than
+  /// the one there.
+  void noteKeySecretsLeftOut(List<KeySecretLeftOut> leftOut) {
+    final next = leftOut.isEmpty ? null : List<KeySecretLeftOut>.unmodifiable(leftOut);
+    if (listEquals(next, keySecretsNotSynced.value)) return;
+    keySecretsNotSynced.value = next;
+  }
 
   /// The count [storeWentBack] was last raised for: a store that keeps
   /// serving the same old copy is told of once in a run.
@@ -656,6 +719,8 @@ class AutoSyncService {
   /// again by itself after a wait, in the modes that sync by themselves;
   /// any other failure counts towards the pause.
   void _failed({required bool store}) {
+    // A sync that failed is an event (5.0, step 5.5).
+    WorkflowEvents.fire(const WorkflowEventData(WorkflowEvent.backupOrSyncFailed));
     if (!store) {
       _consecutiveFailures++;
       return;
@@ -1045,7 +1110,12 @@ class AutoSyncService {
           // Read before gathering: a change saved after this is not in what is
           // sent, and stays marked for the next push.
           final mark = _settingsService.syncDirtyMark;
-          final data = await _syncDataService.gatherAll();
+          final data = await _syncDataService.gatherAll(forSync: true);
+          // The scripts the blob has no room for (its share): the person is told.
+          final leftOut = _syncDataService.scriptsLeftOut;
+          scriptsNotSynced.value = leftOut.isEmpty ? null : leftOut.join(', ');
+          // The secrets of keys no restore would take: left out, and the person told.
+          noteKeySecretsLeftOut(_syncDataService.keySecretsLeftOut);
           final fingerprint =
               SyncDataService.contentFingerprint(data, dekBytes);
 
@@ -1134,7 +1204,7 @@ class AutoSyncService {
             await _syncDataService.saveSyncBase(pulledBase);
           } else if (await _syncDataService.loadSyncBase() == null) {
             await _syncDataService.saveSyncBase(
-                SyncDataService.itemHashes(await _syncDataService.gatherAll(), dekBytes));
+                SyncDataService.itemHashes(await _syncDataService.gatherAll(forSync: true), dekBytes));
           }
           await _settingsService.setLastSyncTime(DateTime.now());
           _consecutiveFailures = 0;
@@ -1366,6 +1436,8 @@ class AutoSyncService {
     clockSkew.dispose();
     hostKeyConflict.dispose();
     storeWentBack.dispose();
+    scriptsNotSynced.dispose();
+    keySecretsNotSynced.dispose();
   }
 }
 

@@ -143,8 +143,12 @@ void main() {
       final seen = <String>[];
       terminal.onPrivateOSC =
           (code, args) => seen.add('$code: ${args.join(' | ')}');
-      terminal.write('$esc]133;A$bel$esc]8;;https://example.com/a;b$st');
-      expect(seen, ['133: A', '8:  | https://example.com/a | b']);
+      terminal.write('$esc]133;A$bel$esc]1337;SetUserVar=a;b$st');
+      expect(seen, ['133: A', '1337: SetUserVar=a | b']);
+      // A link (OSC 8) is the terminal's own since 5.0 (test/xterm/osc8_links_test.dart): the text
+      // after it is a link to that address, and nobody else is handed the string.
+      terminal.write('$esc]8;;https://example.com/a;b$st' 'x$esc]8;;$st');
+      expect(seen, hasLength(2));
     });
   });
 

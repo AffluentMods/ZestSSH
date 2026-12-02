@@ -302,6 +302,7 @@ void main() {
       // The phone's key row (3.0): a made-up prompt and the keys.
       'keyboardRow': 'no fleet values are rendered',
       'sftpSettings': 'no fleet values are rendered',
+      'aiSettings': 'the AI provider key is shown only by its last four characters (pasted into an obscured field, kept in the keychain); no host value is rendered, and the hosts the AI may use are counted, not named',
       // Remote screens' settings (4.0): fixed choices, no host.
       'screenSettings': 'no fleet values are rendered',
       'dataSettings': 'no fleet values are rendered',
@@ -311,6 +312,8 @@ void main() {
       'appearance': 'no fleet values are rendered',
       'about': 'no fleet values are rendered',
       'knownHosts': 'needs the live DB streams',
+      // The trusted host certificate authorities (5.0).
+      'hostCas': 'needs the live DB streams; names, host patterns and fingerprints use Redactable',
       'help': 'no fleet values are rendered',
       'report': 'user-entered text by design; context is six fixed facts',
       // Tickets (3.0, S1). tickets_ui_test pumps the list and a ticket's
@@ -338,6 +341,7 @@ void main() {
       'scheduledTasks': 'needs the live DB streams',
       'iosBackgrounding': 'no fleet values are rendered',
       'triggers': 'needs the live DB streams; the host scope uses Redactable',
+      'scripts': "needs the live DB streams; a script's text is the person's own by design (scripts_view_test pumps it)",
       'commandHistory':
           'needs the live DB streams; commands + host label use Redactable',
       'sessionLogs':

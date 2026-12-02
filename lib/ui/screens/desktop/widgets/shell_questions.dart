@@ -44,8 +44,10 @@ Future<bool> confirmUpdateWithSessions(BuildContext context, int activeCount, {b
 /// Asks before a connection that nothing encrypts (Telnet) is made: what is
 /// typed there, a password among it, crosses the network as it is. True for
 /// "connect anyway". [lead], where given, is said first: which hosts, where
-/// the person did not just pick the one host themselves.
-Future<bool> confirmUnencryptedConnection(BuildContext context, {String? lead}) async {
+/// the person did not just pick the one host themselves. [confirmLabel], where
+/// given, names the button that goes ahead (the command window's "Send
+/// anyway"; "Connect anyway" otherwise).
+Future<bool> confirmUnencryptedConnection(BuildContext context, {String? lead, String? confirmLabel}) async {
   final l10n = AppLocalizations.of(context)!;
   // It exposes what is typed (the dialog rules, 3.4): red, and the risk in
   // its amber sentence.
@@ -55,7 +57,7 @@ Future<bool> confirmUnencryptedConnection(BuildContext context, {String? lead}) 
     title: l10n.desktopShellUnencryptedConnection,
     body: lead == null ? l10n.desktopShellTelnetAdvice : '$lead\n\n${l10n.desktopShellTelnetAdvice}',
     warning: l10n.desktopShellTelnetWarning,
-    confirmLabel: l10n.desktopShellConnectAnyway,
+    confirmLabel: confirmLabel ?? l10n.desktopShellConnectAnyway,
     // Enter does not connect: the safe choice stands (L10).
     autofocusConfirm: false,
   );

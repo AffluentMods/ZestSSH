@@ -75,7 +75,9 @@ class MemberActions {
 
   /// Whether giving [uid] the role [role] (owners and admins lose their
   /// extra Crates with it) opens nothing to them that [me] does not have
-  /// itself: whoever makes a change hands out only what they hold.
+  /// itself: whoever makes a change hands out only what they hold. A
+  /// suspended member is judged as the record's rules judge them
+  /// ([OrchardRecord.switchesForChange]).
   static bool handsOutOnlyOwn(OrchardRecord record, String me, String uid, {required String role}) {
     final after = record.copy();
     final m = after.members[uid];
@@ -83,7 +85,7 @@ class MemberActions {
     m.role = role;
     if (role == FixedRoles.owner || role == FixedRoles.admin) m.grants = {};
     for (final c in record.crates.keys) {
-      final gained = after.switchesOf(uid, c).difference(record.switchesOf(uid, c));
+      final gained = after.switchesForChange(uid, c).difference(record.switchesForChange(uid, c));
       if (!record.switchesOf(me, c).containsAll(gained)) return false;
     }
     return true;

@@ -1,12 +1,14 @@
 #include "single_instance.h"
 
 #include <appmodel.h>
+#include <wtsapi32.h>
 
 #include <cwchar>
 
 #include "utils.h"
 
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "wtsapi32.lib")
 
 namespace single_instance {
 
@@ -27,7 +29,25 @@ constexpr wchar_t kMutexName[] = L"Local\\ZestSSH.SingleInstance";
 constexpr wchar_t kWindowTag[] = L"ZestSSH.MainWindow";
 #endif
 
-constexpr char kScheme[] = "zestssh://";
+// The mutex ZestSSH's setup holds while it replaces the app's files
+// (installer/zestssh_setup.iss, SetupInstallingMutex). A debug build and the
+// runner's own test look for names no setup holds, as above.
+#if defined(ZEST_SINGLE_INSTANCE_TEST)
+constexpr wchar_t kSetupMutexName[] = L"Local\\ZestSSH.Setup.Installing.Test";
+#elif defined(_DEBUG)
+constexpr wchar_t kSetupMutexName[] = L"Local\\ZestSSH.Setup.Installing.Debug";
+#else
+constexpr wchar_t kSetupMutexName[] = L"Local\\ZestSSH.Setup.Installing";
+#endif
+
+// How long Windows keeps the "being updated" box up where nobody closes it.
+constexpr DWORD kUpdatingNoticeSeconds = 30;
+
+// The links ZestSSH takes: its own, and ssh:// (5.0: a host named on a
+// wiki or a web page, typed into Quick connect, never connected to by
+// itself). The scheme only, in any case; Dart reads the rest as strictly as
+// any opened link (lib/services/deep_link_service.dart).
+constexpr const char* kSchemes[] = {"zestssh://", "ssh://"};
 
 // How long a second start looks for the running one's window, and how long
 // it waits for that window to take the link.
@@ -48,21 +68,31 @@ constexpr wchar_t kProgramName[] = L"zestssh.exe";
 
 HANDLE g_mutex = nullptr;
 
-bool StartsWithScheme(const std::string& s) {
-  const size_t n = sizeof(kScheme) - 1;
-  if (s.size() < n) {
-    return false;
-  }
-  for (size_t i = 0; i < n; ++i) {
+// Whether |s| starts with |scheme| (lower case), |s| in any case.
+bool StartsWithScheme(const std::string& s, const char* scheme) {
+  for (size_t i = 0; scheme[i] != '\0'; ++i) {
+    if (i >= s.size()) {
+      return false;
+    }
     char c = s[i];
     if (c >= 'A' && c <= 'Z') {
       c = static_cast<char>(c - 'A' + 'a');
     }
-    if (c != kScheme[i]) {
+    if (c != scheme[i]) {
       return false;
     }
   }
   return true;
+}
+
+// Whether |s| is a link ZestSSH takes (kSchemes).
+bool IsAppLink(const std::string& s) {
+  for (const char* scheme : kSchemes) {
+    if (StartsWithScheme(s, scheme)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::wstring Utf16FromUtf8(const std::string& utf8) {
@@ -281,7 +311,7 @@ bool RunsOnItsOwn(const std::vector<std::string>& args) {
 
 std::string LinkArgument(const std::vector<std::string>& args) {
   for (const auto& arg : args) {
-    if (StartsWithScheme(arg)) {
+    if (IsAppLink(arg)) {
       return arg;
     }
   }
@@ -360,9 +390,9 @@ std::optional<std::string> LinkFromCopyData(LPARAM lparam) {
     return std::string();
   }
   std::string link = Utf8FromUtf16(wide.c_str());
-  // Only a zestssh:// link goes on (to Dart, which reads it as strictly as
-  // any opened link); anything else only shows the window.
-  if (!StartsWithScheme(link)) {
+  // Only a zestssh:// or ssh:// link goes on (to Dart, which reads it as
+  // strictly as any opened link); anything else only shows the window.
+  if (!IsAppLink(link)) {
     return std::string();
   }
   return link;
@@ -375,6 +405,42 @@ void BringToFront(HWND hwnd) {
     ::ShowWindow(hwnd, SW_SHOW);
   }
   ::SetForegroundWindow(hwnd);
+}
+
+bool SetupIsInstalling() {
+  // The Microsoft Store's copy: Windows replaces its files, no setup does.
+  UINT32 length = 0;
+  if (::GetCurrentPackageFullName(&length, nullptr) !=
+      APPMODEL_ERROR_NO_PACKAGE) {
+    return false;
+  }
+  HANDLE mutex = ::OpenMutexW(SYNCHRONIZE, FALSE, kSetupMutexName);
+  if (mutex != nullptr) {
+    ::CloseHandle(mutex);
+    return true;
+  }
+  // There, but not this process's to open: made by a setup that runs as an
+  // administrator.
+  return ::GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+void SayBeingUpdated() {
+  DWORD session = 0;
+  if (!::ProcessIdToSessionId(::GetCurrentProcessId(), &session)) {
+    return;
+  }
+  wchar_t title[] = L"ZestSSH";
+  wchar_t text[] =
+      L"ZestSSH is being updated. It will be ready in a moment: open it "
+      L"again then.";
+  DWORD response = 0;
+  // Shown by Windows in this session, not by this process: it does not wait
+  // for an answer, and the box stays after this process has ended.
+  ::WTSSendMessageW(WTS_CURRENT_SERVER_HANDLE, session, title,
+                    static_cast<DWORD>(sizeof(title) - sizeof(wchar_t)), text,
+                    static_cast<DWORD>(sizeof(text) - sizeof(wchar_t)),
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+                    kUpdatingNoticeSeconds, &response, FALSE);
 }
 
 }  // namespace single_instance

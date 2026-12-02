@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenOptions;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/networks/engine/connection_resolver.dart';
+import 'package:zestssh/features/networks/engine/route_depends_on_network.dart';
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/orchards/rules/crate_offline.dart' show CrateClosedOffline, requireCratesOpenIn;
 import 'package:zestssh/features/orchards/watch/watched_crates.dart' show hostIsWatchedIn;
@@ -67,9 +68,9 @@ class HealthCheckResult {
 typedef ProbeTarget = ({String host, int port});
 
 /// Says where a check of [connection] connects, or null where the host is
-/// not to be checked: it is reached through another host, it is skipped on
-/// the network this device is on, or the app connects to it only when
-/// someone asks.
+/// not to be checked: it is reached through another host or through a
+/// proxy, it is skipped on the network this device is on, or the app
+/// connects to it only when someone asks.
 typedef ProbeTargetResolver = Future<ProbeTarget?> Function(Connection connection);
 
 /// One check: connects to [host]:[port] and gives the time that took in
@@ -104,9 +105,13 @@ Future<int?> tcpReachabilityProbe(String host, int port) async {
 }
 
 /// The host as it is saved, where no network settings are at hand: checked
-/// at its own address unless it is reached through another host.
-Future<ProbeTarget?> savedProbeTarget(Connection connection) async =>
-    connection.connectViaId != null || throughRdpGateway(connection) ? null : (host: connection.host, port: connection.port);
+/// at its own address unless it is reached through another host or through
+/// a proxy.
+Future<ProbeTarget?> savedProbeTarget(Connection connection) async => connection.connectViaId != null ||
+        throughRdpGateway(connection) ||
+        ConnectionResolver.effectiveProxy(connection.proxy, null) != null
+    ? null
+    : (host: connection.host, port: connection.port);
 
 /// An RDP host reached through an RD Gateway (one this version reads or not): its address is the
 /// PC's as the gateway knows it, often a name inside the gateway's network, never dialled from
@@ -122,11 +127,21 @@ bool throughRdpGateway(Connection connection) =>
 /// the address behind it may be another machine's on the network this
 /// device is on.
 ///
+/// Nowhere either for a host that goes through a proxy on this network (its
+/// rule's, or its own; one that cannot be read counts as one). A check is a
+/// TCP connection straight to the host, with its name looked up by this
+/// device: for a host set to be reached through a proxy that is the direct
+/// connection, and the lookup, the proxy is there to avoid, made at every
+/// interval; and a host that answers only through its proxy showed as
+/// offline. (Such a host was checked at its own address.)
+///
 /// Without Squeezed ([isPro]) a chain is not dialed and the host is
 /// connected to directly (ConnectionResolver.jumpGateSkip): then so is its
 /// check.
 ProbeTarget? probeTargetFor(Connection connection, {required ResolvedConnection? resolved, required bool isPro}) {
   if (throughRdpGateway(connection)) return null;
+  final proxy = resolved != null ? resolved.proxy : ConnectionResolver.effectiveProxy(connection.proxy, null);
+  if (proxy != null) return null;
   final baseChain = [if (connection.connectViaId != null) connection.connectViaId!];
   final chain = resolved?.jumpChain ?? baseChain;
   final dialed = chain.isNotEmpty &&
@@ -146,7 +161,10 @@ ProbeTarget? probeTargetFor(Connection connection, {required ResolvedConnection?
 /// this device is on would ([probeTargetFor]), and nowhere for a host that
 /// is skipped on this network, or that is in a Crate whose sessions are
 /// watched or one closed on this device: the app makes no connection to
-/// those by itself.
+/// those by itself. Nor, where the network or the host's rule for it could
+/// not be read, to a host whose way depends on the network
+/// ([routeDependsOnNetwork]): a connect would not dial it as saved then,
+/// and neither does its check.
 class ReachabilityTargets {
   ReachabilityTargets(this._ref, {DateTime Function()? now}) : _now = now ?? DateTime.now;
 
@@ -184,9 +202,11 @@ class ReachabilityTargets {
       return null;
     } catch (_) {
       // The network settings could not be read (and are asked for anew the
-      // next time).
+      // next time). A host with a rule for some network, or one a network's
+      // "Reach via" host could apply to, is not checked as saved.
       _network = null;
       resolved = null;
+      if (await routeDependsOnNetwork(db, connection) == true) return null;
     }
     return probeTargetFor(connection, resolved: resolved, isPro: _ref.read(isProProvider));
   }

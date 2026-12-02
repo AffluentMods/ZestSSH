@@ -19,14 +19,16 @@ void main() {
   test('a tool is found by its full path in a folder of that PATH, and an absent one is not', () async {
     final dir = await Directory.systemTemp.createTemp('tool_path_');
     addTearDown(() => dir.delete(recursive: true));
-    File('${dir.path}/mosh').writeAsStringSync('');
+    // A name no machine has in /usr/bin (a real mosh there would be found first).
+    const tool = 'zest-tool-path-probe';
+    File('${dir.path}/$tool').writeAsStringSync('');
     // The folder as a POSIX path (on Windows the drive is the current one).
     final folder = dir.path.replaceFirst(RegExp(r'^[A-Za-z]:'), '').replaceAll(r'\', '/');
-    expect(findTool('mosh', path: folder), '$folder/mosh');
+    expect(findTool(tool, path: folder), '$folder/$tool');
     expect(findTool('zest-no-such-tool', path: folder), isNull);
     // Found in a package manager's folder that the app's PATH lacks.
-    expect(findTool('mosh', path: '/usr/bin:/bin', folders: [folder]), '$folder/mosh');
-    expect(findTool('mosh', path: '/usr/bin:/bin', folders: const []), isNot('$folder/mosh'));
+    expect(findTool(tool, path: '/usr/bin:/bin', folders: [folder]), '$folder/$tool');
+    expect(findTool(tool, path: '/usr/bin:/bin', folders: const []), isNull);
   });
 
   test('Mosh and Eternal Terminal are looked for and started that way', () {

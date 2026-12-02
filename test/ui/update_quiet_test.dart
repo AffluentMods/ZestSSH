@@ -274,7 +274,8 @@ class _Updater extends AppUpdater {
       const CanInstall(InstallTarget(platform: UpdatePlatform.windows, executable: r'C:\Z\zestssh.exe', installDir: r'C:\Z'));
 
   @override
-  Future<File> download(UpdateInfo info, {void Function(int received, int total)? onProgress, UpdateCancelToken? cancel}) async {
+  Future<File> download(UpdateInfo info,
+      {void Function(int received, int total)? onProgress, UpdateCancelToken? cancel, bool resume = false, int? bytesPerSecond}) async {
     downloads++;
     if (fail != null) throw fail!;
     return File('ZestSSH-${info.version}-Setup.exe');

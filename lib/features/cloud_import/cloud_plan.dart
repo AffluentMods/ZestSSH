@@ -170,12 +170,19 @@ List<CloudRow> planCloudImport({
   // ([CloudMachine.formerId]): the same machine only for this account (two
   // Headscale servers both have a node 1).
   final byFormer = <String, CloudExistingHost>{};
+  // Proxmox guests this account linked, by cluster and guest id
+  // ([_proxmoxGuestKey]): one moved to another node of its cluster is the same
+  // guest, whose id names the node it was on.
+  final byGuest = <String, CloudExistingHost>{};
   final byAddress = <String, CloudExistingHost>{};
   for (final h in hosts) {
     final link = h.link;
     if (link != null && link.provider == provider) {
       byMachine[link.machineId] = h;
-      if (link.label.trim().toLowerCase() == account) byFormer[link.machineId] = h;
+      if (link.label.trim().toLowerCase() == account) {
+        byFormer[link.machineId] = h;
+        if (_proxmoxGuestKey(provider, link.machineId) case final guest?) byGuest[guest] = h;
+      }
     }
     if (h.port == 22) byAddress.putIfAbsent(h.host.toLowerCase(), () => h);
   }
@@ -186,12 +193,18 @@ List<CloudRow> planCloudImport({
     if (!seen.add(m.id)) continue; // a provider listing one machine twice
     final address = m.addressFor(preferPrivate: preferPrivate);
     final former = m.formerId;
-    final linked = byMachine[m.id] ?? (former == null ? null : byFormer[former]);
+    final guest = _proxmoxGuestKey(provider, m.id);
+    final byId = byMachine[m.id] ?? (former == null ? null : byFormer[former]);
+    final linked = byId ?? (guest == null ? null : byGuest[guest]);
     if (linked != null) {
       final link = linked.link!;
       final moved = address != null && address != link.address;
       final renamed = m.name.isNotEmpty && m.name != link.name;
-      final changed = (moved || renamed || link.gone) && _wouldChange(linked, link, address: address, name: m.name);
+      // A guest found on another node: its link is made afresh, so that it
+      // names the node it is on now.
+      final otherNode = byId == null;
+      final changed =
+          otherNode || (moved || renamed || link.gone) && _wouldChange(linked, link, address: address, name: m.name);
       rows.add(CloudRow(
         machine: m,
         status: changed ? CloudRowStatus.changed : CloudRowStatus.imported,
@@ -218,13 +231,26 @@ List<CloudRow> planCloudImport({
     ));
   }
   final listed = {for (final m in machines) ...[m.id, ?m.formerId]};
+  final listedGuests = {for (final m in machines) ?_proxmoxGuestKey(provider, m.id)};
   for (final h in hosts) {
     final link = h.link;
     if (link == null || link.provider != provider || link.gone || listed.contains(link.machineId)) continue;
+    if (listedGuests.contains(_proxmoxGuestKey(provider, link.machineId))) continue;
     if (link.label.trim().toLowerCase() != account) continue;
     rows.add(CloudRow(status: CloudRowStatus.gone, existing: h, selected: false));
   }
   return rows;
+}
+
+/// A Proxmox guest's id without its node (`host:port/vmid`), from its machine
+/// id (`host:port/<node>/<vmid>`); null for a node of the cluster
+/// (`host:port/node/<name>`) and for any other provider. The guest id is
+/// unique in its cluster, and a guest keeps it when it moves to another node.
+String? _proxmoxGuestKey(CloudProvider provider, String machineId) {
+  if (provider != CloudProvider.proxmox) return null;
+  final parts = machineId.split('/');
+  if (parts.length != 3 || parts[1] == 'node' || int.tryParse(parts[2]) == null) return null;
+  return '${parts[0]}/${parts[2]}';
 }
 
 /// Whether updating [host] from the provider would change anything: an

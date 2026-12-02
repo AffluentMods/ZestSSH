@@ -4,6 +4,7 @@ import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/buffer/line.dart';
 import 'package:xterm/src/core/buffer/range_line.dart';
 import 'package:xterm/src/core/buffer/range.dart';
+import 'package:xterm/src/core/cell.dart';
 import 'package:xterm/src/core/charset.dart';
 import 'package:xterm/src/core/cursor.dart';
 import 'package:xterm/src/core/reflow.dart';
@@ -110,6 +111,22 @@ class Buffer {
     codePoint = charset.translate(codePoint);
 
     final cellWidth = unicodeV11.wcwidth(codePoint);
+
+    // A character of no width (an accent, a variation selector, U+200D)
+    // takes no cell: it goes with the character before it, as in tmux,
+    // xterm and every terminal a program counts columns for. So does a wide
+    // character that a U+200D joins to a wide one before it (the rest of a
+    // family emoji). Each took a cell of its own here, which put the rest of
+    // the line where the program, or tmux, did not have it: what tmux then
+    // wrote in place landed on other characters, and text on screen and
+    // copied from it was garbled. (Control characters, below U+00A0, are
+    // left as they were.)
+    if (codePoint >= 0xA0 &&
+        (cellWidth == 0 || (cellWidth == 2 && _joinsPrevious()))) {
+      _addToPrevious(codePoint);
+      return;
+    }
+
     if (_cursorX >= terminal.viewWidth) {
       index();
       setCursorX(0);
@@ -128,6 +145,74 @@ class Buffer {
     if (cellWidth == 2) {
       writeChar(0);
     }
+  }
+
+  static const _zeroWidthJoiner = 0x200D;
+  static const _emojiPresentation = 0xFE0F;
+
+  /// The cell of the character just written, before the cursor: its line and
+  /// column (the first cell of a wide one), or null when there is none there
+  /// (the cursor at the start of a line no other runs on into, or a cell
+  /// nothing was written to).
+  (BufferLine, int)? _previousCell() {
+    var line = currentLine;
+    var x = (_cursorX >= viewWidth ? viewWidth : _cursorX) - 1;
+    if (x < 0) {
+      if (!line.isWrapped || absoluteCursorY == 0) return null;
+      line = lines[absoluteCursorY - 1];
+      x = viewWidth - 1;
+    }
+    if (x >= line.length) return null;
+    if (line.getCodePoint(x) == 0 && x > 0 && line.getWidth(x - 1) == 2) x--;
+    if (line.getCodePoint(x) == 0) return null;
+    return (line, x);
+  }
+
+  /// Whether the character before the cursor is a wide one that a U+200D
+  /// joins the next to.
+  bool _joinsPrevious() {
+    final previous = _previousCell();
+    if (previous == null) return false;
+    final (line, x) = previous;
+    if (line.getWidth(x) != 2) return false;
+    final marks = line.getMarks(x);
+    return marks != null &&
+        marks.isNotEmpty &&
+        marks.codeUnitAt(marks.length - 1) == _zeroWidthJoiner;
+  }
+
+  /// Adds [codePoint] to the character before the cursor (see
+  /// [BufferLine.getMarks]); with nothing there it is dropped. U+FE0F (show
+  /// as an emoji) makes a character of one cell two, as tmux 3.3 and later
+  /// count it, and the cursor moves on past the second cell.
+  void _addToPrevious(int codePoint) {
+    final previous = _previousCell();
+    if (previous == null) return;
+    final (line, x) = previous;
+    if (codePoint == _emojiPresentation &&
+        line.getWidth(x) == 1 &&
+        identical(line, currentLine) &&
+        _cursorX == x + 1 &&
+        x + 1 < viewWidth) {
+      final had = line.getMarks(x);
+      line.setContent(x, line.getCodePoint(x) | (2 << CellContent.widthShift));
+      if (had != null) {
+        for (final mark in had.runes) {
+          line.addMark(x, mark);
+        }
+      }
+      // The second cell takes the first one's colours. A wide character
+      // whose first half it was loses its second half.
+      if (line.getWidth(x + 1) == 2 && x + 2 < line.length) {
+        line.eraseCell(x + 2, terminal.cursor);
+      }
+      final cell = CellData.empty();
+      line.getCellData(x, cell);
+      cell.content = 0;
+      line.setCellData(x + 1, cell);
+      _cursorX = x + 2;
+    }
+    line.addMark(x, codePoint);
   }
 
   /// The line at the current cursor position.
@@ -349,9 +434,14 @@ class Buffer {
   }
 
   /// Restore cursor position, charmap and text attributes.
+  ///
+  /// The position is held to the screen as it is now: every other cursor
+  /// move is, and a row saved on a taller screen would put the cursor below
+  /// the last row, where nothing written after it can be stored. (The column
+  /// may be one past the last: a cursor saved after a full row.)
   void restoreCursor() {
-    _cursorX = _savedCursorX;
-    _cursorY = _savedCursorY;
+    _cursorX = _savedCursorX.clamp(0, viewWidth);
+    _cursorY = _savedCursorY.clamp(0, viewHeight - 1);
     terminal.cursor.foreground = _savedCursorStyle.foreground;
     terminal.cursor.background = _savedCursorStyle.background;
     terminal.cursor.attrs = _savedCursorStyle.attrs;
@@ -465,7 +555,10 @@ class Buffer {
   }
 
   void resize(int oldWidth, int oldHeight, int newWidth, int newHeight) {
-    // 1. Adjust the height.
+    // 1. Adjust the height. A saved cursor goes with the rows as the cursor
+    // does: where the rows move up or down on the screen, both move with
+    // them, so a cursor restored after the resize is on the text it was
+    // saved on.
     if (newHeight > oldHeight) {
       // Grow larger
       for (var i = 0; i < newHeight - oldHeight; i++) {
@@ -473,6 +566,7 @@ class Buffer {
           lines.push(_newEmptyLine(newWidth));
         } else {
           _cursorY++;
+          _savedCursorY++;
         }
       }
     } else {
@@ -480,6 +574,7 @@ class Buffer {
       for (var i = 0; i < oldHeight - newHeight; i++) {
         if (_cursorY > newHeight - 1) {
           _cursorY--;
+          _savedCursorY--;
         } else {
           lines.pop();
         }
@@ -491,8 +586,19 @@ class Buffer {
     // it stood in the old width, which is what the text moving with it
     // needs (held to the new width first, a cursor in the middle of a long
     // line was moved to the wrong cell before the line wrapped).
+    //
+    // A cursor one past the last column is waiting to wrap: a character was
+    // just written in the last column, and the next one goes after it. It
+    // is anchored on that character and put back one past it, so the next
+    // character is not written over the last one (held to the last column,
+    // a prompt or a progress line that filled its row lost its last
+    // character to the next one typed after the window was resized).
+    final waitingToWrap = _cursorX >= oldWidth;
+    final savedWaitingToWrap = _savedCursorX >= oldWidth;
+    var cursorPastLastColumn = waitingToWrap && newWidth == oldWidth;
     _cursorX = _cursorX.clamp(0, oldWidth - 1);
     _cursorY = _cursorY.clamp(0, newHeight - 1);
+    _savedCursorY = _savedCursorY.clamp(0, newHeight - 1);
 
     // 2. Adjust the width.
     if (newWidth != oldWidth) {
@@ -507,6 +613,11 @@ class Buffer {
         // row there is (the rows were cleared) keeps its place as before.
         final row = _cursorY + max<int>(0, lines.length - newHeight);
         final cursor = row < lines.length ? createAnchor(_cursorX, row) : null;
+        // The saved cursor goes with its text the same way.
+        final savedRow = _savedCursorY + max<int>(0, lines.length - newHeight);
+        final saved = savedRow < lines.length
+            ? createAnchor(_savedCursorX.clamp(0, oldWidth - 1), savedRow)
+            : null;
 
         final reflowResult = reflow(lines, oldWidth, newWidth);
 
@@ -528,19 +639,50 @@ class Buffer {
         }
 
         if (cursor != null && cursor.attached) {
-          _cursorX = cursor.x.clamp(0, newWidth - 1);
+          _cursorX = _columnAfterReflow(cursor, newWidth, waitingToWrap: waitingToWrap);
+          cursorPastLastColumn = _cursorX == newWidth;
           _cursorY = (cursor.y - max<int>(0, lines.length - newHeight)).clamp(0, newHeight - 1);
         }
         cursor?.dispose();
+        if (saved != null && saved.attached) {
+          _savedCursorX = _columnAfterReflow(saved, newWidth, waitingToWrap: savedWaitingToWrap);
+          _savedCursorY = (saved.y - max<int>(0, lines.length - newHeight)).clamp(0, newHeight - 1);
+        }
+        saved?.dispose();
       } else {
         lines.forEach((item) => item.resize(newWidth));
+        // Not laid out again: the text stays where it was, and the cursor
+        // after it, which is a column of a wider screen.
+        if (waitingToWrap) _cursorX = oldWidth;
       }
     }
-    _cursorX = _cursorX.clamp(0, newWidth - 1);
+    _cursorX = cursorPastLastColumn ? newWidth : _cursorX.clamp(0, newWidth - 1);
+    // What is kept is never outside the screen (one past the last column is
+    // a cursor saved after a full row).
+    _savedCursorX = _savedCursorX.clamp(0, newWidth);
+    _savedCursorY = _savedCursorY.clamp(0, newHeight - 1);
 
     // Rows the new layout put above the screen (laid out again, or pushed up
     // by a shorter screen) are scrollback now.
     _compactScrollback(newHeight);
+  }
+
+  /// The column of a cursor held by [anchor] once the text was laid out
+  /// again at [width]; where [waitingToWrap], it was anchored on the
+  /// character before it and goes one past that character. Right after a
+  /// character that ends a full row it is one past the last column, waiting
+  /// to wrap, as writing that character there leaves it; anywhere else it
+  /// is held to the last column.
+  static int _columnAfterReflow(CellAnchor anchor, int width, {required bool waitingToWrap}) {
+    final x = anchor.x + (waitingToWrap ? 1 : 0);
+    if (x < width) return x;
+    final line = anchor.line;
+    if (x == width && line != null && width > 0) {
+      final last = width - 1;
+      final endsInCharacter = line.getCodePoint(last) != 0 || (last > 0 && line.getWidth(last - 1) == 2);
+      if (endsInCharacter) return width;
+    }
+    return width - 1;
   }
 
   /// Create a new [CellAnchor] at the specified [x] and [y] coordinates.

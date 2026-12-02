@@ -22,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/automation/widgets/triggers_view.dart';
@@ -433,6 +434,70 @@ void main() {
       expect(find.text(en.autoWizMakeKeyForThis), findsNothing);
       expect(c.read(automationKeysProvider).map((k) => k.label), ['old phone', 'MacroDroid']);
     }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows}));
+
+    // The platform parity audit (November 2026): MacroDroid, Tasker and ADB were shown on every platform,
+    // an iPhone had no Shortcuts card and a computer no way to open the URL itself.
+    testWidgets("the wizard's result shows this platform's own ways to use it", (tester) async {
+      final c = await pump(tester, const AutomationWizardScreen(), secure: {_store: jsonEncode([_legacy()])});
+      await tester.runAsync(() => c.read(workflowsProvider.notifier).addWorkflow(Workflow(
+            id: 'wf-1',
+            name: 'Nightly',
+            createdAt: DateTime(2026, 10, 1),
+            steps: const [WorkflowStep(id: 's1', type: WorkflowStepType.execute, connectionId: 'c1', command: 'uptime')],
+          )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.autoWizWorkflowTitle));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.next));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nightly'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.next));
+      await tester.pumpAndSettle();
+      const url = 'zestssh://workflow?key=$automationKeyPlaceholder&name=Nightly';
+      expect(find.text(url), findsOneWidget);
+
+      final platform = defaultTargetPlatform;
+      final android = platform == TargetPlatform.android;
+      final ios = platform == TargetPlatform.iOS;
+      for (final card in ['macrodroid', 'tasker', 'adb']) {
+        expect(find.byKey(ValueKey('auto-wiz-card-$card')), android ? findsOneWidget : findsNothing, reason: card);
+      }
+      expect(find.text('MacroDroid'), android ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('auto-wiz-card-shortcuts')), ios ? findsOneWidget : findsNothing);
+      expect(find.text(en.autoWizShortcutsSteps), ios ? findsOneWidget : findsNothing);
+      final line = find.byKey(const ValueKey('auto-wiz-card-command-line'));
+      expect(line, android || ios ? findsNothing : findsOneWidget);
+      if (!android && !ios) {
+        final command = switch (platform) {
+          TargetPlatform.windows => "Start-Process '$url'",
+          TargetPlatform.macOS => "open '$url'",
+          _ => "xdg-open '$url'",
+        };
+        expect(find.descendant(of: line, matching: find.text(command)), findsOneWidget);
+        // Copy hands over the line itself.
+        await tester.tap(find.descendant(of: line, matching: find.byIcon(LucideIcons.copy)));
+        await tester.pump();
+        expect(clipboard, command);
+      }
+      if (ios) {
+        // Copy hands over the URL to paste into the shortcut.
+        await tester.tap(find.descendant(
+            of: find.byKey(const ValueKey('auto-wiz-card-shortcuts')), matching: find.byIcon(LucideIcons.copy)));
+        await tester.pump();
+        expect(clipboard, url);
+      }
+      // The copied note goes, and what was copied leaves the clipboard (a key may be in it).
+      await tester.pump(kSecretClipboardLife);
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.all(excluding: {TargetPlatform.fuchsia}));
+  });
+
+  test('a command line opens the URL with nothing in it read by the shell', () {
+    expect(automationOpenCommand(TargetPlatform.windows, "zestssh://x?a=it's"), "Start-Process 'zestssh://x?a=it''s'");
+    expect(automationOpenCommand(TargetPlatform.macOS, "zestssh://x?a=it's"), "open 'zestssh://x?a=it'\\''s'");
+    expect(automationOpenCommand(TargetPlatform.linux, r'zestssh://x?a=$HOME&b=`id`'), r"xdg-open 'zestssh://x?a=$HOME&b=`id`'");
+    expect(automationOpenCommand(TargetPlatform.linux, "zestssh://x?a=it's"), r"xdg-open 'zestssh://x?a=it'\''s'");
   });
 
   test('the words: a key is shown once, nothing says it can be copied again or taken from Settings', () {

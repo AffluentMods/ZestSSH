@@ -2,9 +2,9 @@
 // on the whole monitor, and the way out of it. A slim bar slides down when
 // the pointer touches the top edge, as other remote desktop programs have
 // it, and goes again when the pointer leaves it; a line says for a few
-// seconds, on entering, how to get out. A small handle on the edge the
-// session panel slides in from opens that panel, drawn beside the picture
-// where the picture leaves room. Shared by a tab's screen (the main window in
+// seconds, on entering, how to get out. The pull tab on the edge the session
+// panel slides in from opens that panel (screen_pull_tab.dart), drawn beside
+// the picture where the picture leaves room. Shared by a tab's screen (the main window in
 // full screen, the app's own bars not drawn) and a screen in a window of its
 // own. Where the remote has several displays, a button for each beside the
 // picture on the other edge (or in the bar at the top edge where the picture
@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
+import 'package:zestssh/features/screens/view/screen_pull_tab.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
 
@@ -38,7 +39,14 @@ class ScreenFullScreenBarActions {
     this.disconnectLabel,
     this.onBack,
     this.backLabel,
+    this.onWholeScreen,
+    this.wholeScreenLabel,
   });
+
+  /// The picture is zoomed in: shows the whole screen again (null while it
+  /// is not).
+  final VoidCallback? onWholeScreen;
+  final String? wholeScreenLabel;
 
   final VoidCallback onExit;
   final String exitLabel;
@@ -83,24 +91,12 @@ class ScreenFullScreenFrame extends StatefulWidget {
   final Widget child;
   final ScreenFullScreenBarActions actions;
 
-  /// The picture's controller, for the handle that opens the session panel
-  /// ([ScreenFullScreenBarActions.onMenu]). The picture's view shares this
-  /// frame's height and the edge the panel slides in from (the end edge),
-  /// so the room beside the picture there is read from where the view puts
-  /// it. Null: no handle.
+  /// The picture's controller, for the pull tab that opens the session panel
+  /// ([ScreenFullScreenBarActions.onMenu], screen_pull_tab.dart). The
+  /// picture's view shares this frame's size and the edge the panel slides
+  /// in from (the end edge), so the room beside the picture there is read
+  /// from where the view puts it. Null: no tab.
   final ScreenController? picture;
-
-  /// The handle: [handleWidth] wide where the room beside the picture has
-  /// that much, as wide as the room where it has less, and never less than
-  /// [handleSlim], all it may cover of a picture that reaches the edge;
-  /// [handleHeight] tall, centred on the edge.
-  static const handleWidth = 16.0;
-  static const handleSlim = 4.0;
-  static const handleHeight = 56.0;
-
-  /// The handle's width where [room] logical pixels at the edge are not
-  /// picture.
-  static double handleWidthBeside(double room) => room >= handleWidth ? handleWidth : math.max(room, handleSlim);
 
   /// The host's name, where it is known here (a tab's; a window of its own
   /// is never told it).
@@ -192,17 +188,20 @@ class _ScreenFullScreenFrameState extends State<ScreenFullScreenFrame> {
               ),
             ),
           ),
-        // The handle on the edge the session panel comes from. Placed as the
-        // frame is laid out, after the picture: its width follows the room
-        // the view leaves beside the picture at that size, scaling, zoom and
-        // pan, and is placed again whenever the picture's controller changes.
+        // The pull tab on the edge the session panel comes from. Placed as
+        // the frame is laid out, after the picture: its width follows the
+        // room the view leaves beside the picture at that size, scaling, zoom
+        // and pan, and is placed again whenever the picture's controller
+        // changes.
         if (widget.picture case final picture?)
           Positioned.fill(
-            child: CustomSingleChildLayout(
-              delegate: _HandleLayout(picture, Directionality.of(context)),
-              child: FocusTraversalOrder(
-                order: const NumericFocusOrder(0),
-                child: _MenuHandle(label: AppLocalizations.of(context)!.screenSessionMenu, onTap: a.onMenu),
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(0),
+              child: ScreenPullTabSlot(
+                picture: picture,
+                tabKey: const ValueKey('screen-full-screen-handle'),
+                label: AppLocalizations.of(context)!.screenSessionMenu,
+                onTap: a.onMenu,
               ),
             ),
           ),
@@ -331,6 +330,8 @@ class _Bar extends StatelessWidget {
               const SizedBox(width: 10),
             ],
             if (displays != null) ...[displays!, const SizedBox(width: 8)],
+            if (a.onWholeScreen != null && a.wholeScreenLabel != null)
+              button('screen-full-screen-whole', LucideIcons.zoomOut, a.wholeScreenLabel!, a.onWholeScreen!),
             button('screen-full-screen-exit', LucideIcons.minimize2, a.exitLabel, a.onExit),
             button('screen-full-screen-menu', LucideIcons.menu, a.menuLabel, a.onMenu),
             if (a.onBack != null && a.backLabel != null)
@@ -342,38 +343,6 @@ class _Bar extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Where the handle goes: on the end edge, centred on it, as wide as the
-/// room the picture leaves there allows ([ScreenFullScreenFrame.handleWidthBeside]).
-class _HandleLayout extends SingleChildLayoutDelegate {
-  _HandleLayout(this.picture, this.direction) : super(relayout: picture);
-
-  final ScreenController picture;
-  final TextDirection direction;
-
-  bool get _rtl => direction == TextDirection.rtl;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final v = picture.viewport;
-    final r = v.pictureRect;
-    // What is not picture between the picture and the end edge: none where
-    // the picture reaches the edge, or goes past it zoomed in.
-    final room = _rtl ? r.left : v.viewSize.width - r.right;
-    return BoxConstraints.tightFor(
-      width: math.min(ScreenFullScreenFrame.handleWidthBeside(room), constraints.maxWidth),
-      height: math.min(ScreenFullScreenFrame.handleHeight, constraints.maxHeight),
-    );
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) =>
-      Offset(_rtl ? 0 : size.width - childSize.width, ((size.height - childSize.height) / 2).floorToDouble());
-
-  // The picture's place is read again at every layout.
-  @override
-  bool shouldRelayout(_HandleLayout oldDelegate) => true;
 }
 
 /// Where the display buttons go ([ScreenFullScreenFrame.displaysBandMin]).
@@ -538,71 +507,6 @@ class _DisplayButtonState extends State<_DisplayButton> {
                     fontWeight: FontWeight.w600,
                     color: widget.on ? const Color(0xFF161004) : ZestColors.textPrimary,
                   ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The handle itself: faint until the pointer is on it or it has the
-/// keyboard's focus; a button named [label] to a screen reader.
-class _MenuHandle extends StatefulWidget {
-  const _MenuHandle({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  State<_MenuHandle> createState() => _MenuHandleState();
-}
-
-class _MenuHandleState extends State<_MenuHandle> {
-  bool _hovered = false;
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final lit = _hovered || _focused;
-    // Rounded on the side toward the picture, square on the monitor's edge.
-    final radius = const BorderRadiusDirectional.horizontal(start: Radius.circular(6)).resolve(Directionality.of(context));
-    return Semantics(
-      button: true,
-      label: widget.label,
-      child: Tooltip(
-        message: widget.label,
-        excludeFromSemantics: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: const ValueKey('screen-full-screen-handle'),
-            onTap: widget.onTap,
-            onHover: (on) => setState(() => _hovered = on),
-            onFocusChange: (on) => setState(() => _focused = on),
-            mouseCursor: SystemMouseCursors.click,
-            borderRadius: radius,
-            child: AnimatedOpacity(
-              opacity: lit ? 1 : 0.35,
-              duration: const Duration(milliseconds: 120),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: ZestColors.surfacePanel,
-                  borderRadius: radius,
-                  border: Border.all(color: lit ? ZestColors.borderDefault : ZestColors.borderSubtle),
-                ),
-                // The arrow where the handle is wide enough to hold it; a
-                // slim handle on a picture that reaches the edge is a line.
-                child: LayoutBuilder(
-                  builder: (context, size) => size.maxWidth < 12
-                      ? const SizedBox.expand()
-                      : Center(
-                          child: Icon(rtl ? LucideIcons.chevronRight : LucideIcons.chevronLeft,
-                              size: 14, color: ZestColors.textPrimary),
-                        ),
                 ),
               ),
             ),

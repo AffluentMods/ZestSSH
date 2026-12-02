@@ -41,6 +41,8 @@ void main() {
       'identity_cert_1': 'cert',
       'sync_dek': 'dek',
       'session_token': 'jwt',
+      // The key of a database Reset set aside, kept under its own name too.
+      AppDatabase.resetAsideKeyName(1764000000000): 'db-key',
     });
     SharedPreferences.setMockInitialValues({'sync_mode': 'auto', 'theme': 3});
     const storage = FlutterSecureStorage();

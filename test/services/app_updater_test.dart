@@ -379,6 +379,28 @@ void main() {
       }
     });
 
+    // The platform parity audit (November 2026): a copy from the apt or dnf repository, in root's
+    // /opt/zestssh, was told to download the new version from the website.
+    test('Linux: the ZestSSH package (apt or dnf) is left to the package manager', () async {
+      // As the package lays it out (tool/linux/build_linux_repo.sh), in a folder of the test's own.
+      final root = p.join(tmp.path, 'system');
+      final exe = p.join(root, 'opt', 'zestssh', 'zestssh');
+      await File(exe).create(recursive: true);
+      InstallCheck at(String executable) =>
+          AppUpdater(executable: executable, platform: UpdatePlatform.linux, environment: const {}, systemRoot: root)
+              .check(info());
+      // The archive unpacked into /opt by hand: no package's icon, so it swaps itself as before.
+      expect(at(exe), isA<CanInstall>());
+      await File(p.join(root, 'usr', 'share', 'pixmaps', 'zestssh.png')).create(recursive: true);
+      final c = at(exe) as CannotInstall;
+      expect(c.reason, InstallBlock.packageManager);
+      expect(c.place, p.dirname(exe));
+      // The archive somewhere else on the same computer is its own.
+      final own = p.join(tmp.path, 'home', 'zestssh', 'zestssh');
+      await File(own).create(recursive: true);
+      expect(at(own), isA<CanInstall>());
+    });
+
     test('macOS: the .app it runs from, never the disk image or a translocated copy', () {
       expect(AppUpdater.macBundleOf('/Applications/ZestSSH.app/Contents/MacOS/ZestSSH'), '/Applications/ZestSSH.app');
       expect(AppUpdater.macBundleOf('/usr/local/bin/zestssh'), isNull);
@@ -486,7 +508,9 @@ void main() {
       final prepared = await updater.prepare(info(), archive,
           InstallTarget(platform: UpdatePlatform.linux, executable: p.join(install, 'zestssh'), installDir: install),
           currentVersion: '3.0.0');
-      final staging = p.join(p.dirname(install), '.zestssh-update-3.0.1');
+      final staging = prepared.staged!;
+      expect(p.dirname(staging), p.dirname(install));
+      expect(p.basename(staging), startsWith('.zestssh-update-3.0.1-'));
       expect(ran.single.$1, 'tar');
       expect(ran.single.$2, ['-xzf', archive.path, '-C', staging]);
       expect(prepared.executable, '/bin/sh');
@@ -497,6 +521,64 @@ void main() {
           InstallTarget(platform: UpdatePlatform.linux, executable: p.join(install, 'zestssh'), installDir: install),
           currentVersion: '3.0.0', reopen: false);
       expect(closing.arguments.last, 'stay', reason: 'Update and close: the helper opens nothing');
+      expect(closing.staged, isNot(staging), reason: 'a new folder for each prepare');
+    });
+
+    test('Linux and macOS: a folder already there under the old fixed name, which may not be deleted, is never unpacked into',
+        () async {
+      // Another account's folder, made first under the name the updater used
+      // (in a sticky shared folder it cannot be deleted: here a file held
+      // open in it stands for that on Windows; elsewhere the delete is tried
+      // and may succeed, so the folder's path is what is checked).
+      final install = p.join(tmp.path, 'shared', 'ZestSSH');
+      await Directory(install).create(recursive: true);
+      final theirs = Directory(p.join(tmp.path, 'shared', '.zestssh-update-3.0.1'))..createSync();
+      final planted = File(p.join(theirs.path, 'planted'))..writeAsStringSync('x');
+      final held = planted.openSync();
+      addTearDown(held.closeSync);
+      final into = <String>[];
+      final linux = AppUpdater(
+        tempRoot: tmp,
+        platform: UpdatePlatform.linux,
+        run: (exe, args) async {
+          into.add(args[3]);
+          File(p.join(args[3], 'zestssh')).writeAsStringSync('#!/bin/sh\n');
+          return ProcessResult(0, 0, '', '');
+        },
+      );
+      final archive = File(p.join(tmp.path, 'z.tar.gz'))..writeAsBytesSync(payload);
+      final prepared = await linux.prepare(info(), archive,
+          InstallTarget(platform: UpdatePlatform.linux, executable: p.join(install, 'zestssh'), installDir: install),
+          currentVersion: '3.0.0');
+      expect(into.single, isNot(theirs.path), reason: 'unpacked into a folder of its own');
+      expect(prepared.staged, into.single);
+      expect(prepared.arguments[3], into.single, reason: 'the helper moves only that folder into place');
+      expect(theirs.listSync().map((e) => p.basename(e.path)), ['planted'], reason: 'nothing put into theirs');
+
+      final bundle = p.join(tmp.path, 'shared2', 'ZestSSH.app');
+      await Directory(bundle).create(recursive: true);
+      final theirApp = Directory(p.join(tmp.path, 'shared2', '.ZestSSH-update-3.0.1.app'))..createSync();
+      final copiedTo = <String>[];
+      final mac = AppUpdater(
+        tempRoot: tmp,
+        platform: UpdatePlatform.macos,
+        run: (exe, args) async {
+          if (exe.endsWith('hdiutil') && args.first == 'attach') {
+            Directory(p.join(args[args.indexOf('-mountpoint') + 1], 'ZestSSH.app')).createSync(recursive: true);
+          }
+          if (exe.endsWith('ditto')) copiedTo.add(args[1]);
+          if (exe.endsWith('PlistBuddy')) return ProcessResult(0, 0, '3.0.1\n', '');
+          return ProcessResult(0, 0, '', '');
+        },
+      );
+      final dmg = File(p.join(tmp.path, 'z.dmg'))..writeAsBytesSync(payload);
+      final staged = (await mac.prepare(info(), dmg,
+              InstallTarget(platform: UpdatePlatform.macos, executable: p.join(bundle, 'Contents', 'MacOS', 'ZestSSH'), installDir: bundle),
+              currentVersion: '3.0.0'))
+          .staged!;
+      expect(copiedTo.single, staged);
+      expect(staged, isNot(theirApp.path));
+      expect(theirApp.listSync(), isEmpty);
     });
 
     test('Linux: an archive without the program is refused, and what was unpacked removed', () async {
@@ -512,7 +594,7 @@ void main() {
           InstallTarget(platform: UpdatePlatform.linux, executable: p.join(install, 'zestssh'), installDir: install),
           currentVersion: '3.0.0'));
       expect(f.code, ErrorCodes.updateInstallFailed);
-      expect(Directory(p.join(tmp.path, '.zestssh-update-3.0.1')).existsSync(), isFalse);
+      expect(tmp.listSync().where((e) => p.basename(e.path).startsWith('.zestssh-update-')), isEmpty);
     });
 
     test('macOS: the image attached read-only, the app copied beside the old one, its version checked, the image detached',
@@ -538,7 +620,10 @@ void main() {
       final target = InstallTarget(platform: UpdatePlatform.macos, executable: p.join(bundle, 'Contents', 'MacOS', 'ZestSSH'), installDir: bundle);
       final prepared = await updater.prepare(info(), dmg, target, currentVersion: '3.0.0');
       final mount = p.join(updater.workDir('3.0.1').path, 'mnt');
-      final staged = p.join(p.dirname(bundle), '.ZestSSH-update-3.0.1.app');
+      final staged = prepared.staged!;
+      expect(p.dirname(staged), p.dirname(bundle));
+      expect(p.basename(staged), allOf(startsWith('.ZestSSH-update-3.0.1-'), endsWith('.app')));
+      expect(Directory(staged).existsSync(), isTrue, reason: 'made new and empty for ditto to copy the app into');
       expect(ran[0].$1, '/usr/bin/hdiutil');
       expect(ran[0].$2, ['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount, dmg.path]);
       expect(ran[1].$1, '/usr/bin/ditto');
@@ -718,7 +803,202 @@ void main() {
     });
   });
 
+  // Updates downloaded in the background and installed as the app quits
+  // (lib/services/background_update.dart).
+  group('installed at quit', () {
+    test('Windows: /ONQUIT with the app\'s process id, never /RELAUNCH; silent, no message boxes, logged', () {
+      final args = windowsInstallerArgs(logPath: r'C:\U\setup.log', onQuitPid: 4242);
+      // Told not to close applications: with /CLOSEAPPLICATIONS the setup
+      // closed, by force, a ZestSSH opened again after it had looked for one.
+      expect(args, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS', '/FROMAPP', '/ONQUIT=4242', r'/LOG=C:\U\setup.log']);
+      expect(args, isNot(contains('/CLOSEAPPLICATIONS')));
+      expect(windowsInstallerArgs(logPath: 'l'), contains('/CLOSEAPPLICATIONS'), reason: 'Update and restart closes what is left of the app');
+      expect(windowsInstallerArgs(logPath: 'l'), isNot(contains('/NOCLOSEAPPLICATIONS')));
+      expect(windowsInstallerArgs(logPath: 'l', relaunch: true, onQuitPid: 1), isNot(contains('/RELAUNCH')),
+          reason: 'at quit nothing is opened, whatever else is asked');
+      expect(windowsInstallerArgs(logPath: 'l'), contains('/RELAUNCH'), reason: 'Update and restart as before');
+    });
+
+    test('retarget: the same files, the arguments for each way, this process\'s id', () async {
+      final updater = AppUpdater(tempRoot: tmp, platform: UpdatePlatform.windows, pid: 99);
+      final file = File(p.join(tmp.path, 'ZestSSH-3.0.1-Setup.exe'))..writeAsBytesSync(payload);
+      const target = InstallTarget(platform: UpdatePlatform.windows, executable: r'C:\Z\zestssh.exe', installDir: r'C:\Z');
+      final prepared = await updater.prepare(info(), file, target, currentVersion: '3.0.0', reopen: false);
+      final atQuit = updater.retarget(prepared, UpdateThen.atQuit);
+      expect(atQuit.arguments, contains('/ONQUIT=99'));
+      expect(atQuit.arguments, isNot(contains('/RELAUNCH')));
+      expect(atQuit.waitsForSetupLog, isFalse);
+      expect(atQuit.executable, prepared.executable);
+      expect(atQuit.checks.single.sha256, payloadSha);
+      final reopen = updater.retarget(prepared, UpdateThen.reopen);
+      expect(reopen.arguments, contains('/RELAUNCH'));
+      expect(reopen.waitsForSetupLog, isTrue);
+      expect(updater.retarget(prepared, UpdateThen.stay).arguments, isNot(contains('/RELAUNCH')));
+
+      for (final platform in [UpdatePlatform.linux, UpdatePlatform.macos]) {
+        final posix = AppUpdater(tempRoot: tmp, platform: platform, pid: 77);
+        final helper = PreparedUpdate(
+          version: '3.0.1',
+          platform: platform,
+          executable: '/bin/sh',
+          arguments: const ['/w/swap.sh', '12', '/opt/z', '/opt/.zestssh-update-3.0.1', '/w/swap.log', 'stay'],
+          logPath: '/w/swap.log',
+        );
+        expect(posix.retarget(helper, UpdateThen.atQuit).arguments,
+            ['/w/swap.sh', '77', '/opt/z', '/opt/.zestssh-update-3.0.1', '/w/swap.log', 'quit']);
+        expect(posix.retarget(helper, UpdateThen.reopen).arguments.last, 'open');
+        expect(posix.retarget(helper, UpdateThen.atQuit).waitsForSetupLog, isFalse);
+      }
+    });
+
+    test('a Windows copy that needs an administrator is said so (never installed at quit)', () {
+      final admin = AppUpdater(platform: UpdatePlatform.windows, windowsNeedsAdmin: (dir) => dir == r'C:\Program Files\ZestSSH');
+      expect(admin.needsAdmin(const InstallTarget(
+          platform: UpdatePlatform.windows, executable: r'C:\Program Files\ZestSSH\zestssh.exe', installDir: r'C:\Program Files\ZestSSH')), isTrue);
+      expect(admin.needsAdmin(const InstallTarget(
+          platform: UpdatePlatform.windows, executable: r'C:\U\ZestSSH\zestssh.exe', installDir: r'C:\U\ZestSSH')), isFalse);
+      expect(admin.needsAdmin(const InstallTarget(platform: UpdatePlatform.linux, executable: '/opt/z/zestssh', installDir: '/opt/z')), isFalse);
+    });
+
+    test('a download picked up again asks for the rest only, and the whole file is checked as one', () async {
+      final (updater, seen) = serving((r) async {
+        final range = r.headers['Range'];
+        if (range == null) return ok(payload);
+        final from = int.parse(range.substring('bytes='.length, range.length - 1));
+        return http.StreamedResponse(Stream.value(payload.sublist(from)), 206,
+            headers: {'content-range': 'bytes $from-${payload.length - 1}/${payload.length}'});
+      });
+      final dir = await updater.workDirFor('3.0.1');
+      File(p.join(dir.path, 'ZestSSH-3.0.1-Setup.exe.part')).writeAsBytesSync(payload.sublist(0, 700));
+      final file = await updater.download(info(), resume: true);
+      expect(seen.single.headers['Range'], 'bytes=700-');
+      expect(file.readAsBytesSync(), payload);
+    });
+
+    test('without resume, a part left behind is never used', () async {
+      final (updater, seen) = serving((r) async => ok(payload));
+      final dir = await updater.workDirFor('3.0.1');
+      File(p.join(dir.path, 'ZestSSH-3.0.1-Setup.exe.part')).writeAsBytesSync(utf8.encode('stale'));
+      await updater.download(info());
+      expect(seen.single.headers['Range'], isNull);
+    });
+
+    test('a part held that is not of the file (416, or a hash that differs) is deleted, never asked for again', () async {
+      final (updater, _) = serving((r) async => http.StreamedResponse(const Stream.empty(), 416));
+      final dir = await updater.workDirFor('3.0.1');
+      final part = File(p.join(dir.path, 'ZestSSH-3.0.1-Setup.exe.part'))..writeAsBytesSync(payload.sublist(0, 300));
+      final f = await failure(updater.download(info(), resume: true));
+      expect(f.code, ErrorCodes.updateFileMismatch);
+      expect(part.existsSync(), isFalse);
+
+      final (other, _) = serving((r) async => http.StreamedResponse(Stream.value(payload.sublist(300)), 206,
+          headers: {'content-range': 'bytes 300-${payload.length - 1}/${payload.length}'}));
+      final dir2 = await other.workDirFor('3.0.1');
+      final part2 = File(p.join(dir2.path, 'ZestSSH-3.0.1-Setup.exe.part'))..writeAsBytesSync(List.filled(300, 0x41));
+      expect((await failure(other.download(info(), resume: true))).code, ErrorCodes.updateFileMismatch);
+      expect(part2.existsSync(), isFalse);
+    });
+
+    test('a connection that drops with resume on keeps the part for the next start', () async {
+      Stream<List<int>> dropping() async* {
+        yield payload.sublist(0, 400);
+        throw http.ClientException('Connection closed');
+      }
+
+      final (updater, _) = serving((r) async => http.StreamedResponse(dropping(), 200, contentLength: payload.length));
+      final f = await failure(updater.download(info(), resume: true));
+      expect(f.code, ErrorCodes.updateDownloadFailed);
+      expect(File(p.join(updater.workDir('3.0.1').path, 'ZestSSH-3.0.1-Setup.exe.part')).lengthSync(), 400);
+    });
+
+    test('bytesPerSecond paces the download', () async {
+      final (updater, _) = serving((r) async => ok(payload));
+      final watch = Stopwatch()..start();
+      await updater.download(info(), bytesPerSecond: payload.length * 4);
+      expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(200), reason: 'a quarter of a second for the whole file');
+    });
+
+    test('a folder of an earlier run is taken up only where it is one this updater makes', () async {
+      final updater = AppUpdater(tempRoot: tmp, platform: UpdatePlatform.windows);
+      final made = await updater.workDirFor('3.0.1');
+      final again = AppUpdater(tempRoot: tmp, platform: UpdatePlatform.windows);
+      expect(again.adoptWorkDir('3.0.1', made.path), isTrue);
+      expect(again.workDir('3.0.1').path, made.path);
+      final elsewhere = Directory(p.join(tmp.path, 'x', 'zestssh-update-3.0.1-abc'))..createSync(recursive: true);
+      expect(AppUpdater(tempRoot: tmp).adoptWorkDir('3.0.1', elsewhere.path), isFalse, reason: 'not right in the root');
+      final otherName = Directory(p.join(tmp.path, 'mine'))..createSync();
+      expect(AppUpdater(tempRoot: tmp).adoptWorkDir('3.0.1', otherName.path), isFalse);
+      expect(AppUpdater(tempRoot: tmp).adoptWorkDir('3.0.2', made.path), isFalse, reason: 'another version\'s');
+    });
+
+    test('the setup script: /ONQUIT waits for that process, kills nothing, installs nothing where ZestSSH is open again',
+        () {
+      final iss = File('installer/zestssh_setup.iss').readAsStringSync().replaceAll('\r\n', '\n');
+      expect(updateSkippedMarkerFor(r'C:\T\setup.log'), r'C:\T\setup.log.skipped');
+      expect(iss, contains("SaveStringToFile(Copy(P, 6, Length(P) - 5) + '.skipped', Why + #13#10, False);"));
+      expect(iss, contains("if CompareText(Copy(ParamStr(I), 1, 8), '/ONQUIT=') = 0 then"));
+      expect(iss, contains("if (V[J] < '0') or (V[J] > '9') then"), reason: 'a process id is digits only');
+      // The app's own process waited for by its handle, a minute at most;
+      // a ZestSSH open again found by the mutex every one holds as it runs
+      // (no tasklist: started from a setup it can print nothing at all).
+      expect(iss, contains("function OpenProcess(Access: Cardinal; Inherit: BOOL; Pid: Cardinal): THandle;\n  external 'OpenProcess@kernel32.dll stdcall';"));
+      expect(iss, contains('if not ProcessGoneWithin(Pid, 60000) then'));
+      expect(iss, contains("if CheckForMutexes('{#AppMutex}') then\n  begin\n    MarkInstallAtQuitSkipped("));
+      final runner = File('windows/runner/single_instance.cpp').readAsStringSync();
+      final mutex = RegExp(r'#define AppMutex "([^"]+)"').firstMatch(iss)![1]!;
+      expect(runner, contains('constexpr wchar_t kMutexName[] = L"${mutex.replaceAll(r'\', r'\\')}";'),
+          reason: 'the name the release runner holds');
+      // Before the update-and-restart path, which waits for the app to quit.
+      final atQuit = iss.indexOf('if UpdateRequested() and IsInstallAtQuit() then');
+      final restart = iss.indexOf('if UpdateRequested() then\n  begin\n    Waited := 0;');
+      expect(atQuit, greaterThan(0));
+      expect(atQuit, lessThan(restart));
+      final body = iss.substring(iss.indexOf('function InstallAtQuitMayGoOn(): Boolean;'), iss.indexOf('function InitializeSetup(): Boolean;'));
+      expect(body, isNot(contains('taskkill')), reason: 'a quit-time install never ends a ZestSSH');
+      // Neither of the two places that end one runs at a quit-time install
+      // (test/installer/windows_setup_script_test.dart has the rest).
+      expect(iss, contains('function MayCloseTheApp(): Boolean;\nbegin\n  Result := not IsInstallAtQuit();'));
+      // And nothing opens the app: /RELAUNCH is never passed with /ONQUIT (IsUpdateRelaunch).
+      expect(iss, contains("Result := WizardSilent and HasParam('/RELAUNCH');"));
+    });
+  });
+
   group('the helper scripts', () {
+    for (final (name, script) in [('Linux', kLinuxSwapScript), ('macOS', kMacSwapScript)]) {
+      test('$name: quit leaves the app closed, and changes nothing where it runs again by then', () {
+        expect(script, contains('if [ "\$then" = "quit" ] && others_running; then'));
+        expect(script, contains(': >"\$log.skipped"'));
+        expect(script, contains('open_app() {\n  if [ "\$then" = "open" ]; then'));
+        expect(swapThenFor(UpdateThen.atQuit), 'quit');
+        expect(swapThenFor(UpdateThen.stay), 'stay');
+        expect(swapThenFor(UpdateThen.reopen), 'open');
+      });
+    }
+
+    for (final (name, script) in [('Linux', kLinuxSwapScript), ('macOS', kMacSwapScript)]) {
+      // A sleep that takes whole seconds only (POSIX, BusyBox built without
+      // fractions) fails at once on "0.5": the wait for the app ran its 120
+      // turns in a moment and gave up, the update never going in.
+      test('$name: the wait for the app works where sleep takes whole seconds only', () {
+        for (final line in script.split('\n')) {
+          if (!RegExp(r'sleep\s+\d*\.\d+').hasMatch(line)) continue;
+          expect(line.trim(), 'if sleep 0.5 2>/dev/null; then',
+              reason: 'a fraction of a second only where its failure is caught: $line');
+        }
+        // Half a second a turn where it can, else a whole second counted as
+        // two turns: a minute either way.
+        expect(
+            script,
+            contains('  if sleep 0.5 2>/dev/null; then\n'
+                '    tries=\$((tries + 1))\n'
+                '  else\n'
+                '    sleep 1\n'
+                '    tries=\$((tries + 2))\n'
+                '  fi\n'
+                'done\n'));
+      });
+    }
+
     for (final (name, script) in [('Linux', kLinuxSwapScript), ('macOS', kMacSwapScript)]) {
       test('$name: takes every value as an argument and uses it only in double quotes', () {
         expect(script, startsWith('#!/bin/sh\n'));

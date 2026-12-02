@@ -20,3 +20,15 @@
 "Connect via SSH" = "Connetti via SSH";
 "Opens ZestSSH and connects to a saved host." = "Apre ZestSSH e si connette a un host salvato.";
 "Run Snippet" = "Esegui snippet";
+"Run Workflow" = "Esegui workflow";
+"Runs a saved workflow in ZestSSH." = "Esegue un workflow salvato in ZestSSH.";
+"Workflow Name" = "Nome del workflow";
+"The name of a saved workflow" = "Il nome di un workflow salvato";
+"Workflow sent to ZestSSH" = "Workflow inviato a ZestSSH";
+"Run Command on Several Hosts" = "Esegui comando su più host";
+"Runs one command on several saved hosts in ZestSSH." = "Esegue un comando su più host salvati in ZestSSH.";
+"Hosts" = "Host";
+"The names of saved hosts, or their ids, separated by commas" = "I nomi degli host salvati, o i loro ID, separati da virgole";
+"All at Once" = "Tutti insieme";
+"Run on every host at the same time, or one after another" = "Esegui su tutti gli host contemporaneamente o uno dopo l’altro";
+"Run on Several Hosts" = "Esegui su più host";

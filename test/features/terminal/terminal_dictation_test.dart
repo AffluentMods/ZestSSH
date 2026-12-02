@@ -458,6 +458,16 @@ void main() {
           isFalse);
     });
 
+    // A session moved to a window of its own is in no tab of the main
+    // window: it stopped at the next change of the main window's tabs.
+    test('a session a terminal window of its own shows is on the screen there, whatever tab is in front here', () {
+      final tab = WorkTab(paneTree: PaneLeaf.single(sessionId: 's1'));
+      expect(dictationSessionShown(tab, 's9', inWindows: const {'s9'}), isTrue);
+      expect(dictationSessionShown(null, 's9', inWindows: const {'s9'}), isTrue);
+      expect(dictationSessionShown(tab, 's8', inWindows: const {'s9'}), isFalse);
+      expect(dictationSessionShown(tab, 's1', inWindows: const {'s9'}), isTrue);
+    });
+
     test('what says the recogniser cannot listen at all, and what only ends one listening', () {
       for (final e in [
         'error_permission',

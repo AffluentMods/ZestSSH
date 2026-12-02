@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -15,12 +14,10 @@ import 'package:zestssh/app.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/orchards/setup/setup_command_host.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
-import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/ui/windows/secondary_window_app.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/idle_lock_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
-import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/services/store_handover_start.dart';
 import 'package:zestssh/services/deep_link_service.dart';
 import 'package:zestssh/services/demo_seed.dart';
@@ -28,6 +25,10 @@ import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/features/screens/window/screen_window_app.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
 import 'package:zestssh/features/screens/window/screen_windows.dart';
+import 'package:zestssh/features/terminal_windows/terminal_window_app.dart';
+import 'package:zestssh/features/terminal_windows/terminal_window_protocol.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows_app_host.dart';
 import 'package:zestssh/features/tickets/pointer_seen.dart';
 import 'package:zestssh/services/multi_window_service.dart';
 import 'package:zestssh/services/notification_service.dart';
@@ -38,9 +39,6 @@ import 'package:zestssh/services/settings_service.dart';
 import 'package:zestssh/services/vault_slot_service.dart';
 import 'package:zestssh/services/shortcut_service.dart';
 import 'package:zestssh/services/tray_service.dart';
-import 'package:zestssh/theme/app_colors.dart';
-import 'package:zestssh/providers/terminal_providers.dart';
-import 'package:xterm/xterm.dart' as xterm;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:zestssh/services/window_service.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
@@ -49,12 +47,10 @@ import 'package:zestssh/ui/screens/editor/editor_windows.dart';
 import 'package:zestssh/ui/windows/editor_window.dart';
 import 'package:zestssh/router/router.dart' show routerProvider;
 import 'package:zestssh/theme/terminal_themes.dart';
-import 'package:zestssh/ui/screens/desktop/detached_terminal_window.dart';
 import 'package:zestssh/ui/screens/error/database_error_screen.dart';
 import 'package:zestssh/ui/screens/error/migration_error_screen.dart';
 import 'package:zestssh/ui/screens/error/startup_error_screen.dart';
 import 'package:zestssh/ui/widgets/broken_widget_notice.dart';
-import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/services/migration_backup_service.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/leftover_copies.dart';
@@ -62,7 +58,6 @@ import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/utils/redactor.dart';
-import 'package:zestssh/utils/utf8_chunks.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
 import 'package:zestssh/services/profiles/mac_keychain.dart' show KeychainAccessDenied;
 import 'package:zestssh/services/profiles/profile_boot.dart';
@@ -73,7 +68,6 @@ import 'package:zestssh/services/platform_licences.dart';
 import 'package:zestssh/ui/screens/error/mac_keychain_update_screen.dart';
 import 'package:zestssh/ui/screens/error/moving_data_screen.dart';
 import 'package:zestssh/services/app_instance_lock.dart';
-import 'package:zestssh/utils/after_next_frame.dart';
 
 /// Global [ProviderContainer] shared between the main window and all
 /// secondary (detached terminal) windows. Because `desktop_multi_window`
@@ -82,8 +76,9 @@ import 'package:zestssh/utils/after_next_frame.dart';
 /// state (active sessions, settings, etc.) as the main window.
 ProviderContainer? _sharedContainer;
 
-/// Deep link URI passed via command-line args (e.g. Windows URL protocol).
-Uri? _launchDeepLink;
+/// Deep link passed via command-line args (e.g. Windows URL protocol), as it
+/// came.
+String? _launchDeepLink;
 
 /// What followed "admin" on the command line (3.0: the setup file
 /// from a terminal), kept until the app is up and runs it.
@@ -114,10 +109,13 @@ void main(List<String> args) {
       return;
     }
 
-    // Check for zestssh:// deep link URL (e.g. OAuth callback)
+    // A link the app was started with (Windows and Linux hand it over on
+    // the command line): zestssh://, or ssh:// (5.0, a host to type into
+    // Quick connect). Kept as it came, and read as strictly as any link
+    // once handed over (DeepLinkService.injectLinkText).
     for (final arg in args) {
-      if (arg.startsWith('zestssh://')) {
-        _launchDeepLink = Uri.tryParse(arg);
+      if (DeepLinkService.isLinkArgument(arg)) {
+        _launchDeepLink = arg;
         break;
       }
     }
@@ -508,7 +506,7 @@ void _runMainWindow() {
     await DeepLinkService.init();
     // Inject command-line deep link (e.g. Windows URL protocol cold start)
     if (_launchDeepLink != null) {
-      DeepLinkService.injectLink(_launchDeepLink!);
+      DeepLinkService.injectLinkText(_launchDeepLink!);
       _launchDeepLink = null;
     }
     if (isMobilePlatform) {
@@ -538,9 +536,6 @@ void _runMainWindow() {
     // Set up method handler on the main window to receive calls from
     // secondary (detached) windows (e.g. reattach, window close events).
     if (isDesktopPlatform) {
-      // Track active terminal bridges: sessionId → (windowId, subscription)
-      final Map<String, (int, StreamSubscription)> terminalBridges = {};
-
       // What a window of the app's own asks the main window: from a window of
       // the plugin's (its own engine) over the channel, and from a window this
       // engine draws as a view (view_windows.dart) straight here.
@@ -551,8 +546,8 @@ void _runMainWindow() {
             return _sharedContainer!.read(isAppLockedProvider) ? '1' : '0';
 
           case 'activity':
-            // Someone is working in a pop-out window: not idle.
-            _sharedContainer!.read(idleClockProvider).touch();
+            // Someone is working in a pop-out window: not idle (not while locked: its cover takes the input).
+            if (!_sharedContainer!.read(isAppLockedProvider)) _sharedContainer!.read(idleClockProvider).touch();
             EditorWindows.instance.touched(fromWindowId);
             return '';
 
@@ -574,88 +569,21 @@ void _runMainWindow() {
           case final String method when method.startsWith('screenWindow'):
             return await ScreenWindows.instance.handle(method, call.arguments, fromWindowId) ?? '';
 
+          // A terminal window: what its person types, its tabs going back
+          // or elsewhere, hosts opened in it
+          // (lib/features/terminal_windows/terminal_windows.dart).
+          case final String method when method.startsWith(kTermWindowPrefix):
+            return await TerminalWindows.instance.handle(method, call.arguments, fromWindowId) ?? '';
+
           case final String method when method.startsWith('editor'):
             return await EditorWindows.instance.handle(method, call.arguments, fromWindowId) ?? '';
 
-          case 'startTerminalBridge':
-            try {
-              final data =
-                  jsonDecode(call.arguments as String) as Map<String, dynamic>;
-              final sessionId = data['sessionId'] as String;
-              final targetWindowId = data['targetWindowId'] as int;
-
-              final sessions =
-                  _sharedContainer!.read(activeSessionsProvider);
-              final session = sessions[sessionId];
-              if (session?.session?.shell != null) {
-                final shell = session!.session!.shell;
-                final sub = shell.stdout.listen((bytes) {
-                  try {
-                    DesktopMultiWindow.invokeMethod(
-                      targetWindowId,
-                      'terminalOutput',
-                      base64Encode(bytes),
-                    );
-                  } catch (e) {
-                    AppLogger.error('Terminal bridge output failed: $e');
-                  }
-                });
-                terminalBridges[sessionId] = (targetWindowId, sub);
-                AppLogger.info(
-                  'Terminal bridge started: $sessionId → window $targetWindowId',
-                );
-              }
-            } catch (e) {
-              AppLogger.error('Failed to start terminal bridge', e);
-            }
-
-          case 'terminalInput':
-            // Nothing is typed into a session while the app is locked.
-            if (_sharedContainer!.read(isAppLockedProvider)) return '';
-            try {
-              final data =
-                  jsonDecode(call.arguments as String) as Map<String, dynamic>;
-              final sessionId = data['sessionId'] as String;
-              final inputBytes =
-                  base64Decode(data['data'] as String);
-              _sharedContainer!.read(activeSessionsProvider.notifier).sendInput(sessionId, inputBytes);
-            } catch (e) {
-              AppLogger.error('Failed to forward terminal input', e);
-            }
-
-          case 'reattachSession':
-            try {
-              final data =
-                  jsonDecode(call.arguments as String) as Map<String, dynamic>;
-              final sessionId = data['sessionId'] as String?;
-              if (sessionId != null) {
-                final bridge = terminalBridges.remove(sessionId);
-                bridge?.$2.cancel();
-                MultiWindowService.instance.handleMethodCall(
-                  'requestReattach',
-                  jsonEncode({'sessionId': sessionId}),
-                  fromWindowId,
-                );
-                afterNextFrame((_) {
-                  final focused = FocusManager.instance.primaryFocus;
-                  if (focused != null) {
-                    focused.unfocus();
-                    Future.delayed(const Duration(milliseconds: 100), () {
-                      focused.requestFocus();
-                    });
-                  }
-                });
-              }
-            } catch (e) {
-              AppLogger.error('Failed to reattach session', e);
-            }
-
           default:
-            MultiWindowService.instance.handleMethodCall(
-              call.method,
-              call.arguments,
-              fromWindowId,
-            );
+            // Nothing else is a window's to ask. (The windows that bridged a
+            // session's output and typed into a session by its id, the old
+            // tear-off, are gone: a terminal window speaks only for the
+            // sessions it shows, lib/features/terminal_windows.)
+            AppLogger.warning('A window asked for something unknown (window $fromWindowId)');
         }
         return '';
       }
@@ -664,10 +592,10 @@ void _runMainWindow() {
       ViewWindows.instance.mainCall =
           (method, arguments, from) => onWindowCall(MethodCall(method, arguments), from);
 
-      // A tab moved into the main window's editor from a window of its own
-      // joins its tabs (3.4.1); the windows of their own keep their drafts
-      // in this profile's databases.
+      // A tab moved into the main window's editor joins its tabs; the windows of their own keep their
+      // drafts in this profile's databases, and wait for the unlock while the app is locked.
       EditorWindows.instance
+        ..locked = (() => _sharedContainer!.read(isAppLockedProvider))
         ..takeIntoMain = (doc) async {
           // Below the app's navigator, where its questions and notices show.
           final navigator = _sharedContainer!.read(routerProvider).routerDelegate.navigatorKey.currentState;
@@ -688,17 +616,29 @@ void _runMainWindow() {
 
       // Recording mode reaches the editor's windows of their own as it
       // changes, and they mask as this window does (security review 3.4.1, L3).
-      Redactor.instance.onChanged = () => unawaited(EditorWindows.instance.broadcastRecording());
+      // The terminal windows' tabs name their hosts as recording mode shows
+      // them here.
+      Redactor.instance.onChanged = () {
+        unawaited(EditorWindows.instance.broadcastRecording());
+        TerminalWindows.instance.refresh();
+      };
 
-      // Pop-out windows cover themselves while the app is locked (3.0):
-      // each hears every change.
+      // The terminal windows show sessions of this window's
+      // (lib/features/terminal_windows).
+      TerminalWindows.instance.host = TerminalWindowsAppHost(_sharedContainer!);
+
+      // Pop-out windows cover themselves while the app is locked (3.0): each
+      // hears every change. And the tray's menu names no host meanwhile.
       _sharedContainer!.listen<bool>(
-        isAppLockedProvider,
-        (_, locked) {
+        isAppLockedProvider, (_, locked) {
           unawaited(MultiWindowService.instance.broadcastAppLock(locked));
           ViewWindows.instance.locked.value = locked;
+          TerminalWindows.instance.refresh();
+          TrayService.instance?.setLocked(locked);
         },
       );
+      // (The listener hears changes only: an app that starts locked says so too.)
+      TrayService.instance?.setLocked(_sharedContainer!.read(isAppLockedProvider));
 
       // On Windows a remote screen's window of its own is a view of this
       // engine (view_windows.dart): no second engine to race this one in the
@@ -707,10 +647,13 @@ void _runMainWindow() {
         final container = _sharedContainer!;
         ViewWindows.instance
           ..locked.value = container.read(isAppLockedProvider)
-          ..onActivity = () => container.read(idleClockProvider).touch();
+          ..onActivity = () { if (!container.read(isAppLockedProvider)) container.read(idleClockProvider).touch(); };
         final views = ViewWindowsBackend();
         ScreenWindows.instance.backend = views;
         EditorWindows.instance.backend = views;
+        TerminalWindows.instance
+          ..backend = views
+          ..frameOf = ViewWindows.instance.frame;
       }
     }
 
@@ -766,10 +709,6 @@ Future<void> Function()? _setAsideAndStart() {
   };
 }
 
-/// Buffer for terminal output that arrives before the standalone child
-/// window's widget tree is ready to consume it.
-final List<String> _earlyTerminalOutput = [];
-
 /// In a pop-out window: whether the app is locked, as the main window last
 /// said (3.0).
 final ValueNotifier<bool> _popOutLocked = ValueNotifier<bool>(false);
@@ -779,11 +718,13 @@ void _popOutActivity() {
   unawaited(DesktopMultiWindow.invokeMethod(0, 'activity').catchError((Object _) => null));
 }
 
-/// Run a secondary (detached terminal) window.
+/// Runs a window of the app's own in its own engine: the file editor's, a
+/// remote screen's or the terminals' (macOS and Linux; on Windows they are
+/// views of the main window's engine, view_windows.dart).
 ///
 /// Called when `desktop_multi_window` spawns a new window. The [windowId]
-/// identifies this window and [args] contains the JSON payload with the
-/// session ID and connection label.
+/// identifies this window and [args] holds the JSON payload, whose `type`
+/// says which it is.
 void _runSecondaryWindow(int windowId, List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   // Its own engine, in the same process. It reads no secret today; if it ever
@@ -792,31 +733,17 @@ void _runSecondaryWindow(int windowId, List<String> args) {
   // Fire-and-forget: file logging will be ready shortly after
   AppLogger.init();
 
-  // Parse the JSON arguments passed by MultiWindowService.detachSession()
-  String sessionId = '';
-  String connectionLabel = '';
-  String? localeName;
-  Object? themeJson;
-  int? accent;
-  Map<String, dynamic>? paneTreeJson;
+  // What the main window handed this window as it opened it.
   Map<String, dynamic>? editorPayload;
+  Map<String, dynamic>? terminalPayload;
   Map<String, dynamic>? screenRaw;
   ScreenWindowPayload? screenPayload;
-  var copyOnSelect = true;
-  String? shortcuts;
 
   if (args.length >= 2) {
     try {
       final payload = jsonDecode(args[1]) as Map<String, dynamic>;
-      sessionId = payload['sessionId'] as String? ?? '';
-      connectionLabel = payload['connectionLabel'] as String? ?? '';
-      localeName = payload['locale'] as String?;
-      themeJson = payload['theme'];
-      accent = payload['accent'] as int?;
-      paneTreeJson = payload['paneTree'] as Map<String, dynamic>?;
-      copyOnSelect = payload['copyOnSelect'] as bool? ?? true;
-      shortcuts = payload['shortcuts'] as String?;
       if (payload['type'] == 'editor') editorPayload = payload;
+      if (payload['type'] == kTerminalWindowType) terminalPayload = payload;
       if (payload['type'] == kScreenWindowType) {
         screenRaw = payload;
         screenPayload = ScreenWindowPayload.fromJson(payload);
@@ -826,26 +753,13 @@ void _runSecondaryWindow(int windowId, List<String> args) {
     }
   }
 
-  AppLogger.info(
-    'Secondary window $windowId starting for session $sessionId '
-    '($connectionLabel)',
-  );
+  AppLogger.info('Secondary window $windowId starting');
 
-  // Set up method handler for inter-window communication.
-  // In the shared-container path, forward to MultiWindowService.
-  // In the standalone path (_sharedContainer == null), only handle
-  // basic commands - MultiWindowService is useless in a separate isolate.
-  // Also buffer 'terminalOutput' calls that arrive before the widget tree
-  // is ready, so scrollback content is not lost.
+  // What the main window says to this window (another window of the app's is not heard: it would lift the cover).
   DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
-    switch (call.method) {
+    switch (fromWindowId == kMainWindowId ? call.method : '') {
       case 'appLock':
         _popOutLocked.value = call.arguments == '1';
-
-      case 'terminalOutput':
-        // Buffer terminal data that arrives before the widget is ready.
-        // The _StandaloneDetachedWindow will drain this buffer on init.
-        _earlyTerminalOutput.add(call.arguments as String);
 
       case 'close':
         // Main window requested this window to close
@@ -862,27 +776,10 @@ void _runSecondaryWindow(int windowId, List<String> args) {
         // the main window's recording mode as it changed.
         return await answerEditorWindowCall(windowId, call.method, call.arguments) ?? '';
 
-      case 'acceptSession':
-      case 'requestReattach':
-        // Only forward to MultiWindowService when the shared container
-        // is available (same isolate). In a standalone child window the
-        // singleton is a fresh empty instance and cannot do anything useful.
-        if (_sharedContainer != null) {
-          MultiWindowService.instance.handleMethodCall(
-            call.method,
-            call.arguments,
-            fromWindowId,
-          );
-        }
+      case final String method when method.startsWith(kTermWindowPrefix):
+        // What the main window passes on of the sessions this window shows.
+        return await answerTerminalWindowCall(windowId, method, call.arguments, from: fromWindowId) ?? '';
 
-      default:
-        if (_sharedContainer != null) {
-          MultiWindowService.instance.handleMethodCall(
-            call.method,
-            call.arguments,
-            fromWindowId,
-          );
-        }
     }
     return '';
   });
@@ -918,6 +815,38 @@ void _runSecondaryWindow(int windowId, List<String> args) {
     return;
   }
 
+  // Terminals in a window of their own: each session's screen and what its
+  // terminal is given come from the main window, which owns the session,
+  // and what is typed here goes back to it.
+  final terminals = terminalPayload;
+  if (terminals != null) {
+    // A terminal's text input in a window's first frames can find no view yet:
+    // harmless, and not said (as for the windows below).
+    FlutterError.onError = (details) {
+      final msg = details.exceptionAsString();
+      if (msg.contains('view ID is null') || msg.contains('no client is set')) return;
+      FlutterError.presentError(details);
+    };
+    runZonedGuarded(() {
+      runApp(terminalWindowApp(
+        windowId: windowId,
+        payload: terminals,
+        backend: const PluginEditorWindowBackend(),
+        locked: _popOutLocked,
+        onActivity: _popOutActivity,
+      ));
+      unawaited(DesktopMultiWindow.invokeMethod(0, 'appLockState').then((locked) {
+        _popOutLocked.value = locked == '1';
+      }).catchError((Object _) {/* the main window answers the next change */}));
+    }, (error, stack) {
+      final msg = error.toString();
+      // (A text input error of a window's first frames, as below.)
+      if (msg.contains('view ID is null') || msg.contains('no client is set')) return;
+      AppLogger.error('Terminal window unhandled error', error, stack);
+    });
+    return;
+  }
+
   if (editorPayload != null) {
     final editor = editorPayload;
     runZonedGuarded(() {
@@ -939,85 +868,14 @@ void _runSecondaryWindow(int windowId, List<String> args) {
     return;
   }
 
-  // Suppress harmless Flutter text input errors in child windows.
-  // The xterm TerminalView may try to register a text input client before
-  // the view is ready, producing "view ID is null" PlatformExceptions.
-  FlutterError.onError = (details) {
-    final msg = details.exceptionAsString();
-    if (msg.contains('view ID is null') || msg.contains('no client is set')) {
-      return; // Suppress harmless Flutter text input errors in child windows
-    }
-    FlutterError.presentError(details);
-  };
-
-  // desktop_multi_window creates child windows in a SEPARATE Dart isolate
-  // on Windows, so the global _sharedContainer is NOT available. The child
-  // window gets its own widget tree with its own state.
-  //
-  // Terminal I/O is forwarded via method channels (bidirectional):
-  //   Main → Child: 'terminalOutput' with base64-encoded bytes
-  //   Child → Main: 'terminalInput' with base64-encoded bytes
-  //   Child → Main: 'reattachSession' to return session to main window
-  //
-  // The native C++ routing layer (MultiWindowManager::HandleWindowChannelCall)
-  // supports both directions - it looks up the target window and forwards.
-  //
-  // If the shared container IS available (future platforms may share
-  // isolates), use it directly for full provider access.
-  if (_sharedContainer != null) {
-    runApp(
-      UncontrolledProviderScope(
-        container: _sharedContainer!,
-        child: secondaryWindowApp(
-          // A title that names no host, as the window's own (see
-          // MultiWindowService.detachSession): it was the connection's name.
-          title: 'ZestSSH',
-          localeName: localeName,
-          theme: themeJson,
-          accent: accent,
-          home: DetachedTerminalWindow(
-            sessionId: sessionId,
-            connectionLabel: connectionLabel,
-            windowId: windowId,
-            paneTreeJson: paneTreeJson,
-          ),
-        ),
-      ),
-    );
-  } else {
-    // Separate isolate - run a standalone detached shell with method
-    // channel bridge for terminal data.
-    // Wrap in runZonedGuarded to catch async PlatformExceptions from
-    // the child window's text input system (view ID is null errors).
-    runZonedGuarded(() {
-      runApp(
-        secondaryWindowApp(
-          // A title that names no host (as above).
-          title: 'ZestSSH',
-          localeName: localeName,
-          theme: themeJson,
-          accent: accent,
-          home: _StandaloneDetachedWindow(
-            sessionId: sessionId,
-            connectionLabel: connectionLabel,
-            windowId: windowId,
-            copyOnSelect: copyOnSelect,
-            shortcuts: shortcuts,
-          ),
-        ),
-      );
-    }, (error, stack) {
-      final msg = error.toString();
-      if (msg.contains('view ID is null') ||
-          msg.contains('no client is set')) {
-        return; // Suppress harmless text input errors in child window
-      }
-      AppLogger.error('Child window unhandled error', error, stack);
-    });
-  }
+  // A payload that names no window this app opens (the tear-off's detached
+  // terminal was the last resort here, and nothing opens one any more): the
+  // window goes.
+  AppLogger.warning('Secondary window $windowId: nothing to show for its payload; closing it');
+  unawaited(WindowController.fromWindowId(windowId).close().catchError((Object _) {}));
 }
 
-/// Migrate legacy Prometheus credentials from plaintext SharedPreferences
+/// Migrate legacy Prometheus credentials/// Migrate legacy Prometheus credentials from plaintext SharedPreferences
 /// to encrypted FlutterSecureStorage.
 ///
 /// Before the PrometheusSecureSettings migration, bearer tokens, basic auth
@@ -1068,245 +926,5 @@ Future<void> _migrateLegacyPrometheusCredentials(
     // Migration failure is non-fatal - the legacy values remain in
     // SharedPreferences and will be migrated on the next launch.
     AppLogger.warning('Prometheus credential migration failed (non-fatal): $e');
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// Standalone detached window - runs in a separate Dart isolate.
-// Communicates with the main window via method channels for terminal I/O.
-// ═══════════════════════════════════════════════════════════════════════
-
-class _StandaloneDetachedWindow extends StatefulWidget {
-  final String sessionId;
-  final String connectionLabel;
-  final int windowId;
-
-  /// What the main window handed it of a person's settings: it reads none
-  /// itself, as they are in the profile's database.
-  final bool copyOnSelect;
-  final String? shortcuts;
-
-  const _StandaloneDetachedWindow({
-    required this.sessionId,
-    required this.connectionLabel,
-    required this.windowId,
-    required this.copyOnSelect,
-    this.shortcuts,
-  });
-
-  @override
-  State<_StandaloneDetachedWindow> createState() =>
-      _StandaloneDetachedWindowState();
-}
-
-class _StandaloneDetachedWindowState extends State<_StandaloneDetachedWindow> {
-  late final xterm.Terminal _terminal;
-  late final xterm.TerminalController _controller;
-  bool _connected = false;
-  bool _reattachSent = false;
-  // Copy-on-select (PuTTY style). This window runs in a SEPARATE isolate with
-  // no Riverpod container: the main window hands it the setting.
-  late bool _copyOnSelect;
-  // The keys Settings binds copy and paste to (terminalKeys), handed as well.
-  ShortcutBindings? _bindings;
-  final _copyOnRelease = CopyOnRelease();
-  // The session's output comes in pieces that can cut a character in two:
-  // one decoder for all of it puts such a character together.
-  final _utf8 = Utf8Chunks();
-
-  @override
-  void initState() {
-    super.initState();
-    _terminal = xterm.Terminal(maxLines: 5000);
-    _controller = xterm.TerminalController();
-    _copyOnSelect = widget.copyOnSelect;
-    _bindings = ShortcutBindings.fromRaw(widget.shortcuts);
-    // Forward keyboard input to the main window via method channel
-    _terminal.onOutput = (data) => _sendInput(data);
-    _setupMethodChannel();
-
-    // Drain any terminal output that arrived before the widget was ready.
-    // The initial method handler in _runSecondaryWindow buffers these.
-    if (_earlyTerminalOutput.isNotEmpty) {
-      for (final encoded in _earlyTerminalOutput) {
-        final data = base64Decode(encoded);
-        _terminal.write(_utf8.decode(data));
-      }
-      _earlyTerminalOutput.clear();
-      _connected = true;
-    }
-  }
-
-  /// PuTTY-style copy on highlight: when a drag-select finishes, copy the
-  /// selection and clear the highlight. A mouse's alone, never at a right
-  /// click's release ([CopyOnRelease]).
-  void _maybeCopySelection(PointerUpEvent event) {
-    if (!_copyOnRelease.up(event) || !_copyOnSelect) return;
-    copySelectionAndClear(_terminal, _controller);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    // Notify the main window that this session should be reattached.
-    // Guard against double-send if the close button already sent it.
-    if (!_reattachSent) {
-      _reattachSent = true;
-      try {
-        DesktopMultiWindow.invokeMethod(
-          0, // main window
-          'reattachSession',
-          jsonEncode({'sessionId': widget.sessionId}),
-        );
-      } catch (e) {
-        AppLogger.warning('Failed to send reattachSession on dispose: $e');
-      }
-    }
-    super.dispose();
-  }
-
-  void _setupMethodChannel() {
-    // This REPLACES the handler set in _runSecondaryWindow, so it must
-    // handle ALL methods the child window needs (not just terminal I/O).
-    //
-    // This runs in a standalone child window (separate isolate on Windows),
-    // so we must NOT call any singletons (MultiWindowService, WindowService)
-    // that belong to the main window's isolate.
-    DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
-      switch (call.method) {
-        case 'terminalOutput':
-          // Receive terminal output from main window
-          final data = base64Decode(call.arguments as String);
-          _terminal.write(_utf8.decode(data));
-          if (!_connected && mounted) {
-            setState(() => _connected = true);
-          }
-
-        case 'close':
-          WindowController.fromWindowId(widget.windowId).close();
-
-        case 'acceptSession':
-        case 'requestReattach':
-        default:
-          // In the standalone child window we cannot forward to
-          // MultiWindowService - it's a separate isolate with a fresh
-          // empty singleton. Silently ignore unrecognized methods.
-          break;
-      }
-      return '';
-    });
-  }
-
-  void _sendInput(String data) {
-    if (data.isEmpty) return;
-    try {
-      DesktopMultiWindow.invokeMethod(
-        0, // main window
-        'terminalInput',
-        jsonEncode({
-          'sessionId': widget.sessionId,
-          'data': base64Encode(utf8.encode(data)),
-        }),
-      );
-    } catch (e) {
-      AppLogger.warning('Failed to send terminal input to main window: $e');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Column(
-        children: [
-          // Title bar
-          Container(
-            height: 42,
-            color: const Color(0xFF161619),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _connected ? Colors.green : Colors.orange,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  widget.connectionLabel,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w500,
-                    fontSize: 13,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(LucideIcons.x, size: 16),
-                  color: Colors.white54,
-                  tooltip: gl10n.mainAppCloseReturnToMain,
-                  onPressed: () {
-                    // Explicitly send reattach before closing so the
-                    // main window gets notified even if dispose doesn't
-                    // fire reliably on all platforms.
-                    if (!_reattachSent) {
-                      _reattachSent = true;
-                      try {
-                        DesktopMultiWindow.invokeMethod(
-                          0, // main window
-                          'reattachSession',
-                          jsonEncode({'sessionId': widget.sessionId}),
-                        );
-                      } catch (_) {}
-                    }
-                    WindowController.fromWindowId(widget.windowId).close();
-                  },
-                ),
-              ],
-            ),
-          ),
-          // Terminal
-          Expanded(
-            child: _connected
-                ? Listener(
-                    onPointerDown: _copyOnRelease.down,
-                    onPointerUp: _maybeCopySelection,
-                    child: xterm.TerminalView(
-                      _terminal,
-                      controller: _controller,
-                      autofocus: false,
-                      // A terminal's own keys, as every terminal has them
-                      // (terminalKeys); this window has no settings to ask
-                      // with, so a paste goes in as it is.
-                      shortcuts: terminalKeys(
-                        paste: () => pasteClipboardAsIs(context, _terminal),
-                        bindings: _bindings,
-                        selected: () => _controller.selection != null,
-                      ),
-                      onKeyboardPaste: (text) => pasteTextAsIs(context, _terminal, text),
-                    ),
-                  )
-                : Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(
-                          color: AppColors.orangeLight,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          gl10n.mainAppConnectingToTerminal,
-                          style: const TextStyle(color: Colors.white54),
-                        ),
-                      ],
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
   }
 }

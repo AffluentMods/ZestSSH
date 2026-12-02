@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/settings_service.dart';
 import 'package:zestssh/services/sync_data_service.dart';
 
@@ -152,13 +153,17 @@ void main() {
     await key(b, 'k-2', 'publicKey');
     final blob = await b.data.gatherAll();
     blob['secrets'] = {
-      'k-1': {'privateKey': 'PEM 1', 'certificate': 'not base64 at all!', 'passphrase': 'p' * 4097},
-      'k-2': {'privateKey': 'PEM 2', 'certificate': base64.encode(List.filled(48 * 1024 + 1, 7)), 'passphrase': 'p' * 4096},
+      'k-1': {'privateKey': 'PEM 1', 'certificate': 'not base64 at all!', 'passphrase': 'p' * (kMaxIdentitySecretLength + 1)},
+      'k-2': {'privateKey': 'PEM 2', 'certificate': base64.encode(List.filled(48 * 1024 + 1, 7)), 'passphrase': 'p' * 4097},
     };
     final result = await b.data.restoreAll(blob);
     expect(result.success, isTrue);
     expect(secretsOf(b, 'k-1'), {'key': 'PEM 1'});
-    expect(secretsOf(b, 'k-2'), {'key': 'PEM 2', 'passphrase': 'p' * 4096}, reason: 'a certificate over 64 KB as base64');
+    // A passphrase the editor accepts (longer than 4 KB) comes back whole.
+    expect(secretsOf(b, 'k-2'), {'key': 'PEM 2', 'passphrase': 'p' * 4097}, reason: 'a certificate over 64 KB as base64');
+    // A backup's restore names both keys as without a secret, never quietly.
+    final restored = await b.data.restoreAll(blob, asBackup: true);
+    expect(restored.secretsOwed, {'identities/k-1', 'identities/k-2'});
   });
 
   test("a blob of an older version, without them, leaves this device's own as they are", () async {

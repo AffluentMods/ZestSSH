@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
+import 'package:zestssh/services/hardware_backed_vault.dart';
 import 'package:zestssh/services/security_lock_service.dart';
 import 'package:zestssh/services/vault_slot_service.dart';
 
@@ -20,6 +23,26 @@ class _StoppedAfterTurningOff extends VaultSlotService {
     await super.disableLock(dbKeyHex);
     throw StateError('the app was stopped here');
   }
+}
+
+/// A hardware-backed key kept in memory, counting each time it is read (on a phone, each read is a
+/// prompt for the device's own sign-in).
+class _Hardware implements HardwareBackedVault {
+  Uint8List? key;
+  int reads = 0;
+
+  @override
+  Future<bool> isAvailable() async => true;
+  @override
+  Future<Uint8List> generateAndStore() async => key = Uint8List.fromList(List.filled(32, 9));
+  @override
+  Future<Uint8List> read() async {
+    reads++;
+    return key!;
+  }
+
+  @override
+  Future<void> delete() async => key = null;
 }
 
 /// With the encrypting lock on, the PIN is checked against the vault's own
@@ -72,6 +95,75 @@ void main() {
     expect(await service.verifyPin('482916'), isFalse);
 
     await lock.disableEncryptingLock('482915');
+    expect(await storage.read(key: pinHash), isNotNull);
+    expect(await service.verifyPin('482915'), isTrue);
+    expect(await service.verifyPin('482916'), isFalse);
+  });
+
+  // Turning the encrypting lock off unwrapped the vault with the PIN it was
+  // given, outside the count the lock screen keeps: a wrong PIN there was not
+  // counted, and during a wait a right one still turned the lock off.
+  test('wrong PINs as the encrypting lock is turned off count toward the wait, as at the lock screen', () async {
+    SharedPreferences.setMockInitialValues(const {});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    ProviderContainer started() {
+      final c = ProviderContainer(overrides: [sharedPreferencesProvider.overrideWithValue(prefs)]);
+      addTearDown(c.dispose);
+      c.read(databaseSessionProvider.notifier).seed(db);
+      return c;
+    }
+
+    final before = started();
+    await before.read(securityLockServiceProvider).setPin('482915');
+    await before.read(isAppLockedProvider.notifier).enableEncryptingLock(pin: '482915');
+    // The app started again after eight wrong PINs at the lock screen.
+    await storage.write(key: 'pin_failed_attempts', value: '8');
+    final container = started();
+    final service = container.read(securityLockServiceProvider);
+    final lock = container.read(isAppLockedProvider.notifier);
+
+    await expectLater(lock.disableEncryptingLock('000000'), throwsA(isA<VaultLockedException>()));
+    expect(service.failedAttempts, 9, reason: 'counted as a wrong PIN at the lock screen is');
+    expect(service.isLockedOut, isFalse);
+    await expectLater(lock.disableEncryptingLock('000001'), throwsA(isA<VaultLockedException>()));
+    expect(service.failedAttempts, 10);
+    expect(service.isLockedOut, isTrue, reason: 'the tenth wrong PIN starts the wait');
+
+    // During the wait even the right PIN turns nothing off, and is not counted.
+    await expectLater(lock.disableEncryptingLock('482915'), throwsA(isA<VaultLockedException>()));
+    expect(service.failedAttempts, 10);
+    expect(await VaultSlotService(storage).isEnabled(), isTrue, reason: 'the encrypting lock is still on');
+    expect(await service.verifyPin('482915'), isFalse, reason: 'the lock screen waits too');
+  });
+
+  test('turning the encrypting lock off with the hardware layer on checks the PIN before the hardware key is asked '
+      'for', () async {
+    SharedPreferences.setMockInitialValues(const {});
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final hardware = _Hardware();
+    final container = ProviderContainer(overrides: [
+      sharedPreferencesProvider.overrideWithValue(await SharedPreferences.getInstance()),
+      hardwareVaultServiceProvider.overrideWithValue(hardware),
+    ]);
+    addTearDown(container.dispose);
+    container.read(databaseSessionProvider.notifier).seed(db);
+    final service = container.read(securityLockServiceProvider);
+    await service.setPin('482915');
+    final lock = container.read(isAppLockedProvider.notifier);
+    await lock.enableEncryptingLock(pin: '482915');
+    await lock.enableHardwareBinding();
+
+    await expectLater(lock.disableEncryptingLock('000000'), throwsA(isA<VaultLockedException>()));
+    expect(hardware.reads, 0, reason: 'a wrong PIN asks nothing of the device');
+    expect(service.failedAttempts, 1);
+
+    await lock.disableEncryptingLock('482915');
+    expect(hardware.reads, 1);
+    expect(hardware.key, isNull, reason: 'the hardware key goes with the lock');
+    expect(await VaultSlotService(storage).isEnabled(), isFalse);
     expect(await storage.read(key: pinHash), isNotNull);
     expect(await service.verifyPin('482915'), isTrue);
     expect(await service.verifyPin('482916'), isFalse);

@@ -20,6 +20,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/core/theme/group_color.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/networks/engine/connection_resolver.dart';
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
@@ -833,6 +834,44 @@ void main() {
       expect(await savedProbeTarget(inner), isNull);
     });
 
+    // A check is a TCP connection straight to the host, its name looked up
+    // by this device: what a proxy is set to avoid. (Such a host was checked
+    // at its own address at every interval, and one that answers only
+    // through its proxy showed as offline.)
+    test('nowhere for a host that goes through a proxy, whoever says so: the host itself or this network', () async {
+      final socks = const ProxySetting(kind: ProxyKind.socks5, host: '10.50.0.9', port: 1080).encode();
+      final http = const ProxySetting(kind: ProxyKind.http, host: '10.50.0.9', port: 3128);
+      final behind = web.copyWith(proxy: Value(socks));
+      ResolvedConnection through(Connection c, ProxySetting? proxy) => ResolvedConnection(
+            hostId: c.id,
+            network: network('Office'),
+            address: c.host,
+            port: c.port,
+            username: 'deploy',
+            identityKeyId: null,
+            jumpChain: const [],
+            bringUpVpnHostId: null,
+            proxy: proxy,
+          );
+      // Its own proxy, as this network has it and where the network could not be read.
+      expect(probeTargetFor(behind, resolved: through(behind, ProxySetting.decode(socks)), isPro: true), isNull);
+      expect(probeTargetFor(behind, resolved: null, isPro: true), isNull);
+      expect(probeTargetFor(behind, resolved: null, isPro: false), isNull, reason: 'a proxy needs no Squeezed');
+      expect(await savedProbeTarget(behind), isNull);
+      // This network's rule sets one for a host that has none.
+      expect(probeTargetFor(web, resolved: through(web, http), isPro: true), isNull);
+      // One that cannot be read is one: the host is not connected to past it either.
+      expect(probeTargetFor(web, resolved: through(web, ProxySetting.unreadableValue), isPro: true), isNull);
+      final unread = web.copyWith(proxy: const Value('{"type":"tunnel-of-a-later-version"}'));
+      expect(probeTargetFor(unread, resolved: null, isPro: true), isNull);
+      expect(await savedProbeTarget(unread), isNull);
+      // This network's rule takes the host's proxy away: checked at its address.
+      expect(probeTargetFor(behind, resolved: through(behind, null), isPro: true), (host: 'web.example.com', port: 22));
+      // "None" kept as the host's own setting is no proxy.
+      final none = web.copyWith(proxy: Value(ProxySetting.none.encode()));
+      expect(await savedProbeTarget(none), (host: 'web.example.com', port: 22));
+    });
+
     test('nowhere for an RDP host reached through an RD Gateway, one this version reads or not: its address is the '
         "PC's as the gateway knows it", () async {
       for (final options in ['{"v":1,"gateway":{"host":"rdg.example.test"}}', '{"v":1,"gateway":{"host":"a b"}}']) {
@@ -905,6 +944,41 @@ void main() {
       expect(networks.lookedUp, 2, reason: 'a lookup that failed is not kept');
       networks.broken = false;
       expect(await t.of(web), (host: '192.0.2.10', port: 2222));
+    });
+
+    // What a connect does then (it stops with ZS-1031), its check does too.
+    test('where the network settings cannot be read, a host with a rule for some network, or one a network\'s Reach '
+        'via host could apply to, is not checked as saved', () async {
+      final at = DateTime(2026, 11, 26);
+      Future<void> save(Connection c) => tree.into(tree.connections).insert(c);
+      await save(web);
+      await save(db);
+      await save(inner);
+      await tree.into(tree.hostNetworkOverrides).insert(HostNetworkOverridesCompanion.insert(
+            id: 'o-web',
+            connectionId: 'web',
+            networkId: 'n-cafe',
+            skipHost: const Value(true),
+            createdAt: at,
+            updatedAt: at,
+          ));
+      final t = targets();
+      networks.broken = true;
+      expect(await t.of(web), isNull, reason: 'it may be the network it is skipped on');
+      expect(await t.of(db), (host: 'db.example.com', port: 22), reason: 'no rule anywhere: as it is saved');
+      // A network names a host to reach the others through.
+      await tree.into(tree.networks).insert(NetworksCompanion.insert(
+            id: 'n-cafe',
+            name: 'Cafe',
+            iconCodePoint: 0xe000,
+            bringUpVpn: const Value('web'),
+            createdAt: at,
+            updatedAt: Value(at),
+          ));
+      expect(await t.of(db), isNull, reason: 'it may be reached through that host here');
+      expect(await t.of(inner), isNull);
+      networks.broken = false;
+      expect(await t.of(db), (host: 'db.example.com', port: 22), reason: 'read again, it is checked where it is dialled');
     });
   });
 

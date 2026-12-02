@@ -1,3 +1,8 @@
+// The Microsoft Store hand-over is for Windows only: it reads the website copy's place from an
+// uninstall entry as a Windows path (a drive or a share), which no other system gives.
+@TestOn('windows')
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

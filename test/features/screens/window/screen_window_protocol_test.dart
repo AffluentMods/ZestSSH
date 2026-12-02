@@ -35,6 +35,7 @@ void main() {
       displayCount: 2,
       smoothScaling: true,
       commandAsControl: true,
+      engineTexture: false,
       panelFolded: ['video', 'details'],
       displayKeys: [
         ShortcutKey(keyId: LogicalKeyboardKey.digit1.keyId, alt: true),
@@ -52,6 +53,7 @@ void main() {
       expect((back.menuKey, back.viewOnly, back.fit, back.followViewSize), ('f9', true, 'fill', true));
       expect((back.textScale, back.displayCount, back.smoothScaling, back.commandAsControl), (150, 2, true, true));
       expect(back.frameLimit, 30);
+      expect(back.engineTexture, isFalse, reason: 'drawing with the graphics card turned off on this device');
       expect(back.panelFolded, ['video', 'details']);
       expect(back.displayKeys, [
         ShortcutKey(keyId: LogicalKeyboardKey.digit1.keyId, alt: true),
@@ -97,6 +99,9 @@ void main() {
       expect((odd.menuKey, odd.viewOnly, odd.fit), ('f8', false, 'fit'));
       expect((odd.textScale, odd.displayCount, odd.smoothScaling), (0, 1, false));
       expect(odd.panelFolded, ['video']);
+      expect(odd.engineTexture, isFalse, reason: 'said off');
+      final older = payload.toJson()..remove('engineTexture');
+      expect(ScreenWindowPayload.fromJson(older)!.engineTexture, isTrue, reason: 'unsaid: the default, on');
       expect(odd.displayKeys, [null, null, null, null], reason: 'four at most, and none that is not a key');
     });
   });

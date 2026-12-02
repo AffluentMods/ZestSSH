@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:xterm/xterm.dart';
+import 'package:zestssh/features/terminal/terminal_extras.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/features/terminal/send_to_server.dart';
@@ -19,13 +21,17 @@ import 'package:zestssh/features/terminal/send_to_server.dart';
 /// that moves without selecting (a scroll), a tap, a second finger and a
 /// mouse tell nothing.
 class TerminalTouchHold {
-  TerminalTouchHold({required this.selection, required this.onMenu});
+  TerminalTouchHold({required this.selection, required this.onMenu, this.linkAt});
 
   /// What is selected now, or null.
   final Object? Function() selection;
 
   /// Where the menu is wanted (a global position).
   final void Function(Offset at) onMenu;
+
+  /// Whether a link is drawn at a global position. A press held on one opens
+  /// the link (its question comes up), and no menu comes over that.
+  final bool Function(Offset at)? linkAt;
 
   static const holdTime = Duration(milliseconds: 800);
 
@@ -49,6 +55,7 @@ class TerminalTouchHold {
       final now = selection();
       if (now != null && now != touch.selection) return;
       _touch = null;
+      if (linkAt?.call(touch.at) ?? false) return;
       onMenu(touch.at);
     });
   }
@@ -82,7 +89,9 @@ class TerminalTouchHold {
 
 /// A finger's menu at [at]: Copy while something is selected, and Paste (the
 /// one paste of every terminal, with its questions and its notice for an
-/// empty clipboard).
+/// empty clipboard); with something selected, Share and Save as snippet, and
+/// the clipboard history, as the phone's terminal menu has them (they were
+/// the phone's alone: platform parity audit, November 2026).
 Future<void> showTerminalTouchMenu(
   BuildContext context,
   WidgetRef ref,
@@ -97,18 +106,35 @@ Future<void> showTerminalTouchMenu(
     context: context,
     position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
     items: [
-      if (controller.selection != null)
+      if (controller.selection != null) ...[
         PopupMenuItem(key: const ValueKey('pane-touch-copy'), value: 'copy', child: Text(l10n.copy)),
+        PopupMenuItem(key: const ValueKey('pane-touch-share'), value: 'share', child: Text(l10n.terminalShareSelection)),
+        PopupMenuItem(
+            key: const ValueKey('pane-touch-snippet'), value: 'snippet', child: Text(l10n.terminalSaveAsSnippet)),
+      ],
       PopupMenuItem(key: const ValueKey('pane-touch-paste'), value: 'paste', child: Text(l10n.terminalPaste)),
+      PopupMenuItem(
+          key: const ValueKey('pane-touch-history'), value: 'history', child: Text(l10n.terminalClipboardHistory)),
       // A file or a photo to the server, its path typed (4.3).
       if (sendTo != null)
         PopupMenuItem(key: const ValueKey('pane-touch-send-file'), value: 'send', child: Text(l10n.terminalSendFile)),
     ],
   );
   if (!context.mounted) return;
+  final selection = controller.selection;
+  final selected = selection == null ? '' : terminal.buffer.getText(selection);
   switch (picked) {
     case 'copy':
       copySelectionAndClear(terminal, controller);
+    case 'share':
+      controller.clearSelection();
+      // Where the finger was: an iPad shows the share sheet over it.
+      await Share.share(selected, sharePositionOrigin: at & const Size(1, 1));
+    case 'snippet':
+      if (await saveTextAsSnippet(context, ref, selected)) controller.clearSelection();
+    case 'history':
+      controller.clearSelection();
+      showClipboardHistory(context, ref, terminal);
     case 'paste':
       controller.clearSelection();
       await pasteClipboardIntoTerminal(context, ref, terminal, sendTo: sendTo);

@@ -20,3 +20,15 @@
 "Connect via SSH" = "通过 SSH 连接";
 "Opens ZestSSH and connects to a saved host." = "打开 ZestSSH 并连接到已保存的主机。";
 "Run Snippet" = "运行代码片段";
+"Run Workflow" = "运行工作流";
+"Runs a saved workflow in ZestSSH." = "在 ZestSSH 中运行已保存的工作流。";
+"Workflow Name" = "工作流名称";
+"The name of a saved workflow" = "已保存工作流的名称";
+"Workflow sent to ZestSSH" = "工作流已发送到 ZestSSH";
+"Run Command on Several Hosts" = "在多台主机上运行命令";
+"Runs one command on several saved hosts in ZestSSH." = "在 ZestSSH 中已保存的多台主机上运行同一条命令。";
+"Hosts" = "主机";
+"The names of saved hosts, or their ids, separated by commas" = "已保存主机的名称或 ID，以逗号分隔";
+"All at Once" = "全部同时";
+"Run on every host at the same time, or one after another" = "在所有主机上同时运行，或逐台运行";
+"Run on Several Hosts" = "在多台主机上运行";

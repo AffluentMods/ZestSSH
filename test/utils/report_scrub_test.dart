@@ -389,4 +389,16 @@ void main() {
       expect(out.contains(String.fromCharCode(0xe000)) || out.contains(String.fromCharCode(0xe001)), isFalse);
     });
   });
+
+  // A security review: a long word with no dot froze the scrub (the bare file
+  // name's pattern read it again from each of its characters, in time its length squared).
+  test('a long word is scrubbed in a moment, and a file name of normal length is still found', () {
+    // (Characters a file name may hold but that do not end one: each is where a match could start.)
+    final long = '#' * 100000;
+    final clock = Stopwatch()..start();
+    final out = ReportScrub.scrub('before $long after');
+    expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(out, startsWith('before '));
+    expect(ReportScrub.scrub('it failed reading backup-2026.sql here'), contains('<file>.sql'));
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

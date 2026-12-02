@@ -166,6 +166,122 @@ struct ConnectSSHIntent: AppIntent {
     }
 }
 
+// MARK: - Run Workflow Intent
+
+/// Shortcuts intent: run a saved workflow. Shortcuts had Run SSH Command,
+/// Run SSH Snippet and Connect, and a workflow could be run from Android's
+/// intents and links only (platform parity audit, November 2026).
+@available(iOS 16.0, *)
+struct RunWorkflowIntent: AppIntent {
+    static var title: LocalizedStringResource = "Run Workflow"
+    static var description: IntentDescription = IntentDescription(
+        "Runs a saved workflow in ZestSSH.",
+        categoryName: "SSH"
+    )
+    static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Workflow Name", description: "The name of a saved workflow")
+    var workflowName: String
+
+    /// The automation API key, as for Run SSH Command.
+    @Parameter(title: "API Key", description: "An automation API key from ZestSSH (Automation, API keys)")
+    var apiKey: String
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard let encoded = buildURL() else {
+            return .result(value: String(localized: "Error: failed to build automation URL"))
+        }
+
+        await openURL(encoded)
+        return .result(value: String(localized: "Workflow sent to ZestSSH"))
+    }
+
+    private func buildURL() -> URL? {
+        var components = URLComponents()
+        components.scheme = "zestssh"
+        components.host = "workflow"
+        components.queryItems = [
+            URLQueryItem(name: "name", value: workflowName),
+            URLQueryItem(name: "key", value: apiKey),
+        ]
+        // A "+" is left as it is in a query, and the app reads it as a
+        // space (a command such as `date +%s` arrived as `date  %s`).
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
+        return components.url
+    }
+
+    @MainActor
+    private func openURL(_ url: URL) async {
+        await UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - Run Batch Command Intent
+
+/// Shortcuts intent: run one command on several saved hosts, the batch link
+/// (zestssh://batch), which the app asks about naming every host. Missing
+/// from Shortcuts, as Run Workflow was (platform parity audit, November 2026).
+@available(iOS 16.0, *)
+struct RunBatchCommandIntent: AppIntent {
+    static var title: LocalizedStringResource = "Run Command on Several Hosts"
+    static var description: IntentDescription = IntentDescription(
+        "Runs one command on several saved hosts in ZestSSH.",
+        categoryName: "SSH"
+    )
+    static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Hosts", description: "The names of saved hosts, or their ids, separated by commas")
+    var connectionNames: String
+
+    @Parameter(title: "Command", description: "The shell command to execute")
+    var command: String
+
+    @Parameter(title: "Timeout (seconds)", default: 30,
+               controlStyle: .stepper, inclusiveRange: (5, 300))
+    var timeout: Int
+
+    @Parameter(title: "All at Once", description: "Run on every host at the same time, or one after another",
+               default: true)
+    var parallel: Bool
+
+    /// The automation API key, as for Run SSH Command.
+    @Parameter(title: "API Key", description: "An automation API key from ZestSSH (Automation, API keys)")
+    var apiKey: String
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard let encoded = buildURL() else {
+            return .result(value: String(localized: "Error: failed to build automation URL"))
+        }
+
+        await openURL(encoded)
+        return .result(value: String(localized: "Command sent to ZestSSH"))
+    }
+
+    private func buildURL() -> URL? {
+        var components = URLComponents()
+        components.scheme = "zestssh"
+        components.host = "batch"
+        components.queryItems = [
+            URLQueryItem(name: "connections", value: connectionNames),
+            URLQueryItem(name: "command", value: command),
+            URLQueryItem(name: "timeout", value: String(timeout)),
+            URLQueryItem(name: "parallel", value: parallel ? "true" : "false"),
+            URLQueryItem(name: "key", value: apiKey),
+        ]
+        // A "+" is left as it is in a query, and the app reads it as a
+        // space (a command such as `date +%s` arrived as `date  %s`).
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
+        return components.url
+    }
+
+    @MainActor
+    private func openURL(_ url: URL) async {
+        await UIApplication.shared.open(url)
+    }
+}
+
 // MARK: - App Shortcuts Provider
 
 /// Registers ZestSSH intents with the Shortcuts app.
@@ -200,6 +316,24 @@ struct ZestSSHShortcutsProvider: AppShortcutsProvider {
             ],
             shortTitle: "Connect via SSH",
             systemImageName: "link"
+        )
+        AppShortcut(
+            intent: RunWorkflowIntent(),
+            phrases: [
+                "Run workflow with \(.applicationName)",
+                "Run a saved workflow with \(.applicationName)",
+            ],
+            shortTitle: "Run Workflow",
+            systemImageName: "list.bullet.rectangle"
+        )
+        AppShortcut(
+            intent: RunBatchCommandIntent(),
+            phrases: [
+                "Run command on several servers with \(.applicationName)",
+                "Run batch command with \(.applicationName)",
+            ],
+            shortTitle: "Run on Several Hosts",
+            systemImageName: "square.stack.3d.up"
         )
     }
 }

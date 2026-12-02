@@ -1,0 +1,28 @@
+ZestSSH's copy of oxc_parser (this folder) is a fork of the crate as published.
+
+  oxc_parser 0.160.0, https://github.com/oxc-project/oxc (crates/oxc_parser)
+  Copyright (c) 2024-present VoidZero Inc. & Contributors, Copyright (c) 2023 Boshen
+  Licensed under the MIT license: LICENSE beside this file is the oxc repository's own (the
+  published crate carries none of its own).
+
+Forked on 25 November 2026 by Affluent Labs LLC for ZestSSH (5.0, TypeScript in scripts: the cargo
+feature `script` of zest_native, src/script/typescript.rs), and used in place of the crates.io
+package through [patch.crates-io] in zest_native's Cargo.toml. What came from the crate stays under
+its licence; our change follows this folder's licence too (MIT), so it can go upstream as it is.
+
+Why a fork: the parser reads nesting (parentheses, blocks, types, operators) by recursion, as deep as
+the source nests, with no limit. A script of a few hundred kilobytes of "(((" ran the thread out of
+stack, which ends the whole app. The place to say no is inside the parser.
+
+What changed against 0.160.0, and nothing else (each place marked "ZestSSH" in the source):
+
+  - src/lib.rs: ParseOptions::max_stack (default None, the crate's behaviour), the most bytes of its
+    thread's stack a parse may use; ParserImpl::stack_floor, the lowest stack address that allows,
+    set as the parser is made; stack_address(), where the stack is now.
+  - src/cursor.rs: check_stack() as each token is read (advance, advance_to, a template's tail):
+    past the floor, a fatal error, nesting_too_deep, and the parse ends as at the end of the source.
+    Every level of nesting reads a token, so no nesting gets past it by more than a few frames.
+  - src/diagnostics.rs: nesting_too_deep, "The source nests too deeply to be read".
+  - Comments only: their long dashes written as plain hyphens (this repository keeps none), in
+    src/diagnostics.rs, src/js/expression.rs, src/lexer/trivia_builder.rs, src/lib.rs,
+    src/ts/statement.rs and src/ts/types.rs.

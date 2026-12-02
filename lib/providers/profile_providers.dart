@@ -19,6 +19,8 @@ import 'package:zestssh/features/orchards/orchard_service.dart' show forgetUnwat
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart' show TeamSessionLogs;
 import 'package:zestssh/features/orchards/watch/session_watch.dart' show SessionWatches;
 import 'package:zestssh/features/screens/window/screen_windows.dart';
+import 'package:zestssh/features/terminal_windows/terminal_windows.dart';
+import 'package:zestssh/features/triggers/trigger_engine.dart' show TriggerSlowPatterns;
 import 'package:zestssh/features/sharing/session_shares.dart' show SessionShares;
 import 'package:zestssh/features/sharing/share_providers.dart' show ShareViews;
 import 'package:zestssh/features/orchards/spaces.dart' show TreeSpace, kOrchardsEnabled, OrchardDatabasesNotifier;
@@ -39,9 +41,11 @@ import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/account/device_sessions.dart';
 import 'package:zestssh/services/account_secrets.dart';
 import 'package:zestssh/services/auth_service.dart';
+import 'package:zestssh/services/auto_backup_service.dart';
 import 'package:zestssh/services/auto_sync_service.dart';
 import 'package:zestssh/services/deep_link_service.dart';
 import 'package:zestssh/services/desktop_browser_sign_in.dart';
+import 'package:zestssh/services/ftps/ftps_pane_file_source.dart' show FtpsPaneFileSource;
 import 'package:zestssh/services/shortcut_service.dart' show ShortcutService;
 import 'package:zestssh/services/google_desktop_oauth.dart';
 import 'package:zestssh/services/cloud/cloud_failure.dart';
@@ -56,6 +60,7 @@ import 'package:zestssh/services/profiles/profile_preferences.dart';
 import 'package:zestssh/services/secret_seal.dart';
 import 'package:zestssh/services/session_log_service.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
+import 'package:zestssh/services/sftp_service.dart' show SftpService;
 import 'package:zestssh/theme/terminal_themes.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/redactor.dart';
@@ -71,6 +76,7 @@ import 'package:zestssh/services/purchase_service.dart' show PurchaseService;
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/secret_clipboard.dart';
+import 'package:zestssh/features/script_recorder/script_recordings.dart' show scriptRecordingsProvider;
 
 /// The app's side of profiles (to-do 60): what a sign-in, a sign-out and a
 /// deletion do to what is running, around what [ProfileManager] does to the
@@ -181,6 +187,7 @@ void forgetWhatLivesOutsideTheAppState() {
   // The access token Google gave, kept for an hour; whoever waits for this database
   // to open again; links the app has yet to answer.
   GoogleDesktopOAuth.instance.forgetMemory();
+  GoogleDesktopOAuth.backups.forgetMemory();
   SecretSeal.dropWaiters();
   DeepLinkService.forgetEarly();
   DeviceSessionHeader.current = null;
@@ -188,6 +195,11 @@ void forgetWhatLivesOutsideTheAppState() {
   TrayService.instance?.updateMonitorState(critical: 0, warning: 0, hosts: const []);
   // Whether the account is in a paid team: the next one's is asked for.
   TeamPremium.forget();
+  // Patterns an alert switched off for being slow, and staged files a failed
+  // upload left: the person's patterns, hosts and folders.
+  TriggerSlowPatterns.forget();
+  SftpService.forgetLeftStaged();
+  FtpsPaneFileSource.forgetLeftStaged();
   // Sessions the person was watched in, and team logs: all have ended by now.
   SessionWatches.reset();
   TeamSessionLogs.reset();
@@ -216,6 +228,8 @@ void forgetWhatLivesOutsideTheAppState() {
   Redactor.instance.clearNames();
   // What a screen reader was being told (a terminal's lines among it).
   forgetAnnouncements();
+  // A change of the profile before that waits for a backup.
+  AutoBackupService.forgetChangeWaiting();
 }
 
 /// What an "Add account" was told of its sign-in (from a security review): the mark of
@@ -428,6 +442,13 @@ class ProfileController {
     // A screen shown in a window of its own goes back to its tab (its
     // session ends just below with every other).
     await ScreenWindows.instance.closeAll();
+    // The terminal windows show sessions of the profile: they close (their
+    // sessions end just below with every other).
+    await TerminalWindows.instance.closeAll();
+    // A recording of what was typed (Record as script) is the person's who
+    // was here: discarded, never kept as a draft in the next one's Scripts,
+    // before the sessions it follows end.
+    _ref.read(scriptRecordingsProvider.notifier).discardAll();
     try {
       await MultiWindowService.instance.closeAllWindows();
       await _ref.read(activeSessionsProvider.notifier).endAllSessions();
