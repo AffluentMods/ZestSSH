@@ -1,0 +1,13 @@
+# GitGuardian: the test data below holds keys and tokens made up for the tests (SSH key fixtures
+# inherited from dartssh2, the VNC TLS test identity, fake Stripe/GitHub/AWS/JWT strings that prove
+# the app scrubs real ones out of logs). None of it opens anything. The release export runs its own
+# secret scan over every file, these included (tool/oss/export_public_tree.py).
+version: 2
+secret:
+  ignored_paths:
+    - "test/**"
+    - "integration_test/**"
+    - "packages/*/test/**"
+    - "infra/*/test/**"
+    - "packages/zest_native/rust/src/vnc/engine/client/vencrypt_test_identity.pem"
+    - "packages/zest_native/rust/src/screen/tests.rs"
