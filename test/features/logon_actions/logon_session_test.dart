@@ -269,7 +269,7 @@ void main() {
   Future<String> open(String hostId) async {
     final connection = (await db.connectionsDao.getById(hostId))!;
     await Future<void>.delayed(const Duration(milliseconds: 3));
-    final id = notifier().startSession(connection)!;
+    final id = notifier().startSession(connection);
     await until(() => sessions()[id]?.status == SessionStatus.connected, what: 'the session to $hostId');
     return id;
   }

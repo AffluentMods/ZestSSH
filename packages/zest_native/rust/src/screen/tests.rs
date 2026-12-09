@@ -184,7 +184,7 @@ fn the_end_of_the_channel_closes_the_session_with_a_reason() {
 #[test]
 fn a_panic_in_a_sessions_engine_closes_that_session_and_nothing_else() {
     let handle = 9_000_001;
-    let notifier = Notifier { handle, callback };
+    let notifier = Notifier::new(handle, callback);
     let frame = std::sync::Arc::new(Mutex::new(Framebuffer::new(64)));
     let held = frame.clone();
     let thread = std::thread::spawn(move || {
@@ -232,7 +232,7 @@ fn a_wrong_request_or_engine_is_refused() {
 
 #[test]
 fn feeding_past_the_high_mark_asks_to_pause_and_reading_says_drained() {
-    let n = Notifier { handle: 999_001, callback };
+    let n = Notifier::new(999_001, callback);
     let pipe = Arc::new(Pipe::new(n));
     let chunk = vec![7u8; 1 << 20];
     let mut queued = 0;
@@ -730,6 +730,50 @@ fn closing_during_the_reviews_rre_flood_returns_at_once() {
 }
 
 #[test]
+fn a_released_callback_is_never_called_though_the_sessions_thread_goes_on() {
+    // The app closes a tab during a flood: close returns before the session's thread has ended,
+    // and Dart lets go of its callback (or its isolate ends) before CLOSED came.
+    let handle = open(r#"{"kind":"vnc","tile_size":256}"#, callback).unwrap();
+    let s = session(handle).unwrap();
+    s.pipe.feed(&server_handshake(8192, 1012));
+    wait_for(handle, event::CONNECTED, 0);
+    s.pipe.feed(&rre_cover_update(8192, 1012, 3).repeat(200));
+    std::thread::sleep(Duration::from_millis(300));
+    close(handle);
+    release(handle);
+    let seen_then = seen().0.lock().unwrap().events.get(&handle).map_or(0, Vec::len);
+    // The thread ends by itself soon after (closing_during_a_flood_returns_at_once...): what it
+    // would have said, CLOSED last, reaches nothing.
+    std::thread::sleep(Duration::from_millis(1500));
+    let events = seen().0.lock().unwrap().events.get(&handle).cloned().unwrap_or_default();
+    assert_eq!(events.len(), seen_then, "called after release: {:?}", events[seen_then..].iter().map(|e| e.0).collect::<Vec<_>>());
+    assert!(events.iter().all(|e| e.0 != event::CLOSED));
+    assert!(!crate::callback::is_set(crate::callback::Family::Screen, handle));
+    drop(s);
+}
+
+#[test]
+fn a_sessions_callback_is_let_go_once_closed_was_said_and_forget_ends_the_session() {
+    let handle = open(r#"{"kind":"vnc"}"#, callback).unwrap();
+    assert!(crate::callback::is_set(crate::callback::Family::Screen, handle));
+    close(handle);
+    wait_for(handle, event::CLOSED, 0);
+    // CLOSED is its last word: nothing of the session holds the callback after it.
+    let start = std::time::Instant::now();
+    while crate::callback::is_set(crate::callback::Family::Screen, handle) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the callback was kept after CLOSED");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // The isolate that made it is gone: the session ends, and says nothing.
+    let handle = open(r#"{"kind":"vnc"}"#, callback).unwrap();
+    forget(handle);
+    assert!(session(handle).is_none());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(seen().0.lock().unwrap().events.get(&handle).is_none_or(Vec::is_empty));
+}
+
+#[test]
 fn closing_during_a_flood_returns_at_once_and_the_session_stops_soon_after() {
     let handle = open(r#"{"kind":"vnc","tile_size":256}"#, callback).unwrap();
     let s = session(handle).unwrap();
@@ -1058,7 +1102,7 @@ fn compressed_pixels_that_are_wrong_close_the_session_as_the_servers_fault_not_t
 #[test]
 fn writes_beyond_the_burst_go_to_dart_gathered_in_order_and_a_writer_waits_for_what_is_held() {
     use tokio::io::AsyncWriteExt as _;
-    let n = Notifier { handle: 999_002, callback };
+    let n = Notifier::new(999_002, callback);
     let pipe = Arc::new(Pipe::new(n));
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     let writes = 200_000u32;
@@ -1089,7 +1133,7 @@ fn writes_beyond_the_burst_go_to_dart_gathered_in_order_and_a_writer_waits_for_w
 #[test]
 fn a_single_write_larger_than_the_mark_gets_through_while_writes_are_held() {
     use tokio::io::AsyncWriteExt as _;
-    let n = Notifier { handle: 999_003, callback };
+    let n = Notifier::new(999_003, callback);
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     let large = vec![5u8; 3 * pipe::SEND_HELD_MARK];
     rt.block_on(async {

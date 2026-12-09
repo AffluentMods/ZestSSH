@@ -127,7 +127,7 @@ void main() {
           keyPairs: [key!],
           onHostKeyVerify: (_, _, _) async => true,
         );
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-lab'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-lab'))!);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected, 'connected');
     return id;
   }

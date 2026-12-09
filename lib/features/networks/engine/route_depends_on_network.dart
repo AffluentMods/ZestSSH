@@ -16,9 +16,18 @@ import '../../hosts/data/host_network_overrides_repository.dart';
 /// read counts as a rule: it is not gone past.
 Future<bool?> routeDependsOnNetwork(AppDatabase db, Connection connection) async {
   try {
-    if (await db.connectionsDao.getById(connection.id) == null) return null;
+    final saved = await db.connectionsDao.getById(connection.id);
+    if (saved == null) return null;
+    // Allow-list mode denies every unlisted network by default, so dialing as
+    // saved when the current network cannot be read would bypass that policy.
+    if (saved.networksAllowOnly == true || connection.networksAllowOnly == true) {
+      return true;
+    }
     final rules = await HostNetworkOverridesRepository(db.networksDao).listForHost(connection.id);
-    if (rules.any((rule) => !rule.isEmpty)) return true;
+    // On a host NOT in allow-list mode, an explicit-allow row (skipHost: false
+    // with no override fields) changes nothing about routing, so it must not
+    // cause a fail-closed refusal if the current network cannot be read.
+    if (rules.any((rule) => !rule.isEmpty && !rule.isExplicitAllow)) return true;
     if (connection.connectViaId != null) return false;
     final networks = await db.networksDao.getAll();
     return networks.any((n) => (n.bringUpVpn ?? '').isNotEmpty && n.bringUpVpn != connection.id);

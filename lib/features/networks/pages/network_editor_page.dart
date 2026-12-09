@@ -20,6 +20,7 @@ import '../engine/cidr.dart';
 import '../engine/network_state.dart' show wifiNamesReadHere;
 import '../models/network.dart';
 import '../models/network_trigger.dart';
+import '../widgets/network_form_fields.dart' show NetworkMatchModeToggle;
 import '../widgets/trigger_summary.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
@@ -85,6 +86,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
   late GroupColor _color;
   late IconData _icon;
   late final List<_TriggerDraft> _triggers;
+  late bool _matchAll;
   // Kept as stored: its picker is gone, as nothing ever brought a VPN up
   // before, and a save leaves the value as it was.
   String? _bringUpVpn;
@@ -107,6 +109,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
     _nameController = TextEditingController(text: _initialName);
     _color = n?.color ?? GroupColor.blue;
     _icon = n?.icon ?? LucideIcons.network;
+    _matchAll = n?.matchAll ?? false;
     _bringUpVpn = n?.bringUpVpn;
 
     // Seed the trigger drafts. Default's [AlwaysTrigger] becomes a single
@@ -216,6 +219,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
       color: _isDefault ? GroupColor.gray : _color,
       icon: _icon,
       triggers: triggers,
+      matchAll: _isDefault ? false : _matchAll,
       isFallback: _isDefault,
       bringUpVpn: _bringUpVpn,
     );
@@ -319,6 +323,8 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
         _TriggersSection(
           triggers: _triggers,
           isDefault: _isDefault,
+          matchAll: _matchAll,
+          onMatchAllChanged: (v) => setState(() => _matchAll = v),
           errorText: _triggersError,
           onAdd: _addTrigger,
           onRemove: _removeTrigger,
@@ -883,6 +889,8 @@ class _TriggersSection extends StatelessWidget {
   const _TriggersSection({
     required this.triggers,
     required this.isDefault,
+    required this.matchAll,
+    required this.onMatchAllChanged,
     required this.errorText,
     required this.onAdd,
     required this.onRemove,
@@ -892,6 +900,8 @@ class _TriggersSection extends StatelessWidget {
 
   final List<_TriggerDraft> triggers;
   final bool isDefault;
+  final bool matchAll;
+  final ValueChanged<bool> onMatchAllChanged;
   final String? errorText;
   final ValueChanged<_NewTriggerKind> onAdd;
   final ValueChanged<_TriggerDraft> onRemove;
@@ -913,6 +923,24 @@ class _TriggersSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (triggers.length >= 2 || matchAll) ...[
+          Row(
+            children: [
+              NetworkMatchModeToggle(
+                matchAll: matchAll,
+                onChanged: onMatchAllChanged,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  matchAll ? l10n.netEdAllRules : l10n.netEdAnyRule,
+                  style: TextStyle(fontSize: 12, color: AppColors.v3TextTertiary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         if (errorText != null) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 8),

@@ -155,7 +155,7 @@ class NetworkListTile extends ConsumerWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      summariseTriggers(context, network.triggers, ref: ref),
+                      summariseTriggers(context, network.triggers, matchAll: network.matchAll, ref: ref),
                       overflow: TextOverflow.ellipsis,
                       maxLines: 1,
                       // What makes it match, as words: the app's own type.

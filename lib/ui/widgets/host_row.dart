@@ -216,7 +216,7 @@ class _HostRowState extends ConsumerState<HostRow> {
     final unavailable = widget.unavailableReason;
     final canTap = unavailable == null && widget.onTap != null;
     final details = ref.watch(hostsByIdProvider)[c.id];
-    final user = widget.user ?? details?.identity?.username;
+    final user = widget.user ?? details?.signInUser;
     // Recording mode: the address and the user masked, the host's name by its
     // own rule (a host with no name goes by its address, and its rule).
     final name = hostRowName(c, ref);

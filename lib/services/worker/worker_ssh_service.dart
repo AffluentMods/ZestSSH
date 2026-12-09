@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:zest_ssh_core/dartssh2.dart' show SSHError;
+import 'package:zestssh/services/crash_reports/dart_crash_capture.dart';
 import 'package:zestssh/services/ssh_auth_prompts.dart'
     show ServerQuestionAsker, SignInNotice, SignInNoticeShower, SshPromptCancelled, kServerQuestionPatience, kSignInLinkPatience;
 import 'package:zestssh/services/ssh_service.dart';
@@ -287,6 +288,9 @@ class WorkerSshService implements ShellService, ShellEndReason {
         workerConnectionMain,
         bootstrap,
         onExit: exitPort.sendPort,
+        // What ends the worker is written as a local crash report (its
+        // message scrubbed); the session ends as it did.
+        onError: DartCrashCapture.isolatePort,
         debugName: 'ssh-worker-${params.host}',
         errorsAreFatal: true,
       );

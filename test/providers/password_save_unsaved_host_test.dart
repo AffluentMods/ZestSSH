@@ -84,7 +84,7 @@ void main() {
 
     test('a host that is not saved: not offered, and nothing is saved even where it is asked to be', () async {
       final target = parseQuickTarget('deploy@127.0.0.1:$nowhere')!;
-      final id = sessions().startSession(quickConnectionOf(target), usernameOverride: target.user)!;
+      final id = sessions().startSession(quickConnectionOf(target), usernameOverride: target.user);
       final request = await asked();
       expect(request.offerSave, isFalse);
       request.completer.complete(const PasswordPromptResult(password: 'made-up-secret', saveToIdentity: true));
@@ -96,7 +96,7 @@ void main() {
       final at = DateTime(2026, 10, 16);
       await tree.into(tree.connections).insert(ConnectionsCompanion.insert(
           id: 'h-bare', label: 'bare', host: '127.0.0.1', port: Value(nowhere), createdAt: at, updatedAt: at));
-      final id = sessions().startSession((await tree.connectionsDao.getById('h-bare'))!, usernameOverride: 'deploy')!;
+      final id = sessions().startSession((await tree.connectionsDao.getById('h-bare'))!, usernameOverride: 'deploy');
       final request = await asked();
       expect(request.offerSave, isTrue);
       request.completer.complete(const PasswordPromptResult(password: 'made-up-secret', saveToIdentity: true));

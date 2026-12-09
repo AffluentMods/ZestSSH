@@ -379,7 +379,8 @@ final List<SetupSetting> kSetupSettings = [
   SetupSetting.toggle('screen_engine_texture', _screens, (l) => l.settingsScreenGpuDrawing),
 
   // AI apps, automation, updates.
-  SetupSetting.toggle('mcp_enabled', (l) => l.settingsPageMcp, (l) => l.mcpSwitch, byDefault: false),
+  // (AI apps is the AI page's second tab from 5.2.)
+  SetupSetting.toggle('mcp_enabled', (l) => '${l.settingsPageAi} > ${l.settingsPageMcp}', (l) => l.mcpSwitch, byDefault: false),
   SetupSetting.toggle('automation_enabled', (l) => l.settingsMobAutomation, (l) => l.settingsMobExternalAutomation,
       byDefault: false),
   SetupSetting.toggle('update_check_enabled', _about, (l) => l.updateCheckAutomatic),
@@ -429,12 +430,15 @@ const Set<String> kSetupNeverKeys = {
   // The keys that send (5.0): a text they type can hold a secret. And whether a computer shows the
   // button bar, which is how a window is laid out.
   'key_mappings', 'button_bar_shown',
-  // The in-app AI's provider and a compatible service's address (a company gateway's).
-  'ai_provider', 'ai_base_url',
+  // The in-app AI's provider and a compatible service's address (a company gateway's); its profiles,
+  // with the names the person gave them (5.2).
+  'ai_provider', 'ai_base_url', 'ai_base_url_local', 'ai_base_url_custom', 'ai_profiles', 'ai_profile_active',
+  // What ZestSSH AI may do without asking (5.4): a security choice, never set from a ticket.
+  'ai_permission_mode',
   // How panels and lists are laid out: sizes, columns, what is folded or collapsed.
-  'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_sidebar_collapsed', 'desktop_sidebar_width',
-  'sftp_dock_follow_terminal', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width',
-  'terminal_window_frames',
+  'compact_session_bar', 'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'dim_inactive_panes',
+  'sftp_dock_follow_terminal', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width', 'ai_dock_width',
+  'terminal_window_frames', 'desktop_window_bounds',
   // Which local programs this device agreed to run (4.2): host ids and fingerprints.
   'local_program_agreed',
   'sftp_rail_split', 'workflow_run_panel_fraction', 'host_card_settings', 'hosts_list_columns', 'hosts_view_list',

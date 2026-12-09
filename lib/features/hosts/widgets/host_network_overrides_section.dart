@@ -164,14 +164,25 @@ class HostNetworkOverridesSection extends ConsumerStatefulWidget {
     required this.baseJumpChain,
     required this.accentColor,
     this.fields = RuleFields.all,
+    this.initialAllowOnly = false,
     this.isTesting = false,
     this.onTestReachability,
     this.onTestFullAuth,
+    this.onChanged,
   });
+
+  /// The person changed a rule or the reachable-on mode (not the rules
+  /// loading): the form holding this turns its Save changes on, as for any
+  /// other field. Nothing is saved here.
+  final VoidCallback? onChanged;
 
   /// The fields of a rule the host's protocol follows: the others are not
   /// shown.
   final RuleFields fields;
+
+  /// Whether the host starts in allow-list mode (only explicitly allowed or
+  /// overridden networks may connect; every other network is denied).
+  final bool initialAllowOnly;
 
   /// The connection's id, or null if this is a brand-new host (whose id
   /// hasn't been generated yet). When null, the section starts with all
@@ -227,6 +238,18 @@ class HostNetworkOverridesSectionState
   /// is always last.
   List<Network>? _networks;
 
+  /// Existing overrides as loaded from the DB, keyed by network id. Kept so
+  /// toggling between Any and Only chosen before saving can restore rows cleanly
+  /// and late-arriving `initialAllowOnly` can re-seed untouched rows.
+  final Map<String, HostNetworkOverride> _loadedExisting = {};
+
+  /// Whether this host is in allow-list mode (only chosen networks allowed).
+  late bool _allowOnly = widget.initialAllowOnly;
+  bool _allowOnlyTouched = false;
+
+  /// Current allow-list setting edited in this section.
+  bool get allowOnly => _allowOnly;
+
   /// Has the section finished its initial load? Until then, we render a
   /// thin loading placeholder.
   bool _loaded = false;
@@ -245,6 +268,51 @@ class HostNetworkOverridesSectionState
     _bootstrap();
   }
 
+  @override
+  void didUpdateWidget(covariant HostNetworkOverridesSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_allowOnlyTouched &&
+        widget.initialAllowOnly != oldWidget.initialAllowOnly) {
+      _allowOnly = widget.initialAllowOnly;
+      if (_loaded && _networks != null) {
+        for (final net in _networks!) {
+          final existing = _loadedExisting[net.id];
+          final draft = _drafts[net.id];
+          if (draft == null) continue;
+          draft.mode = _initialRowMode(existing, allowOnly: _allowOnly);
+        }
+        _loadedPrint = _print(bakeDrafts(''));
+      }
+    }
+  }
+
+  void _setAllowOnly(bool value) {
+    if (value == _allowOnly) return;
+    setState(() {
+      _allowOnlyTouched = true;
+      _allowOnly = value;
+      for (final entry in _drafts.entries) {
+        final draft = entry.value;
+        if (value) {
+          // Switching from "Any network" to "Only chosen networks": rows that
+          // had no override start denied so the user picks the networks that
+          // apply; rows with overrides stay overridden.
+          if (draft.mode == _RowMode.useBase) {
+            draft.mode = _RowMode.skip;
+          }
+        } else {
+          // Switching back to "Any network": denied rows return to "Use base"
+          // unless they were explicitly skipped before loading.
+          if (draft.mode == _RowMode.skip &&
+              _loadedExisting[entry.key]?.skipHost != true) {
+            draft.mode = _RowMode.useBase;
+          }
+        }
+      }
+    });
+    widget.onChanged?.call();
+  }
+
   /// Read networks + existing overrides once at mount time, then build
   /// the per-row drafts. After this we never re-read from the
   /// repository, so the user's in-progress edits aren't clobbered if
@@ -253,18 +321,29 @@ class HostNetworkOverridesSectionState
     try {
       final networks = await ref.read(allNetworksProvider.future);
 
-      // Initial overrides: empty for a new host, otherwise fetch from repo.
+      // Initial overrides: empty for a new host, otherwise the host's rules
+      // as they are saved now. The provider keeps what it fetched for as long
+      // as the app runs, so it is asked afresh each time the form opens: a
+      // rule saved since (the Networks page, sync, this form's own Save)
+      // showed as it was before, while connecting followed the saved one.
+      if (!mounted) return;
+      if (widget.hostId != null) ref.invalidate(hostNetworkOverridesProvider(widget.hostId!));
       final existing = widget.hostId == null
           ? <HostNetworkOverride>[]
           : await ref.read(
               hostNetworkOverridesProvider(widget.hostId!).future,
             );
 
-      // Build a draft per network. Existing overrides populate the row,
-      // missing ones default to "Use base".
+      // Build a draft per network. Existing overrides populate the row;
+      // missing ones default to "Use base" (or "Deny" in allow-list mode).
       for (final net in networks) {
         final match = existing.where((o) => o.networkId == net.id).firstOrNull;
-        _drafts[net.id] = _OverrideDraft.fromExisting(net.id, match);
+        if (match != null) _loadedExisting[net.id] = match;
+        _drafts[net.id] = _OverrideDraft.fromExisting(
+          net.id,
+          match,
+          allowOnly: _allowOnly,
+        );
       }
 
       if (!mounted) return;
@@ -300,25 +379,40 @@ class HostNetworkOverridesSectionState
               .join(''),
       ].join('');
 
-  /// Whether the person changed an override since the section loaded. A save
-  /// that did not writes none: it would put back what it loaded over an
-  /// override another device added or changed meanwhile (a sync).
-  bool get changed => _loaded && _print(bakeDrafts('')) != _loadedPrint;
+  /// Whether the person changed an override (or the allow-list mode) since the
+  /// section loaded. A save that did not writes none: it would put back what it
+  /// loaded over an override another device added or changed meanwhile (a sync).
+  bool get changed =>
+      _loaded &&
+      (_print(bakeDrafts('')) != _loadedPrint ||
+          _allowOnly != widget.initialAllowOnly);
+
+  /// Whether the reachable-on mode is another than the host's own, as the
+  /// form holding this gave it ([HostNetworkOverridesSection.initialAllowOnly]):
+  /// the person chose the other one here. Not while the host's own has only
+  /// just arrived and this has not taken it yet.
+  bool get allowOnlyChanged => _allowOnly != widget.initialAllowOnly;
+
+  /// The rules and the reachable-on mode as a save would write them, in one
+  /// value: the form holding this compares it with the one it saved last, to
+  /// tell whether anything here is still to be saved.
+  String get savePrint => '$_allowOnly|${_print(bakeDrafts(''))}';
 
   /// Build the list of overrides the parent should persist via
-  /// [HostNetworkOverridesRepository.replaceForHost]. Drafts in
-  /// "Use base" mode are dropped; "Skip" emits a `skipHost: true`
-  /// override; "Override" emits a row whose null fields signal "inherit".
+  /// [HostNetworkOverridesRepository.replaceForHost].
   ///
-  /// Empty override rows (Override mode but no fields set, no jump
-  /// chain) are filtered out - they would be functionally equivalent
-  /// to "Use base" and would just bloat the storage.
+  /// In normal mode ("Any network"): "Use base" rows are dropped, "Skip" emits
+  /// `skipHost: true`, and "Override" emits a row with override fields.
+  /// In allow-list mode ("Only chosen networks"): "Deny" rows are dropped
+  /// (denied by default), "Allow" emits `skipHost: false`, and "Override" emits
+  /// override fields with `skipHost: false`.
   List<HostNetworkOverride> bakeDrafts(String resolvedHostId) {
     final out = <HostNetworkOverride>[];
     for (final entry in _drafts.entries) {
       final baked = entry.value.bake(
         hostId: resolvedHostId,
         networkId: entry.key,
+        allowOnly: _allowOnly,
       );
       if (baked == null) continue;
       out.add(baked);
@@ -391,6 +485,11 @@ class HostNetworkOverridesSectionState
           jumpChain: widget.baseJumpChain,
         ),
         const SizedBox(height: 12),
+        _ReachabilityModeBar(
+          allowOnly: _allowOnly,
+          onChanged: _setAllowOnly,
+        ),
+        const SizedBox(height: 12),
         if (!hasCustomNetworks) ...[
           _EmptyNetworksNote(label: l10n.hostNetworksNoCustomNetworks),
           const SizedBox(height: 8),
@@ -401,6 +500,7 @@ class HostNetworkOverridesSectionState
             child: _OverrideRow(
               network: net,
               draft: _drafts[net.id]!,
+              allowOnly: _allowOnly,
               isMatched: matchedId == net.id,
               matchedReason: matchedId == net.id ? match?.reason : null,
               baseAddress: widget.baseAddress,
@@ -417,6 +517,7 @@ class HostNetworkOverridesSectionState
                 // matched-network hint refresh together. (Cheap - the
                 // parent only paints the section.)
                 if (mounted) setState(() {});
+                widget.onChanged?.call();
               },
             ),
           ),
@@ -430,6 +531,18 @@ class HostNetworkOverridesSectionState
 // ══════════════════════════════════════════════════════════════════
 
 enum _RowMode { useBase, override, skip }
+
+_RowMode _initialRowMode(
+  HostNetworkOverride? existing, {
+  required bool allowOnly,
+}) {
+  if (existing == null) {
+    return allowOnly ? _RowMode.skip : _RowMode.useBase;
+  }
+  if (existing.skipHost == true) return _RowMode.skip;
+  if (existing.isExplicitAllow) return _RowMode.useBase;
+  return _RowMode.override;
+}
 
 /// The jump chain an Override row saves: its hops; none and "(direct)"
 /// chosen ([direct]), an empty chain (no jump on this network); none
@@ -489,11 +602,10 @@ class _OverrideDraft {
 
   factory _OverrideDraft.fromExisting(
     String networkId,
-    HostNetworkOverride? existing,
-  ) {
-    final mode = existing == null
-        ? _RowMode.useBase
-        : (existing.skipHost == true ? _RowMode.skip : _RowMode.override);
+    HostNetworkOverride? existing, {
+    bool allowOnly = false,
+  }) {
+    final mode = _initialRowMode(existing, allowOnly: allowOnly);
     final addressCtl = TextEditingController(text: existing?.address ?? '');
     final portCtl = TextEditingController(
       text: existing?.port == null ? '' : existing!.port!.toString(),
@@ -588,16 +700,23 @@ class _OverrideDraft {
   }
 
   /// Reduce this draft to a persistable [HostNetworkOverride], or null
-  /// if it should be dropped (Use base mode, or Override mode with
-  /// nothing actually filled in).
+  /// if it should be dropped.
   HostNetworkOverride? bake({
     required String hostId,
     required String networkId,
+    bool allowOnly = false,
   }) {
     switch (mode) {
       case _RowMode.useBase:
-        return null;
+        if (!allowOnly) return null;
+        return HostNetworkOverride(
+          id: existingId ?? '',
+          hostId: hostId,
+          networkId: networkId,
+          skipHost: false,
+        );
       case _RowMode.skip:
+        if (allowOnly) return null;
         return HostNetworkOverride(
           id: existingId ?? '',
           hostId: hostId,
@@ -635,6 +754,7 @@ class _OverrideDraft {
           username: username.isEmpty ? null : username,
           identityKeyId: identityKeyId,
           jumpHostChain: chainOrNull,
+          skipHost: allowOnly ? false : null,
           // A proxy that is not one (no address, a command with a problem)
           // is the host's own; one taken away travels as such.
           // One this version cannot read is kept as it is while the rule's
@@ -647,6 +767,8 @@ class _OverrideDraft {
         );
         // Skip rows that are "Override" but have no actionable content -
         // storing them is wasteful and reads as misleading in the UI.
+        // In allow-list mode `skipHost: false` makes the row non-empty so
+        // choosing Override still allows the network.
         return override.isEmpty ? null : override;
     }
   }
@@ -669,6 +791,7 @@ class _OverrideRow extends ConsumerStatefulWidget {
   const _OverrideRow({
     required this.network,
     required this.draft,
+    required this.allowOnly,
     required this.isMatched,
     required this.matchedReason,
     required this.baseAddress,
@@ -685,6 +808,7 @@ class _OverrideRow extends ConsumerStatefulWidget {
 
   final Network network;
   final _OverrideDraft draft;
+  final bool allowOnly;
   final bool isMatched;
 
   /// The fields the host's protocol follows ([RuleFields]).
@@ -835,6 +959,7 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                 ],
                 _ModeDropdown(
                   mode: draft.mode,
+                  allowOnly: widget.allowOnly,
                   onChanged: _setMode,
                 ),
               ],
@@ -850,6 +975,7 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
               padding: const EdgeInsets.fromLTRB(15, 0, 12, 10),
               child: _CollapsedPreview(
                 mode: draft.mode,
+                allowOnly: widget.allowOnly,
                 network: widget.network,
                 currentHostId: widget.currentHostId,
                 baseAddress: widget.baseAddress,
@@ -1247,6 +1373,7 @@ class _StatusChip extends StatelessWidget {
 class _CollapsedPreview extends ConsumerWidget {
   const _CollapsedPreview({
     required this.mode,
+    required this.allowOnly,
     required this.network,
     required this.currentHostId,
     required this.baseAddress,
@@ -1255,6 +1382,7 @@ class _CollapsedPreview extends ConsumerWidget {
   });
 
   final _RowMode mode;
+  final bool allowOnly;
   final Network network;
   final String? currentHostId;
   final String baseAddress;
@@ -1272,7 +1400,9 @@ class _CollapsedPreview extends ConsumerWidget {
         alignment: Alignment.centerLeft,
         child: _StatusChip(
           tone: _ChipTone.unreachable,
-          label: l10n.hostNetworksStatusUnreachable,
+          label: allowOnly
+              ? l10n.hostNetworksStatusDenied
+              : l10n.hostNetworksStatusUnreachable,
           icon: LucideIcons.x,
         ),
       );
@@ -1622,10 +1752,120 @@ class _EmptyNetworksNote extends StatelessWidget {
   }
 }
 
+class _ReachabilityModeBar extends StatelessWidget {
+  const _ReachabilityModeBar({
+    required this.allowOnly,
+    required this.onChanged,
+  });
+
+  final bool allowOnly;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Widget segment({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: GestureDetector(
+          key: key,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected
+                  ? AppColors.v3AccentPrimary.withValues(alpha: 0.18)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: selected
+                    ? AppColors.v3AccentPrimary.withValues(alpha: 0.4)
+                    : Colors.transparent,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected
+                    ? AppColors.v3AccentInk
+                    : AppColors.v3TextSecondary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.hostNetworksReachableOn,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: AppColors.v3TextSecondary,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: AppColors.v3Background,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: AppColors.v3BorderSubtle),
+          ),
+          child: Row(
+            children: [
+              segment(
+                key: const ValueKey('host-networks-allow-any'),
+                label: l10n.hostNetworksAllowAny,
+                selected: !allowOnly,
+                onTap: () => onChanged(false),
+              ),
+              segment(
+                key: const ValueKey('host-networks-allow-chosen'),
+                label: l10n.hostNetworksAllowChosen,
+                selected: allowOnly,
+                onTap: () => onChanged(true),
+              ),
+            ],
+          ),
+        ),
+        if (allowOnly) ...[
+          const SizedBox(height: 6),
+          Text(
+            l10n.hostNetworksAllowChosenHint,
+            style: TextStyle(
+              fontSize: 11,
+              color: AppColors.v3TextTertiary,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _ModeDropdown extends StatelessWidget {
-  const _ModeDropdown({required this.mode, required this.onChanged});
+  const _ModeDropdown({
+    required this.mode,
+    required this.allowOnly,
+    required this.onChanged,
+  });
 
   final _RowMode mode;
+  final bool allowOnly;
   final ValueChanged<_RowMode> onChanged;
 
   @override
@@ -1633,18 +1873,22 @@ class _ModeDropdown extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
 
     String labelFor(_RowMode m) => switch (m) {
-          _RowMode.useBase => l10n.hostNetworksUseDefault,
+          _RowMode.useBase =>
+            allowOnly ? l10n.hostNetworksRowAllow : l10n.hostNetworksUseDefault,
           _RowMode.override => l10n.hostNetworksOverride,
-          _RowMode.skip => l10n.hostNetworksSkip,
+          _RowMode.skip =>
+            allowOnly ? l10n.hostNetworksRowDeny : l10n.hostNetworksSkip,
         };
 
     // The collapsed control uses a compact label so a long option (the
     // verbose "Mark unreachable from this network") can't overflow the
     // header row at phone width - the full text still shows in the menu.
     String collapsedLabelFor(_RowMode m) => switch (m) {
-          _RowMode.useBase => l10n.hostNetworksUseDefault,
+          _RowMode.useBase =>
+            allowOnly ? l10n.hostNetworksRowAllow : l10n.hostNetworksUseDefault,
           _RowMode.override => l10n.hostNetworksOverride,
-          _RowMode.skip => l10n.hostNetworksSkipShort,
+          _RowMode.skip =>
+            allowOnly ? l10n.hostNetworksRowDeny : l10n.hostNetworksSkipShort,
         };
 
     return PopupMenuButton<_RowMode>(

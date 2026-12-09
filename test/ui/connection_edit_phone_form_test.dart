@@ -10,6 +10,8 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
@@ -133,6 +135,13 @@ void main() {
   }
 
   Finder keyed(String key) => find.byKey(ValueKey(key));
+
+  /// The Nickname, scrolled to: it is below the fold of a phone since a
+  /// host's sign-ins became cards above it (5.4).
+  Future<void> toNickname(WidgetTester tester) async {
+    await tester.scrollUntilVisible(keyed('host-form-nickname'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+  }
   Finder tile(String protocol) => keyed('host-form-protocol-$protocol');
   FilledButton save(WidgetTester tester) => tester.widget<FilledButton>(keyed('host-form-save'));
 
@@ -221,8 +230,10 @@ void main() {
     expect(tester.getTopLeft(address).dx, moreOrLessEquals(tester.getTopLeft(box).dx, epsilon: 16));
     expect(tester.getTopLeft(port).dx, greaterThan(tester.getTopRight(box).dx), reason: 'Port beside the address');
     expect((tester.getCenter(port).dy - tester.getCenter(address).dy).abs(), lessThan(2));
-    expect(tester.getBottomLeft(find.text(en.hostFormSignsInWith)).dy,
+    // What it signs in with: With, in its sign-in's card (5.4).
+    expect(tester.getBottomLeft(find.text(en.hostSignInWith)).dy,
         lessThanOrEqualTo(tester.getTopLeft(keyed('host-form-sign-in-key')).dy));
+    await toNickname(tester);
     final nickname = find.text(en.zestHostFieldNickname);
     expect(tester.getBottomLeft(nickname).dy, lessThanOrEqualTo(tester.getTopLeft(keyed('host-form-nickname')).dy));
     expect(find.text(en.hostFormOptional), findsOneWidget);
@@ -298,13 +309,16 @@ void main() {
       'options open; a change saved', (tester) async {
     final router = await pump(tester, connectionId: 'h-web');
     expect(find.text(en.connectionEditTitle), findsOneWidget);
-    expect(tester.widget<TextField>(find.descendant(of: keyed('host-form-nickname'), matching: find.byType(TextField))).controller!.text,
-        'web-01');
     expect(tester.widget<TextField>(find.descendant(of: keyed('host-form-address'), matching: find.byType(TextField))).controller!.text,
         '192.168.10.21');
     expect(find.text('deploy key (deploy)'), findsOneWidget);
     expect(tester.getSemantics(keyed('host-form-sign-in-key')), isSemantics(isSelected: true));
-    // A note is set: More options is open, so nothing set is hidden.
+    await toNickname(tester);
+    expect(tester.widget<TextField>(find.descendant(of: keyed('host-form-nickname'), matching: find.byType(TextField))).controller!.text,
+        'web-01');
+    // A note is set: More options is open, so nothing set is hidden. (Below the fold of a phone since the
+    // host's own Username came in under its key, 5.4: scrolled to.)
+    await tester.scrollUntilVisible(keyed('host-form-more'), 200, scrollable: find.byType(Scrollable).first);
     expect(keyed('host-form-more-open'), findsOneWidget);
     expect(keyed('host-form-note'), findsOneWidget);
     // Nothing changed yet: Save is off, and nothing needs saying.
@@ -430,6 +444,7 @@ void main() {
       expect(find.text(en.hostFormSignsInAsDefault('ubuntu')), findsOneWidget);
       await tester.enterText(keyed('host-form-username'), 'ubuntu');
       await settle(tester);
+      await toNickname(tester);
       await tester.enterText(keyed('host-form-nickname'), 'log-store-2');
       await settle(tester);
       await tester.tap(keyed('host-form-save'));
@@ -446,11 +461,240 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets("a computer's form has the box too, under the key list", (tester) async {
+    testWidgets("a computer's form has the box too: the User of its sign-in's card, over its With", (tester) async {
       await pump(tester, connectionId: 'h-plain', size: const Size(1300, 900));
       expect(keyed('host-form-username'), findsOneWidget);
       expect(tester.getTopLeft(keyed('host-form-username')).dy,
-          greaterThan(tester.getTopLeft(find.text(en.zestHostFieldIdentity)).dy));
+          lessThan(tester.getTopLeft(find.text(en.hostSignInWith)).dy));
+      await unmount(tester);
+    });
+  });
+
+  // A host's own user name (5.4, asked for by someone who uses one key for
+  // several accounts): the host signs in as it with whatever key it uses.
+  group("Username, with a key chosen: the host's own user name", () {
+    Finder box() => find.descendant(of: keyed('host-form-host-username'), matching: find.byType(TextField));
+    String typedIn(WidgetTester tester) => tester.widget<TextField>(box()).controller!.text;
+
+    Future<void> saveIt(WidgetTester tester) async {
+      await tester.tap(keyed('host-form-save'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await unmount(tester);
+    }
+
+    for (final (where, size) in [('a phone', const Size(390, 844)), ('a computer', const Size(1300, 900))]) {
+      testWidgets("on $where: empty with its help, the key's user as its hint; a name typed is saved on the host, "
+          'and is there when the form opens again; cleared, the host has none', (tester) async {
+        final before = (await db.identitiesDao.getAll()).length;
+        await pump(tester, connectionId: 'h-web', size: size);
+        expect(keyed('host-form-host-username'), findsOneWidget);
+        expect(keyed('host-form-username'), findsNothing, reason: 'one Username at a time');
+        expect(typedIn(tester), '');
+        expect(tester.widget<TextField>(box()).decoration!.hintText, en.hostSignInUserHint('deploy'),
+            reason: "the key's user, and that it is the key's");
+        expect(en.hostSignInUserHint('deploy'), 'deploy (from the key)');
+        expect(find.text(en.hostSignInResult('deploy@192.168.10.21', 'deploy key')), findsOneWidget);
+        expect(save(tester).onPressed, isNull, reason: 'nothing changed yet');
+
+        await tester.enterText(keyed('host-form-host-username'), ' ops ');
+        await settle(tester);
+        expect(save(tester).onPressed, isNotNull, reason: 'a change to save');
+        await saveIt(tester);
+        var saved = (await db.connectionsDao.getById('h-web'))!;
+        expect(saved.username, 'ops', reason: 'trimmed');
+        expect(saved.identityId, 'k-deploy', reason: 'its key is as it was');
+        expect((await db.identitiesDao.getById('k-deploy'))!.username, 'deploy', reason: "the key's own user is not changed");
+        expect((await db.identitiesDao.getAll()).length, before, reason: 'no key is made for it');
+
+        // Opened again: the name is in its field.
+        await pump(tester, connectionId: 'h-web', size: size);
+        expect(typedIn(tester), 'ops');
+        expect(save(tester).onPressed, isNull);
+
+        // Cleared: the host names no user again, and signs in as its key's.
+        await tester.enterText(keyed('host-form-host-username'), '');
+        await settle(tester);
+        await saveIt(tester);
+        saved = (await db.connectionsDao.getById('h-web'))!;
+        expect(hostUsernameOf(saved), isNull);
+        expect(saved.username, '', reason: 'kept as taken away, so that it travels to the other devices');
+        expect(signInUsername(host: saved.username, key: 'deploy'), 'deploy');
+
+        await pump(tester, connectionId: 'h-web', size: size);
+        expect(typedIn(tester), '');
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('a host that never had one, saved with the field empty, still has none at all (null)', (tester) async {
+      await pump(tester, connectionId: 'h-web');
+      await toNickname(tester);
+      await tester.enterText(keyed('host-form-nickname'), 'web-01-new');
+      await settle(tester);
+      await saveIt(tester);
+      final saved = (await db.connectionsDao.getById('h-web'))!;
+      expect(saved.label, 'web-01-new');
+      expect(saved.username, isNull, reason: 'it travels exactly as it did before the column');
+    });
+
+    testWidgets('a line end or a control character cannot be put in it, nor more than 255 characters', (tester) async {
+      await pump(tester, connectionId: 'h-web');
+      await tester.enterText(keyed('host-form-host-username'), 'ops\nroot\x07');
+      await settle(tester);
+      expect(typedIn(tester), 'opsroot');
+      await tester.enterText(keyed('host-form-host-username'), 'a' * 300);
+      await settle(tester);
+      expect(typedIn(tester), hasLength(255));
+      await unmount(tester);
+    });
+
+    testWidgets('a host with no key chosen has no such box (the name typed there makes a key, as before); its key '
+        'taken off, the user on its card stays the user it signs in as, in a sign-in made for it', (tester) async {
+      await (db.update(db.connections)..where((c) => c.id.equals('h-web')))
+          .write(const ConnectionsCompanion(username: Value('ops')));
+      await pump(tester, connectionId: 'h-plain');
+      expect(keyed('host-form-host-username'), findsNothing);
+      expect(keyed('host-form-username'), findsOneWidget);
+      await unmount(tester);
+
+      // Its key taken off (None): the card's User still says ops, now the name a sign-in is made for (as a
+      // name typed with no key chosen always was), and the host's own name goes.
+      await pump(tester, connectionId: 'h-web');
+      expect(typedIn(tester), 'ops');
+      await tester.tap(keyed('host-form-identity'));
+      await settle(tester);
+      await tester.tap(find.byType(MenuItemButton).first);
+      await settle(tester);
+      expect(keyed('host-form-host-username'), findsNothing);
+      expect(
+          tester
+              .widget<TextField>(find.descendant(of: keyed('host-form-username'), matching: find.byType(TextField)))
+              .controller!
+              .text,
+          'ops');
+      await saveIt(tester);
+      final saved = (await db.connectionsDao.getById('h-web'))!;
+      expect(hostUsernameOf(saved), isNull);
+      final made = (await db.identitiesDao.getById(saved.identityId!))!;
+      expect((made.username, made.authMethod), ('ops', 'password'));
+    });
+
+    testWidgets('a new host: a key chosen and a name typed are saved with it', (tester) async {
+      await pump(tester);
+      await tester.enterText(keyed('host-form-address'), '192.168.10.30');
+      await settle(tester);
+      expect(keyed('host-form-host-username'), findsNothing, reason: 'no key chosen yet');
+      await tester.tap(keyed('host-form-identity'));
+      await settle(tester);
+      await tester.tap(keyed('zest-select-item-k-deploy'));
+      await settle(tester);
+      await tester.enterText(keyed('host-form-host-username'), 'ops');
+      await settle(tester);
+      await saveIt(tester);
+      final made = (await db.connectionsDao.getAll()).singleWhere((c) => c.host == '192.168.10.30');
+      expect(made.identityId, 'k-deploy');
+      expect(made.username, 'ops');
+    });
+  });
+
+  // One card per sign-in (5.4), on a phone as on a computer: the same
+  // cards, full width, in the host form.
+  group("a phone's sign-in cards", () {
+    Future<void> tapIt(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      await settle(tester);
+    }
+
+    Future<void> typeIn(WidgetTester tester, Finder field, String text) async {
+      await tester.ensureVisible(field);
+      await tester.pump();
+      await tester.enterText(field, text);
+      await settle(tester);
+    }
+
+    String userOf(WidgetTester tester, String key) => tester
+        .widget<TextField>(find.descendant(of: keyed(key), matching: find.byType(TextField)))
+        .controller!
+        .text;
+
+    Future<List<String>> others() async => [
+          for (final s in await db.hostAccountsDao.otherSignInsOf('h-web'))
+            s.username.isEmpty ? s.identityId : '${s.identityId} as ${s.username}',
+        ];
+
+    Future<void> saveIt(WidgetTester tester) async {
+      await tester.tap(keyed('host-form-save'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('the cards with their names above the boxes, a finger high; a sign-in added, its user typed, cleared '
+        'with "Use ...", typed again, and saved with the same key a second time', (tester) async {
+      await pump(tester, connectionId: 'h-web');
+      expect(find.text(en.hostSignInSection), findsOneWidget);
+      expect(find.text(en.hostSignInDefaultBadge), findsOneWidget);
+      expect(find.text(en.hostSignInUser), findsOneWidget);
+      expect(find.text(en.hostSignInWith), findsOneWidget);
+      expect(tester.getBottomLeft(find.text(en.hostSignInUser)).dy,
+          lessThanOrEqualTo(tester.getTopLeft(keyed('host-form-host-username')).dy));
+      expect(find.text(en.hostSignInResult('deploy@192.168.10.21', 'deploy key')), findsOneWidget);
+
+      await tapIt(tester, keyed('host-sign-in-add'));
+      expect(keyed('host-sign-in-0'), findsOneWidget);
+      expect(tester.getSize(keyed('host-sign-in-make-default-0')).height, greaterThanOrEqualTo(40));
+      expect(tester.getSize(keyed('host-sign-in-remove-0')).height, greaterThanOrEqualTo(40));
+      expect(tester.getSize(keyed('host-sign-in-0')).width, 390 - 32, reason: 'full width');
+      await typeIn(tester, keyed('host-sign-in-user-0'), 'postgres');
+      expect(find.text(en.hostSignInKeyUser('deploy')), findsOneWidget);
+      await tapIt(tester, keyed('host-sign-in-use-key-user-0'));
+      expect(userOf(tester, 'host-sign-in-user-0'), '');
+      expect(find.text(en.hostSignInKeyUser('deploy')), findsNothing);
+      await typeIn(tester, keyed('host-sign-in-user-0'), 'postgres');
+      expect(find.text(en.hostSignInResultOthers('deploy@192.168.10.21', 'deploy key')), findsOneWidget);
+      await saveIt(tester);
+      expect(await others(), ['k-deploy as postgres']);
+      expect((await db.connectionsDao.getById('h-web'))!.username, isNull);
+      await unmount(tester);
+
+      // Opened again: the card is there with its user.
+      await pump(tester, connectionId: 'h-web');
+      expect(userOf(tester, 'host-sign-in-user-0'), 'postgres');
+      await unmount(tester);
+    });
+
+    testWidgets('Use by default changes the two places, user and key; Remove takes a card away', (tester) async {
+      await db.hostAccountsDao.setOtherSignIns(
+          'h-web', const [HostSignIn('k-deploy', 'postgres'), HostSignIn('k-admin')]);
+      await pump(tester, connectionId: 'h-web');
+      await tapIt(tester, keyed('host-sign-in-make-default-0'));
+      expect(userOf(tester, 'host-form-host-username'), 'postgres');
+      expect(userOf(tester, 'host-sign-in-user-0'), '');
+      await tapIt(tester, keyed('host-sign-in-remove-1'));
+      expect(keyed('host-sign-in-1'), findsNothing);
+      await saveIt(tester);
+      final saved = (await db.connectionsDao.getById('h-web'))!;
+      expect((saved.identityId, saved.username), ('k-deploy', 'postgres'));
+      expect(await others(), ['k-deploy'],
+          reason: 'the key as its own user, beside the default that signs in as postgres with it');
+      await unmount(tester);
+    });
+
+    testWidgets('two cards that would sign in the same are refused by Save, which says so under the later one',
+        (tester) async {
+      await pump(tester, connectionId: 'h-web');
+      await tapIt(tester, keyed('host-sign-in-add'));
+      await tapIt(tester, keyed('host-form-save'));
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text(en.hostSignInDuplicate('deploy', 'deploy key')), findsOneWidget);
+      expect(await others(), isEmpty, reason: 'nothing was saved');
+      expect(find.text(en.connectionEditTitle), findsOneWidget, reason: 'the form stays open');
+      await typeIn(tester, keyed('host-sign-in-user-0'), 'postgres');
+      expect(find.text(en.hostSignInDuplicate('deploy', 'deploy key')), findsNothing);
+      await saveIt(tester);
+      expect(await others(), ['k-deploy as postgres']);
       await unmount(tester);
     });
   });

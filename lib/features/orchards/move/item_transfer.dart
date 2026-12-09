@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart' show remapSignInKeys;
 import 'package:zestssh/features/hosts/key_users.dart' show keyUserHostsOf;
 import 'package:zestssh/features/hosts/models/host_network_override.dart';
 import 'package:zestssh/features/networks/models/network.dart' show kDefaultNetworkId;
@@ -134,6 +135,10 @@ enum TransferRefusal {
   /// A team certificate, or the key a vault's certificates are signed with,
   /// belongs to its vault.
   keyBelongsToVault,
+
+  /// A key in this device's secure chip (5.3) stays on this device: it is
+  /// in no vault, and nothing of it can go anywhere else.
+  keyStaysOnDevice,
 
   /// A local shell is never a team's (it runs on the computer of whoever
   /// opens it).
@@ -550,6 +555,7 @@ class ItemTransfer {
     if (unit.kind == TransferKinds.key) {
       final method = _main(unit)?['auth_method'];
       if (method == AuthMethod.teamCertificate.name) return TransferRefusal.keyBelongsToVault;
+      if (method == AuthMethod.deviceKey.name) return TransferRefusal.keyStaysOnDevice;
     }
     if (team == null) return null;
     final crate = team.crates.where((c) => c.id == unit.crateId).firstOrNull;
@@ -720,7 +726,7 @@ class ItemTransfer {
         o['identity_id'] == null &&
         o['jump_host_id'] == null &&
         o['jump_chain_json'] == null &&
-        (skip == null || skip == 0 || skip == false) &&
+        skip == null &&
         !HostNetworkOverride(id: '', hostId: '', networkId: '', proxy: o['proxy'] as String?).overridesProxy;
   }
 
@@ -1183,6 +1189,11 @@ class ItemTransfer {
         final main = copy('connections').single;
         main['id'] = u.newKey;
         main['identity_id'] = mapped(TransferKinds.key, main['identity_id']);
+        // Its other sign-ins with the users they name (5.4): each with its
+        // key as it is named where the host goes, as its other keys below.
+        if (main['sign_ins'] case final String signIns) {
+          main['sign_ins'] = remapSignInKeys(signIns, (key) => mapped(TransferKinds.key, key));
+        }
         main['connect_via_id'] = mapped(TransferKinds.host, main['connect_via_id']);
         main['snippet_id'] = mapped(TransferKinds.snippet, main['snippet_id']);
         out['connections'] = [main];

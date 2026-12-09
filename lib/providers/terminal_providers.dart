@@ -95,6 +95,8 @@ import 'package:zestssh/features/session_logs/session_log_secrets.dart';
 import 'package:zestssh/services/session_log_service.dart';
 import 'package:zestssh/services/serial_service.dart';
 import 'package:zestssh/services/telnet_service.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/logon_actions/logon_run.dart';
 import 'package:zestssh/features/logon_actions/logon_session.dart';
@@ -166,6 +168,9 @@ import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/l10n/time_text.dart';
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/fido/fido_words.dart';
+import 'package:zestssh/services/device_keys/device_key_pair.dart';
+import 'package:zestssh/services/device_keys/device_key_sign_in.dart';
+import 'package:zestssh/services/device_keys/device_key_words.dart';
 import 'package:zestssh/providers/output_batch.dart';
 import 'package:zestssh/features/script_recorder/script_recorder.dart' show RecorderScreen;
 import 'package:zestssh/features/script_recorder/script_recordings.dart' show scriptRecordingsProvider, TerminalRecorderScreen;
@@ -358,20 +363,23 @@ Future<JumpHostEndedOnTheWay?> _jumpHostEndedWhileDialling(
 /// for it ([SSHAuthFailedException]), with the Crate an owner can sign one
 /// for directly where that gets around it ([teamCertificateFailure]): never
 /// a password prompt instead, and never "could not be reached" for whatever
-/// went wrong.
+/// went wrong. [userName]: the user the sign-in is made as where that is not
+/// the key's own (a host that names its own, 5.4): the certificate is for
+/// that user, and what is said of a role that does not sign in as it names it.
 Future<SSHKeyPair> teamCertificateSignIn(
   OrchardService service,
   AppDatabase db,
   Identity identity, {
+  String? userName,
   void Function(String line)? onLog,
 }) async {
   try {
-    return await teamCertificateLogin(service, db, identity, onLog: onLog);
+    return await teamCertificateLogin(service, db, identity, userName: userName, onLog: onLog);
   } catch (e) {
     onLog?.call(e is TeamCertificateUnavailable
         ? 'identity: No team certificate (${e.problem.name})'
         : 'identity: ERROR getting a team certificate - $e');
-    final failed = await teamCertificateFailure(gl10n, e, db, identity);
+    final failed = await teamCertificateFailure(gl10n, e, db, identity, userName: userName);
     throw SSHAuthFailedException(failed.message, handover: failed.handover);
   }
 }
@@ -449,6 +457,9 @@ String connectionFailureText(Object e) {
     // The app ended the sign-in itself: the security key held to the phone
     // or plugged into it did not sign.
     FidoSignInAborted(:final failure) => translator.saidByApp(fidoSignInEndedText(gl10n, failure)),
+    // The app ended the sign-in itself: the key in this device's secure chip
+    // did not sign (not approved, locked out, gone).
+    DeviceKeySignInAborted(:final failure) => translator.saidByApp(deviceKeySignInEndedText(gl10n, failure)),
     // A key that is on a security key was asked to sign with nobody there
     // to hold the key (a task that runs by itself).
     SSHKeyOnSecurityKeyError() => translator.saidByApp(gl10n.fidoKeyOnSecurityKey),
@@ -1825,6 +1836,17 @@ enum StartForwardResult { started, noSession, error, notAllowed }
 /// and session teardown) so the Port Forwarding sidebar's Start/Stop buttons
 /// and ACTIVE/SAVED split reflect the live truth rather than a proxy.
 final activeForwardIdsProvider = StateProvider<Set<String>>((ref) => {});
+/// A session was to sign in as one of its host's other sign-ins (Connect as,
+/// a saved tab, a session connected again), and the host does not have that
+/// sign-in: taken off since, or named by something that cannot be read. The
+/// session is not opened, and never signed in as the host's default in its
+/// place; a try of connecting it again by itself is the last one.
+class SessionSignInGone extends OrchardAccessRefused {
+  const SessionSignInGone(super.message);
+
+  @override
+  String get typeName => 'SessionSignInGone';
+}
 
 class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   final Ref _ref;
@@ -2536,8 +2558,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   final _evictionTimers = <String, Timer>{};
 
   /// The account each session signs in with where it is not its host's
-  /// default (3.0, accounts per host: "Connect as"): that identity's id. A
-  /// session of the default has none here. Kept while the session is, so
+  /// default (3.0, accounts per host: "Connect as"): that sign-in's token
+  /// ([HostSignIn.token]: its key's id, with the user it names where it
+  /// names one of its own, 5.4). A session of the default has none here. Kept while the session is, so
   /// that connecting it again signs in with the same account.
   final _accountOf = <String, String>{};
 
@@ -2748,7 +2771,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
   /// Opens [connection] in another session signed in as [sessionId] is (the
   /// account it was opened with): a split of it.
-  String? startLike(String sessionId, Connection connection) {
+  String startLike(String sessionId, Connection connection) {
     // An X program's (4.0): the same program again, in a screen of
     // its own, never the host's terminal.
     final x = _xPrograms[sessionId];
@@ -2854,8 +2877,39 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
   /// [connection] as it is signed in to with [account], or as it is (its
   /// default) where [account] is null.
-  static Connection _withAccount(Connection connection, String? account) =>
-      account == null ? connection : connection.copyWith(identityId: Value(account));
+  ///
+  /// An account is a key and, where it names one, a user of its own (5.4,
+  /// [HostSignIn]). The copy signs in with that key, and its `username` is
+  /// the account's own user, or none: never the host's, which is its
+  /// default sign-in's. Whoever signs in reads the account's user from it
+  /// ([_accountUser]).
+  ///
+  /// An account that cannot be read ([HostSignIn.tryFromToken]) is no
+  /// sign-in of any host: [_connectAsync] refuses it as one the host does
+  /// not have, before anything is dialled, and the copy made here for it
+  /// names no key at all, never the host's own.
+  static Connection _withAccount(Connection connection, String? account) {
+    if (account == null) return connection;
+    final signIn = HostSignIn.tryFromToken(account);
+    if (signIn == null) {
+      return connection.copyWith(identityId: const Value(null), username: const Value(null));
+    }
+    return connection.copyWith(
+      identityId: Value(signIn.identityId),
+      username: Value(signIn.username.isEmpty ? null : signIn.username),
+    );
+  }
+
+  /// The user an account chosen for a session signs in as: its own where
+  /// it names one ([connection] is as [_withAccount] left it), else its
+  /// key's ([keyUser]). What [signInUsername] takes as `chosenAccount`.
+  static String _accountUser(Connection connection, String keyUser) =>
+      signInUsername(host: connection.username, key: keyUser);
+
+  /// Whether the host [connectionId] still has the sign-in [account] names
+  /// ([HostSignIn.token]) among its other sign-ins.
+  static Future<bool> _hasSignIn(AppDatabase db, String connectionId, String account) async =>
+      (await db.hostAccountsDao.otherSignInsOf(connectionId)).any((s) => s.token == account);
 
   /// Sessions where auto-reconnect has been explicitly cancelled by the user.
   final _reconnectCancelled = <String>{};
@@ -2989,8 +3043,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// disposed mid-connect. Fire-and-forget from the UI; this reports its own
   /// outcome to the notification center.
   ///
-  /// Handles the sharp edges the sidebar Start button can't: the free-tier
-  /// session cap (startSession returns null), a user cancelling the host-key /
+  /// Handles the sharp edges the sidebar Start button can't: a user
+  /// cancelling the host-key /
   /// password prompt (the session key vanishes with no error), a connect that
   /// hangs on an unanswered host-key prompt (bounded wait), and auto-start
   /// having already started this same forward on connect (would otherwise throw
@@ -3031,11 +3085,6 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     }
 
     final sessionId = startSession(conn);
-    if (sessionId == null) {
-      // Free-tier concurrent-session cap (startSession returns null on breach).
-      _notify().warning(t.pfStartFailedTitle(name), body: t.pfSessionLimitBody(freeSessionLimit));
-      return;
-    }
 
     final hostLabel = Redactable.host(conn.label.isNotEmpty ? conn.label : conn.host).display;
     final deadline = DateTime.now().add(const Duration(seconds: 45));
@@ -3139,7 +3188,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// ([isFilesOnly]); an SSH host's session is made one by "Open its files"
   /// ([openFilesInstead]). A session open with a terminal is not the one to
   /// reuse for files only, nor the other way round.
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -3157,22 +3206,20 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           space: space);
 
   /// Opens [xProgram] on the SSH host [connection] in a screen tab of its own
-  /// (4.0: "Open an X program..."): its session id, or null where the
-  /// plan's session limit is reached, as [startSession].
-  String? startXProgram(Connection connection, XProgramTarget xProgram, {Space? space}) =>
+  /// (4.0: "Open an X program..."): its session id.
+  String startXProgram(Connection connection, XProgramTarget xProgram, {Space? space}) =>
       _startSession(connection, space: space, xProgram: xProgram);
 
   /// Opens [connection] for its files in a new session of their own, with no
   /// terminal, signed in as [asAccount] (another of its accounts; its own
   /// where null): a workspace's pane that was such a session when it was
-  /// saved. Null where the plan's session limit is reached, as [startSession].
-  String? startFilesOnly(Connection connection, {String? asAccount, Space? space}) =>
+  /// saved.
+  String startFilesOnly(Connection connection, {String? asAccount, Space? space}) =>
       _startSession(connection, allowDuplicate: true, asAccount: asAccount, space: space, filesOnly: true);
 
   /// Opens the console of the Proxmox guest [connection] was imported from
   /// (its cloud link names it) in a screen tab of its own (4.0: "Open
-  /// console"): its session id, or null where the plan's session limit is
-  /// reached, or the host names no guest.
+  /// console"): its session id, or null where the host names no guest.
   String? startConsole(Connection connection, {Space? space}) {
     final guest = proxmoxGuestOf(connection);
     if (guest == null) return null;
@@ -3199,7 +3246,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     return '${connectionId}_$stamp';
   }
 
-  String? _startSession(
+  String _startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -3211,7 +3258,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     ProxmoxGuest? console,
     bool filesOnly = false,
   }) {
-    final account = asAccount == connection.identityId ? null : asAccount;
+    final account =
+        accountBesideDefault(asAccount, defaultKey: connection.identityId, hostUser: connection.username);
     // An X program (4.0) is a screen of the SSH host itself, in a
     // tab of its own every time: never the host's terminal reused, nor the
     // other way round. [filesOnly]: an SSH host's files in a session of
@@ -3250,27 +3298,6 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           );
           return entry.key;
         }
-      }
-    }
-
-    // ── Service-layer session limit enforcement ──
-    // Defense in depth: mirrors the UI check so programmatic / off-UI call
-    // sites still enforce the free-tier session cap. This reads the
-    // client-side entitlement bool and, like every local gate, is bypassable
-    // by a modified/patched client - it is NOT a security boundary. The only
-    // asset that must be truly protected (Cloud Sync server storage) is
-    // enforced server-side per request.
-    // Returns null instead of throwing to prevent crashes at unchecked call sites.
-    final isPro = _ref.read(isProProvider);
-    if (!isPro) {
-      // [occupiedSessionSlots] excludes sessions the user has already started
-      // closing, so opening a new one reclaims a closing session's slot at
-      // once instead of blocking until the close delay elapses.
-      if (occupiedSessionSlots >= freeSessionLimit) {
-        AppLogger.warning(
-          'Session limit reached ($freeSessionLimit). Blocked at service layer.',
-        );
-        return null;
       }
     }
 
@@ -3317,7 +3344,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// is not typed without a yes from before. [asAccount] and [filesOnly]: as
   /// the session was opened when the app closed (another of the host's
   /// accounts, its files only).
-  String? startRestoredSession(Connection connection, {String? asAccount, bool filesOnly = false}) {
+  String startRestoredSession(Connection connection, {String? asAccount, bool filesOnly = false}) {
     _startingRestored = true;
     try {
       return filesOnly
@@ -3404,9 +3431,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // is not signed in with the host's own instead: it says so, and the host
       // opened again signs in as it is now.
       final account = _accountOf[sessionId];
-      if (account != null &&
-          !(await _readDb(connection.id).hostAccountsDao.otherAccountsOf(connection.id)).contains(account)) {
-        throw OrchardAccessRefused(ErrorCodes.withCode(gl10n.sessionAccountGone, ErrorCodes.sessionAccountGone));
+      if (account != null && !await _hasSignIn(_readDb(connection.id), connection.id, account)) {
+        throw SessionSignInGone(ErrorCodes.withCode(gl10n.sessionAccountGone, ErrorCodes.sessionAccountGone));
       }
 
       // Session moderation (3.0): a session to a host in a watched
@@ -4233,7 +4259,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // removed 2 s later, and on a computer the failure dialog ended it at
         // once, so the loop never got past its first try.
         if (errorState != null && errorState.isReconnecting) {
-          if (reconnectCannotHelp(e)) _reconnectEnds.add(sessionId);
+          // (Nor does another try help where the sign-in the session was
+          // opened with is no longer the host's.)
+          if (reconnectCannotHelp(e) || e is SessionSignInGone) _reconnectEnds.add(sessionId);
           state = {
             ...state,
             sessionId: SessionState.disconnected(
@@ -5256,11 +5284,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         };
 
         // An account chosen for the session (Connect as) is signed in with
-        // again, unless the host has had it taken off since: its default is.
-        final account = _accountOf[sessionId];
-        if (account != null && !(await db.hostAccountsDao.otherAccountsOf(connectionId)).contains(account)) {
-          _accountOf.remove(sessionId);
-        }
+        // again. Where the host has had it taken off since, the session is
+        // NOT connected again as the host's default by itself: a session
+        // opened as one user never comes back as another. [_connectAsync]
+        // refuses it as the first connect does (the sign-in is gone), the
+        // session keeps its account, so Reconnect says the same, and no
+        // further try is made ([SessionSignInGone]).
 
         // Attempt the connection (reuses existing _connectAsync)
         await _connectAsync(sessionId, _withAccount(connection, _accountOf[sessionId]));
@@ -5578,28 +5607,6 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         .length;
   }
 
-  /// Sessions genuinely holding a concurrency slot, which is what the free
-  /// tier limit is checked against (NOT [activeSessionCount], which the UI
-  /// uses to show how many sessions are live).
-  ///
-  /// A session the user has already started closing is in
-  /// [_intentionalDisconnects] the instant its teardown begins (endSession /
-  /// disconnectSession add it BEFORE the async `shell.disconnect()`), so its
-  /// status can still read `connected` for the moment the disconnect takes.
-  /// Excluding those here means closing a session frees its slot immediately:
-  /// a user at the cap can close one and open another without waiting out the
-  /// close delay, and the new session and the closing one settle in parallel.
-  /// Only ACTUALLY live sessions (connected/connecting and not on their way
-  /// out) are counted, so this never displaces a session that is staying open.
-  int get occupiedSessionSlots {
-    return state.entries
-        .where((e) =>
-            (e.value.status == SessionStatus.connected ||
-                e.value.status == SessionStatus.connecting) &&
-            !_intentionalDisconnects.contains(e.key))
-        .length;
-  }
-
   /// Count only fully connected sessions (not connecting/disconnected).
   int get _connectedSessionCount {
     return state.values
@@ -5793,8 +5800,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     try {
       return await _resolverFor(connection.id).resolve(connection.id).timeout(const Duration(seconds: 5));
     } on HostUnreachableException catch (e) {
-      onLog?.call('network: "${e.hostName}" is set to skip on "${e.networkName}"');
-      throw HostSkippedOnNetworkException(_skipHostMessage(e.hostName, e.networkName));
+      onLog?.call(e.notChosen
+          ? 'network: "${e.hostName}" is reached on chosen networks only, and "${e.networkName}" is not one of them'
+          : 'network: "${e.hostName}" is set to skip on "${e.networkName}"');
+      throw HostSkippedOnNetworkException(_skipHostMessage(e.hostName, e.networkName, notChosen: e.notChosen));
     } catch (e) {
       AppLogger.warning('Network resolver failed for connection "${connection.id}": $e');
       final depends = await routeDependsOnNetwork(_readDb(connection.id), connection);
@@ -5899,11 +5908,17 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     );
   }
 
-  /// The user name [route] signs in with: its network rule's, where it has
-  /// one and no account was chosen for the session; else [fromKey], the
-  /// key's own.
-  static String _userOn(ResolvedConnection? resolved, String fromKey, {required bool accountChosen}) =>
-      !accountChosen && resolved != null && resolved.username.isNotEmpty ? resolved.username : fromKey;
+  /// The user name [route] signs in with: [signedInAs], the one its sign-in
+  /// was read with ([_resolveIdentity]: an account chosen for the session,
+  /// the host's own user name, its key's, in that order), unless the host's
+  /// rule for this network names one and no account was chosen. The order is
+  /// [signInUsername]'s.
+  static String _userOn(ResolvedConnection? resolved, String signedInAs, {required bool accountChosen}) =>
+      signInUsername(
+        chosenAccount: accountChosen ? signedInAs : null,
+        networkRule: resolved?.ruleUsername,
+        key: signedInAs,
+      );
 
   /// Where a test finds a proxy command's program in place of the system's
   /// PATH; null in the app.
@@ -5994,6 +6009,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
+        accountChosen: accountChosen,
         unattended: unattended,
         ended: ended,
       );
@@ -6129,6 +6145,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
+        accountChosen: accountChosen,
         unattended: unattended,
         ended: ended,
       );
@@ -6155,6 +6172,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
+        accountChosen: accountChosen,
         unattended: unattended,
         ended: ended,
       );
@@ -6195,6 +6213,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         route.signIn,
         onLog: onLog,
         usernameOverride: usernameOverride,
+        accountChosen: accountChosen,
         unattended: unattended,
         ended: ended,
       );
@@ -6506,7 +6525,10 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       String? gwDomain;
       final keyId = gateway.keyId;
       if (keyId != null) {
-        final creds = await _resolveIdentity(connection.copyWith(identityId: Value(keyId)),
+        // The gateway's own account: its key's user, never the user the
+        // host names for itself (5.4), which is the PC's.
+        final creds = await _resolveIdentity(
+            connection.copyWith(identityId: Value(keyId), username: const Value(null)),
             onLog: onLog, unattended: unattended, ended: ended);
         final account = rdpAccount(creds.username);
         gwUser = account.username.isEmpty ? null : account.username;
@@ -6813,6 +6835,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     Connection connection, {
     ConnectionLogCallback? onLog,
     String? usernameOverride,
+    bool accountChosen = false,
     bool unattended = false,
     bool Function()? ended,
   }) async {
@@ -6832,8 +6855,15 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       return answer;
     }
 
-    // Use the override from Quick Connect parsing, or fall back to default
-    String username = usernameOverride ?? _ref.read(defaultUsernameProvider);
+    // The user it signs in as ([signInUsername], the one place that orders
+    // them), as far as it is known here: the host's own (5.4), else the one
+    // typed into Quick Connect, else the default. A key's comes in below. A
+    // network rule's is put above it by whoever signs in ([_userOn]).
+    String username = signInUsername(
+      host: connection.username,
+      typed: usernameOverride,
+      fallback: _ref.read(defaultUsernameProvider),
+    );
     String? password;
     Future<String?> Function()? passwordAfterKey;
     List<SSHKeyPair>? keyPairs;
@@ -6854,13 +6884,27 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       final identity = await identityDao.getById(connection.identityId!);
 
       if (identity != null) {
-        username = identity.username;
+        // The host's own user name (5.4) stands above its key's; an account
+        // chosen for the session ([accountChosen], whose key this is then)
+        // signs in as its own user.
+        username = signInUsername(
+          chosenAccount: accountChosen ? _accountUser(connection, identity.username) : null,
+          host: connection.username,
+          key: identity.username,
+        );
         final identityCrud = _identityCrudFor(identityDb);
         // A key in a watched Crate signs in only to that Crate's hosts,
         // whose sessions are the ones that are watched (3.0).
         await requireWatchedKeyHostIn(identityDb, identity.id, connection.id);
         // The key's name in what is said of it, masked while recording.
         final keyLabel = Redactable.keyName(identity.label).display;
+        // A key in this device's secure chip (5.3) signs only when the
+        // person approves it: a run with nobody there never signs with it,
+        // whatever its Allow unattended runs says.
+        if (unattended && identity.authMethod == AuthMethod.deviceKey.name) {
+          onLog?.call('identity: ERROR - $keyLabel is a device key, which needs a person to approve it');
+          throw UnattendedSignInStopped(gl10n.deviceKeyUnattended(keyLabel));
+        }
         // A run with nobody there signs in only with a key allowed for
         // unattended runs (Keys: Allow unattended runs): not with the one
         // this host takes on this network, nor a jump host's, where they
@@ -7100,7 +7144,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             // instead: every failure here says why and stops.
             resolvedAuthMethod = kTeamCertificateAuth;
             keyPairs = [
-              await teamCertificateSignIn(_ref.read(orchardServiceProvider), identityDb, identity, onLog: onLog),
+              await teamCertificateSignIn(_ref.read(orchardServiceProvider), identityDb, identity,
+                  userName: username, onLog: onLog),
             ];
             onLog?.call('identity: Team certificate attached for $username');
           } else if (identity.authMethod == 'hardwareToken') {
@@ -7137,6 +7182,28 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
               onLog?.call('identity: ERROR - the public key on file for the agent key cannot be read - ${asLogLine('$e')}');
               throw SSHAuthFailedException(gl10n.connAgentKeyNotOnFile(keyLabel));
             }
+          } else if (identity.authMethod == AuthMethod.deviceKey.name) {
+            // A key in this device's secure chip (5.3): its public key is on
+            // file, the private key never leaves the chip, and each
+            // signature asks the person (the prompt names the host). Any
+            // failure ends the sign-in (DeviceKeySignInAborted), with
+            // nothing else tried in its place.
+            resolvedAuthMethod = AuthMethod.deviceKey.name;
+            try {
+              keyPairs = [
+                deviceKeyPairFor(gl10n,
+                    id: identity.id,
+                    publicKeyLine: identity.publicKeyData,
+                    // Masked while recording, as the system's prompt is on
+                    // the screen.
+                    host: Redactable.host(connection.label.isNotEmpty ? connection.label : connection.host).display,
+                    keyLabel: keyLabel),
+              ];
+            } on FormatException catch (e) {
+              onLog?.call('identity: ERROR - the public key on file for the device key cannot be read - ${asLogLine(e.message)}');
+              throw SSHAuthFailedException(gl10n.deviceKeyNotReadable(keyLabel));
+            }
+            onLog?.call('identity: Device key ready; the device asks the person at sign time.');
           } else if (identity.authMethod == 'passwordManager') {
             // A password in the person's password manager (3.0):
             // fetched now, used once and never kept; on a phone, typed or
@@ -7957,30 +8024,19 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       credConnection,
       onLog: onLog,
       usernameOverride: usernameOverride,
+      accountChosen: accountChosen,
       unattended: unattended,
       ended: ended,
     );
 
-    // Username precedence. The expression below is exactly:
-    //     override.username > identity.username > usernameOverride > default
-    // Reasoning:
-    //   • resolved.username == override.username ?? identity.username ?? ''
-    //     (the identity here is the RESOLVED identity, same row creds loaded).
-    //   • creds.username    == identity.username (if identity present)
-    //                          else usernameOverride ?? default.
-    // So when resolved.username is non-empty it is either the override's
-    // username (which must win) or the identity's username; when it's empty
-    // there is neither an override username nor an identity, and we fall
-    // through to creds.username, preserving the quick-connect usernameOverride
-    // precedence. In the no-override case resolved.username == creds.username
-    // (same identity) or '' → creds.username, so this is byte-identical.
-    // NOTE: a network-override username therefore beats a quick-connect
-    // usernameOverride - see the report for the one edge a human should eyeball.
-    // An account chosen for the session signs in as its own user.
-    final effectiveUsername =
-        (!accountChosen && resolved != null && resolved.username.isNotEmpty)
-            ? resolved.username
-            : creds.username;
+    // The user it signs in as, in the order [signInUsername] gives: an
+    // account chosen for the session > the network rule's user name > the
+    // host's own (5.4) > its key's > the one typed into Quick Connect > the
+    // default. creds.username is all of that but the network rule
+    // ([_resolveIdentity], which read the key the route names), and
+    // [_userOn] puts the rule's above it. A host with no user name of its
+    // own, and no rule that names one, signs in as it always did.
+    final effectiveUsername = _userOn(resolved, creds.username, accountChosen: accountChosen);
 
     // Scope the target's host-key trust by the jump route ([_targetViaScope]).
     final targetViaScope = await _targetViaScope(connection, resolved);
@@ -8409,7 +8465,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// resolver + TRUST-ONLY host-key verifier from [SshConnectionFactory], then
   /// authenticates via [SshService.connectExec] (no `shell()`). It therefore
   /// NEVER prompts, NEVER opens a terminal tab, and (because it doesn't touch
-  /// [state]) NEVER counts against the terminal-session cap.
+  /// [state]) is never among the sessions shown as open.
   ///
   /// Returns a [MonitorExecResult]. On [MonitorExecOutcome.ok] the caller owns
   /// the returned [SshService] and MUST call `disconnect()` when done. The
@@ -8479,10 +8535,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     final creds = await factory.resolveCredentialsSilently(credConnection);
     if (creds == null) return MonitorExecResult.needsCredentials();
 
-    final effectiveUsername =
-        (resolved != null && resolved.username.isNotEmpty)
-            ? resolved.username
-            : creds.username;
+    final effectiveUsername = _userOn(resolved, creds.username, accountChosen: false);
 
     // Any jump hop that can't be resolved silently aborts the whole poll (the
     // _buildJumpChain cleanup-on-throw tears down partial connections).
@@ -8606,6 +8659,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // distinguishes that from a generic auth/network failure.
       await service.connectExec();
       return MonitorExecResult.ok(service);
+    } on HostSkippedOnNetworkException {
+      await _teardownExecAttempt(service, jumpClients);
+      return MonitorExecResult.notEligible('skipped on current network');
+    } on HostRouteRefused catch (e) {
+      await _teardownExecAttempt(service, jumpClients);
+      return MonitorExecResult.error(e);
     } on NotSilentlyPollableException {
       await _teardownExecAttempt(service, jumpClients);
       return MonitorExecResult.needsCredentials();
@@ -8973,7 +9032,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// through the router's navigator context - the same pattern app.dart uses
   /// for deep-link dialogs. Falls back to English if no localized context is
   /// available yet (e.g. cold start), never throwing.
-  String _skipHostMessage(String hostName, String networkName) {
+  String _skipHostMessage(String hostName, String networkName, {bool notChosen = false}) {
     try {
       final ctx = _ref
           .read(routerProvider)
@@ -8983,13 +9042,18 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       if (ctx != null) {
         final l10n = AppLocalizations.of(ctx);
         if (l10n != null) {
-          return l10n.connectHostSkippedOnNetwork(hostName, networkName);
+          return notChosen
+              ? l10n.connectHostNotOnChosenNetwork(hostName, networkName)
+              : l10n.connectHostSkippedOnNetwork(hostName, networkName);
         }
       }
     } catch (_) {
       // Any localization lookup failure → fall through to the English default.
     }
-    return '$hostName is set to skip on the $networkName network.';
+    return notChosen
+        ? '$hostName is set to Only chosen networks, and $networkName is not one of them. '
+            "Allow it on this network in the host's Network tab."
+        : '$hostName is set to skip on the $networkName network.';
   }
 
   /// Walk the `connectViaId` chain from [target] backwards, dialing
@@ -9098,6 +9162,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // closed on this device: asked before anything is dialled, whoever
       // gives the hops their credentials.
       await requireCratesOpenIn(chainDb, hostId: hop.id, keyId: hop.identityId);
+      // Nor is a jump host that is denied on the current network (explicit
+      // skipHost or allow-list mode): never dial through a denied hop. Skip
+      // this live check only when the Host editor is explicitly simulating
+      // another network via "Test as this network".
+      if (!(noticeFor == SignInNoticeFor.test && override != null)) {
+        await _routeOf(hop, onLog: onLog);
+      }
     }
 
     // 2. Dial from the OUTERMOST jump inward.  The last entry in

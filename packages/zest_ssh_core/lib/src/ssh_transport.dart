@@ -119,6 +119,11 @@ class SSHTransport {
 
   /// Function called when the hostkey has been received. Returns true if the
   /// hostkey is valid, false to reject key and disconnect.
+  ///
+  /// **Security warning:** if this is left null (and [onVerifyHostCertificate]
+  /// is not used), any host key is accepted automatically, leaving the
+  /// connection open to man-in-the-middle attacks. Always supply a verifier in
+  /// production code.
   final SSHHostkeyVerifyHandler? onVerifyHostKey;
 
   /// The certificate authorities trusted for the host, and the name it was

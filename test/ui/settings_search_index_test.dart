@@ -41,9 +41,13 @@ void main() {
     for (var i = 0; i < lines.length; i++) {
       final f = function.firstMatch(lines[i]);
       if (f != null && !lines[i].trimRight().endsWith(';')) inFunction = f.group(1);
-      if (!lines[i].contains('_SettingRow(')) continue;
-      if (lines[i].contains('class _SettingRow') || lines[i].contains('const _SettingRow({')) continue;
-      final head = lines.skip(i).take(14).join('\n').split('child:').first;
+      final isRow = lines[i].contains('_SettingRow(') &&
+          !lines[i].contains('class _SettingRow') &&
+          !lines[i].contains('const _SettingRow({');
+      final isAnchoredSubSection =
+          lines[i].contains('_SubSectionLabel(') && lines[i].contains('searchAnchor: true');
+      if (!isRow && !isAnchoredSubSection) continue;
+      final head = isRow ? lines.skip(i).take(14).join('\n').split('child:').first : lines[i];
       final label = RegExp(r'label:\s*l10n\.([A-Za-z0-9_]+)\s*,').firstMatch(head);
       expect(label, isNotNull, reason: 'a row at line ${i + 1} whose name is no plain string: the search cannot know it');
       expect(sectionOf, contains(inFunction), reason: 'a row at line ${i + 1} in $inFunction: say which section that is');

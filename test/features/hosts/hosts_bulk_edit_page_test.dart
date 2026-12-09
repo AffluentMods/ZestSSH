@@ -35,7 +35,7 @@ class _Sessions extends ActiveSessionsNotifier {
   final opened = <String>[];
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false, String? usernameOverride, String? initialCommand, String? asAccount, bool unattended = false, Space? space}) {
     final id = 's-${connection.id}';
     opened.add(id);
@@ -319,7 +319,7 @@ void main() {
       }
       final result = await run;
       expect(sessions.opened, hasLength(12));
-      expect(result.opened, 12);
+      expect(result, 12);
       expect(c.read(workTabsProvider).tabs, hasLength(12), reason: 'a tab each');
     });
   });

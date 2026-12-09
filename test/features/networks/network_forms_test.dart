@@ -6,10 +6,12 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/core/theme/group_color.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
+import 'package:zestssh/features/hosts/models/host_network_override.dart';
 import 'package:zestssh/features/networks/engine/network_state.dart' show debugWifiNamesReadHere;
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
 import 'package:zestssh/features/networks/state/network_controller.dart';
+import 'package:zestssh/features/networks/widgets/network_advanced_form.dart';
 import 'package:zestssh/features/networks/widgets/network_detail_pane.dart';
 import 'package:zestssh/features/networks/widgets/network_simple_form.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -156,6 +158,82 @@ void main() {
       await tester.tap(find.text(l10n.netEdHostEdit));
       await tester.pump();
       expect(c.mode, EditorMode.advanced, reason: "a host rule's own fields are Advanced's");
+    });
+
+    testWidgets('match-all toggle switches between Any rule (OR) and All rules (AND)',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final c = NetworkEditController();
+      c.bind(
+        _net(const [
+          ConnectivityTrigger(ConnectivityKind.vpn),
+          SubnetTrigger('10.90.0.0/16'),
+        ]),
+        overrideRows: const [],
+        mode: EditorMode.simple,
+      );
+      addTearDown(c.dispose);
+
+      await tester.pumpWidget(_host(liveForm(c), prefs));
+      await tester.pump();
+      expect(c.matchAll, isFalse);
+      expect(find.byKey(const ValueKey('network-match-all')), findsOneWidget);
+      expect(find.text(l10n.netEdAnyRule), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('network-match-all')));
+      await tester.pump();
+      expect(c.matchAll, isTrue);
+      expect(find.text(l10n.netEdAllRules), findsOneWidget);
+      expect(c.buildNetwork('n1').matchAll, isTrue);
+      expect(
+        derivedMatchExpression(c.triggers, matchAll: c.matchAll),
+        contains('  AND  '),
+      );
+
+      // Advanced form also exposes the toggle and renders AND expression.
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            child: AnimatedBuilder(
+              animation: c,
+              builder: (_, _) => NetworkAdvancedForm(controller: c),
+            ),
+          ),
+          prefs,
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('network-match-any')), findsOneWidget);
+      expect(find.text(l10n.netEdAllRules), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('network-match-any')));
+      await tester.pump();
+      expect(c.matchAll, isFalse);
+      expect(
+        derivedMatchExpression(c.triggers, matchAll: c.matchAll),
+        contains('  OR  '),
+      );
+    });
+
+    test('HostOverrideDraft preserves explicit allow (skipHost: false) on network save',
+        () {
+      const existing = HostNetworkOverride(
+        id: 'ov1',
+        hostId: 'h1',
+        networkId: 'n1',
+        skipHost: false,
+      );
+      final draft = HostOverrideDraft.fromModel(existing);
+      expect(draft.explicitAllow, isTrue);
+      expect(draft.skip, isFalse);
+      expect(draft.isEmptyDraft, isFalse);
+
+      final baked = draft.toModel('n1');
+      expect(baked.skipHost, isFalse);
+      draft.dispose();
     });
   });
 

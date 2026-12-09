@@ -150,6 +150,15 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
+  // The runner shows the window at the first frame. By then the app may have
+  // shown it itself, at the size and place it was left and maximised where it
+  // was (5.4, WindowService.init): SW_SHOWNORMAL would put a maximised window
+  // back to its normal size, which is what 5.4.0 did (it opened maximised for
+  // a moment and then small in the middle, and the maximised state was lost).
+  // A window that is visible already is left exactly as it is.
+  if (::IsWindowVisible(window_handle_)) {
+    return true;
+  }
   return ShowWindow(window_handle_, SW_SHOWNORMAL);
 }
 
@@ -208,7 +217,11 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      // Not while being deactivated: focusing the view then activates this
+      // window again (SetFocus activates the parent of what it focuses) and
+      // takes activation back from the window being activated, a remote
+      // screen's window of its own among them (view_windows.cpp does the same).
+      if (child_content_ != nullptr && LOWORD(wparam) != WA_INACTIVE) {
         SetFocus(child_content_);
       }
       return 0;

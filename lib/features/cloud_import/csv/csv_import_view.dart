@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/cloud_import/cloud_import_writer.dart' show CloudImportOutcome;
+import 'package:zestssh/features/cloud_import/csv/ansible_inventory.dart' show kAnsibleMaxRangeExpand;
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_import_writer.dart';
 import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart';
@@ -67,6 +68,7 @@ String? hostFileApp(HostFileKind kind) => switch (kind) {
       HostFileKind.remmina => 'Remmina',
       // (A Remote Desktop file has a name in each language: [hostFileAppIn].)
       HostFileKind.rdpfile => null,
+      HostFileKind.ansible => 'Ansible',
     };
 
 /// [hostFileApp], with the kinds whose name is said in the person's language.
@@ -289,7 +291,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
                 rdp: ref.read(rdpOfferedProvider),
               );
       } else {
-        file = await pickImportFile(l10n.csvImpChoose, rdp: ref.read(rdpOfferedProvider));
+        file = await pickImportFile(_chooseLabel(l10n), rdp: ref.read(rdpOfferedProvider));
       }
       if (!mounted) return;
       if (file == null) return setState(() => _busy = false);
@@ -446,11 +448,20 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
       HostFileKind.mremoteng => l10n.migrateMRemoteNgHelp,
       HostFileKind.remmina => l10n.migrateRemminaHelp,
       HostFileKind.rdpfile => l10n.migrateRdpFileHelp,
+      HostFileKind.ansible => l10n.ansibleImpHelp,
       HostFileKind.paste => l10n.pasteListHelp,
     };
     const keepRdp = {HostFileKind.mobaxterm, HostFileKind.mremoteng, HostFileKind.remmina};
     return keepRdp.contains(widget.kind) && ref.watch(rdpOfferedProvider) ? '$help ${l10n.migrateHelpRdpToo}' : help;
   }
+
+  /// What the file button says: the kind of file this import reads (an Ansible inventory, another
+  /// app's file), not a CSV for every one.
+  String _chooseLabel(AppLocalizations l10n) => switch (widget.kind) {
+        HostFileKind.csv || HostFileKind.paste => l10n.csvImpChoose,
+        HostFileKind.ansible => l10n.csvImpChooseInventory,
+        _ => l10n.csvImpChooseFile,
+      };
 
   Widget _start(AppLocalizations l10n) => widget.kind == HostFileKind.paste ? _startPaste(l10n) : Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -466,7 +477,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
             children: [
               ZestButton(
                 key: const ValueKey('csv-choose'),
-                label: l10n.csvImpChoose,
+                label: _chooseLabel(l10n),
                 icon: LucideIcons.fileUp,
                 variant: ZestButtonVariant.primary,
                 isLoading: _busy,
@@ -595,6 +606,24 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
                   style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textSecondary),
                 ),
             },
+          ),
+        if (file.secretsSkipped > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              l10n.ansibleImpSecretsSkipped(file.secretsSkipped),
+              key: const ValueKey('csv-secrets-skipped'),
+              style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.statusWarning),
+            ),
+          ),
+        if (file.rangeCapped)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              l10n.ansibleImpRangeCapped(kAnsibleMaxRangeExpand),
+              key: const ValueKey('csv-range-capped'),
+              style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.statusWarning),
+            ),
           ),
         if (file.cut)
           Text(l10n.csvImpCut(kCsvMaxHosts),

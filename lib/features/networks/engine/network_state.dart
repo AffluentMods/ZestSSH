@@ -1,11 +1,69 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
 import '../../../utils/logger.dart';
 import '../models/network_trigger.dart';
+
+const MethodChannel _kNativeNetworkStateChannel =
+    MethodChannel('zestssh/network_state');
+const EventChannel _kNativeNetworkStateEvents =
+    EventChannel('zestssh/network_state/events');
+
+/// Stands in for `Platform.isMacOS` in tests covering the native network state
+/// channel (`zestssh/network_state` and `zestssh/network_state/events`).
+@visibleForTesting
+bool? debugUseNativeNetworkState;
+
+bool get _useNativeNetworkState =>
+    debugUseNativeNetworkState ?? Platform.isMacOS;
+
+/// Snapshot returned by the native platform channel (macOS `NetworkStateChannel`)
+/// when active-interface filtering and native VPN detection are available.
+@immutable
+class _NativeNetworkSnapshot {
+  const _NativeNetworkSnapshot({
+    required this.addresses,
+    required this.vpnUp,
+  });
+
+  final List<String> addresses;
+  final bool vpnUp;
+}
+
+Future<_NativeNetworkSnapshot?> _readNativeNetworkSnapshot() async {
+  if (!_useNativeNetworkState) return null;
+  try {
+    final raw = await _kNativeNetworkStateChannel
+        .invokeMapMethod<String, dynamic>('snapshot');
+    if (raw == null) return null;
+    final rawAddresses = raw['addresses'];
+    final addresses = <String>[];
+    if (rawAddresses is List) {
+      for (final item in rawAddresses) {
+        if (item is! String) continue;
+        final trimmed = item.trim();
+        if (trimmed.isEmpty) continue;
+        final percent = trimmed.indexOf('%');
+        final clean = percent == -1 ? trimmed : trimmed.substring(0, percent);
+        if (clean.isNotEmpty && !addresses.contains(clean)) {
+          addresses.add(clean);
+        }
+      }
+    }
+    final vpnUp = raw['vpnUp'] == true;
+    return _NativeNetworkSnapshot(addresses: addresses, vpnUp: vpnUp);
+  } on MissingPluginException {
+    return null;
+  } catch (e) {
+    AppLogger.warning('[networks] native network snapshot failed: $e');
+    return null;
+  }
+}
 
 /// Whether this device reads the name of the Wi-Fi it is on: on a computer,
 /// never on a phone. Android and iOS give it only to an app with location
@@ -82,29 +140,39 @@ Future<NetworkState> readCurrentNetworkState({
   bool requestSsid = false,
 }) async {
   try {
+    // ── Native snapshot (macOS active interfaces + VPN state) ───
+    // On macOS, query SCDynamicStore + getifaddrs so stale disconnected tunnel
+    // interfaces (such as Palo Alto GlobalProtect leaving its old IP bound on
+    // utun) are excluded and split-tunnel/third-party VPNs set vpnUp reliably.
+    final native = await _readNativeNetworkSnapshot();
+
     // ── Local addresses ─────────────────────────────────────────
     final addresses = <String>[];
-    try {
-      final ifaces = await NetworkInterface.list(
-        includeLoopback: false,
-        includeLinkLocal: false,
-        type: InternetAddressType.any,
-      );
-      for (final iface in ifaces) {
-        for (final addr in iface.addresses) {
-          if (addr.isLoopback) continue;
-          // Strip the IPv6 zone id (e.g. fe80::1%eth0) for cleaner
-          // matching against CIDRs that don't include zones.
-          final rawAddress = addr.address;
-          final percent = rawAddress.indexOf('%');
-          final clean = percent == -1
-              ? rawAddress
-              : rawAddress.substring(0, percent);
-          addresses.add(clean);
+    if (native != null) {
+      addresses.addAll(native.addresses);
+    } else {
+      try {
+        final ifaces = await NetworkInterface.list(
+          includeLoopback: false,
+          includeLinkLocal: false,
+          type: InternetAddressType.any,
+        );
+        for (final iface in ifaces) {
+          for (final addr in iface.addresses) {
+            if (addr.isLoopback) continue;
+            // Strip the IPv6 zone id (e.g. fe80::1%eth0) for cleaner
+            // matching against CIDRs that don't include zones.
+            final rawAddress = addr.address;
+            final percent = rawAddress.indexOf('%');
+            final clean = percent == -1
+                ? rawAddress
+                : rawAddress.substring(0, percent);
+            addresses.add(clean);
+          }
         }
+      } catch (e) {
+        AppLogger.warning('[networks] NetworkInterface.list failed: $e');
       }
-    } catch (e) {
-      AppLogger.warning('[networks] NetworkInterface.list failed: $e');
     }
 
     // ── Connectivity ───────────────────────────────────────────
@@ -116,6 +184,12 @@ Future<NetworkState> readCurrentNetworkState({
       vpnUp = results.contains(ConnectivityResult.vpn);
     } catch (e) {
       AppLogger.warning('[networks] checkConnectivity failed: $e');
+    }
+    if (native != null && native.vpnUp) {
+      vpnUp = true;
+      if (kind == ConnectivityKind.none) {
+        kind = ConnectivityKind.vpn;
+      }
     }
 
     // ── SSID (optional, permission-gated) ──────────────────────
@@ -191,6 +265,16 @@ ConnectivityKind _mapConnectivityResults(List<ConnectivityResult> results) {
 Stream<ConnectivityKind> watchConnectivityChanges({
   Duration debounce = const Duration(seconds: 1),
   bool vpnCounts = false,
+}) {
+  if (!vpnCounts || !_useNativeNetworkState) {
+    return _watchConnectivityOnly(debounce: debounce, vpnCounts: vpnCounts);
+  }
+  return _watchConnectivityWithNativeEvents(debounce: debounce);
+}
+
+Stream<ConnectivityKind> _watchConnectivityOnly({
+  required Duration debounce,
+  required bool vpnCounts,
 }) async* {
   final controller = Connectivity().onConnectivityChanged;
   (ConnectivityKind, bool)? lastEmitted;
@@ -208,4 +292,67 @@ Stream<ConnectivityKind> watchConnectivityChanges({
     lastEmitAt = DateTime.now();
     yield kind;
   }
+}
+
+/// Merges `connectivity_plus` with macOS `SCDynamicStore` notifications
+/// (`zestssh/network_state/events`) so VPN connect/disconnect and tunnel IP
+/// changes trigger re-detection even when `connectivity_plus` stays on Wi-Fi.
+Stream<ConnectivityKind> _watchConnectivityWithNativeEvents({
+  required Duration debounce,
+}) {
+  late final StreamController<ConnectivityKind> out;
+  StreamSubscription<List<ConnectivityResult>>? connSub;
+  StreamSubscription<dynamic>? nativeSub;
+  Timer? nativeTimer;
+  Timer? connTimer;
+  (ConnectivityKind, bool)? lastEmitted;
+  ConnectivityKind lastKind = ConnectivityKind.none;
+  DateTime lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void emitKind(ConnectivityKind kind) {
+    if (out.isClosed) return;
+    lastKind = kind;
+    lastEmitAt = DateTime.now();
+    out.add(kind);
+  }
+
+  out = StreamController<ConnectivityKind>(
+    onListen: () {
+      connSub = Connectivity().onConnectivityChanged.listen((results) {
+        final kind = _mapConnectivityResults(results);
+        final change = (kind, results.contains(ConnectivityResult.vpn));
+        if (change == lastEmitted) return;
+        lastEmitted = change;
+        lastKind = kind;
+        final elapsed = DateTime.now().difference(lastEmitAt);
+        if (elapsed >= debounce) {
+          connTimer?.cancel();
+          emitKind(kind);
+        } else {
+          connTimer?.cancel();
+          connTimer = Timer(debounce - elapsed, () => emitKind(kind));
+        }
+      });
+
+      nativeSub = _kNativeNetworkStateEvents.receiveBroadcastStream().listen(
+        (_) {
+          // Coalesce bursts of SCDynamicStore updates (interface + IPv4 + DNS
+          // + proxies) into one re-detection once the transition settles.
+          nativeTimer?.cancel();
+          nativeTimer = Timer(debounce, () => emitKind(lastKind));
+        },
+        onError: (_) {
+          // Channel unavailable (e.g. unit test without native handler): keep
+          // connectivity_plus running cleanly.
+        },
+      );
+    },
+    onCancel: () async {
+      connTimer?.cancel();
+      nativeTimer?.cancel();
+      await connSub?.cancel();
+      await nativeSub?.cancel();
+    },
+  );
+  return out.stream;
 }

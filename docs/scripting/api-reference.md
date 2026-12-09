@@ -215,7 +215,7 @@ declare const zest: {
 
 ## AI apps (MCP)
 
-With Settings > AI apps > "Let AI apps use ZestSSH" on, ZestSSH serves these tools over MCP, at 127.0.0.1 on this computer only, to an AI app that sends its own access token: each AI app has a token of its own (Add an AI app), and Remove ends that app's access. The session tools work on the sessions you see, by their id; run_script runs one of your scripts, its plan shown to you first. What each app is allowed is kept only until ZestSSH locks, you turn AI apps off or you remove that app. A question nobody answers in 2 minutes is a No; at most 3 wait behind the one on screen.
+With Settings > AI > AI apps > "Let AI apps use ZestSSH" on, ZestSSH serves these tools over MCP, at 127.0.0.1 on this computer only, to an AI app that sends its own access token: each AI app has a token of its own (Add an AI app), and Remove ends that app's access. The session tools work on the sessions you see, by their id; run_script runs one of your scripts, its plan shown to you first. What each app is allowed is kept only until ZestSSH locks, you turn AI apps off or you remove that app. A question nobody answers in 2 minutes is a No; at most 3 wait behind the one on screen.
 
 ### `list_hosts`: List hosts
 

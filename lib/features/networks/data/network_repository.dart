@@ -62,7 +62,12 @@ class NetworkRepository {
   }
 
   Future<void> update(Network network) async {
-    final companion = _networkToCompanion(network, forInsert: false);
+    final existing = await _dao.getById(network.id);
+    final companion = _networkToCompanion(
+      network,
+      forInsert: false,
+      existingMatchAll: existing?.matchAll,
+    );
     await _dao.updateNetwork(companion);
   }
 
@@ -132,6 +137,7 @@ class NetworkRepository {
       colorValue: row.colorValue,
       icon: iconForCodePoint(row.iconCodePoint),
       triggers: Network.parseTriggersJson(row.triggersJson),
+      matchAll: !row.isFallback && (row.matchAll ?? false),
       isFallback: row.isFallback,
       bringUpVpn: row.bringUpVpn,
     );
@@ -140,10 +146,19 @@ class NetworkRepository {
   NetworksCompanion _networkToCompanion(
     Network network, {
     required bool forInsert,
+    bool? existingMatchAll,
   }) {
     final sortOrder = network.isFallback
         ? _defaultNetworkSortOrder
         : null; // null = let updateSortOrder set it later via reorder()
+    // Keep matchAll null while never enabled so untouched rows stay identical
+    // to pre-5.4 sync/team records. Once set to true, turning it back off
+    // writes an explicit false so personal sync propagates the change.
+    final bool? matchAllCol = network.isFallback
+        ? null
+        : network.matchAll
+            ? true
+            : (existingMatchAll != null ? false : null);
     return NetworksCompanion(
       id: Value(network.id),
       name: Value(network.name),
@@ -155,6 +170,7 @@ class NetworkRepository {
       iconFontFamily: Value(network.icon.fontFamily),
       iconFontPackage: Value(network.icon.fontPackage),
       triggersJson: Value(network.triggersJson()),
+      matchAll: Value(matchAllCol),
       isFallback: Value(network.isFallback),
       bringUpVpn: Value(network.bringUpVpn),
       sortOrder: sortOrder == null

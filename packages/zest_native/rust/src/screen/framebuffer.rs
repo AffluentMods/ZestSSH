@@ -52,6 +52,19 @@ struct Owned {
     pixels: Vec<u8>,
 }
 
+impl Owned {
+    /// [packet] with [tiles] and [pixels], boxed: the packet's pointers are taken from the
+    /// vectors where the box holds them, so they point at what it owns.
+    fn boxed(packet: FramePacket, tiles: Vec<FrameTile>, pixels: Vec<u8>) -> *mut FramePacket {
+        let mut owned = Box::new(Owned { packet, tiles, pixels });
+        owned.packet.tile_count = owned.tiles.len() as u32;
+        owned.packet.tiles = owned.tiles.as_ptr();
+        owned.packet.pixels = owned.pixels.as_ptr();
+        owned.packet.pixels_len = owned.pixels.len() as u64;
+        Box::into_raw(owned).cast::<FramePacket>()
+    }
+}
+
 /// Frees a packet `zest_screen_take_frame` returned.
 ///
 /// # Safety
@@ -394,23 +407,23 @@ impl Framebuffer {
                 pixels.extend_from_slice(&self.rgba[at..at + t.width as usize * 4]);
             }
         }
-        let owned = Box::new(Owned {
-            packet: FramePacket {
+        let packet = Owned::boxed(
+            FramePacket {
                 seq: self.seq,
                 width: sw,
                 height: sh,
-                tile_count: tiles.len() as u32,
+                tile_count: 0,
                 updates: self.updates,
-                tiles: tiles.as_ptr(),
-                pixels: pixels.as_ptr(),
-                pixels_len: pixels.len() as u64,
+                tiles: std::ptr::null(),
+                pixels: std::ptr::null(),
+                pixels_len: 0,
                 first_change_us: self.first_change_us,
                 last_done_us: self.last_done_us,
                 taken_us: now,
             },
             tiles,
             pixels,
-        });
+        );
         // What was taken is clean; what changed outside the shown part waits.
         for row in row0..=row1 {
             for col in col0..=col1 {
@@ -420,7 +433,7 @@ impl Framebuffer {
         self.any_dirty = self.dirty.iter().any(|d| *d);
         self.updates = 0;
         self.first_change_us = 0;
-        Some(Box::into_raw(owned).cast::<FramePacket>())
+        Some(packet)
     }
 
     /// Opens a view on the rectangle x, y, width, height of the picture, its own picture
@@ -579,27 +592,27 @@ impl Framebuffer {
                 }
             }
         }
-        let owned = Box::new(Owned {
-            packet: FramePacket {
+        let packet = Owned::boxed(
+            FramePacket {
                 seq,
                 width,
                 height,
-                tile_count: tiles.len() as u32,
+                tile_count: 0,
                 updates: 0,
-                tiles: tiles.as_ptr(),
-                pixels: pixels.as_ptr(),
-                pixels_len: pixels.len() as u64,
+                tiles: std::ptr::null(),
+                pixels: std::ptr::null(),
+                pixels_len: 0,
                 first_change_us: v.first_change_us,
                 last_done_us,
                 taken_us: now,
             },
             tiles,
             pixels,
-        });
+        );
         v.dirty.iter_mut().for_each(|d| *d = false);
         v.any_dirty = false;
         v.first_change_us = 0;
-        Some(Box::into_raw(owned).cast::<FramePacket>())
+        Some(packet)
     }
 
     /// The whole picture (tests).

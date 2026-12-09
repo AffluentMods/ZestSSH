@@ -3,7 +3,6 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimitDesktop, freeSessionLimitMobile;
 import 'package:zestssh/providers/theme_providers.dart';
 import 'package:zestssh/theme/terminal_themes.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
@@ -123,10 +122,10 @@ void main() {
       final l = lookupAppLocalizations(locale);
       final en = lookupAppLocalizations(const Locale('en'));
       if (locale.languageCode == 'en') {
-        expect(l.homeUnlimitedConnectionsThemes, 'Unlimited sessions & custom themes');
+        expect(l.homeUnlimitedConnectionsThemes, 'Jump hosts & custom themes');
         expect(l.upgradeFeatureAllThemes, 'Your own custom themes');
-        expect(l.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile), contains('custom themes'));
-        expect(l.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile), isNot(contains('every theme')));
+        expect(l.helpFaqTiersBody, contains('custom themes'));
+        expect(l.helpFaqTiersBody, isNot(contains('every theme')));
         expect(l.deskUpgSqueezedFeatureThemes, isNot(contains('All terminal themes')));
         continue;
       }
@@ -135,7 +134,7 @@ void main() {
         (x) => x.settingsUnlockConnectionsThemes,
         (x) => x.upgradeFeatureAllThemes,
         (x) => x.deskUpgSqueezedFeatureThemes,
-        (x) => x.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile),
+        (x) => x.helpFaqTiersBody,
       ]) {
         expect(say(l), isNot(say(en)), reason: '$locale');
       }

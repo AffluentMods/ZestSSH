@@ -16,10 +16,12 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart' show RedactableDisplay;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
+import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/secret_clipboard.dart';
@@ -53,9 +55,35 @@ class McpStatusText extends ConsumerWidget {
   }
 }
 
+/// Surface card matching the desktop settings row cards (surface fill, border, 10px radius).
+class _McpSurfaceCard extends StatelessWidget {
+  const _McpSurfaceCard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppColors.v3Surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: ZestTokens.border),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// The person's AI apps (5.0, a token per app): each with the name they gave it, when it last
 /// called, the hosts it may use with Choose hosts, and Remove; then Add an AI app. An app is its
 /// token: nothing here goes by the name an app gives itself.
+/// Below this width an AI app's card puts its hosts and buttons under its name.
+const double kMcpAppCardNarrow = 520;
+
 class McpAppsList extends ConsumerWidget {
   const McpAppsList({super.key});
 
@@ -75,70 +103,165 @@ class McpAppsList extends ConsumerWidget {
 
     return Column(
       key: const ValueKey('mcp-apps'),
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
         // The keychain refused to give the tokens: said, with its kind, and read again on Retry.
-        if (apps == null && read.hasError && !read.isLoading) ...[
-          SelectableText(l10n.mcpTokensUnread(errorKind(read.error!)),
-              key: const ValueKey('mcp-apps-unread'), style: TextStyle(fontSize: 13, color: AppColors.error)),
-          TextButton(
-            key: const ValueKey('mcp-apps-retry'),
-            onPressed: () => ref.invalidate(mcpTokensProvider),
-            child: Text(l10n.retry),
-          ),
-        ],
-        if (apps != null && apps.isEmpty)
-          Text(l10n.mcpAppsNone,
-              key: const ValueKey('mcp-apps-empty'), style: TextStyle(fontSize: 13, color: AppColors.v3TextSecondary)),
-        for (final app in apps ?? const <McpAppToken>[]) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(mcpAppName(l10n, app),
-                          key: ValueKey('mcp-app-${app.id}'),
-                          style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
-                          overflow: TextOverflow.ellipsis),
-                      Text(used(app), key: ValueKey('mcp-app-used-${app.id}'), style: quiet),
-                    ],
+        if (apps == null && read.hasError && !read.isLoading)
+          _McpSurfaceCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SelectableText(l10n.mcpTokensUnread(errorKind(read.error!)),
+                      key: const ValueKey('mcp-apps-unread'),
+                      style: TextStyle(fontSize: 13, color: AppColors.error)),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    key: const ValueKey('mcp-apps-retry'),
+                    onPressed: () => ref.invalidate(mcpTokensProvider),
+                    child: Text(l10n.retry),
                   ),
-                ),
-                Text(mcpScopeWords(l10n, scopes[mcpTokenScopeKey(app.id)] ?? const HostScope.none()),
-                    key: ValueKey('mcp-scope-words-${app.id}'), style: quiet),
-                const SizedBox(width: 8),
-                TextButton(
-                  key: ValueKey('mcp-scope-choose-${app.id}'),
-                  onPressed: () =>
-                      showMcpScopeDialog(context, ref, mcpTokenScopeKey(app.id), name: mcpAppName(l10n, app)),
-                  child: Text(l10n.mcpScopeChoose),
-                ),
-                TextButton(
-                  key: ValueKey('mcp-app-remove-${app.id}'),
-                  onPressed: () => _removeApp(context, ref, app),
-                  child: Text(l10n.mcpAppRemove),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          // The one token every app shared until 5.0, kept working: to be replaced by a token for each.
-          if (app.fromBefore)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(l10n.mcpAppFromBeforeNote, key: ValueKey('mcp-app-from-before-${app.id}'), style: quiet),
+        if (apps != null && apps.isEmpty)
+          _McpSurfaceCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Text(l10n.mcpAppsNone,
+                  key: const ValueKey('mcp-apps-empty'),
+                  style: TextStyle(fontSize: 13, color: AppColors.v3TextSecondary)),
             ),
-        ],
-        const SizedBox(height: 8),
-        ZestButton(
-          key: const ValueKey('mcp-app-add'),
-          label: l10n.mcpAppAdd,
-          icon: LucideIcons.plus,
-          size: ZestButtonSize.medium,
-          variant: ZestButtonVariant.secondary,
-          onPressed: apps == null ? null : () => showMcpAddAppDialog(context, ref),
+          ),
+        for (final app in apps ?? const <McpAppToken>[])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _McpSurfaceCard(
+              key: ValueKey('mcp-app-card-${app.id}'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Where the card is narrow (the AI room's dock), the hosts and the buttons go under the name.
+                  LayoutBuilder(builder: (context, box) {
+                    final narrow = box.maxWidth < kMcpAppCardNarrow;
+                    final name = Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(mcpAppName(l10n, app),
+                            key: ValueKey('mcp-app-${app.id}'),
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.v3TextPrimary),
+                            overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 2),
+                        Text(used(app), key: ValueKey('mcp-app-used-${app.id}'), style: quiet),
+                      ],
+                    );
+                    final actions = [
+                      Text(mcpScopeWords(l10n, scopes[mcpTokenScopeKey(app.id)] ?? const HostScope.none()),
+                          key: ValueKey('mcp-scope-words-${app.id}'), style: quiet),
+                      TextButton(
+                        key: ValueKey('mcp-scope-choose-${app.id}'),
+                        onPressed: () =>
+                            showMcpScopeDialog(context, ref, mcpTokenScopeKey(app.id), name: mcpAppName(l10n, app)),
+                        child: Text(l10n.mcpScopeChoose),
+                      ),
+                      TextButton(
+                        key: ValueKey('mcp-app-remove-${app.id}'),
+                        onPressed: () => _removeApp(context, ref, app),
+                        child: Text(l10n.mcpAppRemove),
+                      ),
+                    ];
+                    if (narrow) {
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            name,
+                            const SizedBox(height: 4),
+                            Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+                          ],
+                        ),
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      child: Row(
+                        children: [
+                          Expanded(child: name),
+                          const SizedBox(width: 12),
+                          actions[0],
+                          const SizedBox(width: 8),
+                          actions[1],
+                          actions[2],
+                        ],
+                      ),
+                    );
+                  }),
+                  // Read only (5.1.0): offered only the tools that change nothing; the others refused.
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: ZestTokens.borderSubtle)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ZestSwitch(
+                            key: ValueKey('mcp-app-read-only-${app.id}'),
+                            value: app.readOnly,
+                            semanticLabel: l10n.mcpAppReadOnly,
+                            onChanged: (on) => _setReadOnly(context, ref, app, on),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(l10n.mcpAppReadOnly,
+                                    style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary)),
+                                const SizedBox(height: 2),
+                                Text(l10n.mcpAppReadOnlyNote,
+                                    key: ValueKey('mcp-app-read-only-note-${app.id}'), style: quiet),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // The one token every app shared until 5.0, kept working: to be replaced by a token for each.
+                  if (app.fromBefore)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: ZestTokens.borderSubtle)),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        child: Text(l10n.mcpAppFromBeforeNote,
+                            key: ValueKey('mcp-app-from-before-${app.id}'), style: quiet),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        SizedBox(height: (apps != null && apps.isNotEmpty) ? 2 : 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ZestButton(
+            key: const ValueKey('mcp-app-add'),
+            label: l10n.mcpAppAdd,
+            icon: LucideIcons.plus,
+            size: ZestButtonSize.medium,
+            variant: ZestButtonVariant.secondary,
+            onPressed: apps == null ? null : () => showMcpAddAppDialog(context, ref),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.only(top: 6),
@@ -164,6 +287,15 @@ Future<void> _removeApp(BuildContext context, WidgetRef ref, McpAppToken app) as
   if (yes != true) return;
   try {
     await ref.read(mcpTokensProvider.notifier).remove(app.id);
+  } catch (e) {
+    if (context.mounted) _notKept(context, l10n, e);
+  }
+}
+
+Future<void> _setReadOnly(BuildContext context, WidgetRef ref, McpAppToken app, bool value) async {
+  final l10n = AppLocalizations.of(context)!;
+  try {
+    await ref.read(mcpTokensProvider.notifier).setReadOnly(app.id, value);
   } catch (e) {
     if (context.mounted) _notKept(context, l10n, e);
   }
@@ -331,58 +463,84 @@ class McpActivityList extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final entries = ref.watch(mcpActivityProvider).valueOrNull ?? const <AutomationHistoryData>[];
     if (entries.isEmpty) {
-      return Text(l10n.mcpActivityEmpty,
-          key: const ValueKey('mcp-activity-empty'),
-          style: TextStyle(fontSize: 13, color: AppColors.v3TextSecondary));
+      return _McpSurfaceCard(
+        key: const ValueKey('mcp-activity-card'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Text(l10n.mcpActivityEmpty,
+              key: const ValueKey('mcp-activity-empty'),
+              style: TextStyle(fontSize: 13, color: AppColors.v3TextSecondary)),
+        ),
+      );
     }
     final loc = MaterialLocalizations.of(context);
-    return Column(
-      key: const ValueKey('mcp-activity'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final e in entries.take(20))
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(e.success ? LucideIcons.check : LucideIcons.x,
-                    size: 14, color: e.success ? AppColors.success : AppColors.v3TextSecondary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    [
-                      '${loc.formatShortDate(e.timestamp)} ${loc.formatTimeOfDay(TimeOfDay.fromDateTime(e.timestamp))}',
-                      e.snippetName ?? l10n.mcpUnknownApp,
-                      mcpActionText(l10n, e.action, success: e.success),
-                      // Masked while a screen is recorded: a command as Command history masks one, a
-                      // script's name as free text.
-                      if (e.command.isNotEmpty)
-                        (e.action == 'mcp_run_command' ? Redactable.command(e.command) : Redactable.freeText(e.command))
-                            .displayIn(ref),
-                    ].join('  ·  '),
-                    style: TextStyle(fontSize: 12, color: AppColors.v3TextPrimary),
-                  ),
+    final recent = entries.take(20).toList(growable: false);
+    return _McpSurfaceCard(
+      key: const ValueKey('mcp-activity-card'),
+      child: Column(
+        key: const ValueKey('mcp-activity'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final e in recent)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: ZestTokens.borderSubtle)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(e.success ? LucideIcons.check : LucideIcons.x,
+                          size: 14, color: e.success ? AppColors.success : AppColors.v3TextSecondary),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        [
+                          '${loc.formatShortDate(e.timestamp)} ${loc.formatTimeOfDay(TimeOfDay.fromDateTime(e.timestamp))}',
+                          e.snippetName ?? l10n.mcpUnknownApp,
+                          mcpActionText(l10n, e.action, success: e.success, reason: e.stderr),
+                          // Masked while a screen is recorded: a command as Command history masks one, a
+                          // script's name as free text.
+                          if (e.command.isNotEmpty)
+                            (e.action == 'mcp_run_command'
+                                    ? Redactable.command(e.command)
+                                    : Redactable.freeText(e.command))
+                                .displayIn(ref),
+                        ].join('  ·  '),
+                        style: TextStyle(fontSize: 12, color: AppColors.v3TextPrimary),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ZestButton(
+                key: const ValueKey('mcp-activity-all'),
+                label: l10n.activitySeeAiApps,
+                icon: LucideIcons.history,
+                size: ZestButtonSize.medium,
+                variant: ZestButtonVariant.ghost,
+                onPressed: () => context.push('${Routes.automationHistory}?who=${ActivityActor.aiApp.key}'),
+              ),
             ),
           ),
-        const SizedBox(height: 6),
-        ZestButton(
-          key: const ValueKey('mcp-activity-all'),
-          label: l10n.activitySeeAiApps,
-          icon: LucideIcons.history,
-          size: ZestButtonSize.medium,
-          variant: ZestButtonVariant.ghost,
-          onPressed: () => context.push('${Routes.automationHistory}?who=${ActivityActor.aiApp.key}'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
-/// What an activity entry says was done.
-String mcpActionText(AppLocalizations l10n, String action, {required bool success}) {
+/// What an activity entry says was done; one refused because the app is read only says so (5.2).
+String mcpActionText(AppLocalizations l10n, String action, {required bool success, String reason = ''}) {
   final what = switch (action) {
     'mcp_list_hosts' => l10n.mcpActListHosts,
     'mcp_list_sessions' => l10n.mcpActListSessions,
@@ -395,7 +553,8 @@ String mcpActionText(AppLocalizations l10n, String action, {required bool succes
     'mcp_propose_script' => l10n.mcpActProposeScript,
     _ => action,
   };
-  return success ? what : l10n.mcpActNotDone(what);
+  if (success) return what;
+  return reason == kMcpReadOnlyRefused ? l10n.mcpActReadOnly(what) : l10n.mcpActNotDone(what);
 }
 
 /// What AI apps did: the entries of the Tree's automation history that are

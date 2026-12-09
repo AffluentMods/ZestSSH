@@ -26,6 +26,7 @@ class Network {
     required this.icon,
     required this.triggers,
     required this.isFallback,
+    this.matchAll = false,
     this.colorValue,
     this.bringUpVpn,
   });
@@ -56,9 +57,15 @@ class Network {
   /// fontPackage so we can reconstruct the exact same `IconData`.
   final IconData icon;
 
-  /// Triggers are OR'd. An empty list means "never matches" - the editor
-  /// blocks save in that state for non-Default networks.
+  /// Triggers are OR'd by default, or AND'd when [matchAll] is true. An empty
+  /// list means "never matches" - the editor blocks save in that state for
+  /// non-Default networks.
   final List<NetworkTrigger> triggers;
+
+  /// When true, every trigger in [triggers] must match (AND). When false
+  /// (default), any single trigger matching activates the network (OR).
+  /// Always false on the system Default fallback network.
+  final bool matchAll;
 
   /// True only for the system Default network. Cannot be deleted, always
   /// last in evaluation order, has a single [AlwaysTrigger].
@@ -76,6 +83,7 @@ class Network {
     Object? colorValue = _sentinel,
     IconData? icon,
     List<NetworkTrigger>? triggers,
+    bool? matchAll,
     bool? isFallback,
     Object? bringUpVpn = _sentinel,
   }) {
@@ -87,6 +95,7 @@ class Network {
           colorValue == _sentinel ? this.colorValue : colorValue as int?,
       icon: icon ?? this.icon,
       triggers: triggers ?? this.triggers,
+      matchAll: matchAll ?? this.matchAll,
       isFallback: isFallback ?? this.isFallback,
       bringUpVpn:
           bringUpVpn == _sentinel ? this.bringUpVpn : bringUpVpn as String?,

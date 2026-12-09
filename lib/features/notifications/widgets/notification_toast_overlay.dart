@@ -306,27 +306,47 @@ class _ToastBody extends StatelessWidget {
                     ],
                     if (notification.actionLabel != null) ...[
                       const SizedBox(height: 6),
-                      _ToastAction(
-                        label: notification.actionLabel!,
-                        accent: ZestColors.accentInk,
-                        onPressed: () {
-                          // SECURITY: a notification can outlive the
-                          // widget that registered its onAction (the
-                          // user can leave the action pending in the
-                          // bell history for hours). When that's the
-                          // case the captured closure may touch a
-                          // disposed State / Notifier, which throws
-                          // a "setState on disposed widget" loud
-                          // enough to crash the app. Catching here
-                          // turns that into a no-op and cleanly
-                          // dismisses the toast - at worst the user
-                          // sees their click do nothing, which is
-                          // strictly better than a crash.
-                          try {
-                            notification.onAction?.call();
-                          } catch (_) {/* stale closure - ignore */}
-                          onDismiss();
-                        },
+                      // The action, and a quieter second one after it
+                      // (Details beside Update); on a line of their own
+                      // each where both do not fit on one.
+                      Wrap(
+                        children: [
+                          _ToastAction(
+                            label: notification.actionLabel!,
+                            accent: ZestColors.accentInk,
+                            onPressed: () {
+                              // SECURITY: a notification can outlive the
+                              // widget that registered its onAction (the
+                              // user can leave the action pending in the
+                              // bell history for hours). When that's the
+                              // case the captured closure may touch a
+                              // disposed State / Notifier, which throws
+                              // a "setState on disposed widget" loud
+                              // enough to crash the app. Catching here
+                              // turns that into a no-op and cleanly
+                              // dismisses the toast - at worst the user
+                              // sees their click do nothing, which is
+                              // strictly better than a crash.
+                              try {
+                                notification.onAction?.call();
+                              } catch (_) {/* stale closure - ignore */}
+                              onDismiss();
+                            },
+                          ),
+                          if (notification.secondaryActionLabel != null && notification.onSecondaryAction != null)
+                            _ToastAction(
+                              key: const ValueKey('toast-secondary-action'),
+                              label: notification.secondaryActionLabel!,
+                              accent: ZestColors.textSecondary,
+                              // The toast stays: its first action can still
+                              // be pressed afterwards.
+                              onPressed: () {
+                                try {
+                                  notification.onSecondaryAction?.call();
+                                } catch (_) {/* stale closure - ignore */}
+                              },
+                            ),
+                        ],
                       ),
                     ],
                     // What stands behind an error, to take along when asking
@@ -336,6 +356,7 @@ class _ToastBody extends StatelessWidget {
                       CopyDetailsButton(
                         key: const ValueKey('toast-copy-details'),
                         detail: notification.details!,
+                        asItIs: notification.detailsAsItIs,
                         color: accent,
                       ),
                     ],

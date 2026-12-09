@@ -191,7 +191,7 @@ const List<GuideEntry> kGuidesIndex = [
     slug: 'import-from-other-apps',
     title: 'Import from other apps',
     summary: 'Bring your servers over from an SSH config file, PuTTY, Termius, JuiceSSH, a spreadsheet or a cloud account in a few steps.',
-    keywords: ['import', 'importing', 'import a file', 'detect', 'what is this file', 'migrate', 'migration', 'move', 'switch', 'transfer', 'bring over', 'ssh config', '~/.ssh/config', 'openssh', 'known_hosts', 'backup', 'zest', 'compatibility mode', 'old servers', 'putty', 'reg', 'kitty', 'termius', 'juicessh', 'mobaxterm', 'securecrt', 'csv', 'spreadsheet', 'excel', 'paste', 'list', 'cloud', 'aws', 'ec2', 'digitalocean', 'hetzner', 'azure', 'tailscale', 'headscale', 'proxmox', 'ppk', 'scan', 'lan scan', 'share link', 'qr'],
+    keywords: ['import', 'importing', 'import a file', 'detect', 'what is this file', 'migrate', 'migration', 'move', 'switch', 'transfer', 'bring over', 'ssh config', '~/.ssh/config', 'openssh', 'known_hosts', 'backup', 'zest', 'compatibility mode', 'old servers', 'putty', 'reg', 'kitty', 'termius', 'juicessh', 'mobaxterm', 'securecrt', 'ansible', 'inventory', 'yaml', 'ini', 'csv', 'spreadsheet', 'excel', 'paste', 'list', 'cloud', 'aws', 'ec2', 'digitalocean', 'hetzner', 'azure', 'tailscale', 'headscale', 'proxmox', 'ppk', 'scan', 'lan scan', 'share link', 'qr'],
     platforms: ['desktop', 'phone', 'tablet'],
     features: ['import'],
     appliesTo: '3.0.0',

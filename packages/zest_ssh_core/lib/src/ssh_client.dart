@@ -158,8 +158,12 @@ class SSHClient {
   final SSHAlgorithms algorithms;
 
   /// Function called when the first host key is received. Return true to accept
-  /// the host key, false to reject it and close the connection. If this is
-  /// null, the host key is accepted automatically.
+  /// the host key, false to reject it and close the connection.
+  ///
+  /// **Security warning:** if this is left null (and [onVerifyHostCertificate]
+  /// is not used), any host key is accepted automatically, leaving the
+  /// connection open to man-in-the-middle attacks. Always supply a verifier in
+  /// production code.
   final SSHHostkeyVerifyHandler? onVerifyHostKey;
 
   /// The certificate authorities trusted for the host, and the name it was
@@ -1316,12 +1320,15 @@ class SSHClient {
     final message = SSH_Message_Userauth_Passwd_ChangeReq.decode(payload);
     printTrace?.call('<- $socket: $message');
 
+    final attempt = _authAttemptCount;
     // No handler (the app sets none): the next way of signing in, as a
     // handler that answers nothing does (dartssh2 #253). It threw before, and
     // a server asking for a new password (an expired one) ended the
     // connection with an internal error.
     final response = await onChangePasswordRequest?.call(message.prompt);
-    if (_signInOver) return;
+    if (_signInOver || _authAttemptCount != attempt || _currentAuthMethod != SSHAuthMethod.password) {
+      return;
+    }
     if (response == null) return _tryNextAuthMethod();
 
     _sendMessage(SSH_Message_Userauth_Request.newPassword(
@@ -1355,10 +1362,17 @@ class SSHClient {
       return _tryNextAuthMethod();
     }
 
+    final attempt = _authAttemptCount;
+    final round = _keyboardInteractiveRounds;
     final responses = await onUserInfoRequest!(
       SSHUserInfoRequest(message.name, message.instruction, message.prompts),
     );
-    if (_signInOver) return;
+    if (_signInOver ||
+        _authAttemptCount != attempt ||
+        _currentAuthMethod != SSHAuthMethod.keyboardInteractive ||
+        _keyboardInteractiveRounds != round) {
+      return;
+    }
 
     if (responses == null) return _tryNextAuthMethod();
 
@@ -1825,8 +1839,11 @@ class SSHClient {
     _diagnostics.authMethodsTried.add('password');
     _eventController.add(const SSHEventAuthMethodAttempted(method: 'password'));
 
+    final attempt = _authAttemptCount;
     final password = await onPasswordRequest!();
-    if (_signInOver) return;
+    if (_signInOver || _authAttemptCount != attempt || _currentAuthMethod != SSHAuthMethod.password) {
+      return;
+    }
     if (password == null) {
       _tryNextAuthMethod();
       return;
@@ -1942,8 +1959,11 @@ class SSHClient {
     // socket IO before producing a signature. Software keys override
     // [SSHKeyPair.signAsync] to a synchronous return, so the await
     // is effectively free for the in-process case.
+    final attempt = _authAttemptCount;
     keyPair.signAsync(challenge).then((sig) {
-      if (_signInOver) return;
+      if (_signInOver || _authAttemptCount != attempt || _currentAuthMethod != SSHAuthMethod.publicKey) {
+        return;
+      }
       _sendMessage(
         SSH_Message_Userauth_Request.publicKey(
           username: username,
@@ -1953,7 +1973,9 @@ class SSHClient {
         ),
       );
     }).catchError((Object error, StackTrace stack) {
-      if (_signInOver) return;
+      if (_signInOver || _authAttemptCount != attempt || _currentAuthMethod != SSHAuthMethod.publicKey) {
+        return;
+      }
       // A user-cancelled touch prompt, or an optional software identity that
       // couldn't sign, shouldn't tear down the whole connection - fall
       // through to the next identity/method.

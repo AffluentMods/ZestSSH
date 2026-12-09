@@ -53,6 +53,11 @@ void DesktopMultiWindowPlugin::HandleMethodCall(
   if (method_call.method_name() == "createWindow") {
     auto args = std::get_if<std::string>(method_call.arguments());
     auto window_id = MultiWindowManager::Instance()->Create(args != nullptr ? *args : "");
+    // ZestSSH patch: an error, not a number, where no window could be made.
+    if (window_id < 0) {
+      result->Error("-1", "The window could not be created.");
+      return;
+    }
     result->Success(flutter::EncodableValue(window_id));
     return;
   } else if (method_call.method_name() == "show") {

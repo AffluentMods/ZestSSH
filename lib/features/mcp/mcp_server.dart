@@ -278,7 +278,7 @@ class McpServer {
 
   static const _refusalMessages = {
     HttpStatus.unauthorized: 'Unauthorized: this app\'s ZestSSH token is missing or wrong, or the app was removed in '
-        'ZestSSH. In ZestSSH, Settings > AI apps, add this AI app and give it the token shown there.',
+        'ZestSSH. In ZestSSH, Settings > AI > AI apps, add this AI app and give it the token shown there.',
     HttpStatus.forbidden: 'Forbidden: ZestSSH answers only apps on this computer that call 127.0.0.1 or localhost, '
         'never a web page.',
     HttpStatus.notFound: 'Not found: the endpoint is $kMcpPath.',

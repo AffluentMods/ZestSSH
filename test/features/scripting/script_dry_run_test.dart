@@ -98,6 +98,19 @@ void main() {
     }
   });
 
+  // 5.4: the user a script is told a host signs in as is the host's own user name where it has one.
+  test("a host's user is the one it signs in as: its own user name above its key's", () async {
+    Future<String?> userOf(String? username) async {
+      await (db.update(db.connections)..where((c) => c.id.equals('h1')))
+          .write(ConnectionsCompanion(username: Value(username)));
+      return (await TreeScriptHosts(db).list()).firstWhere((h) => h.id == 'h1').user;
+    }
+
+    expect(await userOf(null), 'deploy', reason: "none named: its key's, as before");
+    expect(await userOf('ops'), 'ops');
+    expect(await userOf(''), 'deploy', reason: 'taken away: none');
+  });
+
   test('a dry run opens nothing, sends nothing, and lists every step in order with its host', () async {
     final connector = _Forbidden();
     final dry = DryRunScriptHost(TreeScriptHosts(db));

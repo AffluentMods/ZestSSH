@@ -268,4 +268,54 @@ void main() {
     await tester.pump();
     expect(lateOne.disposed, isTrue);
   });
+
+  // Each image made of a cursor's shape is an upload to the graphics card on the engine's IO
+  // thread, while its raster thread draws the picture.
+  testWidgets('a cursor shape that comes again is not made again, and new shapes are made one a frame at most',
+      (tester) async {
+    final c = await connect(tester, () => null);
+    Uint8List shape(Color color, {int hot = 1}) => (BytesBuilder()
+          ..add([4, 0, 4, 0, hot, 0, hot, 0])
+          ..add(solid(color, 16)))
+        .toBytes();
+
+    // The same arrow at each of 50 moves.
+    for (var i = 0; i < 50; i++) {
+      engine.emit(ScreenEventKind.cursor, data: shape(_green));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(decoded, 1, reason: 'one shape, made once');
+    final arrow = c.remoteCursor!.image;
+    expect(arrow, isNotNull);
+
+    // Back and forth between two shapes: each made once, and each shown as it comes.
+    for (var i = 0; i < 10; i++) {
+      engine.emit(ScreenEventKind.cursor, data: shape(_red));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(c.remoteCursor!.image, isNot(same(arrow)));
+      engine.emit(ScreenEventKind.cursor, data: shape(_green));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(c.remoteCursor!.image, same(arrow));
+    }
+    expect(decoded, 2);
+
+    // A hundred new shapes within one frame: the newest is shown, and the ones before it are
+    // never made.
+    for (var i = 0; i < 100; i++) {
+      engine.emit(ScreenEventKind.cursor, data: shape(Color.fromARGB(255, i, 0, 200), hot: i % 4));
+    }
+    await settleFrames(tester);
+    expect(decoded, 3);
+    expect(c.remoteCursor!.hotX, 99 % 4);
+    expect(c.remoteCursor!.image, isNot(same(arrow)));
+
+    // Hidden, then the arrow again: nothing new is made.
+    engine.emit(ScreenEventKind.cursor, data: Uint8List(8));
+    await tester.pump();
+    expect(c.remoteCursor!.hidden, isTrue);
+    engine.emit(ScreenEventKind.cursor, data: shape(_green));
+    await tester.pump();
+    expect(c.remoteCursor!.image, same(arrow));
+    expect(decoded, 3);
+  });
 }

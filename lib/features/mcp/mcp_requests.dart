@@ -107,6 +107,16 @@ final inAppQuestionsShownProvider = StateProvider<int>((ref) => 0);
 bool inlineQuestion(McpRequest request) =>
     request.caller.inApp && request is! McpScriptPlanRequest && request is! McpScriptQuestionRequest;
 
+/// How many AI rooms (the in-app AI's panel, 5.2) are on screen to show another AI app's question as
+/// waiting for the person. While one is and ZestSSH's window is the one in front, such a question
+/// waits there with Review, which opens the same dialog as ever; otherwise (the window is behind
+/// another, or no room is open) the dialog comes up at once, the window brought forward, as before.
+final roomQuestionsShownProvider = StateProvider<int>((ref) => 0);
+
+/// Whether [request] can wait in the AI room: another AI app's question (not the in-app AI's, which
+/// is answered on its own card).
+bool roomQuestion(McpRequest request) => !request.caller.inApp;
+
 /// The questions waiting their turn behind the one on screen.
 final mcpWaitingProvider = Provider<List<McpRequest>>((ref) => []);
 

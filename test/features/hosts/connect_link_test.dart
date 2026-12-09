@@ -20,8 +20,8 @@ import 'package:zestssh/utils/redactor.dart';
 /// A saved host opened from outside the app (3.0): a home-screen widget's
 /// host by its id, or a shortcut naming one (Siri on an iPhone: its name,
 /// or its id). The iPhone's widget and Siri sent a link nothing answered;
-/// the question asked first was in English, a host not found or the free
-/// plan's limit said nothing, and the host was looked for in the space on
+/// the question asked first was in English, a host not found said nothing,
+/// and the host was looked for in the space on
 /// screen, where a widget's host (one of your Tree's) is not.
 
 /// Sessions asked for, and the space on screen when each was.
@@ -30,10 +30,9 @@ class _Sessions extends ActiveSessionsNotifier {
 
   final Ref _ref;
   final asked = <(String, Space)>[];
-  var full = false;
 
   @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -42,7 +41,6 @@ class _Sessions extends ActiveSessionsNotifier {
     bool unattended = false,
     Space? space,
   }) {
-    if (full) return null;
     asked.add((connection.id, _ref.read(activeSpaceProvider)));
     return 'session-${asked.length}';
   }
@@ -215,17 +213,6 @@ void main() {
       await tester.tap(find.text(l10n.desktopShellConnectAnyway));
       await tester.pumpAndSettle();
       expect(sessions.asked, [('h-tel', const TreeSpace())]);
-    });
-
-    testWidgets("the free plan's limit is said", (tester) async {
-      await pump(tester, (id: 'h-web', name: null));
-      sessions.full = true;
-      await tester.tap(find.text(l10n.commonConnect));
-      await tester.pumpAndSettle();
-      expect(find.text(l10n.hostsHomeFreeTierLimit), findsOneWidget);
-      expect(opened, [null]);
-      await tester.pump(const Duration(seconds: 10));
-      await tester.pumpAndSettle();
     });
 
     testWidgets('while the app is locked nothing is opened, nor asked', (tester) async {

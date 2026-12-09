@@ -263,7 +263,7 @@ class PpkConverter {
 
     final b64 = StringBuffer();
     for (var i = 1; i <= lineCount; i++) {
-      b64.write(lines[headerIndex + i]);
+      b64.write(lines[headerIndex + i].replaceAll(RegExp(r'\s+'), ''));
     }
 
     try {

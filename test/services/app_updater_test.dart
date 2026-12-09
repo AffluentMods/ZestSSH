@@ -716,6 +716,92 @@ void main() {
         expect(File(windowsCancelMarkerFor(prepared.logPath)).existsSync(), isFalse);
       });
 
+      group('the window shown while it installs (Update and restart)', () {
+        const text = UpdateWindowText(
+            from: '3.0.0', to: '3.0.1', checked: 'C', installing: 'I', opening: 'O', failed: 'F');
+
+        /// An install folder holding zestssh.exe, [withProgram] the window's
+        /// program and the C++ runtime; what was started, and how.
+        Future<(AppUpdater, PreparedUpdate, List<(String, List<String>, ProcessStartMode)>, String)> setUp(
+            {bool withProgram = true, bool relaunch = true, bool failCopy = false}) async {
+          final install = Directory(p.join(tmp.path, 'Programs', 'ZestSSH'))..createSync(recursive: true);
+          File(p.join(install.path, 'zestssh.exe')).writeAsStringSync('app');
+          File(p.join(install.path, 'flutter_windows.dll')).writeAsStringSync('dll');
+          Directory(p.join(install.path, 'data')).createSync();
+          File(p.join(install.path, 'data', 'app.so')).writeAsStringSync('aot');
+          if (withProgram) File(p.join(install.path, kUpdateWindowProgram)).writeAsStringSync('window');
+          for (final dll in kUpdateWindowRuntime) {
+            File(p.join(install.path, dll)).writeAsStringSync(dll);
+          }
+          final started = <(String, List<String>, ProcessStartMode)>[];
+          final setup = _SetupProcess();
+          final updater = AppUpdater(
+            tempRoot: tmp,
+            platform: UpdatePlatform.windows,
+            executable: p.join(install.path, 'zestssh.exe'),
+            setupPoll: const Duration(milliseconds: 5),
+            start: (exe, args, {mode = ProcessStartMode.normal}) async {
+              started.add((exe, args, mode));
+              if (p.basename(exe) == kUpdateWindowProgram) {
+                if (failCopy) throw const ProcessException('zestssh_updating.exe', [], 'cannot start');
+                return _SetupProcess();
+              }
+              // The setup: its log appears at once (installing).
+              File(args.last.substring('/LOG='.length)).writeAsStringSync('Log opened.');
+              return setup;
+            },
+          );
+          final file = File(p.join(tmp.path, 'ZestSSH-3.0.1-Setup.exe'))..writeAsBytesSync(payload);
+          final prepared = updater.retarget(
+              await updater.prepare(info(), file, target, currentVersion: '3.0.0'),
+              relaunch ? UpdateThen.reopen : UpdateThen.stay);
+          return (updater, prepared, started, install.path);
+        }
+
+        test('once the setup is installing: the program and its runtime are copied out of the install folder '
+            'and started from there, detached, told the setup, its log and the words', () async {
+          final (updater, prepared, started, install) = await setUp();
+          await updater.launch(prepared, window: text);
+          expect(started, hasLength(2), reason: 'the setup, then the window');
+          final (exe, args, mode) = started[1];
+          final work = p.dirname(prepared.logPath);
+          expect(exe, p.join(work, kUpdateWindowProgram), reason: 'never from the folder the setup replaces');
+          expect(p.isWithin(install, exe), isFalse);
+          expect(File(exe).readAsStringSync(), 'window');
+          for (final dll in kUpdateWindowRuntime) {
+            expect(File(p.join(work, dll)).existsSync(), isTrue, reason: dll);
+          }
+          expect(mode, ProcessStartMode.detached);
+          expect(args, updateWindowArgs(text, setupPid: 4321, logPath: prepared.logPath, files: 7));
+          expect(args.sublist(0, 6), ['--setup-pid', '4321', '--log', prepared.logPath, '--files', '7'], reason: 'the files of the install folder, the program and runtime among them');
+          expect(args[args.indexOf('--corner') + 1], '3.0.0 → 3.0.1');
+        });
+
+        test('Update and close opens nothing after: no window', () async {
+          final (updater, prepared, started, _) = await setUp(relaunch: false);
+          await updater.launch(prepared, window: text);
+          expect(started, hasLength(1));
+        });
+
+        test('no words given (an update at quit): no window', () async {
+          final (updater, prepared, started, _) = await setUp();
+          await updater.launch(prepared);
+          expect(started, hasLength(1));
+        });
+
+        test('a copy from before the program: the update goes on without it', () async {
+          final (updater, prepared, started, _) = await setUp(withProgram: false);
+          await updater.launch(prepared, window: text);
+          expect(started, hasLength(1));
+        });
+
+        test('the window cannot start: the update goes on, nothing thrown', () async {
+          final (updater, prepared, started, _) = await setUp(failCopy: true);
+          await updater.launch(prepared, window: text);
+          expect(started, hasLength(2));
+        });
+      });
+
       test('UAC answered No: the setup ends with exit code 2 and no log; the app stays (Windows did not allow it)', () async {
         final setup = _SetupProcess();
         final (updater, prepared, _) = await windows(setup, onStart: (_) {

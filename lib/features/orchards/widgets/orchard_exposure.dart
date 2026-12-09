@@ -64,6 +64,7 @@ Future<void> showOrchardExposure(
 String exposedKind(ExposedKey k, AppLocalizations l10n) => switch (k.authMethod) {
       'password' => l10n.identityPassword,
       'certificate' => l10n.orchardExposureCertificate,
+      'deviceKey' => l10n.identityDeviceKey,
       _ => l10n.orchardExposurePrivateKey,
     };
 

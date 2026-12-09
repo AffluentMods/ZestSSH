@@ -2158,7 +2158,7 @@ abstract final class ErrorCodes {
     means: 'The AI service you chose in Settings > AI answered that the key is not valid, has been revoked, or may '
         'not use this model. Nothing was sent to a host, and your sessions are not affected.',
     fix: [
-      'Open Settings > AI, paste the key again (or a new one from the service\'s console), and press Test.',
+      'Open Settings > AI, paste the key again (or a new one from the service\'s console), and press Save key: it is checked at once, and the Connection row says whether it works.',
       'Check that the key\'s account may use the model you picked.',
     ],
     support: 'Copy details carries the HTTP status (401 or 403) and the service\'s error type; never the key.',
@@ -2619,7 +2619,7 @@ abstract final class ErrorCodes {
         'other sessions, open as usual.',
     fix: [
       'Close this session and open the host again: it signs in with the host\'s own account.',
-      'To sign in as that account again, edit the host, add its key with Add another key, then use Connect as.',
+      'To sign in that way again, edit the host, add it with Add another sign-in, then use Connect as.',
     ],
     since: '5.0',
   );

@@ -1,5 +1,6 @@
 // The app's windows, played: what was opened with what, what was said to
 // which window, which are still open.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
@@ -23,11 +24,22 @@ class FakeWindowBackend implements EditorWindowBackend {
   /// Set to make the next window fail to open.
   Object? failCreate;
 
+  /// Set to make placing a window fail (after it was made).
+  Object? failPlace;
+
+  /// Called as a window is asked for, before it is made.
+  void Function()? onCreate;
+
+  /// Set to hold every close until it completes (a runner that answers its
+  /// close once the window's view is gone).
+  Completer<void>? holdClose;
+
   /// Calls to the main window (id 0) are answered by this.
   Future<Object?> Function(String method, Object? arguments)? main;
 
   @override
   Future<int> createWindow(String payload) async {
+    onCreate?.call();
     final fail = failCreate;
     if (fail != null) throw fail;
     final id = _next++;
@@ -37,7 +49,11 @@ class FakeWindowBackend implements EditorWindowBackend {
   }
 
   @override
-  Future<void> place(int id, Rect frame, String title) async => placed[id] = (frame, title);
+  Future<void> place(int id, Rect frame, String title) async {
+    final fail = failPlace;
+    if (fail != null) throw fail;
+    placed[id] = (frame, title);
+  }
 
   @override
   Future<void> focus(int id) async => focused.add(id);
@@ -56,6 +72,7 @@ class FakeWindowBackend implements EditorWindowBackend {
   @override
   Future<void> close(int id) async {
     closed.add(id);
+    await holdClose?.future;
     open.remove(id);
   }
 }

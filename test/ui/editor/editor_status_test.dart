@@ -156,7 +156,7 @@ void main() {
   });
 
   testWidgets('the code wears the terminal theme by default; turned off it wears the app theme, and that is kept', (tester) async {
-    final f = FakeEditorSource('/srv/notes.txt');
+    final f = FakeEditorSource('/srv/deploy.sh'); // a language, so a highlight theme
     await openEditorPage(tester, [f]);
     await openFile(tester, f);
     CodeEditorStyle style() => tester.widget<CodeEditor>(find.byType(CodeEditor)).style!;

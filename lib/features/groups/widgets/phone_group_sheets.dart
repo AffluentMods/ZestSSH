@@ -573,7 +573,7 @@ class _MemberRow extends ConsumerWidget {
           Expanded(
             child: HostRow(
               host: c,
-              user: host.identity?.username,
+              user: host.signInUser,
               group: host.group,
               under: true,
               iconSize: 28,

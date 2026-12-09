@@ -98,6 +98,13 @@ FlutterWindow::FlutterWindow(
       Scale(target_point.x, scale_factor_), Scale(target_point.y, scale_factor_),
       Scale(1280, scale_factor_), Scale(720, scale_factor_),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
+  // ZestSSH patch: a window, an engine or a view that could not be made stops
+  // the window here (IsValid is false and the manager drops it); the view was
+  // read from a controller without one.
+  if (window_handle == nullptr) {
+    std::cerr << "Failed to create the window." << std::endl;
+    return;
+  }
 
   RECT frame;
   GetClientRect(window_handle, &frame);
@@ -111,9 +118,17 @@ FlutterWindow::FlutterWindow(
   // Ensure that basic setup of the controller was successful.
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     std::cerr << "Failed to setup FlutterViewController." << std::endl;
+    flutter_controller_ = nullptr;
+    DestroyWindow(window_handle);
+    return;
   }
   auto view_handle = flutter_controller_->view()->GetNativeWindow();
-  SetParent(view_handle, window_handle);
+  if (SetParent(view_handle, window_handle) == nullptr) {
+    std::cerr << "Failed to place the view in its window." << std::endl;
+    flutter_controller_ = nullptr;
+    DestroyWindow(window_handle);
+    return;
+  }
   MoveWindow(view_handle, 0, 0, frame.right - frame.left, frame.bottom - frame.top, true);
 
   InternalMultiWindowPluginRegisterWithRegistrar(
@@ -127,7 +142,7 @@ FlutterWindow::FlutterWindow(
 
   // hide the window when created.
   ShowWindow(window_handle, SW_HIDE);
-
+  valid_ = true;
 }
 
 // static
@@ -145,11 +160,36 @@ LRESULT CALLBACK FlutterWindow::WndProc(HWND window, UINT message, WPARAM wparam
     auto that = static_cast<FlutterWindow *>(window_struct->lpCreateParams);
     EnableFullDpiSupportIfAvailable(window);
     that->window_handle_ = window;
+  } else if (message == WM_NCDESTROY) {
+    // ZestSSH patch: the last message the window gets. The object is let go
+    // only here, after every message of the window's destruction (its child
+    // view's included) was handled, and the window no longer points at it:
+    // a message after it reached a deleted object before.
+    FlutterWindow *that = GetThisFromHandle(window);
+    SetWindowLongPtr(window, GWLP_USERDATA, 0);
+    const LRESULT result = DefWindowProc(window, message, wparam, lparam);
+    if (that != nullptr) {
+      that->OnNcDestroy();
+    }
+    return result;
   } else if (FlutterWindow *that = GetThisFromHandle(window)) {
     return that->MessageHandler(window, message, wparam, lparam);
   }
 
   return DefWindowProc(window, message, wparam, lparam);
+}
+
+void FlutterWindow::OnNcDestroy() {
+  window_handle_ = nullptr;
+  if (destroyed_) {
+    return;
+  }
+  destroyed_ = true;
+  // May delete this object (the manager holds it): nothing of it is read
+  // after this call.
+  if (auto callback = callback_.lock()) {
+    callback->OnWindowDestroy(id_);
+  }
 }
 
 LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -166,17 +206,17 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
 
   switch (message) {
     case WM_FONTCHANGE: {
-      flutter_controller_->engine()->ReloadSystemFonts();
+      // ZestSSH patch: none once the controller is gone.
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
     }
     case WM_DESTROY: {
+      // ZestSSH patch: the engine and its view go while the window is being
+      // destroyed; the window itself is not destroyed again from inside its
+      // own destruction, and this object stays whole until WM_NCDESTROY.
       Destroy();
-      if (!destroyed_) {
-        destroyed_ = true;
-        if (auto callback = callback_.lock()) {
-          callback->OnWindowDestroy(id_);
-        }
-      }
       return 0;
     }
     case WM_CLOSE: {
@@ -225,15 +265,15 @@ void FlutterWindow::Destroy() {
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
-  if (window_handle_) {
-    DestroyWindow(window_handle_);
-    window_handle_ = nullptr;
-  }
 }
 
 FlutterWindow::~FlutterWindow() {
   if (window_handle_) {
+    // ZestSSH patch: deleted with its window still open (the process ending):
+    // the window no longer points at this object.
     std::cout << "window_handle leak." << std::endl;
+    SetWindowLongPtr(window_handle_, GWLP_USERDATA, 0);
+    window_handle_ = nullptr;
   }
   UnregisterWindowClass();
 }

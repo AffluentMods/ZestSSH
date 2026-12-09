@@ -208,6 +208,9 @@ void main() {
       // there: nothing is written for the sheet.
       'lib/features/zmodem/zmodem_strip.dart',
       'lib/services/connection_share_service.dart',
+      // The hosts as an Ansible inventory (5.3), written as the SSH config
+      // export writes its file: a folder of its own, removed after the sheet.
+      'lib/ui/screens/settings/ansible_inventory_export.dart',
       'lib/ui/screens/settings/session_logs_screen.dart',
       'lib/ui/screens/settings/ssh_config_export.dart',
     ]);

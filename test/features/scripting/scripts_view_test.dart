@@ -136,6 +136,19 @@ void main() {
     await finish(tester);
   });
 
+  // Code is kept as typed: typographic quotes or a corrected word would change what a script is.
+  testWidgets('the script field leaves quotes, dashes and words as they are typed', (tester) async {
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('scripts-new')));
+    await settle(tester);
+    final field = tester.widget<TextField>(find.byKey(const ValueKey('script-source')));
+    expect(field.smartQuotesType, SmartQuotesType.disabled);
+    expect(field.smartDashesType, SmartDashesType.disabled);
+    expect(field.autocorrect, isFalse);
+    expect(field.enableSuggestions, isFalse);
+    await finish(tester);
+  });
+
   testWidgets('a line that looks like a password: a note as it is saved; Cancel keeps it unsaved', (tester) async {
     await pump(tester);
     await tester.tap(find.byKey(const ValueKey('scripts-new')));

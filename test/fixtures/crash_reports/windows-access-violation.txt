@@ -1,0 +1,26 @@
+ZestSSH crash report 1
+app: 5.0.0+326
+os: Windows 10.0.26300
+arch: x86_64
+source: windows-runner
+time: 2026-12-02T16:03:54Z
+uptime-ms: 56
+thread: 163308
+kind: EXCEPTION_ACCESS_VIOLATION
+code: 0xc0000005
+access: write 0x0000000000000010
+address: zestssh.exe+0x34632
+frames:
+  0 zestssh.exe+0x34632
+  1 zestssh.exe+0x7ae4d
+  2 zestssh.exe+0x3d06f2
+  3 zestssh.exe+0x3d05a2
+  4 zestssh.exe+0x3d045e
+  5 zestssh.exe+0x3d078e
+  6 KERNEL32.DLL+0x2dda7
+  7 ntdll.dll+0xc9c6c
+modules:
+  zestssh.exe pdb=zestssh.pdb:9B68B86273D54D0FA5B49C41FD64A336:2 time=0x6b104168 size=0x764000
+  KERNEL32.DLL pdb=kernel32.pdb:32220F3E2F2527526588EE4FA3488BB7:1 time=0xe1bf79d9 size=0xcb000
+  ntdll.dll pdb=ntdll.pdb:AAA781080E26D1896D5DAC94F17241D0:1 time=0x69b50efb size=0x26d000
+end

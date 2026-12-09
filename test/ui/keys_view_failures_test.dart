@@ -48,6 +48,7 @@ class _Crud extends IdentityCrudNotifier {
     String? passwordRef,
     String? agentSource,
     bool passwordAfterKey = false,
+    String? id,
   }) async {
     if (createError != null) throw createError!;
     return super.create(

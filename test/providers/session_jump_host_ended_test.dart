@@ -183,7 +183,7 @@ void main() {
           createdAt: at,
           updatedAt: at,
         ));
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!);
     final line = await listener.line();
     final bastion = PlayedJumpHost(line: line, hostKey: shows);
     addTearDown(bastion.stop);

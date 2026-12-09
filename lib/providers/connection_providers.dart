@@ -11,6 +11,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart' show LogonActions, logonActionsTrustKey;
 import 'package:zestssh/features/session_logs/host_log_setting.dart' show HostLogSetting, SessionLogFolders;
 import 'package:zestssh/services/local_program_failure.dart'
@@ -148,6 +149,10 @@ class ConnectionCrudNotifier {
     String? logonActions,
     // Its own session log (HostLogSetting's JSON, 5.0).
     String? sessionLog,
+    // The user it signs in as, whatever its key (5.4); null: its key's.
+    String? username,
+    // Allow-list mode for networks (5.4); null/false: reachable on any network.
+    bool? networksAllowOnly,
   }) async {
     final id = const Uuid().v4();
     final now = DateTime.now();
@@ -186,6 +191,8 @@ class ConnectionCrudNotifier {
       proxy: Value(ProxySetting.keepFromOutside(proxy)),
       logonActions: Value(LogonActions.sanitize(logonActions)),
       sessionLog: Value(HostLogSetting.sanitize(sessionLog)),
+      username: Value(sanitizeHostUsername(username)),
+      networksAllowOnly: Value(networksAllowOnly),
       sortOrder: const Value(0),
       createdAt: Value(now),
       updatedAt: Value(now),
@@ -248,6 +255,16 @@ class ConnectionCrudNotifier {
     // only written when [setSessionLog].
     String? sessionLog,
     bool setSessionLog = false,
+    // The user it signs in as, whatever its key (5.4); null is a host that
+    // never had one and an empty text one whose name was taken away, so
+    // only written when [setUsername].
+    String? username,
+    bool setUsername = false,
+    // Allow-list mode for networks (5.4); null is never set, false is switched
+    // back to any network so the change travels; only written when
+    // [setNetworksAllowOnly].
+    bool? networksAllowOnly,
+    bool setNetworksAllowOnly = false,
     bool clearIdentityId = false,
     bool clearGroupId = false,
     bool clearConnectViaId = false,
@@ -267,6 +284,8 @@ class ConnectionCrudNotifier {
       proxy: setProxy ? Value(ProxySetting.keepFromOutside(proxy)) : const Value.absent(),
       logonActions: setLogonActions ? Value(LogonActions.sanitize(logonActions)) : const Value.absent(),
       sessionLog: setSessionLog ? Value(HostLogSetting.sanitize(sessionLog)) : const Value.absent(),
+      username: setUsername ? Value(hostUsernameColumn(username)) : const Value.absent(),
+      networksAllowOnly: setNetworksAllowOnly ? Value(networksAllowOnly) : const Value.absent(),
       label: label != null ? Value(label) : const Value.absent(),
       host: host != null ? Value(host) : const Value.absent(),
       port: port != null ? Value(port) : const Value.absent(),
@@ -449,6 +468,11 @@ class ConnectionCrudNotifier {
       // Its session log setting (5.0); the folder this device chose for the
       // original is its own, and the copy uses the app-wide one.
       sessionLog: Value(source.sessionLog),
+      // And the user it signs in as (5.4): the copy is the same account on
+      // the same server.
+      username: Value(sanitizeHostUsername(source.username)),
+      // And its network allow-list mode (5.4).
+      networksAllowOnly: Value(source.networksAllowOnly),
       // So are a team's shared SFTP bookmarks: the copy is the same server
       // (none on a personal host).
       sharedPins: Value(source.sharedPins),
@@ -481,10 +505,11 @@ class ConnectionCrudNotifier {
       await _tagsDao.setTagsForConnection(id, tags);
     }
 
-    // And its other accounts: the copy is signed in to as the original is.
+    // And its other accounts: the copy is signed in to as the original is,
+    // each as the user it names (5.4).
     final accounts = _dao.attachedDatabase.hostAccountsDao;
-    final others = await accounts.otherAccountsOf(source.id);
-    if (others.isNotEmpty) await accounts.setOtherAccounts(id, others);
+    final others = await accounts.otherSignInsOf(source.id);
+    if (others.isNotEmpty) await accounts.setOtherSignIns(id, others);
 
     return id;
   }

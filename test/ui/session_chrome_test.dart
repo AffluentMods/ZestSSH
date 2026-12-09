@@ -96,6 +96,7 @@ SessionState _state(String id, String label, String host,
     );
 
 void main() {
+  // The line that once locked the larger arrangements: shown nowhere now.
   const locked = 'More layouts with Personal Pro - Squeezed';
   late SharedPreferences prefs;
 
@@ -473,14 +474,13 @@ void main() {
       int n, {
       bool pro = true,
       ValueChanged<LayoutPreset?>? onApply,
-      VoidCallback? onUpgrade,
     }) async {
       // (A popover shown before, with tabs of its own, is taken down first.)
       await tester.pumpWidget(const SizedBox.shrink());
       final c = await pump(
         tester,
         SingleChildScrollView(
-          child: LayoutPopover(onApply: onApply ?? (_) {}, onUpgrade: onUpgrade),
+          child: LayoutPopover(onApply: onApply ?? (_) {}),
         ),
         pro: pro,
       );
@@ -665,94 +665,16 @@ void main() {
       expect(find.text('Automatic'), findsNothing, reason: 'closed');
     });
 
-    testWidgets('a free account is shown the next size up, locked, and no further', (tester) async {
-      final applied = <LayoutPreset?>[];
-      // Four terminals of the five a free account opens on a computer (4.0):
-      // what holds five can be chosen, what holds six is locked, what holds
-      // seven is not shown.
-      expect(freeSessionLimit, 5, reason: 'the arrangements below are counted for 5');
-      await popover(tester, 4, pro: false, onApply: applied.add);
-      expect(offered(tester, 'layout-roomier'), ['threeAndTwo', 'twoAndThree', 'oneAndFour', 'grid3x2', 'grid2x3']);
-      // A locked one keeps its name, greyed with a small lock, and tells the
-      // pointer what unlocks it; that is said once under the cards as well.
-      expect(find.byTooltip(locked), findsNWidgets(2));
-      expect(find.text('3 + 2'), findsOneWidget);
-      expect(find.text('3×2 grid'), findsOneWidget, reason: 'a locked one is named as it is');
-      expect(find.byTooltip('3 + 2'), findsNothing);
-      expect(find.byKey(const ValueKey('layout-more-with-squeezed')), findsOneWidget);
-      expect(find.text(locked), findsOneWidget, reason: 'said once, not on every card');
-      await tester.tap(find.byKey(const ValueKey('layout-grid3x2')));
-      await tester.pump();
-      expect(applied, isEmpty, reason: 'a locked arrangement is not applied');
-      // With all five open, and with one: the same two, or none at all.
-      await popover(tester, 5, pro: false);
-      expect(offered(tester, 'layout-fits'), ['automatic', 'twoAndThree', 'oneAndFour']);
-      expect(offered(tester, 'layout-roomier'), ['grid3x2', 'grid2x3']);
-      expect(find.byTooltip(locked), findsNWidgets(2));
-      await popover(tester, 1, pro: false);
-      expect(find.byTooltip(locked), findsNothing);
-      expect(find.byKey(const ValueKey('layout-more-with-squeezed')), findsNothing);
-      expect(offered(tester, 'layout-roomier').last, 'oneAndThree');
-    });
-
-    testWidgets('a locked arrangement opens what unlocks it, and closes the popover', (tester) async {
-      final applied = <LayoutPreset?>[];
-      var upgrades = 0;
-      final c = await pump(
-        tester,
-        Builder(
-          builder: (ctx) => TextButton(
-            onPressed: () => showLayoutPopover(ctx, onApply: applied.add, onUpgrade: () => upgrades++),
-            child: const Text('open'),
-          ),
-        ),
-      );
-      c.read(workTabsProvider);
-      sessionsOf(c).set({
-        for (var i = 1; i <= 3; i++) 's$i': _state('s$i', 'web-0$i', '10.50.0.1$i'),
-      });
-      await tester.pump();
-      final tabs = c.read(workTabsProvider.notifier);
-      final dest = tabs.tabContaining('s1')!.id;
-      tabs.mergeTabs(tabs.tabContaining('s2')!.id, dest);
-      tabs.mergeTabs(tabs.tabContaining('s3')!.id, dest);
-      tabs.setActiveTab(dest);
-      await tester.pump();
-
-      // Three terminals: the arrangements for six are locked on a computer's 5.
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip(locked), findsNWidgets(2));
-      await tester.tap(find.byTooltip(locked).first);
-      await tester.pumpAndSettle();
-      expect(upgrades, 1);
-      expect(applied, isEmpty);
-      expect(find.byTooltip(locked), findsNothing, reason: 'closed');
-      // The line under the cards opens it too.
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('layout-more-with-squeezed')));
-      await tester.pumpAndSettle();
-      expect(upgrades, 2);
-      expect(find.byTooltip(locked), findsNothing, reason: 'closed');
-      // One that is not locked does not.
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('2×2 grid'));
-      await tester.pumpAndSettle();
-      expect(upgrades, 2);
-      expect(applied, [LayoutPreset.grid2x2]);
-    });
-
-    testWidgets('with Squeezed every arrangement that is offered can be chosen', (tester) async {
-      var upgrades = 0;
-      await popover(tester, 3, onUpgrade: () => upgrades++);
-      expect(find.byTooltip(locked), findsNothing);
-      expect(find.byKey(const ValueKey('layout-more-with-squeezed')), findsNothing);
-      expect(find.text('3 + 2'), findsOneWidget);
-      expect(find.text('3×2 grid'), findsOneWidget);
-      expect(find.text('2×3 grid'), findsOneWidget);
-      expect(find.byTooltip('3 + 2'), findsNothing, reason: 'its name is its label');
+    testWidgets('every plan: the larger arrangements are offered, none locked', (tester) async {
+      for (final pro in [false, true]) {
+        await popover(tester, 4, pro: pro);
+        expect(offered(tester, 'layout-roomier'), containsAll(['threeAndTwo', 'grid3x2', 'grid2x3']), reason: 'pro: $pro');
+        expect(find.byTooltip(locked), findsNothing);
+        expect(find.text(locked), findsNothing);
+        expect(find.byKey(const ValueKey('layout-more-with-squeezed')), findsNothing);
+        expect(find.text('3×2 grid'), findsOneWidget);
+        expect(find.byTooltip('3 + 2'), findsNothing, reason: 'its name is its label');
+      }
     });
 
     testWidgets('broadcast is no part of it: it has a button of its own beside it', (tester) async {
@@ -968,6 +890,75 @@ void main() {
       await tester.pump();
       expect(c.read(paneTreeProvider)!.findLeaf(realLeafId)!.activeIndex, 1);
       expect(c.read(focusedPaneProvider), realLeafId);
+    });
+  });
+
+  group('compact session bar', () {
+    testWidgets('off by default; on hides button labels while keeping keys, tooltips, semantics, and keyboard focus',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        final s = _state('s1', 'db-primary', '10.50.0.21');
+        var sftpTaps = 0;
+        final c = await pump(
+          tester,
+          SessionHeaderBar(
+            sessionId: 's1',
+            sessionState: s,
+            onToggleSftp: (_) => sftpTaps++,
+            onApplyLayout: (_) {},
+          ),
+        );
+        sessionsOf(c).set({'s1': s});
+        await tester.pump();
+
+        expect(c.read(compactSessionBarProvider), isFalse);
+        expect(find.text(l10n.sessionInfoTmux), findsOneWidget);
+        expect(find.text(l10n.pillSftp), findsOneWidget);
+        expect(find.text(l10n.sessionHeaderLayout), findsOneWidget);
+        expect(find.text(l10n.terminalBroadcast), findsOneWidget);
+        expect(find.text(l10n.sessionHeaderInspector), findsOneWidget);
+
+        await c.read(settingsUpdaterProvider).setCompactSessionBar(true);
+        await tester.pump();
+        expect(prefs.getBool('compact_session_bar'), isTrue);
+
+        // Text labels hidden in compact mode.
+        expect(find.text(l10n.sessionInfoTmux), findsNothing);
+        expect(find.text(l10n.pillSftp), findsNothing);
+        expect(find.text(l10n.sessionHeaderLayout), findsNothing);
+        expect(find.text(l10n.terminalBroadcast), findsNothing);
+        expect(find.text(l10n.sessionHeaderInspector), findsNothing);
+
+        // All five buttons keep their keys, tooltips, semantics labels, and keyboard focusability.
+        final buttons = <(Key, String, String)>[
+          (const ValueKey('session-header-tmux'), l10n.sessionInfoTmux, l10n.sessionInfoTmuxOpenTooltip),
+          (const ValueKey('session-header-sftp'), l10n.pillSftp, l10n.sessionHeaderSftpTooltip),
+          (const ValueKey('session-header-layout'), l10n.sessionHeaderLayout, l10n.sessionHeaderLayoutTooltip),
+          (const ValueKey('broadcast-button'), l10n.terminalBroadcast, l10n.broadcastButtonTooltip),
+          (const ValueKey('session-header-inspector'), l10n.sessionHeaderInspector, l10n.sessionHeaderInspectorTooltip),
+        ];
+        for (final (key, label, tooltip) in buttons) {
+          final btn = find.byKey(key);
+          expect(btn, findsOneWidget, reason: '$label key kept');
+          final tipFinder = find.descendant(of: btn, matching: find.byType(Tooltip));
+          expect(tipFinder, findsOneWidget, reason: '$label tooltip present');
+          expect(tester.widget<Tooltip>(tipFinder).message, contains(tooltip), reason: '$label tooltip text');
+          expect(find.bySemanticsLabel(label), findsOneWidget, reason: '$label semantics label');
+          final focusable = find.descendant(
+            of: btn,
+            matching: find.byWidgetPredicate((w) => w is Focus && w.canRequestFocus),
+          );
+          expect(focusable, findsWidgets, reason: '$label keyboard focusable');
+        }
+
+        await tester.tap(find.byKey(const ValueKey('session-header-sftp')));
+        await tester.pump();
+        expect(sftpTaps, 1);
+      } finally {
+        semantics.dispose();
+      }
     });
   });
 }

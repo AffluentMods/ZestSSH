@@ -17,7 +17,6 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/redaction_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -29,11 +28,10 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 /// the device has a shell of its own (a computer, an Android device; not an
 /// iPhone or an iPad), and runs the snippet there as a run on a host does: its
 /// variables and its "confirm before running" asked first, the command
-/// entered once the terminal is connected, the free plan's limit said.
+/// entered once the terminal is connected.
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
-  bool full = false;
   final opened = <Connection>[];
   final spaces = <Space?>[];
   final sent = <(String, String)>[];
@@ -57,14 +55,13 @@ class _Sessions extends ActiveSessionsNotifier {
       state = {...state, id: _state(id, state[id]!.connectionId!, status)};
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false,
       String? usernameOverride,
       String? initialCommand,
       String? asAccount,
       bool unattended = false,
       Space? space}) {
-    if (full) return null;
     final id = 's-${opened.length + 1}';
     opened.add(connection);
     spaces.add(space);
@@ -357,18 +354,6 @@ void main() {
       await tester.tap(find.text(l10n.cancel).last);
       await tester.pumpAndSettle();
       expect(sessions.opened, isEmpty);
-    });
-
-    testWidgets('the free plan full: nothing opens, and that is said', (tester) async {
-      final done = <bool?>[];
-      await pump(tester, local('uptime', into: done));
-      sessions.full = true;
-      await go(tester);
-      expect(done, [false]);
-      expect(sessions.sent, isEmpty);
-      expect(find.text(l10n.desktopShellFreeTierLimit(freeSessionLimit)), findsOneWidget);
-      expect(container.read(snippetUsageProvider)['sn-1'], isNull, reason: 'not counted');
-      await tester.pump(const Duration(seconds: 8));
     });
 
     testWidgets('a terminal that does not connect runs nothing, and that is said', (tester) async {

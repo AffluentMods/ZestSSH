@@ -4,6 +4,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/database/tables/connection_groups.dart';
 import 'package:zestssh/database/tables/connections.dart';
 import 'package:zestssh/database/tables/identities.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 
 part 'connections_dao.g.dart';
@@ -19,6 +20,13 @@ class ConnectionWithDetails {
     this.identity,
     this.group,
   });
+
+  /// The user the host signs in as, as it is saved: its own user name
+  /// (5.4), else its key's; null where it has neither ([savedHostUser]).
+  /// What a screen says in `user@host` of a saved host. A session says whom
+  /// it really signed in as (a network rule or a chosen account can name
+  /// another).
+  String? get signInUser => savedHostUser(connection, identity?.username);
 }
 
 @DriftAccessor(tables: [Connections, Identities, ConnectionGroups])

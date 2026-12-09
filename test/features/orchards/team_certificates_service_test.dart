@@ -1652,6 +1652,40 @@ void main() {
       expect(teamCertificateMessage(l10n, e, 'root'), l10n.teamCertNotThisUserName('root', 'deploy'));
     }
     expect(await factory.resolveCredentialsSilently(host), isNull);
+
+    // A host that names its own user (5.4): the certificate is for that user, whatever its key names. The key
+    // names root still, which alice's role does not sign in as.
+    Future<Connection> hostNamed(String? user) async {
+      await asSynced(() => (db.update(db.connections)..where((c) => c.id.equals('h1')))
+          .write(ConnectionsCompanion(username: Value(user))));
+      return (await (db.select(db.connections)..where((c) => c.id.equals('h1'))).get()).single;
+    }
+
+    final rootKey = (await db.identitiesDao.getById(keyId))!;
+    final asDeploy = (await factory.resolveCredentialsSilently(await hostNamed('deploy')))!;
+    expect(asDeploy.username, 'deploy');
+    expect((asDeploy.keyPairs!.single as SshCertificateKeyPair).certificate.principals, ['deploy']);
+    expect(((await teamCertificateLogin(t.alice.service, db, rootKey, userName: 'deploy', wait: Duration.zero))
+            as SshCertificateKeyPair)
+        .certificate
+        .principals,
+        ['deploy']);
+    // A host naming a user alice's role does not sign in as: said so in plain words, naming that user (not the
+    // key's) and the ones the role has; nothing signs in silently.
+    expect(await factory.resolveCredentialsSilently(await hostNamed('ops')), isNull);
+    L10nGlobal.update(l10n);
+    try {
+      await teamCertificateSignIn(t.alice.service, db, rootKey, userName: 'ops');
+      fail('ops is not for this role');
+    } on SSHAuthFailedException catch (e) {
+      expect(e.message, l10n.teamCertNotThisUserName('ops', 'deploy'));
+      expect(e.message, 'Your role does not sign in as ops here. It signs in as deploy.');
+    }
+    expect((await teamCertificateFailure(l10n, const TeamCertificateUnavailable(TeamCertificateProblem.notThisUserName,
+            userNames: ['deploy']), db, rootKey, userName: 'ops')).message,
+        l10n.teamCertNotThisUserName('ops', 'deploy'));
+    // A host that names none again: the key's user, as before.
+    expect(await factory.resolveCredentialsSilently(await hostNamed(null)), isNull, reason: 'root, which is refused');
     // A key in a Crate with no authority.
     await asSynced(() => db.customStatement(
         "UPDATE crate_items_meta SET crate_id = ? WHERE kind = 'key' AND item_key = ?", [t.vault, keyId]));

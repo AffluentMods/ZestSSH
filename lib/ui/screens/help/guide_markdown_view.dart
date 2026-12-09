@@ -35,6 +35,8 @@ class GuideMarkdownView extends StatefulWidget {
     this.onOpenOutside = _openOutside,
     this.fontSize = 13.5,
     this.imageFor = guideNetworkImage,
+    this.onPasteCode,
+    this.pasteCodeLabel,
   });
 
   final List<GuideBlock> blocks;
@@ -52,6 +54,11 @@ class GuideMarkdownView extends StatefulWidget {
 
   /// Where the pictures load from: the network (tests give their own).
   final GuideImageFor imageFor;
+
+  /// Where given, each code block also has a button that puts its code into a terminal (the AI's
+  /// answers, 5.2), named [pasteCodeLabel].
+  final ValueChanged<String>? onPasteCode;
+  final String? pasteCodeLabel;
 
   @override
   State<GuideMarkdownView> createState() => _GuideMarkdownViewState();
@@ -165,7 +172,12 @@ class _GuideMarkdownViewState extends State<GuideMarkdownView> {
           ),
         GuideCode() => Padding(
             padding: EdgeInsets.only(top: first ? 0 : 10),
-            child: _GuideCodeBlock(code: b.code, fontSize: _size - 1),
+            child: _GuideCodeBlock(
+              code: b.code,
+              fontSize: _size - 1,
+              onPaste: widget.onPasteCode,
+              pasteLabel: widget.pasteCodeLabel,
+            ),
           ),
         GuideImage() => Padding(
             padding: EdgeInsets.only(top: first ? 0 : 10, bottom: 2),
@@ -315,10 +327,12 @@ class _GuideMarkdownViewState extends State<GuideMarkdownView> {
 
 /// A code block: the terminal font, scrolled sideways when long, with Copy.
 class _GuideCodeBlock extends StatelessWidget {
-  const _GuideCodeBlock({required this.code, required this.fontSize});
+  const _GuideCodeBlock({required this.code, required this.fontSize, this.onPaste, this.pasteLabel});
 
   final String code;
   final double fontSize;
+  final ValueChanged<String>? onPaste;
+  final String? pasteLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -333,12 +347,26 @@ class _GuideCodeBlock extends StatelessWidget {
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 10, 40, 10),
+            padding: EdgeInsets.fromLTRB(12, 10, onPaste == null ? 40 : 72, 10),
             child: Text(
               code,
               style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: fontSize, height: 1.45, color: ZestTokens.textPrimary),
             ),
           ),
+          if (onPaste != null)
+            Positioned(
+              top: 2,
+              right: 32,
+              child: IconButton(
+                key: const ValueKey('guide-code-paste'),
+                tooltip: pasteLabel,
+                iconSize: 15,
+                visualDensity: VisualDensity.compact,
+                color: ZestTokens.textTertiary,
+                onPressed: () => onPaste!(code),
+                icon: const Icon(LucideIcons.terminalSquare),
+              ),
+            ),
           Positioned(
             top: 2,
             right: 2,

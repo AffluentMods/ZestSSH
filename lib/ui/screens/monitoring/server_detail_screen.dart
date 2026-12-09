@@ -101,7 +101,6 @@ class _ServerDetailScreenState extends ConsumerState<ServerDetailScreen> {
           match.connection,
           initialCommand: 'systemctl --failed',
         );
-    if (sessionId == null) return;
     context.push('/terminal/$sessionId');
   }
 

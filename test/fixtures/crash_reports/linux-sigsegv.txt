@@ -1,0 +1,22 @@
+ZestSSH crash report 1
+app: 9.8.7+654
+os: Linux 6.18.33.2-microsoft-standard-WSL2 (Ubuntu 26.04 LTS)
+arch: x86_64
+source: linux-runner
+time: 2026-12-02T15:57:27Z
+uptime-ms: 1
+thread: 91141
+kind: SIGSEGV
+code: 11/1
+fault-address: 0x0000000000000010
+address: zest_crash_test+0x36f6
+frames:
+  0 zest_crash_test+0x36f6
+  1 zest_crash_test+0x15dd
+  2 libc.so.6+0x2a601
+  3 libc.so.6+0x2a718
+  4 zest_crash_test+0x14e5
+modules:
+  zest_crash_test build-id=e2ae434f4ba8c914cf793c806b58d95f6fe24228
+  libc.so.6 build-id=9851d79b1f32e900a27f8d0a68e29d750303f0c6
+end

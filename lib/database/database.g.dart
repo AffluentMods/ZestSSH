@@ -3208,6 +3208,42 @@ class $ConnectionsTable extends Connections
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+    'username',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _signInsMeta = const VerificationMeta(
+    'signIns',
+  );
+  @override
+  late final GeneratedColumn<String> signIns = GeneratedColumn<String>(
+    'sign_ins',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _networksAllowOnlyMeta = const VerificationMeta(
+    'networksAllowOnly',
+  );
+  @override
+  late final GeneratedColumn<bool> networksAllowOnly = GeneratedColumn<bool>(
+    'networks_allow_only',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("networks_allow_only" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _lastConnectedMeta = const VerificationMeta(
     'lastConnected',
   );
@@ -3283,6 +3319,9 @@ class $ConnectionsTable extends Connections
     proxy,
     logonActions,
     sessionLog,
+    username,
+    signIns,
+    networksAllowOnly,
     lastConnected,
     createdAt,
     updatedAt,
@@ -3581,6 +3620,27 @@ class $ConnectionsTable extends Connections
         sessionLog.isAcceptableOrUnknown(data['session_log']!, _sessionLogMeta),
       );
     }
+    if (data.containsKey('username')) {
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
+    }
+    if (data.containsKey('sign_ins')) {
+      context.handle(
+        _signInsMeta,
+        signIns.isAcceptableOrUnknown(data['sign_ins']!, _signInsMeta),
+      );
+    }
+    if (data.containsKey('networks_allow_only')) {
+      context.handle(
+        _networksAllowOnlyMeta,
+        networksAllowOnly.isAcceptableOrUnknown(
+          data['networks_allow_only']!,
+          _networksAllowOnlyMeta,
+        ),
+      );
+    }
     if (data.containsKey('last_connected')) {
       context.handle(
         _lastConnectedMeta,
@@ -3771,6 +3831,18 @@ class $ConnectionsTable extends Connections
         DriftSqlType.string,
         data['${effectivePrefix}session_log'],
       ),
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      ),
+      signIns: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sign_ins'],
+      ),
+      networksAllowOnly: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}networks_allow_only'],
+      ),
       lastConnected: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}last_connected'],
@@ -3876,8 +3948,8 @@ class Connection extends DataClass implements Insertable<Connection> {
   /// Whether this host is opted in to agentless SSH monitoring (v20). When
   /// true, the background AgentlessMonitorPoller periodically SSH-connects
   /// using the host's saved credentials and refreshes its server stats
-  /// WITHOUT opening a terminal tab/PTY and WITHOUT counting against the
-  /// terminal-session cap. A synced property of the host, mirroring [pinned].
+  /// WITHOUT opening a terminal tab/PTY. A synced property of the host,
+  /// mirroring [pinned].
   final bool monitored;
 
   /// SFTP directory pins for this host (schema v30): a JSON
@@ -3966,6 +4038,39 @@ class Connection extends DataClass implements Insertable<Connection> {
   /// device in a team's record (a member's own choice). Nullable and
   /// additive.
   final String? sessionLog;
+
+  /// The user the host signs in as (5.4, v66), whatever key or password it
+  /// signs in with: as `User` in an ssh config. Read by
+  /// `hostUsernameOf` (lib/features/hosts/sign_in_username.dart), and ordered
+  /// among the other names of a sign-in by `signInUsername` there. NULL on
+  /// every host that never had one, which signs in as its key's user, and
+  /// then left out of what syncs and of a team's record, so every host
+  /// travels exactly as it did before the column; an empty text once it was
+  /// taken away, so that the change travels. Never a secret. Nullable and
+  /// additive.
+  final String? username;
+
+  /// The host's other sign-ins (5.4, v67) where one names a user of its own,
+  /// uses the default key again, or a key comes twice: a JSON list in their
+  /// order, each a key (identity) and the user it signs in as, as
+  /// `encodeHostSignIns` writes it. Read only by `otherSignInsOf`
+  /// (lib/features/hosts/host_sign_ins.dart), together with `host_accounts`,
+  /// which stays the list of the host's other keys that versions before 5.4
+  /// read and a team's rules are checked against. NULL on every host that
+  /// never had such a sign-in, whose other keys each sign in as their own
+  /// user, and then left out of what syncs and of a team's record, so every
+  /// host travels exactly as it did before the column; an empty list once
+  /// they were taken away, so that the change travels. Never a secret.
+  /// Nullable and additive.
+  final String? signIns;
+
+  /// Whether this host is reachable only on networks that have an explicit
+  /// allow or override row (5.4, v68). NULL or false = reachable on any
+  /// network unless skipped (default); true = unreachable on unlisted networks
+  /// (allow-list mode). Left out of personal sync and team records while null;
+  /// set to false when switched back to any network so the change travels.
+  /// Nullable and additive.
+  final bool? networksAllowOnly;
   final DateTime? lastConnected;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -4009,6 +4114,9 @@ class Connection extends DataClass implements Insertable<Connection> {
     this.proxy,
     this.logonActions,
     this.sessionLog,
+    this.username,
+    this.signIns,
+    this.networksAllowOnly,
     this.lastConnected,
     required this.createdAt,
     required this.updatedAt,
@@ -4103,6 +4211,15 @@ class Connection extends DataClass implements Insertable<Connection> {
     if (!nullToAbsent || sessionLog != null) {
       map['session_log'] = Variable<String>(sessionLog);
     }
+    if (!nullToAbsent || username != null) {
+      map['username'] = Variable<String>(username);
+    }
+    if (!nullToAbsent || signIns != null) {
+      map['sign_ins'] = Variable<String>(signIns);
+    }
+    if (!nullToAbsent || networksAllowOnly != null) {
+      map['networks_allow_only'] = Variable<bool>(networksAllowOnly);
+    }
     if (!nullToAbsent || lastConnected != null) {
       map['last_connected'] = Variable<DateTime>(lastConnected);
     }
@@ -4196,6 +4313,15 @@ class Connection extends DataClass implements Insertable<Connection> {
       sessionLog: sessionLog == null && nullToAbsent
           ? const Value.absent()
           : Value(sessionLog),
+      username: username == null && nullToAbsent
+          ? const Value.absent()
+          : Value(username),
+      signIns: signIns == null && nullToAbsent
+          ? const Value.absent()
+          : Value(signIns),
+      networksAllowOnly: networksAllowOnly == null && nullToAbsent
+          ? const Value.absent()
+          : Value(networksAllowOnly),
       lastConnected: lastConnected == null && nullToAbsent
           ? const Value.absent()
           : Value(lastConnected),
@@ -4253,6 +4379,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       proxy: serializer.fromJson<String?>(json['proxy']),
       logonActions: serializer.fromJson<String?>(json['logonActions']),
       sessionLog: serializer.fromJson<String?>(json['sessionLog']),
+      username: serializer.fromJson<String?>(json['username']),
+      signIns: serializer.fromJson<String?>(json['signIns']),
+      networksAllowOnly: serializer.fromJson<bool?>(json['networksAllowOnly']),
       lastConnected: serializer.fromJson<DateTime?>(json['lastConnected']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -4301,6 +4430,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       'proxy': serializer.toJson<String?>(proxy),
       'logonActions': serializer.toJson<String?>(logonActions),
       'sessionLog': serializer.toJson<String?>(sessionLog),
+      'username': serializer.toJson<String?>(username),
+      'signIns': serializer.toJson<String?>(signIns),
+      'networksAllowOnly': serializer.toJson<bool?>(networksAllowOnly),
       'lastConnected': serializer.toJson<DateTime?>(lastConnected),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -4347,6 +4479,9 @@ class Connection extends DataClass implements Insertable<Connection> {
     Value<String?> proxy = const Value.absent(),
     Value<String?> logonActions = const Value.absent(),
     Value<String?> sessionLog = const Value.absent(),
+    Value<String?> username = const Value.absent(),
+    Value<String?> signIns = const Value.absent(),
+    Value<bool?> networksAllowOnly = const Value.absent(),
     Value<DateTime?> lastConnected = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -4404,6 +4539,11 @@ class Connection extends DataClass implements Insertable<Connection> {
     proxy: proxy.present ? proxy.value : this.proxy,
     logonActions: logonActions.present ? logonActions.value : this.logonActions,
     sessionLog: sessionLog.present ? sessionLog.value : this.sessionLog,
+    username: username.present ? username.value : this.username,
+    signIns: signIns.present ? signIns.value : this.signIns,
+    networksAllowOnly: networksAllowOnly.present
+        ? networksAllowOnly.value
+        : this.networksAllowOnly,
     lastConnected: lastConnected.present
         ? lastConnected.value
         : this.lastConnected,
@@ -4493,6 +4633,11 @@ class Connection extends DataClass implements Insertable<Connection> {
       sessionLog: data.sessionLog.present
           ? data.sessionLog.value
           : this.sessionLog,
+      username: data.username.present ? data.username.value : this.username,
+      signIns: data.signIns.present ? data.signIns.value : this.signIns,
+      networksAllowOnly: data.networksAllowOnly.present
+          ? data.networksAllowOnly.value
+          : this.networksAllowOnly,
       lastConnected: data.lastConnected.present
           ? data.lastConnected.value
           : this.lastConnected,
@@ -4543,6 +4688,9 @@ class Connection extends DataClass implements Insertable<Connection> {
           ..write('proxy: $proxy, ')
           ..write('logonActions: $logonActions, ')
           ..write('sessionLog: $sessionLog, ')
+          ..write('username: $username, ')
+          ..write('signIns: $signIns, ')
+          ..write('networksAllowOnly: $networksAllowOnly, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -4591,6 +4739,9 @@ class Connection extends DataClass implements Insertable<Connection> {
     proxy,
     logonActions,
     sessionLog,
+    username,
+    signIns,
+    networksAllowOnly,
     lastConnected,
     createdAt,
     updatedAt,
@@ -4638,6 +4789,9 @@ class Connection extends DataClass implements Insertable<Connection> {
           other.proxy == this.proxy &&
           other.logonActions == this.logonActions &&
           other.sessionLog == this.sessionLog &&
+          other.username == this.username &&
+          other.signIns == this.signIns &&
+          other.networksAllowOnly == this.networksAllowOnly &&
           other.lastConnected == this.lastConnected &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -4683,6 +4837,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
   final Value<String?> proxy;
   final Value<String?> logonActions;
   final Value<String?> sessionLog;
+  final Value<String?> username;
+  final Value<String?> signIns;
+  final Value<bool?> networksAllowOnly;
   final Value<DateTime?> lastConnected;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -4727,6 +4884,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.proxy = const Value.absent(),
     this.logonActions = const Value.absent(),
     this.sessionLog = const Value.absent(),
+    this.username = const Value.absent(),
+    this.signIns = const Value.absent(),
+    this.networksAllowOnly = const Value.absent(),
     this.lastConnected = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -4772,6 +4932,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.proxy = const Value.absent(),
     this.logonActions = const Value.absent(),
     this.sessionLog = const Value.absent(),
+    this.username = const Value.absent(),
+    this.signIns = const Value.absent(),
+    this.networksAllowOnly = const Value.absent(),
     this.lastConnected = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
@@ -4821,6 +4984,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Expression<String>? proxy,
     Expression<String>? logonActions,
     Expression<String>? sessionLog,
+    Expression<String>? username,
+    Expression<String>? signIns,
+    Expression<bool>? networksAllowOnly,
     Expression<DateTime>? lastConnected,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -4867,6 +5033,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       if (proxy != null) 'proxy': proxy,
       if (logonActions != null) 'logon_actions': logonActions,
       if (sessionLog != null) 'session_log': sessionLog,
+      if (username != null) 'username': username,
+      if (signIns != null) 'sign_ins': signIns,
+      if (networksAllowOnly != null) 'networks_allow_only': networksAllowOnly,
       if (lastConnected != null) 'last_connected': lastConnected,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -4914,6 +5083,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Value<String?>? proxy,
     Value<String?>? logonActions,
     Value<String?>? sessionLog,
+    Value<String?>? username,
+    Value<String?>? signIns,
+    Value<bool?>? networksAllowOnly,
     Value<DateTime?>? lastConnected,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -4959,6 +5131,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       proxy: proxy ?? this.proxy,
       logonActions: logonActions ?? this.logonActions,
       sessionLog: sessionLog ?? this.sessionLog,
+      username: username ?? this.username,
+      signIns: signIns ?? this.signIns,
+      networksAllowOnly: networksAllowOnly ?? this.networksAllowOnly,
       lastConnected: lastConnected ?? this.lastConnected,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -5088,6 +5263,15 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     if (sessionLog.present) {
       map['session_log'] = Variable<String>(sessionLog.value);
     }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (signIns.present) {
+      map['sign_ins'] = Variable<String>(signIns.value);
+    }
+    if (networksAllowOnly.present) {
+      map['networks_allow_only'] = Variable<bool>(networksAllowOnly.value);
+    }
     if (lastConnected.present) {
       map['last_connected'] = Variable<DateTime>(lastConnected.value);
     }
@@ -5145,6 +5329,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
           ..write('proxy: $proxy, ')
           ..write('logonActions: $logonActions, ')
           ..write('sessionLog: $sessionLog, ')
+          ..write('username: $username, ')
+          ..write('signIns: $signIns, ')
+          ..write('networksAllowOnly: $networksAllowOnly, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -10117,6 +10304,20 @@ class $NetworksTable extends Networks
     requiredDuringInsert: false,
     defaultValue: const Constant('[]'),
   );
+  static const VerificationMeta _matchAllMeta = const VerificationMeta(
+    'matchAll',
+  );
+  @override
+  late final GeneratedColumn<bool> matchAll = GeneratedColumn<bool>(
+    'match_all',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("match_all" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _isFallbackMeta = const VerificationMeta(
     'isFallback',
   );
@@ -10187,6 +10388,7 @@ class $NetworksTable extends Networks
     iconFontFamily,
     iconFontPackage,
     triggersJson,
+    matchAll,
     isFallback,
     bringUpVpn,
     sortOrder,
@@ -10268,6 +10470,12 @@ class $NetworksTable extends Networks
         ),
       );
     }
+    if (data.containsKey('match_all')) {
+      context.handle(
+        _matchAllMeta,
+        matchAll.isAcceptableOrUnknown(data['match_all']!, _matchAllMeta),
+      );
+    }
     if (data.containsKey('is_fallback')) {
       context.handle(
         _isFallbackMeta,
@@ -10344,6 +10552,10 @@ class $NetworksTable extends Networks
         DriftSqlType.string,
         data['${effectivePrefix}triggers_json'],
       )!,
+      matchAll: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}match_all'],
+      ),
       isFallback: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_fallback'],
@@ -10397,6 +10609,12 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
   /// JSON-encoded list of triggers.
   final String triggersJson;
 
+  /// Whether every trigger must match (AND) rather than any trigger (OR).
+  /// NULL on networks created before schema v67 (reads as false / OR) and left
+  /// out of sync/team records while null. Set to false when switched back from
+  /// AND to OR so the change travels in personal sync. Nullable and additive.
+  final bool? matchAll;
+
   /// True only for the single system Default network.
   final bool isFallback;
 
@@ -10424,6 +10642,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     this.iconFontFamily,
     this.iconFontPackage,
     required this.triggersJson,
+    this.matchAll,
     required this.isFallback,
     this.bringUpVpn,
     required this.sortOrder,
@@ -10447,6 +10666,9 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       map['icon_font_package'] = Variable<String>(iconFontPackage);
     }
     map['triggers_json'] = Variable<String>(triggersJson);
+    if (!nullToAbsent || matchAll != null) {
+      map['match_all'] = Variable<bool>(matchAll);
+    }
     map['is_fallback'] = Variable<bool>(isFallback);
     if (!nullToAbsent || bringUpVpn != null) {
       map['bring_up_vpn'] = Variable<String>(bringUpVpn);
@@ -10475,6 +10697,9 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           ? const Value.absent()
           : Value(iconFontPackage),
       triggersJson: Value(triggersJson),
+      matchAll: matchAll == null && nullToAbsent
+          ? const Value.absent()
+          : Value(matchAll),
       isFallback: Value(isFallback),
       bringUpVpn: bringUpVpn == null && nullToAbsent
           ? const Value.absent()
@@ -10501,6 +10726,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       iconFontFamily: serializer.fromJson<String?>(json['iconFontFamily']),
       iconFontPackage: serializer.fromJson<String?>(json['iconFontPackage']),
       triggersJson: serializer.fromJson<String>(json['triggersJson']),
+      matchAll: serializer.fromJson<bool?>(json['matchAll']),
       isFallback: serializer.fromJson<bool>(json['isFallback']),
       bringUpVpn: serializer.fromJson<String?>(json['bringUpVpn']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
@@ -10520,6 +10746,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       'iconFontFamily': serializer.toJson<String?>(iconFontFamily),
       'iconFontPackage': serializer.toJson<String?>(iconFontPackage),
       'triggersJson': serializer.toJson<String>(triggersJson),
+      'matchAll': serializer.toJson<bool?>(matchAll),
       'isFallback': serializer.toJson<bool>(isFallback),
       'bringUpVpn': serializer.toJson<String?>(bringUpVpn),
       'sortOrder': serializer.toJson<int>(sortOrder),
@@ -10537,6 +10764,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     Value<String?> iconFontFamily = const Value.absent(),
     Value<String?> iconFontPackage = const Value.absent(),
     String? triggersJson,
+    Value<bool?> matchAll = const Value.absent(),
     bool? isFallback,
     Value<String?> bringUpVpn = const Value.absent(),
     int? sortOrder,
@@ -10555,6 +10783,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
         ? iconFontPackage.value
         : this.iconFontPackage,
     triggersJson: triggersJson ?? this.triggersJson,
+    matchAll: matchAll.present ? matchAll.value : this.matchAll,
     isFallback: isFallback ?? this.isFallback,
     bringUpVpn: bringUpVpn.present ? bringUpVpn.value : this.bringUpVpn,
     sortOrder: sortOrder ?? this.sortOrder,
@@ -10583,6 +10812,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       triggersJson: data.triggersJson.present
           ? data.triggersJson.value
           : this.triggersJson,
+      matchAll: data.matchAll.present ? data.matchAll.value : this.matchAll,
       isFallback: data.isFallback.present
           ? data.isFallback.value
           : this.isFallback,
@@ -10606,6 +10836,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           ..write('iconFontFamily: $iconFontFamily, ')
           ..write('iconFontPackage: $iconFontPackage, ')
           ..write('triggersJson: $triggersJson, ')
+          ..write('matchAll: $matchAll, ')
           ..write('isFallback: $isFallback, ')
           ..write('bringUpVpn: $bringUpVpn, ')
           ..write('sortOrder: $sortOrder, ')
@@ -10625,6 +10856,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     iconFontFamily,
     iconFontPackage,
     triggersJson,
+    matchAll,
     isFallback,
     bringUpVpn,
     sortOrder,
@@ -10643,6 +10875,7 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           other.iconFontFamily == this.iconFontFamily &&
           other.iconFontPackage == this.iconFontPackage &&
           other.triggersJson == this.triggersJson &&
+          other.matchAll == this.matchAll &&
           other.isFallback == this.isFallback &&
           other.bringUpVpn == this.bringUpVpn &&
           other.sortOrder == this.sortOrder &&
@@ -10659,6 +10892,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
   final Value<String?> iconFontFamily;
   final Value<String?> iconFontPackage;
   final Value<String> triggersJson;
+  final Value<bool?> matchAll;
   final Value<bool> isFallback;
   final Value<String?> bringUpVpn;
   final Value<int> sortOrder;
@@ -10674,6 +10908,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     this.iconFontFamily = const Value.absent(),
     this.iconFontPackage = const Value.absent(),
     this.triggersJson = const Value.absent(),
+    this.matchAll = const Value.absent(),
     this.isFallback = const Value.absent(),
     this.bringUpVpn = const Value.absent(),
     this.sortOrder = const Value.absent(),
@@ -10690,6 +10925,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     this.iconFontFamily = const Value.absent(),
     this.iconFontPackage = const Value.absent(),
     this.triggersJson = const Value.absent(),
+    this.matchAll = const Value.absent(),
     this.isFallback = const Value.absent(),
     this.bringUpVpn = const Value.absent(),
     this.sortOrder = const Value.absent(),
@@ -10709,6 +10945,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     Expression<String>? iconFontFamily,
     Expression<String>? iconFontPackage,
     Expression<String>? triggersJson,
+    Expression<bool>? matchAll,
     Expression<bool>? isFallback,
     Expression<String>? bringUpVpn,
     Expression<int>? sortOrder,
@@ -10725,6 +10962,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
       if (iconFontFamily != null) 'icon_font_family': iconFontFamily,
       if (iconFontPackage != null) 'icon_font_package': iconFontPackage,
       if (triggersJson != null) 'triggers_json': triggersJson,
+      if (matchAll != null) 'match_all': matchAll,
       if (isFallback != null) 'is_fallback': isFallback,
       if (bringUpVpn != null) 'bring_up_vpn': bringUpVpn,
       if (sortOrder != null) 'sort_order': sortOrder,
@@ -10743,6 +10981,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     Value<String?>? iconFontFamily,
     Value<String?>? iconFontPackage,
     Value<String>? triggersJson,
+    Value<bool?>? matchAll,
     Value<bool>? isFallback,
     Value<String?>? bringUpVpn,
     Value<int>? sortOrder,
@@ -10759,6 +10998,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
       iconFontFamily: iconFontFamily ?? this.iconFontFamily,
       iconFontPackage: iconFontPackage ?? this.iconFontPackage,
       triggersJson: triggersJson ?? this.triggersJson,
+      matchAll: matchAll ?? this.matchAll,
       isFallback: isFallback ?? this.isFallback,
       bringUpVpn: bringUpVpn ?? this.bringUpVpn,
       sortOrder: sortOrder ?? this.sortOrder,
@@ -10795,6 +11035,9 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     if (triggersJson.present) {
       map['triggers_json'] = Variable<String>(triggersJson.value);
     }
+    if (matchAll.present) {
+      map['match_all'] = Variable<bool>(matchAll.value);
+    }
     if (isFallback.present) {
       map['is_fallback'] = Variable<bool>(isFallback.value);
     }
@@ -10827,6 +11070,7 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
           ..write('iconFontFamily: $iconFontFamily, ')
           ..write('iconFontPackage: $iconFontPackage, ')
           ..write('triggersJson: $triggersJson, ')
+          ..write('matchAll: $matchAll, ')
           ..write('isFallback: $isFallback, ')
           ..write('bringUpVpn: $bringUpVpn, ')
           ..write('sortOrder: $sortOrder, ')
@@ -23634,7 +23878,8 @@ class SavedScript extends DataClass implements Insertable<SavedScript> {
   final String id;
   final String name;
 
-  /// The JavaScript: at most what the engine takes (kScriptSourceMax, 1 MiB of UTF-8).
+  /// The script's text, JavaScript or TypeScript (its `// zest-language:` line): at most what the
+  /// engine takes (kScriptSourceMax, 1 MiB of UTF-8).
   final String source;
   final String? description;
 
@@ -24676,7 +24921,7 @@ class ScriptDraft extends DataClass implements Insertable<ScriptDraft> {
   final String id;
   final String name;
 
-  /// The JavaScript, as the app wrote it (at most kScriptSourceMax).
+  /// The script's text (JavaScript or TypeScript), as the app wrote it (at most kScriptSourceMax).
   final String source;
   final String? description;
 
@@ -28547,6 +28792,9 @@ typedef $$ConnectionsTableCreateCompanionBuilder =
       Value<String?> proxy,
       Value<String?> logonActions,
       Value<String?> sessionLog,
+      Value<String?> username,
+      Value<String?> signIns,
+      Value<bool?> networksAllowOnly,
       Value<DateTime?> lastConnected,
       required DateTime createdAt,
       required DateTime updatedAt,
@@ -28593,6 +28841,9 @@ typedef $$ConnectionsTableUpdateCompanionBuilder =
       Value<String?> proxy,
       Value<String?> logonActions,
       Value<String?> sessionLog,
+      Value<String?> username,
+      Value<String?> signIns,
+      Value<bool?> networksAllowOnly,
       Value<DateTime?> lastConnected,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -28870,6 +29121,21 @@ class $$ConnectionsTableFilterComposer
 
   ColumnFilters<String> get sessionLog => $composableBuilder(
     column: $table.sessionLog,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get signIns => $composableBuilder(
+    column: $table.signIns,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get networksAllowOnly => $composableBuilder(
+    column: $table.networksAllowOnly,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -29172,6 +29438,21 @@ class $$ConnectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get signIns => $composableBuilder(
+    column: $table.signIns,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get networksAllowOnly => $composableBuilder(
+    column: $table.networksAllowOnly,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get lastConnected => $composableBuilder(
     column: $table.lastConnected,
     builder: (column) => ColumnOrderings(column),
@@ -29414,6 +29695,17 @@ class $$ConnectionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
+
+  GeneratedColumn<String> get signIns =>
+      $composableBuilder(column: $table.signIns, builder: (column) => column);
+
+  GeneratedColumn<bool> get networksAllowOnly => $composableBuilder(
+    column: $table.networksAllowOnly,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get lastConnected => $composableBuilder(
     column: $table.lastConnected,
     builder: (column) => column,
@@ -29592,6 +29884,9 @@ class $$ConnectionsTableTableManager
                 Value<String?> proxy = const Value.absent(),
                 Value<String?> logonActions = const Value.absent(),
                 Value<String?> sessionLog = const Value.absent(),
+                Value<String?> username = const Value.absent(),
+                Value<String?> signIns = const Value.absent(),
+                Value<bool?> networksAllowOnly = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -29636,6 +29931,9 @@ class $$ConnectionsTableTableManager
                 proxy: proxy,
                 logonActions: logonActions,
                 sessionLog: sessionLog,
+                username: username,
+                signIns: signIns,
+                networksAllowOnly: networksAllowOnly,
                 lastConnected: lastConnected,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -29682,6 +29980,9 @@ class $$ConnectionsTableTableManager
                 Value<String?> proxy = const Value.absent(),
                 Value<String?> logonActions = const Value.absent(),
                 Value<String?> sessionLog = const Value.absent(),
+                Value<String?> username = const Value.absent(),
+                Value<String?> signIns = const Value.absent(),
+                Value<bool?> networksAllowOnly = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
@@ -29726,6 +30027,9 @@ class $$ConnectionsTableTableManager
                 proxy: proxy,
                 logonActions: logonActions,
                 sessionLog: sessionLog,
+                username: username,
+                signIns: signIns,
+                networksAllowOnly: networksAllowOnly,
                 lastConnected: lastConnected,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -32290,6 +32594,7 @@ typedef $$NetworksTableCreateCompanionBuilder =
       Value<String?> iconFontFamily,
       Value<String?> iconFontPackage,
       Value<String> triggersJson,
+      Value<bool?> matchAll,
       Value<bool> isFallback,
       Value<String?> bringUpVpn,
       Value<int> sortOrder,
@@ -32307,6 +32612,7 @@ typedef $$NetworksTableUpdateCompanionBuilder =
       Value<String?> iconFontFamily,
       Value<String?> iconFontPackage,
       Value<String> triggersJson,
+      Value<bool?> matchAll,
       Value<bool> isFallback,
       Value<String?> bringUpVpn,
       Value<int> sortOrder,
@@ -32361,6 +32667,11 @@ class $$NetworksTableFilterComposer
 
   ColumnFilters<String> get triggersJson => $composableBuilder(
     column: $table.triggersJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get matchAll => $composableBuilder(
+    column: $table.matchAll,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -32439,6 +32750,11 @@ class $$NetworksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get matchAll => $composableBuilder(
+    column: $table.matchAll,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isFallback => $composableBuilder(
     column: $table.isFallback,
     builder: (column) => ColumnOrderings(column),
@@ -32510,6 +32826,9 @@ class $$NetworksTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<bool> get matchAll =>
+      $composableBuilder(column: $table.matchAll, builder: (column) => column);
+
   GeneratedColumn<bool> get isFallback => $composableBuilder(
     column: $table.isFallback,
     builder: (column) => column,
@@ -32569,6 +32888,7 @@ class $$NetworksTableTableManager
                 Value<String?> iconFontFamily = const Value.absent(),
                 Value<String?> iconFontPackage = const Value.absent(),
                 Value<String> triggersJson = const Value.absent(),
+                Value<bool?> matchAll = const Value.absent(),
                 Value<bool> isFallback = const Value.absent(),
                 Value<String?> bringUpVpn = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
@@ -32584,6 +32904,7 @@ class $$NetworksTableTableManager
                 iconFontFamily: iconFontFamily,
                 iconFontPackage: iconFontPackage,
                 triggersJson: triggersJson,
+                matchAll: matchAll,
                 isFallback: isFallback,
                 bringUpVpn: bringUpVpn,
                 sortOrder: sortOrder,
@@ -32601,6 +32922,7 @@ class $$NetworksTableTableManager
                 Value<String?> iconFontFamily = const Value.absent(),
                 Value<String?> iconFontPackage = const Value.absent(),
                 Value<String> triggersJson = const Value.absent(),
+                Value<bool?> matchAll = const Value.absent(),
                 Value<bool> isFallback = const Value.absent(),
                 Value<String?> bringUpVpn = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
@@ -32616,6 +32938,7 @@ class $$NetworksTableTableManager
                 iconFontFamily: iconFontFamily,
                 iconFontPackage: iconFontPackage,
                 triggersJson: triggersJson,
+                matchAll: matchAll,
                 isFallback: isFallback,
                 bringUpVpn: bringUpVpn,
                 sortOrder: sortOrder,

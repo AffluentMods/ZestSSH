@@ -119,7 +119,7 @@ void main() {
           forwardAgent: connection.forwardAgent,
           onHostKeyVerify: (_, _, _) async => true,
         );
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected, 'connected');
     return id;
   }

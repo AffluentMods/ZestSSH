@@ -46,12 +46,26 @@ class NetworkSimpleForm extends ConsumerWidget {
             label: l10n.netEdDetectWhen,
             trailing: isFallback
                 ? null
-                : Text(l10n.netEdAnyRule, style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary)),
+                : (controller.triggers.length >= 2 || controller.matchAll)
+                    ? NetworkMatchModeToggle(
+                        matchAll: controller.matchAll,
+                        onChanged: controller.setMatchAll,
+                      )
+                    : Text(l10n.netEdAnyRule, style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary)),
           ),
           if (isFallback)
             Text(l10n.zestNetworkFallbackWhen, style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary))
-          else
+          else ...[
+            if (controller.triggers.length >= 2 || controller.matchAll)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  controller.matchAll ? l10n.netEdAllRules : l10n.netEdAnyRule,
+                  style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary),
+                ),
+              ),
             _Rules(controller: controller),
+          ],
           const SizedBox(height: 22),
           ZestSectionHeader(label: l10n.netEdReachHosts),
           _ReachHosts(controller: controller),

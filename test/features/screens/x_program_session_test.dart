@@ -119,7 +119,7 @@ void main() {
   // opened a moment after another.)
   Future<String> openX({String program = "xterm -T 'secret title'"}) async {
     await Future<void>.delayed(const Duration(milliseconds: 3));
-    return sessions().startXProgram(await gw(), XProgramTarget(program, 1024, 768))!;
+    return sessions().startXProgram(await gw(), XProgramTarget(program, 1024, 768));
   }
 
   /// The host script's exec channel, asked for and said yes to.
@@ -156,7 +156,13 @@ void main() {
     expect(shell.isEncryptedSsh, isTrue);
     expect(shell.xProgram!.display, 7);
     expect(shell.exitCode, isNull, reason: 'it runs');
-    expect(sessions().occupiedSessionSlots, 1);
+    expect(
+        container
+            .read(activeSessionsProvider)
+            .values
+            .where((s) => s.status == SessionStatus.connected || s.status == SessionStatus.connecting)
+            .length,
+        1);
     expect(stateOf(id)!.connectionLabel, 'xterm on gw');
     final log = stateOf(id)!.connectionLog.join('\n');
     expect(log, allOf(contains('Starting xterm'), contains('display :7'), isNot(contains('secret')),
@@ -257,25 +263,23 @@ void main() {
   });
 
   test('each X program is a tab of its own: the host\'s terminal is never reused for it, nor it for the '
-      'terminal; each counts toward the free limit', () async {
+      'terminal; a free plan opens as many as it asks for', () async {
     await start(isPro: false);
     sessions().debugShellFor = (_) => _SlowShell();
     final host = await gw();
     final x1 = await openX();
     await Future<void>.delayed(const Duration(milliseconds: 3));
-    final t1 = sessions().startSession(host)!;
+    final t1 = sessions().startSession(host);
     expect(t1, isNot(x1));
     expect(sessions().isXProgram(t1), isFalse);
     expect(sessions().startSession(host), t1, reason: 'the terminal itself is reused');
     final x2 = await openX();
     expect({x1, t1, x2}, hasLength(3));
     expect(stateOf(x2)!.connectionLabel, 'xterm on gw');
-    while (sessions().occupiedSessionSlots < freeSessionLimit) {
-      expect(await openX(), isNotNull);
-    }
-    expect(sessions().startXProgram(host, XProgramTarget('xterm', 800, 600)), isNull,
-        reason: 'past the free limit');
-    expect(sessions().startLike(x1, host), isNull, reason: 'a duplicate counts too');
+    final more = [for (var i = 0; i < 6; i++) await openX()];
+    final copy = sessions().startLike(x1, host);
+    expect({x1, t1, x2, ...more, copy}, hasLength(10));
+    expect(sessions().isXProgram(copy), isTrue);
     for (final id in container.read(activeSessionsProvider).keys.toList()) {
       await sessions().endSession(id);
     }
@@ -287,7 +291,7 @@ void main() {
     sessions().debugShellFor = (_) => _SlowShell();
     final x1 = await openX(program: 'xclock -digital');
     await Future<void>.delayed(const Duration(milliseconds: 3));
-    final copy = sessions().startLike(x1, await gw())!;
+    final copy = sessions().startLike(x1, await gw());
     expect(sessions().isXProgram(copy), isTrue);
     expect(stateOf(copy)!.connectionLabel, 'xclock on gw');
     await Future<void>.delayed(const Duration(milliseconds: 3));

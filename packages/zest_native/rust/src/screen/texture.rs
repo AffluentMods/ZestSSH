@@ -10,10 +10,11 @@
 //! copies them into the one texture it keeps for this picture. No texture is made per frame.
 //!
 //! Two buffers, so that nothing waits on the other side: Dart writes [Shared] under a short lock,
-//! and [lend] copies what changed since it last lent into [Lent], which only the engine's raster
-//! thread touches and which stays as it is until the engine is done reading it (it lends again,
-//! on the same thread, only after that). A texture lent is kept alive until the engine says it is
-//! done with it, so freeing it meanwhile frees nothing the engine reads.
+//! and [lend] copies what changed since it last lent into [Lent], which stays as it is until the
+//! engine is done reading it: a lend while it is out gives nothing (the engine draws what it had),
+//! so a second engine, a release that comes late or a texture registered twice never writes what
+//! an engine reads. A texture lent is kept alive until the engine says it is done with it, so
+//! freeing it meanwhile frees nothing the engine reads.
 //!
 //! Phones and Macs (5.0) draw the same picture another way each, from the same [Shared] side.
 //! Android's engine shows what is posted to the Surface of a texture it made (a SurfaceProducer):
@@ -137,6 +138,10 @@ pub struct Texture {
     fault: AtomicU32,
     /// A runner asked for the picture's size to write a buffer, and has written none since.
     asked: AtomicBool,
+    /// [Lent] is out: [Texture::lend] returned it and the engine has not released it yet. While
+    /// set, another lend gives nothing (the engine draws what it had), so the buffer an engine
+    /// reads is never written or moved under it, whoever asks.
+    lending: AtomicBool,
 }
 
 /// Why a texture last could not give its picture to what the engine draws ([Texture::fault]).
@@ -156,9 +161,10 @@ pub mod fault {
     pub const THREAD: u32 = 6;
 }
 
-// SAFETY: [Shared] is behind its mutex. [Lent] is touched only by [lend], which a texture's
-// engine calls on its one raster thread, and read by that engine between a lend and its release,
-// before it lends again.
+// SAFETY: [Shared] is behind its mutex. [Lent] is touched only by [Texture::lend], and only by
+// the one call that set [Texture::lending]; the engine it was lent to reads it until the release
+// callback clears that flag. A lend meanwhile (a second engine, a release that comes late, the
+// texture registered twice) gives nothing and touches nothing.
 unsafe impl Sync for Texture {}
 unsafe impl Send for Texture {}
 
@@ -189,6 +195,7 @@ impl Texture {
             shown: AtomicU64::new(0),
             fault: AtomicU32::new(fault::NONE),
             asked: AtomicBool::new(false),
+            lending: AtomicBool::new(false),
         }
     }
 
@@ -369,18 +376,21 @@ impl Texture {
         }
     }
 
-    /// The pixels for the engine, brought up to date; null where there is no picture. [keep] is
-    /// this texture's own reference, handed back through the release callback.
-    ///
-    /// # Safety
-    /// Called on one thread only (the engine's raster thread), and not again before the engine
-    /// is done with what the last call returned.
-    unsafe fn lend(&self, keep: Arc<Texture>) -> *const PixelBuffer {
-        // SAFETY: as the caller promises, nothing else touches the lent side now.
+    /// The pixels for the engine, brought up to date; null where there is no picture, or where
+    /// what was lent before is still out (not released yet): the engine then draws what it had.
+    /// [keep] is this texture's own reference, handed back through the release callback.
+    fn lend(&self, keep: Arc<Texture>) -> *const PixelBuffer {
+        if self.lending.swap(true, Ordering::AcqRel) {
+            // Still out: nothing of it may be written while it is read.
+            return std::ptr::null();
+        }
+        // SAFETY: [lending] was clear and this call set it: nothing else touches the lent side
+        // until the release callback clears it.
         let lent = unsafe { &mut *self.lent.get() };
         {
             let mut s = self.shared();
             if s.width == 0 || s.height == 0 {
+                self.lending.store(false, Ordering::Release);
                 return std::ptr::null();
             }
             if lent.width != s.width || lent.height != s.height {
@@ -410,11 +420,15 @@ impl Texture {
 
 }
 
-/// The engine is done with what [lend] returned: the texture's reference it held goes.
+/// The engine is done with what [Texture::lend] returned: it may be lent again, and the
+/// texture's reference the engine held goes.
 unsafe extern "C" fn release(context: *mut c_void) {
     if !context.is_null() {
-        // SAFETY: [lend] made [context] with Arc::into_raw, and the engine releases it once.
-        drop(unsafe { Arc::from_raw(context.cast::<Texture>().cast_const()) });
+        // SAFETY: [Texture::lend] made [context] with Arc::into_raw, and the engine releases it
+        // once.
+        let texture = unsafe { Arc::from_raw(context.cast::<Texture>().cast_const()) };
+        texture.lending.store(false, Ordering::Release);
+        drop(texture);
     }
 }
 
@@ -458,14 +472,14 @@ pub fn get(id: u64) -> Option<Arc<Texture>> {
 
 /// What a Windows engine's pixel buffer texture calls on its raster thread, [user_data] the
 /// texture's number (the size it is drawn at is not needed: the picture is lent at its own).
-/// Null where there is no such texture or no picture in it: the engine then draws what it had.
+/// Null where there is no such texture, no picture in it, or what it lent last is not released
+/// yet: the engine then draws what it had.
 ///
 /// # Safety
-/// For one engine's raster thread, as [Texture::lend].
+/// What it returns is read only until its release callback is called, once.
 pub unsafe extern "C" fn pixel_buffer(_width: usize, _height: usize, user_data: *mut c_void) -> *const PixelBuffer {
     let Some(texture) = get(user_data as u64) else { return std::ptr::null() };
-    // SAFETY: as the caller promises.
-    unsafe { texture.lend(Arc::clone(&texture)) }
+    texture.lend(Arc::clone(&texture))
 }
 
 /// What [Texture::write] did.
@@ -786,6 +800,35 @@ mod tests {
         let px = unsafe { std::slice::from_raw_parts(b.buffer, 8) };
         assert_eq!(px, [6, 6, 6, 255, 6, 6, 6, 255]);
         unsafe { (b.release_callback.unwrap())(b.release_context) };
+    }
+
+    #[test]
+    fn nothing_is_lent_again_while_what_was_lent_is_out() {
+        let id = open();
+        let t = get(id).unwrap();
+        assert!(t.put(2, 1, 0, 0, 2, 1, &tile(2, 1, 6)));
+        // SAFETY: released below.
+        let first = unsafe { pixel_buffer(0, 0, id as *mut c_void) };
+        assert!(!first.is_null());
+        // A second engine (or the texture registered twice) asks before the first released.
+        assert!(t.put(2, 1, 0, 0, 1, 1, &tile(1, 1, 9)));
+        // SAFETY: as above; nothing is lent, so nothing is released.
+        let second = unsafe { pixel_buffer(0, 0, id as *mut c_void) };
+        assert!(second.is_null(), "lent twice: the second lend writes the buffer the first engine reads");
+        // SAFETY: lent until released below.
+        let b = unsafe { &*first };
+        let px = unsafe { std::slice::from_raw_parts(b.buffer, 8) };
+        assert_eq!(px, [6, 6, 6, 255, 6, 6, 6, 255], "untouched while out");
+        unsafe { (b.release_callback.unwrap())(b.release_context) };
+        // Released: lent again, brought up to date.
+        let (px, ..) = lend(id).unwrap();
+        assert_eq!(&px[..4], [9, 9, 9, 255]);
+        // No picture: nothing is lent, and nothing is left out.
+        t.clear();
+        assert!(lend(id).is_none());
+        assert!(t.put(2, 1, 0, 0, 2, 1, &tile(2, 1, 3)));
+        assert!(lend(id).is_some());
+        free(id);
     }
 
     #[test]

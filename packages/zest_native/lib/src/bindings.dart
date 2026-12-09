@@ -32,3 +32,8 @@ external void zestFtpsCloseC(int handle);
 /// `zest_string_free`: frees an answer of [zestFtpsCallC].
 @Native<Void Function(Pointer<Utf8>)>(symbol: 'zest_string_free', isLeaf: true)
 external void zestStringFreeC(Pointer<Utf8> s);
+
+/// `zest_crash_reports_install`: the library's panics are written as local crash reports to a
+/// folder (docs/crash-reports.md); 1 when set up.
+@Native<Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>(symbol: 'zest_crash_reports_install')
+external int zestCrashReportsInstallC(Pointer<Utf8> folder, Pointer<Utf8> app, Pointer<Utf8> os);

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/services/key_import_service.dart';
 import 'package:zestssh/utils/ppk_converter.dart';
@@ -109,5 +110,96 @@ void main() {
         expect(say(l), isNot(say(en)), reason: '$locale');
       }
     }
+  });
+
+  group('PKCS#8, stray spaces, and unreadable key errors', () {
+    const pkcs8Ed25519 = '''-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEICb9Rh1Z8TTJOSXp/SWbFjcxcXr5AoF7NhjJI10Chryn
+-----END PRIVATE KEY-----''';
+    const pkcs8Ed25519Pub =
+        'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII17MoTdTpHOuzlxuXp1WRLGxFLljPy2u7nhh9jsdOVd';
+    const pkcs8P256 = '''-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgL2QJWafl85GjcYh5
+ZLLi3u08Aol4BjiV0Go7pQo8A7uhRANCAATdwrZpEWeM3tCB7ejn2k04udyj7nmX
+QeZ9o/qHcphqxgaGJK4X6igJxKepLAOXoYPFTn+MBgyySESVB0c1N1wj
+-----END PRIVATE KEY-----''';
+    const pkcs8X25519 = '''-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VuBCIEIJAsA6YyV+PCYWnbxYGC7NplYO1BC01IBrr/WIblRedL
+-----END PRIVATE KEY-----''';
+
+    test('reads PKCS#8 Ed25519 and EC keys and reports them as unencrypted', () {
+      expect(service.readsForm(pkcs8Ed25519), isTrue);
+      expect(service.isEncrypted(pkcs8Ed25519), isFalse);
+      final ed = service.importOpenSSHKey(pkcs8Ed25519);
+      expect(ed.keyType, 'ssh-ed25519');
+      expect(publicKeyLineOf(ed.privatePem), pkcs8Ed25519Pub);
+
+      expect(service.readsForm(pkcs8P256), isTrue);
+      expect(service.isEncrypted(pkcs8P256), isFalse);
+      final ec = service.importOpenSSHKey(pkcs8P256);
+      expect(ec.keyType, 'ecdsa-sha2-nistp256');
+    });
+
+    test('unreadable or unsupported keys are not treated as encrypted', () {
+      const truncatedOpenSsh = '''-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ==
+-----END OPENSSH PRIVATE KEY-----''';
+      const garbageOpenSsh = '''-----BEGIN OPENSSH PRIVATE KEY-----
+not valid base64 !!!
+-----END OPENSSH PRIVATE KEY-----''';
+      final realEncrypted =
+          File('packages/zest_ssh_core/test/fixtures/ssh-ed25519-passphrase/id_ed25519').readAsStringSync();
+
+      expect(service.isEncrypted(realEncrypted), isTrue);
+      expect(service.isEncrypted(truncatedOpenSsh), isFalse);
+      expect(service.isEncrypted(garbageOpenSsh), isFalse);
+      expect(service.isEncrypted(pkcs8X25519), isFalse);
+
+      // Corrupt unencrypted OpenSSH key reports damaged, never incorrect passphrase.
+      expect(
+        KeyImportService.problemSaid(SSHKeyDecodeError('Invalid private key'), en),
+        en.keyImportDamaged,
+      );
+      expect(
+        KeyImportService.problemSaid(RangeError.range(10, 0, 4), en),
+        en.keyImportDamaged,
+      );
+
+      // Unsupported PKCS#8 algorithm reports unsupported kind.
+      Object? caught;
+      try {
+        service.importOpenSSHKey(pkcs8X25519);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, isA<UnsupportedError>());
+      expect(KeyImportService.problemSaid(caught!, en), en.keyImportUnsupportedKind);
+    });
+
+    test('ignores stray spaces when pasting PEM and PPK keys', () {
+      final messy = '\uFEFF  -----BEGIN PRIVATE KEY-----  \n'
+          '  MC4CAQAwBQYDK2Vw   \u00A0BCIEICb9Rh1Z8TTJOSXp/SWbFjcxcXr5AoF7NhjJI10Chryn  \n'
+          '  -----END PRIVATE KEY-----  ';
+      expect(service.isEncrypted(messy), isFalse);
+      final imported = service.importOpenSSHKey(messy);
+      expect(publicKeyLineOf(imported.privatePem), pkcs8Ed25519Pub);
+      expect(imported.privatePem, isNot(contains('\uFEFF')));
+      expect(imported.privatePem, isNot(contains('\u00A0')));
+      expect(imported.privatePem.split('\n')[1], isNot(contains(' ')));
+
+      // Single-line space-collapsed paste.
+      final singleLine = pkcs8Ed25519.replaceAll('\n', ' ');
+      final fromSingle = service.importOpenSSHKey(singleLine);
+      expect(publicKeyLineOf(fromSingle.privatePem), pkcs8Ed25519Pub);
+      expect(fromSingle.privatePem.trim().split('\n').length, 3);
+
+      // PPK key with stray spaces inside base64 lines.
+      final messyPpk = _encrypted.replaceFirst(
+        'BTQP6Gmu99rIQLq8',
+        '  BTQP6Gmu  99rIQLq8',
+      );
+      final ppkImported = service.importPpkKey(messyPpk, _passphrase);
+      expect(ppkImported.keyType, contains('ed25519'));
+    });
   });
 }

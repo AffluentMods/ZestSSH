@@ -18,6 +18,9 @@ What changed against 0.12.0, and nothing else:
     its own decoder, and the licensing header's "invalid security header flags" ended the
     connection before the session opened (IronRDP issue #1629). Upstream IronRDP's own fix,
     905c28b3a4 (#2128), line for line.
+  - src/connection_activation.rs: GeneralExtraFlags::LONG_CREDENTIALS_SUPPORTED is set in the
+    client Confirm Active General capability set. Without it, Windows Server 2012 logs on to a
+    black screen. Upstream IronRDP's fix, be86727bce.
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - Long dashes in src/lib.rs are plain hyphens: this repository keeps none. No code changed by it.

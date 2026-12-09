@@ -1097,22 +1097,9 @@ class AutomationNotifier extends StateNotifier<AutomationState> {
 
     // Hand the connection off to the persistent session machinery. This
     // call returns immediately (the connect happens in the background)
-    // and gives us back a sessionId we can poll, or null if the call
-    // was rejected by the free-tier session-limit gate.
+    // and gives us back a sessionId we can poll.
     final sessions = _ref.read(activeSessionsProvider.notifier);
     final sessionId = sessions.startSession(connection, unattended: true, space: const TreeSpace());
-    if (sessionId == null) {
-      const msg = 'Session limit reached';
-      state = state.copyWith(
-        status: AutomationStatus.error,
-        errorMessage: msg,
-      );
-      _report(
-        stdout: 'ERROR: $msg. Close an existing session or upgrade.',
-        exitCode: 1,
-      );
-      return;
-    }
 
     // Poll until the session reaches `connected`, errors out, or we hit
     // the timeout budget. Tunnels start as part of the connect flow, so

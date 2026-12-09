@@ -119,7 +119,7 @@ void main() {
           keyPairs: [key],
           onHostKeyVerify: (_, _, _) async => true,
         );
-    return sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    return sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
   }
 
   /// A session with a shell that runs, and has said its first words.

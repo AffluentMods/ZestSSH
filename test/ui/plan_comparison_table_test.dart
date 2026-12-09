@@ -13,7 +13,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit, freeSessionLimit;
+import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit;
 import 'package:zestssh/ui/screens/purchase/widgets/plan_comparison_table.dart';
 
 void main() {
@@ -61,9 +61,12 @@ void main() {
     expect(row(tester, fr.planRowOwnStorageSync), everyone);
     expect(row(tester, fr.planRowBackups), everyone);
     expect(row(tester, fr.planRowBuiltInThemes), everyone);
-    // Port forwarding is free.
+    // Port forwarding is free, and sessions at once are unlimited on every plan.
     expect(row(tester, fr.upgradeFeaturePortForwarding), everyone);
-    expect(row(tester, fr.planRowSessions), ['$freeSessionLimit', '∞', '$freeSessionLimit']);
+    expect(row(tester, fr.planRowSessions), ['∞', '∞', '∞']);
+    expect(tester.getTopLeft(find.text(fr.planRowSessions)).dy,
+        lessThan(tester.getTopLeft(find.text(fr.planRowMonitors)).dy),
+        reason: 'among the rows every plan has, above what Squeezed unlocks');
     expect(row(tester, fr.planRowMonitors), ['$freeMonitorLimit', '∞', '$freeMonitorLimit']);
     for (final name in [
       fr.upgradeFeatureAllThemes,

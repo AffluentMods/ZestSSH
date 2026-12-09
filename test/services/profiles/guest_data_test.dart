@@ -86,9 +86,9 @@ class _Recording implements SyncDataService {
   final SyncDataService real;
   Map<String, dynamic>? got;
   @override
-  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) {
+  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) {
     got = data;
-    return real.restoreAll(data, merge: merge, asBackup: asBackup);
+    return real.restoreAll(data, merge: merge, asBackup: asBackup, withDeviceKeys: withDeviceKeys);
   }
 
   @override
@@ -97,7 +97,7 @@ class _Recording implements SyncDataService {
 
 class _Refusing implements SyncDataService {
   @override
-  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) async =>
+  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) async =>
       const SyncRestoreResult(success: false, recordsRestored: 0, error: 'written by a newer version');
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

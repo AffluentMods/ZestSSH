@@ -156,7 +156,7 @@ void main() {
     String why((int, String) answer) => ((jsonDecode(answer.$2) as Map)['error'] as Map)['message'] as String;
     final wrong = await send(auth: 'Bearer zmcp_old-token');
     expect(wrong.$1, 401);
-    expect(why(wrong), allOf(contains('token'), contains('Settings > AI apps')));
+    expect(why(wrong), allOf(contains('token'), contains('Settings > AI > AI apps')));
     expect(wrong.$2, isNot(contains(token)));
     expect(why(await send(headers: {'origin': 'https://evil.example'})), contains('never a web page'));
     expect(why(await send(path: '/')), contains('/mcp'));

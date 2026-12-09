@@ -52,6 +52,25 @@ String supportDiagnostics(FeedbackContext context, {SupportSetup? setup, DateTim
   return lines.join('\n');
 }
 
+/// The most a ticket's diagnostics hold (the server's limit, in characters).
+const int kDiagnosticsMaxChars = 40000;
+
+/// What goes as diagnostics when a local crash report is attached (Report it):
+/// the [crash] report first, as it was written, then the [diagnostics] where
+/// "Include diagnostics" is ticked. Within [kDiagnosticsMaxChars]: a report
+/// longer than three quarters of it is cut there, and the diagnostics' last
+/// lines go first.
+String withCrashReport(String crash, String? diagnostics) {
+  const cutNote = '\n(cut here: the rest did not fit)';
+  final room = kDiagnosticsMaxChars * 3 ~/ 4;
+  final report = crash.length <= room ? crash.trimRight() : '${crash.substring(0, room)}$cutNote';
+  if (diagnostics == null || diagnostics.trim().isEmpty) return report;
+  final left = kDiagnosticsMaxChars - report.length - 2;
+  if (left <= cutNote.length) return report;
+  final more = diagnostics.length <= left ? diagnostics : '${diagnostics.substring(0, left - cutNote.length)}$cutNote';
+  return '$report\n\n$more';
+}
+
 /// A diagnostics text's first line of facts, for the chip that stands for it
 /// in a conversation ("v3.2.7, Windows 11"): its version and system lines.
 String diagnosticsSummary(String diagnostics) {

@@ -132,10 +132,13 @@ void main() {
       final ru = lookupAppLocalizations(const Locale('ru'));
       double cell(String label) =>
           tester.getSize(find.ancestor(of: find.text(label), matching: find.byType(SizedBox)).first).width;
-      final identity = cell(ru.zestHostFieldIdentity);
-      expect(identity, greaterThan(88), reason: '"Идентификатор" did not fit 88');
-      expect(cell(ru.zestHostFieldNickname), identity);
-      expect(cell(ru.zestHostFieldAddress), identity);
+      // (What a host signs in with is the With of its sign-in's card since 5.4, under its User: the Key
+      // row this looked at is a remote screen's alone now. The cards' names stand in the form's column.)
+      final user = cell(ru.hostSignInUser);
+      expect(user, greaterThan(88), reason: 'a name as long as "Пользователь" did not fit 88');
+      expect(cell(ru.hostSignInWith), user);
+      expect(cell(ru.zestHostFieldNickname), user);
+      expect(cell(ru.zestHostFieldAddress), user);
       await _unmount(tester);
     });
 

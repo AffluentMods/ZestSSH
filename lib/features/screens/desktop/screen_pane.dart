@@ -226,13 +226,24 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
   /// tab says so in the picture's place and takes no frames.
   bool get _inOwnWindow => ScreenWindows.instance.isShown(widget.sessionId);
 
+  /// The screen is being moved to a window of its own: the tab draws no
+  /// picture and takes no frames from before the window is made until it is
+  /// shown there (or could not be), so the session's picture is never drawn
+  /// in the tab and in the new window at once.
+  bool _handingOver = false;
+
+  /// The picture is somewhere other than this tab, or on its way there.
+  bool get _shownElsewhere => _inOwnWindow || _handingOver;
+
   void _onOwnWindows() {
     if (!mounted) return;
-    final there = _inOwnWindow;
-    if (_c?.idle == there) return;
-    _c?.idle = there;
+    final there = _shownElsewhere;
+    final was = _c?.idle;
+    if (was != there) _c?.idle = there;
+    // (Drawn again also where idle did not change: a hand-over that ended.)
     setState(() {});
-    if (!there && widget.front) _takeKeyboardSoon();
+    // Back here: the picture takes the keyboard again.
+    if (!there && was == true && widget.front) _takeKeyboardSoon();
   }
 
   /// Moves the screen to a window of its own, with the choices it has here.
@@ -240,41 +251,72 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
     final shell = _shell;
     final session = _session;
     final c = _c;
-    if (shell == null || session == null || c == null || _covered) return;
+    if (shell == null || session == null || c == null || _covered || _handingOver) return;
     final several = c.displays.value.list;
-    final opened = await ScreenWindows.instance.open(
-      session,
-      ScreenWindowPayload(
-        sessionId: widget.sessionId,
-        handle: session.handle,
-        protocol: shell.protocol,
-        // What the picture is now, not what the server said when it
-        // connected; nothing of the server's name.
-        info: {
-          'protocol': shell.protocol.name,
-          'width': c.desktopWidth > 0 ? c.desktopWidth : c.width,
-          'height': c.desktopHeight > 0 ? c.desktopHeight : c.height,
-          if (several.length > 1)
-            'displays': [
-              for (final d in several) [d.x, d.y, d.width, d.height],
-            ],
-        },
-        menuKey: ref.read(screenMenuKeyProvider).name,
-        viewOnly: c.viewOnly,
-        fit: c.fit.name,
-        followViewSize: c.followViewSize,
-        textScale: c.textScale,
-        frameLimit: c.frameLimit,
-        displayCount: c.displayCount,
-        smoothScaling: c.smoothScaling,
-        commandAsControl: c.keyboard.commandAsControl,
-        engineTexture: screenTextureForWindow(ref),
-        clipboardOnPaste: _sendsOnPaste,
-        panelFolded: [for (final g in ref.read(screenPanelFoldedProvider)) g.name],
-        displayKeys: _displayKeys(),
-      ),
-    );
+    final alreadyThere = _inOwnWindow;
+    if (!alreadyThere) {
+      // The tab lets the picture go first (no frame taken or marked, its
+      // texture out of the tree), and a frame is drawn without it, before the
+      // window and its view are made.
+      setState(() => _handingOver = true);
+      c.idle = true;
+      await _frameDrawn();
+      if (!mounted) return;
+    }
+    final bool opened;
+    try {
+      opened = await ScreenWindows.instance.open(
+        session,
+        ScreenWindowPayload(
+          sessionId: widget.sessionId,
+          handle: session.handle,
+          protocol: shell.protocol,
+          // What the picture is now, not what the server said when it
+          // connected; nothing of the server's name.
+          info: {
+            'protocol': shell.protocol.name,
+            'width': c.desktopWidth > 0 ? c.desktopWidth : c.width,
+            'height': c.desktopHeight > 0 ? c.desktopHeight : c.height,
+            if (several.length > 1)
+              'displays': [
+                for (final d in several) [d.x, d.y, d.width, d.height],
+              ],
+          },
+          menuKey: ref.read(screenMenuKeyProvider).name,
+          viewOnly: c.viewOnly,
+          fit: c.fit.name,
+          followViewSize: c.followViewSize,
+          textScale: c.textScale,
+          frameLimit: c.frameLimit,
+          displayCount: c.displayCount,
+          smoothScaling: c.smoothScaling,
+          commandAsControl: c.keyboard.commandAsControl,
+          engineTexture: screenTextureForWindow(ref),
+          clipboardOnPaste: _sendsOnPaste,
+          panelFolded: [for (final g in ref.read(screenPanelFoldedProvider)) g.name],
+          displayKeys: _displayKeys(),
+        ),
+      );
+    } finally {
+      if (_handingOver) {
+        _handingOver = false;
+        // Shown there now, or the window could not be made: the picture back
+        // here then, with frames and the keyboard.
+        if (mounted) _onOwnWindows();
+      }
+    }
     if (!opened && mounted) showTopSnackBar(context, AppLocalizations.of(context)!.screenOwnWindowFailed);
+  }
+
+  /// A frame drawn from now (one is asked for); at most a second's wait,
+  /// where none is drawn (the window hidden).
+  Future<void> _frameDrawn() async {
+    WidgetsBinding.instance.scheduleFrame();
+    try {
+      await WidgetsBinding.instance.endOfFrame.timeout(const Duration(seconds: 1));
+    } on TimeoutException {
+      // Nothing is drawn now: the picture is drawn nowhere either.
+    }
   }
 
   /// The picture took the keyboard: this computer's clipboard goes to the
@@ -422,7 +464,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
   /// the menu key, Ctrl+Alt+Break) to lead out.
   Future<void> _enterSpan() async {
     final c = _c;
-    if (c == null || _inOwnWindow || _spanned) return;
+    if (c == null || _shownElsewhere || _spanned) return;
     // From the system's own full screen first: the window is stretched from
     // a plain one, and its full screen's end is not taken for this one's.
     if (_fullScreen) await _setFullScreen(false);
@@ -516,7 +558,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
   Future<void> _setFullScreen(bool on) async {
     if (on == _fullScreen || !mounted) return;
     if (on) {
-      if (_inOwnWindow || _c == null) return;
+      if (_shownElsewhere || _c == null) return;
       final was = WindowService.fullscreen.value;
       if (!was) {
         try {
@@ -606,7 +648,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
       shown: () =>
           mounted &&
           !_covered &&
-          !_inOwnWindow &&
+          !_shownElsewhere &&
           _seen &&
           !_windowHidden &&
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.inactive,
@@ -653,7 +695,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
     c.keyboard.onPaste = shell.options.clipboardOnPaste ? _sendForPaste : null;
     // Shown in a window of its own (the area was left and come back to
     // meanwhile): this view takes nothing, and does not stop the server.
-    c.idle = _inOwnWindow;
+    c.idle = _shownElsewhere;
     final kept = _kept;
     if (kept != null) {
       c.restore(kept);
@@ -781,8 +823,13 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
   /// typed after the question went nowhere until the picture was clicked.
   void _takeKeyboardSoon() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.front || _covered || _menuOpen || _c == null) return;
-      if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      // (Shown in a window of its own: that window's picture has it; back
+      // here, it is asked for again.)
+      if (!mounted || !widget.front || _covered || _c == null || _shownElsewhere) return;
+      // Under the session panel too: owed, and given when it closes
+      // ([_openMenu]) unless what was picked there let go of the keyboard.
+      // Refused there once, it was never asked again.
+      if (_menuOpen || !(ModalRoute.of(context)?.isCurrent ?? true)) {
         _keyboardOwed = true;
         return;
       }
@@ -799,7 +846,8 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
     super.didChangeDependencies();
     // (Read here so a dialog going calls this again.)
     final current = ModalRoute.of(context)?.isCurrent ?? true;
-    if (_keyboardOwed && current) {
+    // (The panel closing settles its own: [_openMenu].)
+    if (_keyboardOwed && current && !_menuOpen) {
       _keyboardOwed = false;
       _takeKeyboardSoon();
     }
@@ -886,7 +934,14 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
     // go of it (Release the keyboard) or asks a question of its own
     // (Disconnect), which has the keyboard now.
     final last = _pickedInPanel;
-    if (held && last != ScreenAction.releaseKeyboard && last != ScreenAction.disconnect) _takeKeyboardSoon();
+    // Also where the picture asked for the keyboard while the panel was open
+    // (it was not to be had then).
+    final owed = _keyboardOwed;
+    if (last == ScreenAction.releaseKeyboard || last == ScreenAction.disconnect) {
+      _keyboardOwed = false;
+    } else if (held || owed) {
+      _takeKeyboardSoon();
+    }
   }
 
   /// Whether this screen's clipboard can be turned on or off here: not
@@ -1131,11 +1186,13 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
         _focus.unfocus();
         _hideKeys(rebuild: false);
       }
-      // Recording mode covers the picture: not in a window that would show it.
-      if (covered && _inOwnWindow) unawaited(ScreenWindows.instance.bringBack(widget.sessionId));
       // (Paused or resumed once this build is done: not mid-build.)
       scheduleMicrotask(() {
         if (!mounted) return;
+        // Recording mode covers the picture: not in a window that would show
+        // it. (Out of the build too: on Windows the windows of their own are
+        // drawn from the app's root, which closing one changes.)
+        if (_covered && _inOwnWindow) unawaited(ScreenWindows.instance.bringBack(widget.sessionId));
         _sync();
         if (!covered && widget.front) _takeKeyboardSoon();
       });
@@ -1157,7 +1214,7 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
     // Full screen is for the screen its person is at: a tab that is no
     // longer in front, a screen taken to a window of its own or a session
     // that ended leaves it.
-    if (_fullScreen && (!widget.front || _inOwnWindow || c == null)) {
+    if (_fullScreen && (!widget.front || _shownElsewhere || c == null)) {
       scheduleMicrotask(() => unawaited(_setFullScreen(false)));
     }
     c?.keyboard.onLeaveFullScreen = _fullScreen ? () => unawaited(_setFullScreen(false)) : null;
@@ -1182,6 +1239,14 @@ class _ScreenPaneState extends ConsumerState<ScreenPane> with WidgetsBindingObse
       return _InOwnWindow(
         key: ValueKey('screen-pane-${widget.sessionId}'),
         onBack: () => unawaited(ScreenWindows.instance.bringBack(widget.sessionId)),
+      );
+    }
+    // On its way to a window of its own: no picture here meanwhile.
+    if (_handingOver) {
+      return ColoredBox(
+        key: ValueKey('screen-handing-over-${widget.sessionId}'),
+        color: AppColors.screenLetterbox,
+        child: const SizedBox.expand(),
       );
     }
     // The picture and what lies over it (a cover, the hints, the held
@@ -1456,7 +1521,9 @@ class _InOwnWindow extends StatelessWidget {
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   key: const ValueKey('screen-own-window-back'),
-                  autofocus: true,
+                  // Not autofocus: the keyboard is the new window's. Focus taken
+                  // here, in the main window's view, asks Windows for that view's
+                  // focus and pulls the main window over the window just opened.
                   onPressed: onBack,
                   icon: const Icon(LucideIcons.arrowLeftToLine, size: 16),
                   label: Text(l10n.screenBringBack),

@@ -17,9 +17,10 @@ import 'package:zestssh/services/key_import_service.dart' show publicKeyLineOf;
 // pure helpers are the ONE place that mapping lives, so the section badges, the
 // header meta count, and the detail pane can never drift apart.
 
-/// SSH KEYS section - software public-key identities.
+/// SSH KEYS section - software public-key identities, and keys in this
+/// device's secure chip (5.3).
 List<Identity> sshKeysOf(List<Identity> ids) =>
-    ids.where((i) => i.authMethod == 'publicKey').toList(growable: false);
+    ids.where((i) => i.authMethod == 'publicKey' || i.authMethod == 'deviceKey').toList(growable: false);
 
 /// PASSWORDS section - saved-per-host password identities, and those whose
 /// password stays in a password manager (3.0).

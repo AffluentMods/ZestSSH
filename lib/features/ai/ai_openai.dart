@@ -104,7 +104,7 @@ class OpenAiClient implements AiClient {
         try {
           final response = await transport.send(
             client!,
-            () => http.Request('POST', Uri.parse('$_base/v1/chat/completions'))
+            () => http.Request('POST', Uri.parse('$_base/chat/completions'))
               ..headers.addAll({..._headers, 'accept': 'text/event-stream'})
               ..body = payload,
             key: _key,
@@ -161,7 +161,7 @@ class OpenAiClient implements AiClient {
 
   @override
   Future<List<AiModelInfo>> models() async {
-    final json = await transport.getJson(Uri.parse('$_base/v1/models'), _headers, key: _key);
+    final json = await transport.getJson(Uri.parse('$_base/models'), _headers, key: _key);
     if (json is! Map || json['data'] is! List) throw const AiFailure(AiFailureKind.badAnswer, cause: 'model list');
     final out = [
       for (final m in json['data'] as List)

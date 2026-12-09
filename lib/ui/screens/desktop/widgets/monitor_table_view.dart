@@ -405,7 +405,6 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     }
     final sessionId =
         ref.read(activeSessionsProvider.notifier).startSession(match.first.connection);
-    if (sessionId == null) return;
     unawaited(_sendCommandWhenReady(
         sessionId, CommandText.entered('systemctl --failed')));
   }
@@ -975,7 +974,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     final conn = c.connection;
     final address = Redactable.address(conn.host).displayIn(ref);
     final at = conn.port == 22 ? address : hostWithPort(address, conn.port);
-    final user = c.identity?.username;
+    final user = c.signInUser;
     return user == null || user.isEmpty ? at : '${Redactable.username(user).displayIn(ref)}@$at';
   }
 
@@ -1810,7 +1809,7 @@ class _MonitorRowState extends ConsumerState<_MonitorRow> {
     final hostName = conn.label.isNotEmpty
         ? Redactable.host(conn.label).displayIn(ref)
         : Redactable.address(conn.host).displayIn(ref);
-    final rejectedUser = details.identity?.username;
+    final rejectedUser = details.signInUser;
     final rejectedUserShown = rejectedUser == null
         ? null
         : Redactable.username(rejectedUser).displayIn(ref);
@@ -1972,7 +1971,7 @@ class _HostCell extends StatelessWidget {
     // The row around it lights up and takes the tap.
     return HostRow(
       host: details.connection,
-      user: details.identity?.username,
+      user: details.signInUser,
       group: details.group,
       under: true,
       iconSize: _kHostIconSize,

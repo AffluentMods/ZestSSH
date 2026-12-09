@@ -94,7 +94,7 @@ void main() {
           updatedAt: at,
         ));
     final host = (await tree.connectionsDao.getById('h-web1'))!;
-    final id = sessions().startSession(host)!;
+    final id = sessions().startSession(host);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'the session');
     return id;
   }
@@ -409,7 +409,7 @@ void main() {
       final (thrown, kept) = c.value;
       container.read(connectionErrorProvider.notifier).state = null;
       sessions().debugShellFor = (connection) => _Shell(fails: thrown);
-      final id = sessions().startSession(await host(c.key))!;
+      final id = sessions().startSession(await host(c.key));
       await until(() => container.read(connectionErrorProvider) != null, 'the failure told');
       expect(container.read(connectionErrorProvider)!.errorMessage, kept, reason: c.key);
       expect(stateOf(id)!.errorMessage, kept, reason: c.key);
@@ -442,7 +442,7 @@ void main() {
     Future<void> fails(Connection c, Object with_) async {
       container.read(connectionErrorProvider.notifier).state = null;
       sessions().debugShellFor = (connection) => _Shell(fails: with_);
-      final id = sessions().startSession(c, allowDuplicate: true)!;
+      final id = sessions().startSession(c, allowDuplicate: true);
       await until(() => container.read(connectionErrorProvider) != null, 'the failure told');
       await until(() => stateOf(id) == null, 'removed');
     }
@@ -480,7 +480,7 @@ void main() {
     expect(offers().keys, ['h-db9']);
     // Connected: nothing to offer either.
     sessions().debugShellFor = (connection) => _Shell();
-    final id = sessions().startSession(db, allowDuplicate: true)!;
+    final id = sessions().startSession(db, allowDuplicate: true);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'connected');
     expect(offers(), isEmpty);
     expect(told, 8, reason: 'kept, kept, dropped, kept, dropped, kept, dropped, dropped');
@@ -517,7 +517,7 @@ void main() {
     // The first shell connects in these tests, so this one is given one that
     // fails by hand.
     sessions().debugShellFor = (connection) => _Shell(fails: const SocketException('Connection refused'));
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-db1'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-db1'))!);
     await until(() => container.read(connectionErrorProvider) != null, 'the failure told');
     expect(container.read(connectionErrorProvider)!.errorMessage, contains('Connection refused'));
     expect(stateOf(id)!.status, SessionStatus.error);

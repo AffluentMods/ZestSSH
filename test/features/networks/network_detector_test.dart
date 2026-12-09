@@ -29,6 +29,7 @@ Network _net({
   required String id,
   required String name,
   required List<NetworkTrigger> triggers,
+  bool matchAll = false,
   bool isFallback = false,
 }) {
   return Network(
@@ -37,6 +38,7 @@ Network _net({
     color: GroupColor.blue,
     icon: LucideIcons.globe,
     triggers: triggers,
+    matchAll: matchAll,
     isFallback: isFallback,
   );
 }
@@ -206,6 +208,144 @@ void main() {
       );
       final match = await detector.detectFromState(state);
       expect(match.id, kDefaultNetworkId);
+    });
+
+    test('AND-combines triggers when matchAll is true', () async {
+      final detector = NetworkDetector(_FakeRepo([
+        _net(
+          id: 'corp-vpn',
+          name: 'Corp VPN',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('10.90.0.0/16'),
+          ],
+        ),
+        Network.systemDefault(),
+      ]));
+
+      // Only VPN is up, wrong subnet -> falls through to Default.
+      expect(
+        (await detector.detectFromState(const NetworkState(
+          localAddresses: ['192.168.1.5'],
+          connectivityKind: ConnectivityKind.wifi,
+          vpnUp: true,
+        )))
+            .id,
+        kDefaultNetworkId,
+      );
+
+      // Only subnet matches (e.g. stale IP), VPN is down -> falls through.
+      expect(
+        (await detector.detectFromState(const NetworkState(
+          localAddresses: ['10.90.0.12'],
+          connectivityKind: ConnectivityKind.wifi,
+          vpnUp: false,
+        )))
+            .id,
+        kDefaultNetworkId,
+      );
+
+      // Both VPN up AND subnet matches -> matches Corp VPN.
+      final matched = await detector.detectFromState(const NetworkState(
+        localAddresses: ['192.168.1.5', '10.90.0.12'],
+        connectivityKind: ConnectivityKind.wifi,
+        vpnUp: true,
+      ));
+      expect(matched.id, 'corp-vpn');
+    });
+
+    test('matchAll network with empty triggers never matches', () async {
+      final detector = NetworkDetector(_FakeRepo([
+        _net(id: 'empty-and', name: 'Empty', matchAll: true, triggers: const []),
+        Network.systemDefault(),
+      ]));
+      final match = await detector.detectFromState(const NetworkState(
+        localAddresses: ['10.0.0.5'],
+        connectivityKind: ConnectivityKind.wifi,
+        vpnUp: true,
+      ));
+      expect(match.id, kDefaultNetworkId);
+    });
+  });
+
+  group('NetworkDetector.shadowedNetworkIds with matchAll', () {
+    test('OR network before AND network shadows the narrower AND network', () {
+      final shadowed = shadowedNetworkIds([
+        _net(
+          id: 'any-vpn',
+          name: 'Any VPN',
+          triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)],
+        ),
+        _net(
+          id: 'corp-vpn',
+          name: 'Corp VPN',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('10.90.0.0/16'),
+          ],
+        ),
+        Network.systemDefault(),
+      ]);
+      expect(shadowed, contains('corp-vpn'));
+      expect(shadowed, isNot(contains('any-vpn')));
+    });
+
+    test('AND network before broader OR network does NOT shadow the OR network',
+        () {
+      final shadowed = shadowedNetworkIds([
+        _net(
+          id: 'corp-vpn',
+          name: 'Corp VPN',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('10.90.0.0/16'),
+          ],
+        ),
+        _net(
+          id: 'any-vpn',
+          name: 'Any VPN',
+          triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)],
+        ),
+        Network.systemDefault(),
+      ]);
+      expect(shadowed, isEmpty);
+    });
+
+    test('broader AND shadows narrower AND; disjoint ANDs do not shadow', () {
+      final shadowed = shadowedNetworkIds([
+        _net(
+          id: 'vpn-10',
+          name: 'VPN 10/8',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('10.0.0.0/8'),
+          ],
+        ),
+        _net(
+          id: 'vpn-10-99',
+          name: 'VPN 10.99/16',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('10.90.0.0/16'),
+          ],
+        ),
+        _net(
+          id: 'vpn-172',
+          name: 'VPN 172.16/12',
+          matchAll: true,
+          triggers: const [
+            ConnectivityTrigger(ConnectivityKind.vpn),
+            SubnetTrigger('172.16.0.0/12'),
+          ],
+        ),
+        Network.systemDefault(),
+      ]);
+      expect(shadowed, {'vpn-10-99'});
     });
   });
 }

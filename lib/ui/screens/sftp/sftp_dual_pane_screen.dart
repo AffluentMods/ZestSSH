@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, visibleForTesting;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -48,6 +48,7 @@ import 'package:zestssh/services/sftp_sync_service.dart';
 import 'package:zestssh/services/sftp_drop_names.dart';
 import 'package:zestssh/services/sftp_transfer_safety.dart';
 import 'package:zestssh/ui/screens/sftp/transfer_scan.dart';
+import 'package:zestssh/ui/screens/sftp/widgets/sftp_editor_button.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_locations_rail.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_mirror_preview_dialog.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_context_menu.dart';
@@ -62,6 +63,7 @@ import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/ui/screens/editor/editor_hosts.dart';
+import 'package:zestssh/ui/screens/editor/editor_sftp_reconnect.dart';
 import 'package:zestssh/ui/screens/editor/editor_open_files.dart';
 import 'package:zestssh/ui/screens/editor/editor_source.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
@@ -91,6 +93,12 @@ import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/utils/type_name.dart';
 import 'package:zestssh/ui/screens/sftp/transfer_pool.dart';
 import 'package:zestssh/ui/widgets/photo_or_file_sheet.dart';
+import 'package:zestssh/ui/widgets/zest_sheet.dart';
+import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse;
+import 'package:zestssh/utils/android_save_folder.dart' show androidDownloadFolder, downloadSaveFolder;
+import 'package:zestssh/services/connection_share_service.dart' show ConnectionShareService;
+
+part 'sftp_dual_pane_phone.dart';
 
 const _uuid = Uuid();
 
@@ -434,10 +442,11 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   /// back here) and, after the debounce, in `realpath` form: the remote pane
   /// also updates the host default on the connection record.
   void _onPathSettled(int side, String path) {
-    final key = _paneStateKey;
-    if (key == null) return;
     final desc = side == 0 ? _leftSource : _rightSource;
     final fs = side == 0 ? _leftFileSource : _rightFileSource;
+    _phoneFolders[fs.sourceId] = path;
+    final key = _paneStateKey;
+    if (key == null) return;
     // Captured now: the write may run after this State is gone.
     final notifier = ref.read(sftpPanePathsProvider.notifier);
     if (desc is RemotePaneSource) {
@@ -793,14 +802,6 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // Suppress auto-tabbing of the next added session: the SFTP pane
     // adopts it directly, no new terminal tab.
     final sid = ref.read(workTabsProvider.notifier).startWithoutTab(() => notifier.startSession(picked.connection));
-    if (sid == null) {
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!.sftpFreeTierLimit,
-        isError: true,
-      );
-      return;
-    }
 
     // Wait for the session to reach `connected` (or surface its error).
     SessionState? session;
@@ -1206,6 +1207,19 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
 
   /// Which pane side a hovered rail group drives - outlines that pane (A1).
   int? _hoveredRailSide;
+
+  /// The side the phone's one pane shows ([sftpPhoneLayoutFor]): the session's
+  /// host (side 1) whenever the screen opens.
+  int _phoneSide = 1;
+
+  /// The folder each place was last at while this screen is open, by its file
+  /// source's id ('local', or a host's session id): the phone's pane opens a
+  /// place chosen again there.
+  final Map<String, String> _phoneFolders = {};
+
+  void _setPhoneSide(int side) {
+    if (_phoneSide != side) setState(() => _phoneSide = side);
+  }
 
   /// Repair persisted LOCAL pins in place: a default (Home / Desktop /
   /// Documents / Downloads) whose stored path no longer exists but whose label
@@ -1715,6 +1729,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() => _railCollapsed = false),
           ),
+          const SftpEditorButton(compact: true),
           const SizedBox(height: 2),
           const Divider(height: 1, thickness: 1, indent: 8, endIndent: 8),
           const SizedBox(height: 8),
@@ -2146,10 +2161,6 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
           initialCommand: cd,
         );
     if (!mounted) return;
-    if (sid == null) {
-      showTopSnackBar(context, l10n.sftpSessionLimit, isError: true);
-      return;
-    }
     wt.onSessionCreated(sid); // open/focus its tab instead of pushing a route
     ref.read(v3ActiveSessionTabProvider.notifier).state = sid;
   }
@@ -2474,14 +2485,26 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   /// released over the other. Spawns a transfer for each entry,
   /// resolving overwrite conflicts up front so the user only gets
   /// prompted once per batch.
-  Future<void> _onInterPaneDrop(
+  ///
+  /// [from] and [to], where given, are the two ends themselves instead of the
+  /// panes [payload] and [destSide] name: this device's files picked in the
+  /// system's dialog (Upload) go from this device into the pane Upload was
+  /// pressed in, and Download in the dock goes from its pane into a folder of
+  /// this device, neither changing what the other pane shows.
+  ///
+  /// Returns the drop's operation id once its transfers have ended (what of it
+  /// completed is in [sftpTransfersProvider]); null where nothing was sent
+  /// (cancelled at a question, or the screen went away).
+  Future<String?> _onInterPaneDrop(
     PaneDragPayload payload,
     int destSide,
-    String destPath,
-  ) async {
-    if (payload.paneSide == destSide) return; // dropped on self
-    final src = _sideOf(payload.paneSide);
-    final dst = _sideOf(destSide);
+    String destPath, {
+    _PaneEnd? from,
+    _PaneEnd? to,
+  }) async {
+    if (from == null && to == null && payload.paneSide == destSide) return null; // dropped on self
+    final src = from ?? _sideOf(payload.paneSide);
+    final dst = to ?? _sideOf(destSide);
     final l10n = AppLocalizations.of(context)!;
 
     // A delete that is held or still running where these land is made first
@@ -2490,7 +2513,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // ran. Before anything is compared with the destination, so the
     // questions below are about what will be there.
     await _holdManager.settle(dst.fs, [for (final e in payload.entries) dst.fs.join(destPath, _safeChild(e.name))]);
-    if (!mounted) return;
+    if (!mounted) return null;
 
     // ── PRE-TRANSFER CONFIRMATION ─────────────────────────────────
     //
@@ -2523,7 +2546,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         payload.entries,
         destPath,
       );
-      if (!mounted) return;
+      if (!mounted) return null;
       final result = await TransferSelectionDialog.show(
         context,
         root: scan.root,
@@ -2533,7 +2556,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         conflictCountIsFloor: !scan.conflictsComplete || scan.truncated,
         truncated: scan.truncated,
       );
-      if (result == null) return; // cancelled - nothing moved
+      if (result == null) return null; // cancelled - nothing moved
       excluded = result;
       // Feed the conflicts outside the pruned subtrees into the "N of M"
       // counter the per-file conflict dialog shows. Exact only when the scan
@@ -2555,10 +2578,10 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       ..totalIsExact = totalIsExact
       ..isBatch = !isSingleFile
       ..sourceVerb = _sourceVerb(src.desc, dst.desc, l10n)
-      // This computer's disk takes `A` and `a` for one name on Windows and
-      // macOS; a host is taken at its word.
-      ..names = DropDestinationNames(
-          caseInsensitive: dst.fs is LocalPaneFileSource && (Platform.isWindows || Platform.isMacOS));
+      // Whether `A` and `a` are one name is asked of each folder of this
+      // computer the drop writes to (5.3: it was taken from the OS alone);
+      // a host is taken at its word.
+      ..names = DropDestinationNames.forDestination(dst.fs);
     final destKey = dst.key;
 
     // ── Operation grouping ───────────────────────────────────────
@@ -2643,9 +2666,9 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         // the source that come to one here): no question about a file that
         // is this drop's own, it keeps both (DropDestinationNames).
         final destExists = !sticky.names.isTaken(destFile) && await dst.fs.exists(destFile);
-        if (!mounted) return;
+        if (!mounted) return null;
         final dstStat = destExists ? await dst.fs.stat(destFile) : null;
-        if (!mounted) return;
+        if (!mounted) return null;
         // Byte-identical: the destination already has this exact file, so
         // skip it WITHOUT prompting - and do this BEFORE reading any "apply to
         // all" resolution, so a re-sync (even one where the user chose
@@ -2660,7 +2683,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
           sticky.skippedUnchanged++;
           continue;
         }
-        if (!mounted) return;
+        if (!mounted) return null;
         // A sticky "apply to all" answer only ever applies to a REAL conflict.
         // A file with no destination is not a conflict: it must upload, never
         // be skipped by Skip-all, renamed by Keep-both-all, or falsely reported
@@ -2698,7 +2721,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
               // Even a cancelled batch must not swallow the files it skipped as
               // "older" before the cancel. [SFTP sync spec 1a]
               _reportSkippedOlder(operationId);
-              return;
+              return null;
             }
           } else {
             resolution = const OverwriteResolution(OverwriteAction.overwrite);
@@ -2771,7 +2794,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       }
     }
 
-    if (!mounted) return;
+    if (!mounted) return null;
     // Refresh the destination pane so the new files are visible.
     destKey.currentState?.refresh();
 
@@ -2782,6 +2805,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // What the host refused for want of permission: one Retry with sudo for
     // all of them (3.4).
     _offerSudoForDrop(src, dst, operationId);
+    return operationId;
   }
 
   /// The host (and its sudo) a transfer from [src] to [dst] would run as root
@@ -3801,22 +3825,16 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     final paneKey = side == 0 ? _leftPaneKey : _rightPaneKey;
     final desc = side == 0 ? _leftSource : _rightSource;
     if (desc is RemotePaneSource && fs is RemotePaneFileSource) {
+      final container = ProviderScope.containerOf(context, listen: false);
       return SftpEditorSource(
         service: fs.service,
         path: entry.path,
         hostLabel: desc.hostLabel,
         host: editorHostOfSession(ref, desc.sessionId),
         onSaved: () => paneKey.currentState?.refresh(),
-        reconnectWith: () async {
-          final registered = ref.read(sftpSessionsProvider.notifier).get(desc.sessionId);
-          if (registered != null && registered.isOpen) return registered;
-          try {
-            await fs.service.open();
-            return fs.service;
-          } catch (_) {
-            return null;
-          }
-        },
+        // The app's container, not this screen's ref: the tab outlives the
+        // screen, which closes the file services it opened as it goes.
+        reconnectWith: () => reconnectEditorSftp(container, desc.sessionId, fs.service),
       );
     }
     // This computer's file, or an FTPS host's: that host's everywhere (its
@@ -4093,7 +4111,12 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     VoidCallback? onClose,
     // The dock's one pane: no other pane beside it ([SftpDualPaneScreen.docked]).
     bool onePane = false,
+    // The phone's one pane ([sftpPhoneLayoutFor]).
+    bool phone = false,
   }) {
+    // The phone's pane opens a place chosen again at the folder it was last at
+    // ([_phoneFolders]), not at a folder restored from before.
+    final returning = phone && _phoneFolders.containsKey(fs.sourceId);
     final Widget pane;
     if (desc is DisconnectedPaneSource) {
       pane = _DisconnectedPlaceholder(
@@ -4130,9 +4153,18 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       // The dock's one pane has no other pane: Download asks for a folder of
       // this computer.
       onTransferSelection: (entries) =>
-          onePane ? _downloadPicked(entries) : _transferSelectionToOther(side, entries),
+          onePane ? _downloadPicked(side, entries) : _transferSelectionToOther(side, entries),
       docked: onePane,
-      onUploadHere: onePane || (_phone && desc is! LocalPaneSource) ? _uploadPicked : null,
+      phone: phone,
+      phoneSourceSwitcher: phone ? _phoneSourceSwitcher() : null,
+      phonePins: phone ? _pinsForSide(side) : const [],
+      // A host's files to this device; this device's are there already.
+      onSaveToDevice: phone && desc is! LocalPaneSource ? (entries) => _saveToDevice(side, entries) : null,
+      onShare: phone ? (entries) => _shareEntries(side, entries) : null,
+      onCopyTo: phone ? (entries) => _copyToPicked(side, entries) : null,
+      onUploadHere: onePane || ((_phone || phone) && desc is! LocalPaneSource)
+          ? (folder) => _uploadPicked(side, folder)
+          : null,
       // The dock's More turns its two panes on and off, from the one pane or
       // from the right one of the two.
       twoPanes: widget.docked && side == 1 ? widget.twoPanes : null,
@@ -4156,9 +4188,11 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       // Remember the last folder (spec 1-3, 6). The restored paths belong to
       // this pane pair's own session / local side only, never to a host the
       // rail swapped in later.
-      initialPath: desc is RemotePaneSource
-          ? (desc.sessionId == _paneStateKey ? widget.initialRemotePath : null)
-          : (desc is LocalPaneSource ? widget.initialLocalPath : null),
+      initialPath: returning
+          ? null
+          : desc is RemotePaneSource
+              ? (desc.sessionId == _paneStateKey ? widget.initialRemotePath : null)
+              : (desc is LocalPaneSource ? widget.initialLocalPath : null),
       onPathSettled: (path) => _onPathSettled(side, path),
       rememberedPath:
           desc is RemotePaneSource ? () => _hostDefaultFor(side) : null,
@@ -4222,54 +4256,70 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // host's files alone, with no rail. The left side stays as it was, for
     // when the two panes are shown again.
     final onePane = widget.docked && !widget.twoPanes;
-    final Widget railAndPanes = onePane
-        ? _buildPane(
-            side: 1,
-            desc: _rightSource,
-            fs: _rightFileSource,
-            key: _rightPaneKey,
-            onSourceChanged: _onRightSourceChanged,
-            onConnectRequested: () => _onConnectRequested(1),
-            onClose: widget.onClose,
-            onePane: true,
-          )
-        : _buildRailAndPanes(leftOtherId: leftOtherId, rightOtherId: rightOtherId);
 
-    // The Activity panel spans the FULL width along the bottom - under the rail
-    // too, not just under the panes - and is ALWAYS present so it doubles as a
-    // transfer history for as long as the SFTP view stays open (user request).
-    // It is the ONLY thing that watches the transfers provider, scoped to a
-    // Consumer so a progress tick rebuilds only the panel,
-    // never the panes or the rail.
-    final body = Column(
-      children: [
-        Expanded(child: railAndPanes),
-        Consumer(
-          builder: (context, ref, _) => TransferQueuePanel(
-            transfers: ref.watch(sftpTransfersProvider),
-            onCancel: _cancelTransfer,
-            onCancelOperation: _cancelOperation,
-            onRetry: _retryTransfer,
-            onDismiss: _dismissTransfer,
-            onClearCompleted: _clearCompleted,
-            onUndoHold: (id) => ref.read(sftpDeleteHoldProvider).undo(id),
-            onCommitHold: (id) =>
-                unawaited(ref.read(sftpDeleteHoldProvider).commitNow(id)),
-          ),
-        ),
-      ],
-    );
+    // Decided by the width the screen has, so a tablet turned, or put in split
+    // view, changes between the phone's one pane and the two.
+    final body = LayoutBuilder(builder: (context, box) {
+      if (sftpPhoneLayoutFor(width: box.maxWidth, docked: widget.docked)) return _buildPhoneLayout();
+      final Widget railAndPanes = onePane
+          ? _buildPane(
+              side: 1,
+              desc: _rightSource,
+              fs: _rightFileSource,
+              key: _rightPaneKey,
+              onSourceChanged: _onRightSourceChanged,
+              onConnectRequested: () => _onConnectRequested(1),
+              onClose: widget.onClose,
+              onePane: true,
+            )
+          : _buildRailAndPanes(leftOtherId: leftOtherId, rightOtherId: rightOtherId);
+
+      // The Activity panel spans the FULL width along the bottom - under the rail
+      // too, not just under the panes - and is ALWAYS present so it doubles as a
+      // transfer history for as long as the SFTP view stays open (user request).
+      // It is the ONLY thing that watches the transfers provider, scoped to a
+      // Consumer so a progress tick rebuilds only the panel,
+      // never the panes or the rail.
+      return Column(
+        children: [
+          Expanded(child: railAndPanes),
+          _buildActivityPanel(),
+        ],
+      );
+    });
 
     if (widget.embedded) return body;
     return Scaffold(
       appBar: AppBar(
         title: const Text('SFTP'),
         backgroundColor: AppColors.surfaceDark,
+        // The way back to the editor while files are open in it.
+        actions: const [SftpEditorButton(), SizedBox(width: 4)],
       ),
       backgroundColor: AppColors.background,
       // A page of its own (a phone's files, a tablet's): Activity and the lower pane's rows kept above
       // the system's navigation bar. The AppBar keeps the top clear; embedded, the screen around it does.
       body: SafeArea(top: false, child: body),
+    );
+  }
+
+  /// The Activity panel: every transfer and operation of this session.
+  /// [initiallyExpanded]: its list open (the phone's sheet of it).
+  Widget _buildActivityPanel({Key? key, bool initiallyExpanded = false}) {
+    return Consumer(
+      builder: (context, ref, _) => TransferQueuePanel(
+        key: key,
+        transfers: ref.watch(sftpTransfersProvider),
+        initiallyExpanded: initiallyExpanded,
+        onCancel: _cancelTransfer,
+        onCancelOperation: _cancelOperation,
+        onRetry: _retryTransfer,
+        onDismiss: _dismissTransfer,
+        onClearCompleted: _clearCompleted,
+        onUndoHold: (id) => ref.read(sftpDeleteHoldProvider).undo(id),
+        onCommitHold: (id) =>
+            unawaited(ref.read(sftpDeleteHoldProvider).commitNow(id)),
+      ),
     );
   }
 
@@ -4315,6 +4365,8 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
           SftpLocationsRail(
             groups: _buildRailGroups(),
             onCollapse: () => setState(() => _railCollapsed = true),
+            // The way back to the editor while files are open in it.
+            leading: const SftpEditorButton(),
           ),
         Expanded(child: panes),
       ],
@@ -4323,23 +4375,18 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
 
   // ── The dock's one pane: this computer through the system's dialogs ──
 
-  /// The left side as this computer's files, where it is something else (a
-  /// host the rail put there while the dock showed two panes): what the dock's
-  /// one pane uploads from and downloads to.
-  void _thisComputerOnTheLeft() {
-    if (_leftSource is LocalPaneSource) return;
-    _commitHoldsLeavingSource(_leftSource, _rightSource);
-    setState(() {
-      _leftSource = const LocalPaneSource();
-      _leftFileSource = LocalPaneFileSource();
-    });
-  }
+  /// This device's files as one end of a transfer, apart from either pane (5.2): what Upload
+  /// sends from and the dock's Download saves to. Its key has no pane, so nothing is refreshed
+  /// for it.
+  _PaneEnd _thisDevice() =>
+      (desc: const LocalPaneSource(), fs: LocalPaneFileSource(), key: GlobalKey<SftpPaneState>());
 
-  /// Upload in the dock's one pane: files of this computer, picked in the
-  /// system's dialog, go into [folder] of the pane's host, as a drop of them
-  /// on it would (the same questions about files already there, the same
-  /// transfers in Activity).
-  Future<void> _uploadPicked(String folder) async {
+  /// Upload in the pane of [side] (the dock's one pane, or a host's pane on a phone): files of
+  /// this device, picked in the system's dialog, go into [folder] of THAT pane's host, as a drop
+  /// of them on it would (the same questions about files already there, the same transfers in
+  /// Activity). The other pane is left as it is: before 5.2 a phone's Upload in the top pane
+  /// made that pane this device and sent the files to the bottom pane's host.
+  Future<void> _uploadPicked(int side, String folder) async {
     // An iPhone or iPad: a photo or a file, as the terminal's Send to the server asks (its picker
     // shows Files alone).
     var type = FileType.any;
@@ -4359,27 +4406,29 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
         if (f.path != null) f.path!,
     ];
     if (paths.isEmpty || !mounted) return;
-    _thisComputerOnTheLeft();
+    final device = _thisDevice();
     final entries = <PaneFileEntry>[];
     for (final path in paths) {
-      final entry = await _leftFileSource.stat(path);
+      final entry = await device.fs.stat(path);
       if (entry != null) entries.add(entry);
     }
     if (entries.isEmpty || !mounted) return;
-    await _onInterPaneDrop(PaneDragPayload(paneSide: 0, entries: entries), 1, folder);
+    await _onInterPaneDrop(PaneDragPayload(paneSide: side == 0 ? 1 : 0, entries: entries), side, folder,
+        from: device);
   }
 
-  /// Download in the dock's one pane: [entries] go into a folder of this
-  /// computer, picked in the system's dialog, as a drop of them there would.
-  Future<void> _downloadPicked(List<PaneFileEntry> entries) async {
+  /// Download in the dock's one pane ([side]): [entries] go into a folder of this
+  /// computer, picked in the system's dialog, as a drop of them there would. The
+  /// hidden left pane stays as it was.
+  Future<void> _downloadPicked(int side, List<PaneFileEntry> entries) async {
     if (entries.isEmpty) return;
     final folder = await FilePicker.platform.getDirectoryPath(
       dialogTitle: AppLocalizations.of(context)!.sftpDownload,
       lockParentWindow: true,
     );
     if (folder == null || !mounted) return;
-    _thisComputerOnTheLeft();
-    await _onInterPaneDrop(PaneDragPayload(paneSide: 1, entries: entries), 0, folder);
+    await _onInterPaneDrop(PaneDragPayload(paneSide: side, entries: entries), side == 0 ? 1 : 0, folder,
+        to: _thisDevice());
   }
 }
 
@@ -4528,3 +4577,7 @@ Future<String> _sha256FileHex(String path) async {
   final digest = await sha256.bind(File(path).openRead()).first;
   return digest.toString();
 }
+
+/// One end of a transfer: a pane's source, its files and the pane's key (a key with no pane for an
+/// end that is no pane, [_SftpDualPaneScreenState._thisDevice]).
+typedef _PaneEnd = ({SftpPaneSource desc, PaneFileSource fs, GlobalKey<SftpPaneState> key});

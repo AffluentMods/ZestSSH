@@ -1,7 +1,7 @@
 # Checks on every push to main and every pull request: the analyzer, the app's tests, the native
-# library's tests, and the Host screen server's tests and advisories. It uses no secret and no server of
-# ours. Tests that need a local test server, the ZestSSH Cloud test stand-in or tmux skip themselves where
-# there is none (BUILDING.md, section 7).
+# library's tests, advisories and fuzz manifest, and the Host screen server's tests and advisories. It
+# uses no secret and no server of ours. Tests that need a local test server, the ZestSSH Cloud test
+# stand-in or tmux skip themselves where there is none (BUILDING.md, section 7).
 # Actions are pinned by commit, with their version beside it.
 name: CI
 
@@ -143,6 +143,34 @@ jobs:
         with:
           workspaces: packages/zest_native/rust -> target
       - run: cargo test --locked --features "$CARGO_FEATURES"
+      # The fuzz package repeats this crate's features, dependencies and forks of crates
+      # ([patch.crates-io]); a fork left out there would have the fuzz targets fuzz the crates.io
+      # copy. It prints what differs and fails.
+      - run: python3 fuzz/check_manifest.py
+
+  # The crates the native library ships on any platform, against the RustSec database through OSV
+  # (api.osv.dev; crate names and versions are all it is sent). An advisory not in
+  # packages/zest_native/rust/advisories-accepted.txt with its reason fails the check.
+  rust-advisories:
+    name: Native library advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: rustup toolchain install
+        working-directory: packages/zest_native/rust
+      # Every target's crates: the tool lists them with cargo tree --offline for each target the
+      # app ships.
+      - run: cargo fetch --locked
+        working-directory: packages/zest_native/rust
+      - run: dart tool/rust_advisories.dart
 
   # The ZestSSH Host's own screen server (host/rdp): a program of its own, Windows first, with a lock
   # file and an advisory policy of its own (host/rdp/.cargo/audit.toml names the one advisory it cannot

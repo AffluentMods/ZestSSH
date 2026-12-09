@@ -106,9 +106,7 @@ Future<String?> openConnectLink(BuildContext context, WidgetRef ref, ConnectLink
     await ref.read(spaceControllerProvider).switchTo(const TreeSpace());
     if (!context.mounted) return null;
   }
-  final sessionId = ref.read(activeSessionsProvider.notifier).startSession(host);
-  if (sessionId == null) showTopSnackBar(context, l10n.hostsHomeFreeTierLimit, isError: true);
-  return sessionId;
+  return ref.read(activeSessionsProvider.notifier).startSession(host);
 }
 
 /// Answers [uri] where it is a connect link: opens the host it names, once

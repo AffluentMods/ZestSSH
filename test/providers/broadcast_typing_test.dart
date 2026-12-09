@@ -198,7 +198,7 @@ void main() {
     // (A session's id carries the time it was started at.)
     await Future<void>.delayed(const Duration(milliseconds: 3));
     final before = hosts.length;
-    final id = notifier().startSession(connection)!;
+    final id = notifier().startSession(connection);
     await until(
       () => sessions()[id]?.status == SessionStatus.connected && hosts.length > before,
       what: 'the session to $host',

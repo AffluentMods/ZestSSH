@@ -1,7 +1,7 @@
 name: zestssh
 description: "ZestSSH - The Fresh SSH Client"
 publish_to: 'none'
-version: 5.0.0+326
+version: 5.4.2+336
 
 environment:
   sdk: ^3.10.7

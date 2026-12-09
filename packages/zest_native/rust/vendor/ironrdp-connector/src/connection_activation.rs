@@ -581,7 +581,9 @@ fn create_client_confirm_active(
     server_capability_sets.extend_from_slice(&[
         CapabilitySet::General(General {
             major_platform_type: config.platform,
-            extra_flags: GeneralExtraFlags::FASTPATH_OUTPUT_SUPPORTED | GeneralExtraFlags::NO_BITMAP_COMPRESSION_HDR,
+            extra_flags: GeneralExtraFlags::FASTPATH_OUTPUT_SUPPORTED
+                | GeneralExtraFlags::NO_BITMAP_COMPRESSION_HDR
+                | GeneralExtraFlags::LONG_CREDENTIALS_SUPPORTED,
             ..Default::default()
         }),
         CapabilitySet::Bitmap(Bitmap {
@@ -908,6 +910,32 @@ mod tests {
                 max_unacknowledged_frame_count: 20,
             })
         )));
+    }
+
+    #[test]
+    fn confirm_active_advertises_long_credentials_supported() {
+        let config = test_config(None);
+
+        let confirm = create_client_confirm_active(&config, Vec::new(), config.desktop_size, None)
+            .expect("client confirm active");
+
+        let general = confirm
+            .pdu
+            .capability_sets
+            .iter()
+            .find_map(|capability| match capability {
+                CapabilitySet::General(general) => Some(general),
+                _ => None,
+            })
+            .expect("general capability set");
+
+        assert!(
+            general
+                .extra_flags
+                .contains(ironrdp_pdu::rdp::capability_sets::GeneralExtraFlags::LONG_CREDENTIALS_SUPPORTED),
+            "expected LONG_CREDENTIALS_SUPPORTED in General extra_flags: {:?}",
+            general.extra_flags
+        );
     }
 
     fn test_config(bitmap: Option<BitmapConfig>) -> Config {

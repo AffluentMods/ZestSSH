@@ -223,7 +223,7 @@ class _Data implements SyncDataService {
   final String? bulk;
 
   @override
-  Future<Map<String, dynamic>> gatherAll({bool forSync = false}) async => {
+  Future<Map<String, dynamic>> gatherAll({bool forSync = false, bool withDeviceKeys = false}) async => {
         'connections': <Object>[],
         if (bulk != null) 'scripts': [
           {'id': 'sc1', 'name': 'Large', 'source': bulk},

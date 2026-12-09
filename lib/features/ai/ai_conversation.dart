@@ -8,7 +8,7 @@
 /// once that it goes to the provider.
 ///
 /// Limits, both shown: [kAiMaxToolCallsPerTurn] tool calls for one message of the person's, and
-/// [kAiMaxTokensPerConversation] tokens for a conversation. A lock, the plan ending or the person's
+/// [kAiMaxTokensPerConversation] tokens for a conversation. A lock or the person's
 /// Stop ends the run: questions still open are taken back, nothing more is sent.
 ///
 /// The conversation lives in memory only: never saved, never synced, gone with a new one, a profile
@@ -23,7 +23,6 @@ import 'package:zestssh/features/ai/ai_settings.dart';
 import 'package:zestssh/features/ai/ai_tools.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/security_providers.dart' show isAppLockedProvider;
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
@@ -42,9 +41,11 @@ const kAiSystemPrompt =
     'Help them with their servers and their terminal work: explain, diagnose, and do things through your tools '
     'when they ask.\n\n'
     'Your tools reach the hosts in the person\'s own (Personal) host list and the terminal sessions open in '
-    'ZestSSH. ZestSSH asks the person before you open a session, before you read a session\'s output, and before '
-    'every command you run; they answer Allow or Deny in the panel beside this conversation. A denied call is '
-    'final: do not try the same call again, ask the person what they would like instead. Before you call '
+    'ZestSSH. ZestSSH asks the person before you open a session and before every command you run, and before you '
+    'read a session\'s output unless they let you read on your own; they answer in the panel beside this '
+    'conversation. They may paste a command into their terminal instead of letting you run it: then it is theirs '
+    'to run. A denied call is final: do not try the same call again, ask the person what they would like instead. '
+    'Before you call '
     'run_command, say in one sentence what you are about to run and why. Run one command at a time and read '
     'its output before the next.\n\n'
     'You reach only the hosts the person chose for ZestSSH AI. A result that says out_of_scope means they have '
@@ -116,6 +117,9 @@ enum AiToolCardState {
   /// The person denied it.
   denied,
 
+  /// The person pasted its command into the terminal instead, to read and run it themselves (5.4).
+  pasted,
+
   /// It was not run (the limit of calls, the input did not fit, the person stopped).
   notRun,
 }
@@ -136,6 +140,12 @@ class AiToolCard {
   /// The person's answer to its last question: false where they denied it (or none came in time).
   bool? allowed;
   String? result;
+
+  /// The host it was refused, being out of the in-app AI's hosts (5.2: its card offers to let it).
+  ({String id, String name})? outOfScope;
+
+  /// The person chose "Paste, don't run" (5.4): its command went into the terminal, unrun.
+  bool pasted = false;
 }
 
 /// One thing the conversation shows.
@@ -156,6 +166,13 @@ class AiAnswerItem extends AiItem {
 
   final text = StringBuffer();
   final thinking = StringBuffer();
+
+  /// The model that answers (5.2: named over the answer).
+  String? model;
+
+  /// The tool the model is writing a call of, until the answer is done (5.2: said while it writes,
+  /// a long script being a long wait).
+  String? preparing;
 }
 
 class AiToolItem extends AiItem {
@@ -183,7 +200,7 @@ enum AiNoticeKind {
   /// The person stopped it.
   stopped,
 
-  /// ZestSSH locked, or the plan ended.
+  /// ZestSSH locked.
   locked,
 
   /// No whole answer came ([AiNoticeItem.failure]).
@@ -255,12 +272,12 @@ class AiChat {
 }
 
 /// Why [AiConversation.send] did not send.
-enum AiNotSent { running, notSqueezed, locked, empty, tokenCap }
+enum AiNotSent { running, locked, empty, tokenCap }
 
 final aiConversationProvider = NotifierProvider<AiConversation, AiChat>(AiConversation.new);
 
 class AiConversation extends Notifier<AiChat> {
-  /// Ends the run: completed by Stop, a lock, the plan ending or a new conversation.
+  /// Ends the run: completed by Stop, a lock or a new conversation.
   Completer<void>? _stop;
   StreamSubscription<AiEvent>? _answer;
   Completer<AiReply?>? _answerDone;
@@ -289,9 +306,6 @@ class AiConversation extends Notifier<AiChat> {
     });
     ref.listen<bool>(isAppLockedProvider, (_, locked) {
       if (locked) _halt(locked: true);
-    });
-    ref.listen<bool>(isProProvider, (_, pro) {
-      if (!pro) _halt(locked: true);
     });
     ref.onDispose(() {
       _disposed = true;
@@ -336,7 +350,6 @@ class AiConversation extends Notifier<AiChat> {
   /// calls they make, until the model is done, a limit is reached or the run is stopped.
   Future<AiNotSent?> send(String text, {List<AiAttachment> attached = const []}) async {
     if (state.running) return AiNotSent.running;
-    if (!ref.read(isProProvider)) return AiNotSent.notSqueezed;
     if (ref.read(isAppLockedProvider)) return AiNotSent.locked;
     if (state.tokenCapReached) return AiNotSent.tokenCap;
     final words = text.trim();
@@ -365,7 +378,7 @@ class AiConversation extends Notifier<AiChat> {
 
   /// Sends the history again where no answer came to its last message (after a failure).
   Future<void> retry() async {
-    if (!state.canRetry || !ref.read(isProProvider) || ref.read(isAppLockedProvider)) return;
+    if (!state.canRetry || ref.read(isAppLockedProvider)) return;
     await _run();
   }
 
@@ -487,6 +500,7 @@ class AiConversation extends Notifier<AiChat> {
   Future<AiReply?> _ask(AiClient client, String model, AiAnswerItem item) {
     final answered = Completer<AiReply?>();
     _answerDone = answered;
+    item.model = model;
     _answer = client
         .send(model: model, system: kAiSystemPrompt, messages: state.history, tools: kAiToolSpecs)
         .listen(
@@ -498,9 +512,11 @@ class AiConversation extends Notifier<AiChat> {
           case AiThinkingDelta(:final text):
             item.thinking.write(text);
             _changed();
-          case AiToolCallStarted():
-            break;
+          case AiToolCallStarted(:final name):
+            item.preparing = name;
+            _changed();
           case AiReplyDone(:final reply):
+            item.preparing = null;
             if (!answered.isCompleted) answered.complete(reply);
         }
       },
@@ -512,7 +528,10 @@ class AiConversation extends Notifier<AiChat> {
       },
       cancelOnError: true,
     );
-    return answered.future.whenComplete(() => _answer = null);
+    return answered.future.whenComplete(() {
+      _answer = null;
+      item.preparing = null;
+    });
   }
 
   void _dropIfEmpty(AiAnswerItem item) {
@@ -535,17 +554,30 @@ class AiConversation extends Notifier<AiChat> {
     } finally {
       if (identical(_current, card)) _current = null;
     }
+    final refused = result.structured;
+    if (refused is Map && refused['out_of_scope_host'] is String) {
+      card.outOfScope = (id: refused['out_of_scope_host'] as String, name: '${refused['out_of_scope_name'] ?? ''}');
+    }
     card
       ..question = null
       ..result = result.text
       ..state = !result.isError
           ? AiToolCardState.done
-          : (card.allowed == false ? AiToolCardState.denied : AiToolCardState.failed);
+          : card.pasted
+              ? AiToolCardState.pasted
+              : (card.allowed == false ? AiToolCardState.denied : AiToolCardState.failed);
     _changed();
     return AiToolResultBlock(
       toolUseId: call.id,
       // A denied call says so plainly, whatever words the handler used.
-      content: card.state == AiToolCardState.denied ? 'Denied by the person: ${result.text}' : result.text,
+      content: switch (card.state) {
+        AiToolCardState.denied => 'Denied by the person: ${result.text}',
+        // Pasted, not run: the person has the command in their terminal to read, change and run.
+        AiToolCardState.pasted => 'Not run by you: the person pasted this command into their terminal to read, change '
+            'and run it themselves. Do not run it again. If you need what it printed, ask them, or read the session '
+            'once they say it ran.',
+        _ => result.text,
+      },
       isError: result.isError,
     );
   }

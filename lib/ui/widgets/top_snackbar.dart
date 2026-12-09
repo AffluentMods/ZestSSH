@@ -61,6 +61,11 @@ class SnackBarHandle {
 /// this is and the last lines the app logged, with every name and secret
 /// taken out. An action of the caller's own stands beside it.
 ///
+/// **Secondary action**: a quieter second action beside the first
+/// ([secondaryActionLabel], [onSecondaryAction]), such as Details beside
+/// Update. Pressing it leaves the message where it is, so the first can
+/// still be pressed.
+///
 /// **Duration**: how long it stays where it closes by itself (on a
 /// computer an error stays until it is closed). Left out, a plain message
 /// stays [kToastDuration]; an error stays long enough to be read, and
@@ -75,6 +80,8 @@ SnackBarHandle showTopSnackBar(
   bool isSuccess = false,
   String? actionLabel,
   VoidCallback? onAction,
+  String? secondaryActionLabel,
+  VoidCallback? onSecondaryAction,
   String? details,
   double? width,
 }) {
@@ -98,6 +105,8 @@ SnackBarHandle showTopSnackBar(
       isSuccess: isSuccess,
       actionLabel: actionLabel,
       onAction: onAction,
+      secondaryActionLabel: secondaryActionLabel,
+      onSecondaryAction: onSecondaryAction,
       details: report,
     );
   }
@@ -111,6 +120,8 @@ SnackBarHandle showTopSnackBar(
     isSuccess: isSuccess,
     actionLabel: actionLabel,
     onAction: onAction,
+    secondaryActionLabel: secondaryActionLabel,
+    onSecondaryAction: onSecondaryAction,
     details: report,
     width: width,
   );
@@ -174,6 +185,8 @@ SnackBarHandle _showDesktopNotification({
   required bool isSuccess,
   required String? actionLabel,
   required VoidCallback? onAction,
+  required String? secondaryActionLabel,
+  required VoidCallback? onSecondaryAction,
   required String? details,
 }) {
   // We use the closest ProviderScope, no-listen since we're firing
@@ -224,6 +237,8 @@ SnackBarHandle _showDesktopNotification({
     severity: severity,
     actionLabel: actionLabel,
     onAction: wrappedAction,
+    secondaryActionLabel: onSecondaryAction == null ? null : secondaryActionLabel,
+    onSecondaryAction: secondaryActionLabel == null ? null : onSecondaryAction,
     dismissAfter: dismissAfter,
     details: details,
     // A plain message: said again while it still stands, it is counted on
@@ -292,6 +307,8 @@ SnackBarHandle _showMobileSnackBar({
   required bool isSuccess,
   required String? actionLabel,
   required VoidCallback? onAction,
+  required String? secondaryActionLabel,
+  required VoidCallback? onSecondaryAction,
   required String? details,
   required double? width,
 }) {
@@ -359,6 +376,8 @@ SnackBarHandle _showMobileSnackBar({
       width: width,
       actionLabel: actionLabel,
       onAction: onAction,
+      secondaryActionLabel: secondaryActionLabel,
+      onSecondaryAction: onSecondaryAction,
       details: details,
       onFullyDismissed: removeEntry,
     ),
@@ -394,6 +413,8 @@ class _TopToastWidget extends StatefulWidget {
     required this.width,
     required this.actionLabel,
     required this.onAction,
+    required this.secondaryActionLabel,
+    required this.onSecondaryAction,
     required this.details,
     required this.onFullyDismissed,
   });
@@ -406,6 +427,10 @@ class _TopToastWidget extends StatefulWidget {
   final double? width;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// A quieter second action; pressing it leaves the message up.
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
 
   /// The report "Copy details" copies; null where there is none.
   final String? details;
@@ -424,8 +449,11 @@ class _TopToastWidgetState extends State<_TopToastWidget>
   Timer? _autoTimer;
   bool _exiting = false;
 
-  /// Something on it to press: its action, or Copy details.
-  bool get _tappable => widget.details != null || (widget.actionLabel != null && widget.onAction != null);
+  /// Something on it to press: its actions, or Copy details.
+  bool get _tappable =>
+      widget.details != null ||
+      (widget.actionLabel != null && widget.onAction != null) ||
+      (widget.secondaryActionLabel != null && widget.onSecondaryAction != null);
 
   @override
   void initState() {
@@ -565,6 +593,10 @@ class _TopToastWidgetState extends State<_TopToastWidget>
             _startExit();
           })
         : null;
+    final secondary = widget.secondaryActionLabel != null && widget.onSecondaryAction != null
+        ? button(widget.secondaryActionLabel!, widget.onSecondaryAction!, key: const ValueKey('toast-secondary-action'))
+        : null;
+    final buttons = [?copy, ?secondary, ?action];
     final message = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -578,19 +610,18 @@ class _TopToastWidgetState extends State<_TopToastWidget>
             style: TextStyle(fontSize: 13, color: fg),
           ),
         ),
-        // One thing to tap stands beside the message; two go under it.
-        if (action != null && copy == null) ...[const SizedBox(width: 8), action],
-        if (copy != null && action == null) ...[const SizedBox(width: 8), copy],
+        // One thing to tap stands beside the message; two or more go under it.
+        if (buttons.length == 1) ...[const SizedBox(width: 8), buttons.single],
       ],
     );
-    final row = action != null && copy != null
+    final row = buttons.length > 1
         ? Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               message,
               const SizedBox(height: 4),
-              Wrap(alignment: WrapAlignment.end, spacing: 4, children: [copy, action]),
+              Wrap(alignment: WrapAlignment.end, spacing: 4, children: buttons),
             ],
           )
         : message;

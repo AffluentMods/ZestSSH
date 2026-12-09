@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimitDesktop, freeSessionLimitMobile;
 import 'package:zestssh/services/policy_notice_service.dart';
 
 /// The app's words held to the 3.0 legal pack (ZestSSH-Website: src/routes/privacy, terms and
@@ -47,7 +46,7 @@ void main() {
         t.deskUpgTrustZeroTracking,
         t.deskUpgTrustZeroTrackingDetail,
         t.upgradeOneTimePurchase,
-        t.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile),
+        t.helpFaqTiersBody,
         t.deskUpgLicenseHeroBody,
         t.deskUpgJuicedTagline,
         t.deskUpgJuicedOfferTagline,
@@ -144,7 +143,7 @@ void main() {
     expect(en.helpFaqDataCollectBody, allOf(contains('device details'), contains('privacy policy')));
     expect(en.deskUpgTrustZeroTracking, 'No analytics');
     expect(en.deskUpgTrustZeroTrackingDetail, 'no telemetry, no crash reports');
-    for (final s in [en.upgradeOneTimePurchase, en.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile), en.pricingTagline, en.deskUpgThanksFooter]) {
+    for (final s in [en.upgradeOneTimePurchase, en.helpFaqTiersBody, en.pricingTagline, en.deskUpgThanksFooter]) {
       expect(s, isNot(anyOf(contains('Ever.'), contains(', ever'), contains('subscription-free'))), reason: s);
     }
     for (final s in [en.pricingTagline, en.deskUpgTrustNoSubDetail, en.deskUpgLicenseHeroBody]) {
@@ -152,10 +151,10 @@ void main() {
           reason: s);
     }
     expect(en.deskUpgLicenseHeroBody, contains('for as long as we offer ZestSSH'));
-    expect(en.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile), endsWith('only Business, which adds company sign-in, is a subscription.'));
+    expect(en.helpFaqTiersBody, endsWith('only Business, which adds company sign-in, is a subscription.'));
     for (final locale in locales) {
       final t = lookupAppLocalizations(locale);
-      expect(t.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile), contains('Business'), reason: '$locale');
+      expect(t.helpFaqTiersBody, contains('Business'), reason: '$locale');
       expect(t.upgradeLifetime, t.pricingOneTime, reason: '$locale: under a price, one-time, never lifetime');
     }
   });

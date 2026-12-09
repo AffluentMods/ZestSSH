@@ -70,7 +70,7 @@ class PhoneHostPage extends ConsumerWidget {
     final tags = ref.watch(tagsForConnectionProvider(conn.id)).valueOrNull ?? const <String>[];
     final watchable = conn.protocol.toLowerCase() == 'ssh';
     final hostName = conn.label.isNotEmpty ? conn.label : conn.host;
-    final user = item.identity?.username;
+    final user = item.signInUser;
     final hostPort = Redactable.address(hostWithPort(conn.host, conn.port)).displayIn(ref);
     final address = user == null ? hostPort : '${Redactable.username(user).displayIn(ref)}@$hostPort';
     final status = live == null

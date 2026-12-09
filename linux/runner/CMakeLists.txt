@@ -12,6 +12,7 @@ add_executable(${BINARY_NAME}
   "my_application.cc"
   "pointer_capture.cc"
   "screen_texture.cc"
+  "${CMAKE_SOURCE_DIR}/../native/crash_reports/zest_crash_posix.c"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -21,6 +22,13 @@ apply_standard_settings(${BINARY_NAME})
 
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
+
+# Local crash reports (native/crash_reports): the app's version and build for
+# the report, and the deliberate crash a test asks for with --zest-crash-test,
+# compiled into Debug builds only, never a release.
+target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
+target_compile_definitions(${BINARY_NAME} PRIVATE "$<$<CONFIG:Debug>:ZEST_CRASH_TEST_TRIGGER>")
+target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/../native/crash_reports")
 
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)

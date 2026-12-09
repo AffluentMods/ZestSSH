@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import com.affluentlabs.zestssh.fido.FidoChannel
+import com.affluentlabs.zestssh.devicekeys.DeviceKeysChannel
 import com.affluentlabs.zestssh.passkeys.PasskeyChannel
 import com.affluentlabs.zestssh.scheduler.ScheduledLaunchTokens
 import com.affluentlabs.zestssh.screens.ScreenTextureChannel
@@ -40,6 +41,7 @@ class MainActivity : FlutterFragmentActivity() {
     // The phone's own passkeys (3.3), on zestssh/passkeys.
     private var passkeys: PasskeyChannel? = null
     private var fido: FidoChannel? = null
+    private var deviceKeys: DeviceKeysChannel? = null
 
     // A remote screen's picture as one texture the engine draws (5.0), on
     // zestssh/screen_texture (screens/ScreenTextureChannel.kt).
@@ -136,6 +138,10 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // The app's last crashes and ANRs as Android records them, read by the app into local
+        // crash reports (CrashRecordsChannel.kt).
+        CrashRecordsChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         // Volume keys method channel (for enabling/disabling interception)
         val volumeMethodChannel = MethodChannel(
@@ -292,6 +298,11 @@ class MainActivity : FlutterFragmentActivity() {
         fido?.dispose()
         fido = FidoChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
+        // Device-bound SSH keys (5.3): made and used in the Android Keystore,
+        // a prompt for each signature (devicekeys/DeviceKeysChannel.kt).
+        deviceKeys?.dispose()
+        deviceKeys = DeviceKeysChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+
         screenTextures?.dispose()
         screenTextures = ScreenTextureChannel(flutterEngine)
 
@@ -330,6 +341,8 @@ class MainActivity : FlutterFragmentActivity() {
         passkeys = null
         fido?.dispose()
         fido = null
+        deviceKeys?.dispose()
+        deviceKeys = null
         screenTextures?.dispose()
         screenTextures = null
         // An engine of this activity's own is destroyed with it (in super.onDestroy()).

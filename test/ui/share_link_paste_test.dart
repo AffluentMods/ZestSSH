@@ -203,6 +203,9 @@ void main() {
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
       expect(find.text(l10n.shareLinkPasteDesc), findsOneWidget);
+      // Below the other sources since Ansible joined them (5.3): scrolled to, as a person would.
+      await tester.ensureVisible(find.byKey(const ValueKey('file-source-share-link')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('file-source-share-link')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('share-link-field')), findsOneWidget);

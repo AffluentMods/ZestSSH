@@ -326,6 +326,112 @@ class TransferItem {
   static String _formatBytes(int bytes) => formatByteSize(bytes);
 }
 
+/// What the Activity panel's title says of [transfers] (5.2: also the phone's
+/// Activity bar): how many run and are done, the rate, the time left and the
+/// failures as one line, and the overall progress.
+({String line, double progress, int total, int done, int failed, int active, bool allDone}) transferActivityStatus(
+    AppLocalizations l10n, List<TransferItem> transfers) {
+  final totals = _activityTotals(transfers);
+  final total = transfers.length;
+  final done = totals.completed;
+  final failed = totals.failed;
+  final active = totals.active + totals.pending;
+  final allDone = active == 0 && done + failed == total;
+  final progress =
+      totals.totalBytes > 0 ? totals.transferredBytes / totals.totalBytes : 0.0;
+  final speedText = active > 0
+      ? formatByteRate(totals.speed)
+      : '';
+  final etaText = _activityEta(l10n, totals.eta);
+
+  // Status line right of the label - leads with running/done counts
+  // ("1 running, 3 done"), then rate, ETA, failures:
+  //   - actively transferring: "2 running, 45 done  •  2.3 MB/s  •  47s left"
+  //   - everything done: "303 done"
+  //   - mix with failures: "303 done  •  4 failed"
+  // One vocabulary in the tree: if checksum verification ran,
+  // the aggregate reads "N done, verified" to match the children's "Verified";
+  // otherwise both say "Done".
+  final anyVerified = transfers.any((t) =>
+      t.status == TransferStatus.completed &&
+      t.verify == SftpVerifyResult.ok);
+  final countText = active > 0
+      ? (done > 0
+          ? l10n.sftpActivityRunningDone(active, done)
+          : l10n.sftpActivityRunning(active))
+      : (total > 0
+          ? (anyVerified
+              ? l10n.sftpActivityDoneVerified(done)
+              : l10n.sftpActivityDone(done))
+          : '');
+  final segments = <String>[if (countText.isNotEmpty) countText];
+  if (active > 0 && speedText.isNotEmpty) segments.add(speedText);
+  if (active > 0 && etaText.isNotEmpty) segments.add(etaText);
+  if (failed > 0) segments.add(l10n.sftpActivityFailed(failed));
+  // With nothing queued the collapsed bar still reads clearly rather than
+  // sitting blank.
+  final statusLine =
+      segments.isEmpty ? l10n.sftpActivityNone : segments.join('  •  ');
+  return (
+    line: statusLine,
+    progress: progress,
+    total: total,
+    done: done,
+    failed: failed,
+    active: active,
+    allDone: allDone,
+  );
+}
+
+/// The time left, in the shared compact words, or nothing while none is known.
+String _activityEta(AppLocalizations l10n, Duration? d) {
+  if (d == null || d.inSeconds <= 0) return '';
+  return timeLeftWords(l10n, d, seconds: true);
+}
+
+/// Every title-bar aggregate from a SINGLE walk of the queue.
+_Totals _activityTotals(List<TransferItem> transfers) {
+  var active = 0;
+  var pending = 0;
+  var completed = 0;
+  var failed = 0;
+  var totalBytes = 0;
+  var transferredBytes = 0;
+  var speed = 0.0;
+  for (final t in transfers) {
+    totalBytes += t.totalBytes;
+    transferredBytes += t.transferredBytes;
+    switch (t.status) {
+      case TransferStatus.active:
+        active++;
+        speed += t.speedBytesPerSec;
+      case TransferStatus.pending:
+        pending++;
+      case TransferStatus.completed:
+        completed++;
+      case TransferStatus.failed:
+        failed++;
+      default:
+        break;
+    }
+  }
+  Duration? eta;
+  if (speed > 0) {
+    final remaining = totalBytes - transferredBytes;
+    if (remaining > 0) eta = Duration(seconds: (remaining / speed).round());
+  }
+  return _Totals(
+    active: active,
+    pending: pending,
+    completed: completed,
+    failed: failed,
+    totalBytes: totalBytes,
+    transferredBytes: transferredBytes,
+    speed: speed,
+    eta: eta,
+  );
+}
+
 /// Callback to cancel a transfer.
 typedef OnCancelTransfer = void Function(String transferId);
 
@@ -358,6 +464,10 @@ class TransferQueuePanel extends StatefulWidget {
   /// Commit a held delete immediately ("Delete now"). Receives the op id.
   final OnCancelTransfer? onCommitHold;
 
+  /// Whether the list is open from the start (the phone's sheet of Activity,
+  /// 5.2); the title bar still opens and closes it.
+  final bool initiallyExpanded;
+
   const TransferQueuePanel({
     super.key,
     required this.transfers,
@@ -368,6 +478,7 @@ class TransferQueuePanel extends StatefulWidget {
     this.onClearCompleted,
     this.onUndoHold,
     this.onCommitHold,
+    this.initiallyExpanded = false,
   });
 
   @override
@@ -392,7 +503,7 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
   /// per-operation rows (and per-file rows when each operation is
   /// expanded). Mirrors the Chrome / VS Code download bar pattern:
   /// quiet by default, detail on demand.
-  bool _isExpanded = false;
+  late bool _isExpanded = widget.initiallyExpanded;
   Timer? _refreshTimer;
 
   /// Test-only counter of per-file row widgets CONSTRUCTED per build. The
@@ -474,56 +585,6 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
     return (groups: groups, ungrouped: ungrouped);
   }
 
-  /// Every title-bar aggregate from a SINGLE walk of the queue.
-  _Totals _computeTotals() {
-    var active = 0;
-    var pending = 0;
-    var completed = 0;
-    var failed = 0;
-    var totalBytes = 0;
-    var transferredBytes = 0;
-    var speed = 0.0;
-    for (final t in widget.transfers) {
-      totalBytes += t.totalBytes;
-      transferredBytes += t.transferredBytes;
-      switch (t.status) {
-        case TransferStatus.active:
-          active++;
-          speed += t.speedBytesPerSec;
-        case TransferStatus.pending:
-          pending++;
-        case TransferStatus.completed:
-          completed++;
-        case TransferStatus.failed:
-          failed++;
-        default:
-          break;
-      }
-    }
-    Duration? eta;
-    if (speed > 0) {
-      final remaining = totalBytes - transferredBytes;
-      if (remaining > 0) eta = Duration(seconds: (remaining / speed).round());
-    }
-    return _Totals(
-      active: active,
-      pending: pending,
-      completed: completed,
-      failed: failed,
-      totalBytes: totalBytes,
-      transferredBytes: transferredBytes,
-      speed: speed,
-      eta: eta,
-    );
-  }
-
-  /// The time left, in the shared compact words ("47s left", "1h 59m left"),
-  /// or nothing while none is known.
-  String _formatEta(AppLocalizations l10n, Duration? d) {
-    if (d == null || d.inSeconds <= 0) return '';
-    return timeLeftWords(l10n, d, seconds: true);
-  }
-
   @override
   Widget build(BuildContext context) {
     // The panel is ALWAYS present (even with no transfers) so it doubles as a
@@ -564,47 +625,14 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
     // separate O(N) getters (counts, byte sums, speed, ETA), each walking all N
     // items on EVERY rebuild - and rebuilds fire on every progress publish.
     final l10n = AppLocalizations.of(context)!;
-    final totals = _computeTotals();
-    final total = widget.transfers.length;
-    final done = totals.completed;
-    final failed = totals.failed;
-    final active = totals.active + totals.pending;
-    final allDone = active == 0 && done + failed == total;
-    final progress =
-        totals.totalBytes > 0 ? totals.transferredBytes / totals.totalBytes : 0.0;
-    final speedText = active > 0
-        ? formatByteRate(totals.speed)
-        : '';
-    final etaText = _formatEta(l10n, totals.eta);
-
-    // Status line right of the label - leads with running/done counts
-    // ("1 running, 3 done"), then rate, ETA, failures:
-    //   - actively transferring: "2 running, 45 done  •  2.3 MB/s  •  47s left"
-    //   - everything done: "303 done"
-    //   - mix with failures: "303 done  •  4 failed"
-    // One vocabulary in the tree: if checksum verification ran,
-    // the aggregate reads "N done, verified" to match the children's "Verified";
-    // otherwise both say "Done".
-    final anyVerified = widget.transfers.any((t) =>
-        t.status == TransferStatus.completed &&
-        t.verify == SftpVerifyResult.ok);
-    final countText = active > 0
-        ? (done > 0
-            ? l10n.sftpActivityRunningDone(active, done)
-            : l10n.sftpActivityRunning(active))
-        : (total > 0
-            ? (anyVerified
-                ? l10n.sftpActivityDoneVerified(done)
-                : l10n.sftpActivityDone(done))
-            : '');
-    final segments = <String>[if (countText.isNotEmpty) countText];
-    if (active > 0 && speedText.isNotEmpty) segments.add(speedText);
-    if (active > 0 && etaText.isNotEmpty) segments.add(etaText);
-    if (failed > 0) segments.add(l10n.sftpActivityFailed(failed));
-    // With nothing queued the collapsed bar still reads clearly rather than
-    // sitting blank.
-    final statusLine =
-        segments.isEmpty ? l10n.sftpActivityNone : segments.join('  •  ');
+    final status = transferActivityStatus(l10n, widget.transfers);
+    final total = status.total;
+    final done = status.done;
+    final failed = status.failed;
+    final active = status.active;
+    final allDone = status.allDone;
+    final progress = status.progress;
+    final statusLine = status.line;
 
     // Expanded or not, to a screen reader (4.0 accessibility pass).
     return Semantics(

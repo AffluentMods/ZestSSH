@@ -9,7 +9,7 @@ import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesPro
 /// per app: [mcpTokenScopeKey]; the in-app AI under its own name). Kept under [kMcpScopesKey] with the
 /// person's own settings (their profile's on a computer, as the tokens are their profile's keychain's):
 /// another person on the same computer has their own, none until they choose. An app not set yet
-/// reaches no host: the person chooses in Settings > AI apps.
+/// reaches no host: the person chooses in Settings > AI > AI apps.
 ///
 /// (Until 5.0 a scope went by the name an app gave itself, which is its own word: a program with the one
 /// token all apps shared could give another's name and take its hosts. [McpScopesNotifier.adoptNameScopes]

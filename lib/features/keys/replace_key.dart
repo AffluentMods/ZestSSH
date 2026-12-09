@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/keys/authorized_keys_edit.dart';
 import 'package:zestssh/features/networks/engine/connection_resolver.dart';
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart';
@@ -346,6 +347,9 @@ Future<ReplaceWhy?> replaceSkipBefore(
 Future<void> pointHostAtNewKey(AppDatabase db, Connection host, {required String oldId, required String newId}) async {
   final now = DateTime.now();
   await db.transaction(() async {
+    // Its other sign-ins as they stand, read before its own key changes
+    // (which of them stand is read against it).
+    final others = await db.hostAccountsDao.otherSignInsOf(host.id);
     if (host.identityId == oldId) {
       await db.connectionsDao.updateConnection(ConnectionsCompanion(
         id: Value(host.id),
@@ -353,11 +357,22 @@ Future<void> pointHostAtNewKey(AppDatabase db, Connection host, {required String
         updatedAt: Value(now),
       ));
     }
-    final others = await db.hostAccountsDao.otherAccountsOf(host.id);
-    if (others.contains(oldId)) {
-      await db.hostAccountsDao.setOtherAccounts(host.id, [
-        for (final o in others)
-          if (o != newId) o == oldId ? newId : o,
+    // Its other sign-ins: each that used the old key uses the new one, as
+    // the user it named (5.4); one the new key had already with the same
+    // user is the same sign-in, kept once (the DAO).
+    // Also where the old key was its own and the new one is among the
+    // others already: the new key is its own now, and no other key of it
+    // (the row for it stayed, against the table's rule, and the host
+    // offered its default sign-in a second time under Connect as).
+    if (host.identityId == oldId || others.any((s) => s.identityId == oldId)) {
+      final moved = {
+        for (final s in others)
+          if (s.identityId == oldId) HostSignIn(newId, s.username),
+      };
+      await db.hostAccountsDao.setOtherSignIns(host.id, [
+        // The new key where the old one stood, never where it stood before.
+        for (final s in others)
+          if (s.identityId == oldId) HostSignIn(newId, s.username) else if (!moved.contains(s)) s,
       ]);
     }
     for (final o in await db.networksDao.getOverridesForHost(host.id)) {

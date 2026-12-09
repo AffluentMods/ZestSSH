@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/services/backup_service.dart';
+import 'package:zestssh/services/crash_report_file.dart' show CrashReport;
 import 'package:zestssh/services/migration_backup_service.dart';
 import 'package:zestssh/services/secret_seal.dart';
 import 'package:zestssh/services/session_log_service.dart';
@@ -39,11 +40,13 @@ class WipeTargets {
   /// (Delete all local data's Everything), and not only the one open.
   /// [handover] stands in for this Windows account's folders of the
   /// Microsoft Store hand-over, in tests. [databaseFolder] stands in for a
-  /// phone's database folder, in tests.
+  /// phone's database folder, in tests. [crashBase] stands in for the app's
+  /// local data folder that holds the crash reports, in tests.
   static Future<WipeTargets> onThisDevice({
     bool everything = false,
     StoreHandover? handover,
     @visibleForTesting Directory? databaseFolder,
+    @visibleForTesting Directory? crashBase,
   }) async {
     // With no profile open there is no "this profile's", and the folders below
     // would be everyone's.
@@ -113,6 +116,17 @@ class WipeTargets {
         if (folder != null) directories.add(Directory(p.join(folder.path, AppDatabase.resetAsideFolder)));
       } catch (e) {
         AppLogger.warning('Wipe: no database folder (${errorKind(e)})');
+      }
+    }
+    // The device's crash reports (docs/crash-reports.md) go with everything on
+    // a phone. (On a computer they go with Everything, which deletes every
+    // profile: ProfileManager.finishWipeEverything.)
+    if (!Profiles.on) {
+      try {
+        final base = crashBase ?? (Platform.isAndroid || Platform.isIOS ? await ProfilePaths.base() : null);
+        if (base != null) directories.add(Directory(p.join(base.path, CrashReport.folderName)));
+      } catch (e) {
+        AppLogger.warning('Wipe: no crash reports folder (${errorKind(e)})');
       }
     }
     // The app's own log files are the device's: they go with everything on it.

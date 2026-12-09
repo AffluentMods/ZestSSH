@@ -307,10 +307,11 @@ class ScreenTouch {
     _py = (_py + localDelta.dy / s).clamp(0, math.max(0, viewport.remoteHeight - 1).toDouble());
     final (x, y) = pointerPosition;
     _send(x, y, buttons);
-    // The pointer kept in view: the picture pans when it nears an edge.
+    // The pointer kept in view (above a soft keyboard): the picture pans when
+    // it nears an edge.
     final l = viewport.toLocal(x.toDouble(), y.toDouble());
     const m = 24.0;
-    final v = viewport.viewSize;
+    final v = viewport.visibleRect.size;
     final dx = l.dx < m ? m - l.dx : (l.dx > v.width - m ? v.width - m - l.dx : 0.0);
     final dy = l.dy < m ? m - l.dy : (l.dy > v.height - m ? v.height - m - l.dy : 0.0);
     if (dx != 0 || dy != 0) viewport.panBy(Offset(dx, dy));

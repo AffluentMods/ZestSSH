@@ -14,7 +14,6 @@ import 'package:zestssh/features/snippets/state/snippet_usage_provider.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -30,7 +29,6 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
-  bool full = false;
   final opened = <String>[];
   final sent = <(String, String)>[];
 
@@ -62,14 +60,13 @@ class _Sessions extends ActiveSessionsNotifier {
       state = {...state, id: _state(id, state[id]!.connectionId!, status)};
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false,
       String? usernameOverride,
       String? initialCommand,
       String? asAccount,
       bool unattended = false,
       Space? space}) {
-    if (full) return null;
     final id = 's-${connection.id}';
     opened.add(id);
     state = {...state, id: _state(id, connection.id, SessionStatus.connecting)};
@@ -319,17 +316,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(sessions.sent, isEmpty);
       expect(find.text(l10n.docCheckSnippetNotRun('h2')), findsOneWidget);
-      await tester.pump(const Duration(seconds: 8));
-    });
-
-    testWidgets('the free plan full: nothing opens, and that is said', (tester) async {
-      final done = <bool?>[];
-      await pump(tester, onHost('h2', 'uptime', into: done));
-      sessions.full = true;
-      await go(tester);
-      expect(done, [false]);
-      expect(sessions.sent, isEmpty);
-      expect(find.text(l10n.desktopShellFreeTierLimit(freeSessionLimit)), findsOneWidget);
       await tester.pump(const Duration(seconds: 8));
     });
   });

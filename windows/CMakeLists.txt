@@ -55,6 +55,9 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# The window shown while an update installs (updating/updating.cpp).
+add_subdirectory("updating")
+
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -77,12 +80,36 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
+install(TARGETS zestssh_updating RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+
+# A plugin built as a static library (firebase_core, firebase_auth) is linked
+# into the exe: its .lib is no file the app runs with, so it is not copied next
+# to the exe, where the installer and the MSIX take every file from.
+foreach(plugin ${FLUTTER_PLUGIN_LIST})
+  get_target_property(_plugin_type ${plugin}_plugin TYPE)
+  if(_plugin_type STREQUAL "STATIC_LIBRARY")
+    list(REMOVE_ITEM PLUGIN_BUNDLED_LIBRARIES "$<TARGET_FILE:${plugin}_plugin>")
+  endif()
+endforeach(plugin)
+
+# Build by-products left next to the exe by an earlier build (the exe's import
+# library and export file, the static plugins' .lib files) are removed, so a
+# folder built before this rule ships none of them either.
+install(CODE "
+  file(GLOB _zest_not_shipped
+    \"${INSTALL_BUNDLE_LIB_DIR}/*.lib\"
+    \"${INSTALL_BUNDLE_LIB_DIR}/*.exp\")
+  if(_zest_not_shipped)
+    file(REMOVE \${_zest_not_shipped})
+  endif()
+  " COMPONENT Runtime)
 
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"

@@ -108,7 +108,6 @@ void main() {
         t.pfHostGone,
         t.pfNoForwarding,
         t.pfStillConnecting('web-01'),
-        t.pfSessionLimitBody(4),
       ];
       expect(said.toSet(), hasLength(said.length), reason: '$locale');
       expect(t.pfFailedPortInUse(15432), contains('15432'), reason: '$locale');

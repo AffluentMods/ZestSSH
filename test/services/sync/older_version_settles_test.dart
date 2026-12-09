@@ -16,6 +16,7 @@ import 'package:zestssh/database/tables/port_forward_network_overrides.dart';
 import 'package:zestssh/features/hosts/data/host_network_overrides_repository.dart';
 import 'package:zestssh/features/button_bar/zest_action.dart';
 import 'package:zestssh/features/highlights/highlight_style.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/session_logs/host_log_setting.dart';
@@ -378,5 +379,67 @@ void main() {
     expect((await memoryDataService(tablet, storage, settings).restoreAll(inRows)).success, isTrue);
     expect((await tablet.connectionsDao.getById('files'))!.proxy, proxy);
     expect((await tablet.connectionGroupsDao.getById('g1'))!.sessionLog, groupLog);
+  });
+
+  test("a host's sign-ins with users of their own (5.4) beside a device still on 4.3: the older one sees the "
+      "host's other keys as it always did, its push takes no user away, and a key it adds is one more sign-in",
+      () async {
+    for (final (id, user) in [('ops', 'root'), ('build', 'ci'), ('backup', 'backup')]) {
+      await pc.into(pc.identities).insert(IdentitiesCompanion.insert(
+          id: id, label: '$id key', username: user, authMethod: 'publicKey', createdAt: made, updatedAt: Value(made)));
+    }
+    await pcCycle();
+    await phone.cycle();
+
+    // The person, on 5.4: web signs in as deploy with the Ops key, as postgres with it again, and with the
+    // Build key as its own user and as release.
+    const three = [HostSignIn('ops', 'postgres'), HostSignIn('build'), HostSignIn('build', 'release')];
+    await (pc.update(pc.connections)..where((t) => t.id.equals('web'))).write(ConnectionsCompanion(
+        identityId: const Value('ops'), username: const Value('deploy'), updatedAt: Value(DateTime.now())));
+    await pc.hostAccountsDao.setOtherSignIns('web', three);
+    expect(await pcCycle(), isTrue);
+
+    final held = await store();
+    for (final row in (held['connections'] as List).cast<Map>()) {
+      expect(row.keys.toSet().difference(OlderSyncDevice.columns['connections']!), isEmpty,
+          reason: 'a host row holds only what 4.3 writes');
+    }
+    expect(held['host_accounts'], {
+      'web': ['build'],
+    }, reason: 'each other key once, as every version reads them');
+    expect(((held[SyncDataService.rowExtrasKey] as Map)['connections'] as Map)['web'],
+        {'username': 'deploy', 'signIns': encodeHostSignIns(three)});
+
+    final after = await rounds(5);
+    expect(after.sublist(3), ['-/-', '-/-'], reason: 'the two settle; they went $after');
+    expect(phone.accounts['web'], ['build'], reason: "the older device still sees the host's other key");
+    expect(phone.rows['connections']!.firstWhere((r) => r['id'] == 'web')['identityId'], 'ops');
+    expect(await pc.hostAccountsDao.otherSignInsOf('web'), three);
+
+    // The phone's person renames the host and adds a key to it there: its push says nothing of the users.
+    phone.edit('connections', 'web', (row) => row['label'] = 'web renamed');
+    phone.accounts['web'] = ['build', 'backup'];
+    final then = await rounds(6);
+    expect(then.sublist(3), ['-/-', '-/-', '-/-'], reason: 'and then both are quiet; they went $then');
+    final web = (await pc.connectionsDao.getById('web'))!;
+    expect(web.label, 'web renamed');
+    expect(web.username, 'deploy');
+    expect(await pc.hostAccountsDao.otherSignInsOf('web'), [...three, const HostSignIn('backup')],
+        reason: 'no user is lost, and the key added on the older device is one more sign-in');
+    expect(phone.accounts['web'], ['build', 'backup']);
+
+    // The store holds it all: a new device on 5.4 gets every sign-in.
+    final tablet = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(tablet.close);
+    expect((await memoryDataService(tablet, storage, settings).restoreAll(await store())).success, isTrue);
+    expect(await tablet.hostAccountsDao.otherSignInsOf('web'), [...three, const HostSignIn('backup')]);
+    expect((await tablet.connectionsDao.getById('web'))!.username, 'deploy');
+
+    // The phone takes build off the host: its sign-ins go with it here, the default key's other user stays.
+    phone.edit('connections', 'web', (row) => row['label'] = 'web again');
+    phone.accounts['web'] = ['backup'];
+    await rounds(5);
+    expect(await pc.hostAccountsDao.otherSignInsOf('web'),
+        const [HostSignIn('ops', 'postgres'), HostSignIn('backup')]);
   });
 }

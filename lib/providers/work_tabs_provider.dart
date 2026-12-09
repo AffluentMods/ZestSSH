@@ -118,8 +118,8 @@ class WorkTabsNotifier extends StateNotifier<WorkTabsState> {
 
   /// Runs [start], which opens a session the caller places itself (a split,
   /// a pane, a workspace's tab): the session it adds gets no tab of its own.
-  /// Where it adds none (refused at the plan's session limit, a session
-  /// already open given back, an error), nothing is left expected, so the
+  /// Where it adds none (a session already open given back, an error),
+  /// nothing is left expected, so the
   /// next session opened anywhere gets its tab as ever. [start] opens the
   /// session synchronously, as the session notifier's starts do.
   T startWithoutTab<T>(T Function() start) {

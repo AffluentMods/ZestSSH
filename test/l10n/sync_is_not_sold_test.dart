@@ -43,7 +43,8 @@ void main() {
     'upgradeFeatureMultiDevice',
     'upgradeFeatureAutoBackups',
     'terminalProGateMsg',
-    'desktopShellFreeTierLimit',
+    'paletteDescUpgrade',
+    'planSqueezedLine',
   ];
 
   for (final MapEntry(key: language, value: strings) in languages.entries) {
@@ -52,6 +53,9 @@ void main() {
       // line selling sync: the words around it are what is looked at.
       final juicedName = strings['narrowSidebarTierJuiced'] as String;
       expect(juicedName, endsWith(' - Juiced'));
+      for (final key in sellingLines) {
+        expect(strings[key], isA<String>(), reason: '$language: $key');
+      }
       final selling = {
         for (final key in sellingLines)
           if (sync.hasMatch('${strings[key]}'.replaceAll(juicedName, ''))) key: strings[key],

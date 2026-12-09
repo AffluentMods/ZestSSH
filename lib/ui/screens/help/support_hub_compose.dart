@@ -109,6 +109,7 @@ void _sendEnded(_SendEnd end, BuildContext root, ProviderContainer container) {
   _draft = null;
   container.read(supportHubTicketProvider.notifier).state = end.nonce;
   container.read(supportHubComposeProvider.notifier).state = null;
+  container.read(supportHubCrashReportProvider.notifier).state = null;
   if (root.mounted) showTopSnackBar(root, end.message, isSuccess: end.sent, isWarning: !end.sent);
 }
 
@@ -183,6 +184,16 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
   /// changing the kind or who sees it goes back to the default.
   bool? _diagnosticsSet;
   bool get _diagnostics => _diagnosticsSet ?? (_isBug && _private);
+
+  /// "Attach the crash report", where the form was opened from one (Report
+  /// it): on until the person unticks it.
+  bool? _crashSet;
+  CrashAttachment? get _crash => ref.read(supportHubCrashReportProvider);
+  /// Only ever with a ticket only support reads: a public report's diagnostics are everyone's.
+  bool get _crashAttached => !_public && (_crashSet ?? true) && _crash != null;
+
+  /// Everyone reads it: a bug report or an idea that is not Private.
+  bool get _public => !_isHelp && !_private;
   bool _signedIn = false;
   bool _sending = false;
   bool _capturing = false;
@@ -223,6 +234,17 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
       _includeAccount = d.includeAccount;
       _private = d.private;
     }
+    // Opened from a crash report (Report it), now or while the form is open: Private, so the
+    // report can go with it. The person can still choose Public, which leaves the report out.
+    if (_crash != null) _private = true;
+    ref.listenManual<CrashAttachment?>(supportHubCrashReportProvider, (before, now) {
+      if (now != null && before == null && mounted) {
+        setState(() {
+          _private = true;
+          _diagnosticsSet = null;
+        });
+      }
+    });
     for (final c in _controllers) {
       c.addListener(_onEdit);
     }
@@ -319,8 +341,12 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
 
   // ── What is sent ─────────────────────────────────────────────────────
 
-  String? get _diagnosticsText =>
-      _diagnostics && _context != null ? supportDiagnostics(_context!, setup: _setup) : null;
+  String? get _diagnosticsText {
+    final base = _diagnostics && _context != null ? supportDiagnostics(_context!, setup: _setup) : null;
+    final crash = _crashAttached ? _crash : null;
+    // An attached crash report goes first, as it was written.
+    return crash == null ? base : withCrashReport(crash.text, base);
+  }
 
   /// A public bug report or idea.
   FeedbackReport _report({String? diagnostics, String? title, String? body}) => FeedbackReport(
@@ -524,6 +550,7 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
     setState(() {
       _screenshot = null;
       _diagnosticsSet = false;
+      _crashSet = false;
       _failedForAttachments = false;
     });
     await _send();
@@ -536,9 +563,11 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
     _includeAccount = false;
     _private = false;
     _diagnosticsSet = null;
+    _crashSet = null;
     _failedForAttachments = false;
     _screenshot = null;
     _draft = null;
+    ref.read(supportHubCrashReportProvider.notifier).state = null;
   }
 
   bool get _hasWords => _controllers.any((c) => c.text.trim().isNotEmpty) || _screenshot != null;
@@ -772,6 +801,39 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
                   ],
                 ),
                 const SizedBox(height: 8),
+              ],
+              if (ref.watch(supportHubCrashReportProvider) != null && _public) ...[
+                Text(
+                  l10n.crashReportPrivateOnly,
+                  key: const ValueKey('hub-crash-report-private-only'),
+                  style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.v3TextSecondary),
+                ),
+                const SizedBox(height: 6),
+              ],
+              if (ref.watch(supportHubCrashReportProvider) != null && !_public) ...[
+                MergeSemantics(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: Checkbox(
+                          key: const ValueKey('hub-crash-report'),
+                          value: _crashAttached,
+                          onChanged: (v) => setState(() => _crashSet = v ?? false),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                      Flexible(child: Text(l10n.crashReportAttach, style: small)),
+                    ],
+                  ),
+                ),
+                Text(
+                  l10n.crashReportAttachNote,
+                  style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.v3TextSecondary),
+                ),
+                const SizedBox(height: 6),
               ],
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,

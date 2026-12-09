@@ -44,12 +44,11 @@ Connection localTerminalConnection(AppLocalizations l10n) {
 /// Opens a terminal on this device (a computer's own shell, or Android's): a
 /// host made for the moment ([localTerminalConnection]). It is the person's
 /// own whichever space is on screen: nothing of it goes to a team's log, and a
-/// team's host could not open one. The new session's id, or null where the
-/// free plan's limit of open sessions is reached.
-String? openLocalTerminal(WidgetRef ref, AppLocalizations l10n) => openLocalTerminalWith(ref.read, l10n);
+/// team's host could not open one. The new session's id.
+String openLocalTerminal(WidgetRef ref, AppLocalizations l10n) => openLocalTerminalWith(ref.read, l10n);
 
 /// [openLocalTerminal] with a provider reader of its own ([read]), for a
 /// caller whose widget may be gone by the time it opens one (a snippet's run,
 /// after its questions).
-String? openLocalTerminalWith(T Function<T>(ProviderListenable<T> provider) read, AppLocalizations l10n) =>
+String openLocalTerminalWith(T Function<T>(ProviderListenable<T> provider) read, AppLocalizations l10n) =>
     read(activeSessionsProvider.notifier).startSession(localTerminalConnection(l10n), space: const TreeSpace());

@@ -208,6 +208,8 @@ void main() {
       'lib/ui/screens/help/ask_astryx_screen.dart': 2,
       'lib/ui/screens/help/contact_support_screen.dart': 1,
       'lib/ui/screens/help/guide_markdown_view.dart': 1,
+      // An answer of the in-app AI, its words as they are shown (5.2; its code blocks' Copy is the line above's).
+      'lib/features/ai/widgets/ai_panel.dart': 1,
       'lib/ui/screens/help/report_issue_screen.dart': 1,
       'lib/ui/screens/help/support_hub_compose.dart': 1,
       'lib/ui/screens/help/support_hub_page.dart': 1,
@@ -217,6 +219,8 @@ void main() {
       'lib/ui/screens/help/ticket_actions.dart': 3,
       'lib/ui/screens/help/ticket_detail_screen.dart': 1,
       'lib/ui/screens/home/home_screen.dart': 1,
+      // Copy public key of a key made in this device's chip (5.3): its public line, no secret.
+      'lib/ui/screens/identity/device_key_screen.dart': 1,
       'lib/ui/screens/identity/identity_edit_screen.dart': 2,
       'lib/ui/screens/identity/identity_list_screen.dart': 1,
       'lib/ui/screens/identity/key_generation_screen.dart': 1,
@@ -226,7 +230,9 @@ void main() {
       // transcript's Copy all copies them.
       'lib/ui/screens/replay/session_replay_screen.dart': 1,
       'lib/ui/screens/settings/help_support_screen.dart': 1,
-      'lib/ui/screens/sftp/widgets/sftp_pane.dart': 2,
+      // A file's or folder's path, behind the recording mode's reveal gate: a row's Copy path, the folder's
+      // Copy current path, and the phone's sheets (5.2, _copyPathToClipboard).
+      'lib/ui/screens/sftp/widgets/sftp_pane.dart': 3,
       'lib/ui/screens/sftp/widgets/transfer_queue_panel.dart': 1,
       // A recorded script's draft (5.0): its prompts and commands, with every
       // password and unechoed text left out as zest.secret placeholders.

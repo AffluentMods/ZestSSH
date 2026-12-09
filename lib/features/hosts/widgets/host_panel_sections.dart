@@ -1010,7 +1010,7 @@ class HostPanelPortForwards extends ConsumerWidget {
 /// is not 22, and who signs in where.
 String sshCommandFor(ConnectionWithDetails c) {
   final conn = c.connection;
-  final user = c.identity?.username;
+  final user = c.signInUser;
   final target = (user == null || user.isEmpty) ? conn.host : '$user@${conn.host}';
   return conn.port == 22 ? 'ssh $target' : 'ssh -p ${conn.port} $target';
 }

@@ -149,7 +149,7 @@ void main() {
     SshService shell(String _) =>
         SshService(host: sshHost, port: sshPort, username: user, keyPairs: [key!], onHostKeyVerify: (_, _, _) async => true);
     sessions().debugShellFor = (connection) => shell(connection.id);
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'connected');
     final t = stateOf(id)!.session!.terminal;
     // The shell's prompt, as its person sees it.

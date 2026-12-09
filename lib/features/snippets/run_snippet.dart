@@ -13,7 +13,6 @@ import 'package:zestssh/features/snippets/state/snippet_usage_provider.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -303,12 +302,6 @@ Future<bool> runCommandOnHost(
   }
 
   final sessionId = sessions.startSession(connection);
-  if (sessionId == null) {
-    if (toastContext.mounted) {
-      showTopSnackBar(toastContext, l10n.desktopShellFreeTierLimit(freeSessionLimit), isError: true);
-    }
-    return false;
-  }
   container.read(workTabsProvider.notifier).onSessionCreated(sessionId);
   container.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
   container.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
@@ -360,12 +353,6 @@ Future<bool> runCommandInLocalTerminal(
   if (ready == null) return false;
   final toastContext = rootContext;
   final sessionId = openLocalTerminalWith(container.read, l10n);
-  if (sessionId == null) {
-    if (toastContext.mounted) {
-      showTopSnackBar(toastContext, l10n.desktopShellFreeTierLimit(freeSessionLimit), isError: true);
-    }
-    return false;
-  }
   container.read(workTabsProvider.notifier).onSessionCreated(sessionId);
   container.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
   container.read(v3ActiveSessionTabProvider.notifier).state = sessionId;

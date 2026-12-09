@@ -2,8 +2,13 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <string>
+
+#include "crash_report.h"
+#include "d3d11_driver_threads.h"
 #include "flutter_window.h"
 #include "single_instance.h"
+#include "starting_window.h"
 #include "utils.h"
 
 // Forcing the discrete GPU fixes a cross-adapter black screen on some
@@ -54,8 +59,33 @@ static void EnsureHighPerformanceGpuPreference() {
 }
 #endif  // ZEST_FORCE_HIGH_PERF_GPU
 
+// The version the starting window shows at its top right: pubspec's, without
+// the build number ("5.0.1").
+static std::wstring VersionForStartingWindow() {
+  std::string version = FLUTTER_VERSION;
+  const size_t plus = version.find('+');
+  if (plus != std::string::npos) version.resize(plus);
+  return std::wstring(version.begin(), version.end());
+}
+
+// The folder zestssh.exe is in.
+static std::wstring ExeFolder() {
+  wchar_t path[MAX_PATH];
+  const DWORD length = ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return std::wstring();
+  std::wstring folder(path, length);
+  const size_t slash = folder.find_last_of(L"\\/");
+  return slash == std::wstring::npos ? std::wstring() : folder.substr(0, slash);
+}
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Local crash reports (crash_report.h), before anything else can crash.
+  crash_report::Install();
+#ifdef ZEST_CRASH_TEST_TRIGGER
+  crash_report::CrashForTestIfAsked();
+#endif
+
 #if ZEST_FORCE_HIGH_PERF_GPU
   EnsureHighPerformanceGpuPreference();
 #endif
@@ -120,6 +150,19 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::SetConsoleCtrlHandler(NULL, TRUE);
   }
 
+  // The small window in the middle of the screen while the app starts
+  // (starting_window.h): only where the start takes a moment, and never for
+  // a command from a terminal. Before the engine loads, which is most of the
+  // wait; Dart adds its steps (lib/services/starting_window.dart) and the
+  // main window's showing ends it.
+  if (!on_its_own) {
+    starting_window::Options starting;
+    starting.corner = VersionForStartingWindow();
+    starting.mono_font_file =
+        ExeFolder() + L"\\data\\flutter_assets\\assets\\fonts\\JetBrainsMono-Regular.ttf";
+    starting_window::Start(starting);
+  }
+
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -131,6 +174,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // (an access violation in rx::StateManager11::updateState). Every window of
   // the app's own (packages/desktop_multi_window) is set the same.
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+  // On an AMD card the engine's Direct3D 11 devices are made without the
+  // driver's worker threads (d3d11_driver_threads.h): before the first
+  // engine, so every device is.
+  d3d11_driver_threads::Install(L"flutter_windows.dll", d3d11_driver_threads::Cards::amd);
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
@@ -141,6 +188,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
+  // The engine and the plugins are loaded: the crash filter is ours again if
+  // one of them set its own (which is then called after the report).
+  crash_report::Reassert();
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

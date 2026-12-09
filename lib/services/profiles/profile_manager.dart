@@ -14,6 +14,7 @@ import 'package:zestssh/features/orchards/spaces.dart' show kTeamsSetAsideFolder
 import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/services/backup_service.dart' show BackupService;
+import 'package:zestssh/services/crash_report_file.dart' show CrashReport;
 import 'package:zestssh/services/migration_backup_service.dart';
 import 'package:zestssh/services/profiles/active_profile.dart';
 import 'package:zestssh/services/profiles/guest_tables.dart';
@@ -1313,6 +1314,9 @@ class ProfileManager {
     await forgetKeychainSetAside();
     await _deleteFolder(Directory(p.join(base.path, 'orchards')));
     await _deleteFolder(Directory(p.join(base.path, 'migration_backups')));
+    // The device's crash reports (docs/crash-reports.md), with the switch for
+    // Windows minidumps: everything on this computer goes.
+    await _deleteFolder(Directory(p.join(base.path, CrashReport.folderName)));
     for (final suffix in ['', ...ProfileMove.sideSuffixes]) {
       final file = File(p.join(base.path, '${ProfileMove.mainFile}$suffix'));
       if (await file.exists()) await file.delete();
@@ -1583,7 +1587,8 @@ class ProfileManager {
       // Its hosts and keys. Not its settings: the account's stay. Not what it deleted
       // once: that is none of this account's business. Not how far it saw a store it
       // has none of: this account's would read as gone back.
-      final payload = SyncDataService.withoutStoreCount(await from.gatherAll())
+      // Keys in this device's chip too: the same device, so the chip's key is here.
+      final payload = SyncDataService.withoutStoreCount(await from.gatherAll(withDeviceKeys: true))
         ..remove('settings')
         ..remove('account_keys')
         ..remove('tombstones');
@@ -1596,6 +1601,7 @@ class ProfileManager {
           onTaken: (taken) =>
               state.write(_guestSecretsOwed, jsonEncode([for (final item in taken) if (item.startsWith('identities/')) item])),
         ),
+        withDeviceKeys: true,
       );
       if (!result.success) throw StateError('It could not be brought in: ${result.error}');
       stop?.call('guest:restored');
@@ -1933,11 +1939,12 @@ class ProfileManager {
         secureStorage: theirs,
         settingsService: SettingsService(rawPrefs),
       );
-      final payload = SyncDataService.withoutStoreCount(await from.gatherAll())
+      // Keys in this device's chip too: the same device, so the chip's key is here.
+      final payload = SyncDataService.withoutStoreCount(await from.gatherAll(withDeviceKeys: true))
         ..remove('settings')
         ..remove('account_keys')
         ..remove('tombstones');
-      final result = await into.restoreAll(payload);
+      final result = await into.restoreAll(payload, withDeviceKeys: true);
       if (!result.success) throw StateError('It could not be brought back: ${result.error}');
       // A key whose saved password or private key secure storage did not take
       // here is not brought back whole: said as not done, and it can be asked

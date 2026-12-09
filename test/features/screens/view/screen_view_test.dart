@@ -286,6 +286,31 @@ void main() {
       expect(ScreenViewSize.remoteOf(const Size(1281.7, 800.9)), (1280, 800));
     });
 
+    testWidgets('"Resize the remote" while the picture moves to a window of its own: the size the tab was settling '
+        'at is not asked once the window shows it, and back in the tab its size is asked again', (tester) async {
+      final rig = await ScreenRig.connect(tester, width: 800, height: 500);
+      await pumpView(tester, rig.controller, size: const Size(400, 250));
+      rig.controller.followViewSize = true;
+      await tester.pump(Duration.zero);
+      expect(rig.engine.resizes, [(400, 250)]);
+
+      // The tab changes size, and before that settles the picture goes to its own window.
+      tester.view.physicalSize = const Size(640, 400);
+      await tester.pump(const Duration(milliseconds: 50));
+      rig.controller.idle = true;
+      await tester.pump(ScreenController.resizeSettle * 2);
+      expect(rig.engine.resizes, [(400, 250)], reason: 'the window asks for its own size, not the tab');
+
+      // The window had the remote at its size; back in the tab, the tab's size is asked again.
+      rig.engine.emit(ScreenEventKind.resize, a: (1100 << 32) | 680);
+      await tester.pump();
+      tester.view.physicalSize = const Size(400, 250);
+      await tester.pump(const Duration(milliseconds: 50));
+      rig.controller.idle = false;
+      await tester.pump(ScreenController.resizeSettle * 2);
+      expect(rig.engine.resizes, [(400, 250), (400, 250)]);
+    });
+
     testWidgets('"Resize the remote" on a screen scaled to 150%: the remote is asked for the screen\'s own pixels '
         'with its text 150% as large, so it is shown pixel for pixel, sharp', (tester) async {
       final rig = await ScreenRig.connect(tester, width: 800, height: 500);

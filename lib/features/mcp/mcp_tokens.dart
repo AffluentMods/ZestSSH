@@ -40,6 +40,7 @@ class McpAppToken {
     required this.createdAt,
     this.lastUsedAt,
     this.fromBefore = false,
+    this.readOnly = false,
   });
 
   /// A short random id: what its hosts, its approvals and its activity go by.
@@ -60,9 +61,30 @@ class McpAppToken {
   /// is asked to give each app a token of its own.
   final bool fromBefore;
 
+  /// Read only (5.1.0): the app is offered only the tools that change nothing (ScriptMcpTool.readsOnly:
+  /// list hosts, sessions and scripts, read a session or a script, each read still asked), and the
+  /// others are refused before anything is asked, a call already waiting on the person included.
+  final bool readOnly;
+
   /// This token, last used at [at].
-  McpAppToken usedAt(DateTime at) =>
-      McpAppToken(id: id, label: label, hash: hash, createdAt: createdAt, lastUsedAt: at, fromBefore: fromBefore);
+  McpAppToken usedAt(DateTime at) => McpAppToken(
+      id: id,
+      label: label,
+      hash: hash,
+      createdAt: createdAt,
+      lastUsedAt: at,
+      fromBefore: fromBefore,
+      readOnly: readOnly);
+
+  /// This token, read only or not.
+  McpAppToken withReadOnly(bool value) => McpAppToken(
+      id: id,
+      label: label,
+      hash: hash,
+      createdAt: createdAt,
+      lastUsedAt: lastUsedAt,
+      fromBefore: fromBefore,
+      readOnly: value);
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -71,6 +93,7 @@ class McpAppToken {
         'createdAt': createdAt.toUtc().toIso8601String(),
         if (lastUsedAt != null) 'lastUsedAt': lastUsedAt!.toUtc().toIso8601String(),
         if (fromBefore) 'fromBefore': true,
+        if (readOnly) 'readOnly': true,
       };
 
   /// [raw] read as a kept token; null where it is none (never a token with
@@ -89,6 +112,7 @@ class McpAppToken {
       createdAt: created ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       lastUsedAt: used,
       fromBefore: raw['fromBefore'] == true,
+      readOnly: raw['readOnly'] == true,
     );
   }
 }
@@ -252,6 +276,14 @@ class McpTokensNotifier extends AsyncNotifier<List<McpAppToken>> {
     if (!tokens.any((t) => t.id == id)) return;
     await _keep([for (final t in tokens) if (t.id != id) t]);
     await ref.read(mcpScopesProvider.notifier).forget(mcpTokenScopeKey(id));
+  }
+
+  /// The app [id] made read only ([McpAppToken.readOnly]) or not: its next call, and a call of its
+  /// waiting on the person, go by it. Throws, with nothing changed, where the keychain does not take it.
+  Future<void> setReadOnly(String id, bool value) async {
+    final tokens = await future;
+    if (!tokens.any((t) => t.id == id && t.readOnly != value)) return;
+    await _keep([for (final t in tokens) t.id == id ? t.withReadOnly(value) : t]);
   }
 
   /// Every AI app goes, and every choice of hosts with them, the in-app AI's too (Clear all data):

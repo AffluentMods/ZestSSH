@@ -176,6 +176,26 @@ void main() {
     });
   });
 
+  // 5.4: a host that names its own user is shared as signing in as that
+  // user, so whoever opens the file (any version) makes a key for it.
+  test("a shared host's user is the one the host signs in as: its own user name where it has one, else its key's",
+      () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final s = await sender(db);
+    Future<String?> sharedUser(String? username) async {
+      await (db.update(db.connections)..where((c) => c.id.equals('c1')))
+          .write(ConnectionsCompanion(username: Value(username)));
+      final path = await ConnectionShareService.exportConnection(
+          connection: (await db.connectionsDao.getById('c1'))!, identity: s.key, portForwardRules: s.forwards);
+      return (await ConnectionShareService.importConnection(path))!.username;
+    }
+
+    expect(await sharedUser(null), 'deploy', reason: "none named: the key's, as before");
+    expect(await sharedUser('ops'), 'ops');
+    expect(await sharedUser(''), 'deploy', reason: 'taken away: none');
+  });
+
   group('a file someone sent', () {
     Future<ZestImportData> read(Map<String, Object?> json) async =>
         (await ConnectionShareService.importConnection(file(json)))!;

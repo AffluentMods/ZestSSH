@@ -102,8 +102,10 @@ class HostNetworkOverride {
   }
 
   /// True if this override has no actionable fields set - i.e. it would
-  /// behave identically to the absence of an override. The UI uses this
-  /// to decide whether to delete the row when the user collapses it.
+  /// behave identically to the absence of an override. Note that an explicit
+  /// `skipHost == false` is NOT empty: in a host's allow-list mode
+  /// (`networksAllowOnly == true`), `skipHost == false` marks a network as
+  /// explicitly allowed using the host's base settings.
   bool get isEmpty {
     return address == null &&
         port == null &&
@@ -112,7 +114,20 @@ class HostNetworkOverride {
         jumpHostId == null &&
         jumpHostChain == null &&
         !overridesProxy &&
-        (skipHost == null || skipHost == false);
+        skipHost == null;
+  }
+
+  /// True when this row explicitly allows a network with no field overrides
+  /// (`skipHost == false` and every override field unset).
+  bool get isExplicitAllow {
+    return skipHost == false &&
+        address == null &&
+        port == null &&
+        username == null &&
+        identityKeyId == null &&
+        jumpHostId == null &&
+        jumpHostChain == null &&
+        !overridesProxy;
   }
 
   /// Whether it sets a proxy of its own on this network (none counts, and so

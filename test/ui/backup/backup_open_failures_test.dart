@@ -227,7 +227,7 @@ class _Data implements SyncDataService {
   List<String> settingsThatWeaken(Map<dynamic, dynamic> settings) => const [];
 
   @override
-  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) async =>
+  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) async =>
       const SyncRestoreResult(success: true, recordsRestored: 1);
 
   @override

@@ -69,7 +69,7 @@ void main() {
           updatedAt: at,
         ));
     final host = (await tree.connectionsDao.getById('h-web1'))!;
-    final id = container.read(activeSessionsProvider.notifier).startSession(host)!;
+    final id = container.read(activeSessionsProvider.notifier).startSession(host);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected, 'the session');
     return (id, container.read(activeSessionsProvider)[id]!);
   }

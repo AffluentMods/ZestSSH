@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/connect_as.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/hosts/pages/hosts_home_page.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -76,7 +77,8 @@ void main() {
   /// [body] on a computer's screen, over three hosts: web-01 (default root,
   /// and deploy), db-primary (root alone), and ops-01 (two accounts of the
   /// user ops: a key, its default, and a password).
-  Future<void> pump(WidgetTester tester, Widget body) async {
+  /// [more]: what else the hosts hold, written before the screen is built.
+  Future<void> pump(WidgetTester tester, Widget body, {Future<void> Function(AppDatabase db)? more}) async {
     asked = [];
     await tester.runAsync(_loadFonts);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -120,6 +122,7 @@ void main() {
       }
       await db.hostAccountsDao.setOtherAccounts('h-web', ['i-deploy']);
       await db.hostAccountsDao.setOtherAccounts('h-ops', ['i-ops-pw']);
+      await more?.call(db);
     });
     final c = ProviderContainer(overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
@@ -231,6 +234,51 @@ void main() {
     await until(['i-deploy:deploy', 'i-backup:backup']);
     await db.hostAccountsDao.setOtherAccounts('h-web', ['i-backup']);
     await until(['i-backup:backup']);
+  });
+
+  // 5.4: a sign-in can name a user of its own, and a key can be on a host
+  // more than once.
+  desktopTest('each entry names the user it signs in as, with its key beside it, or in the words where two share a '
+      'user; Connect says whom it signs in as; a pick asks for that very sign-in', (tester) async {
+    await pump(tester, HostsHomePage(onConnectTo: (_) {}, onConnectAs: connectAs), more: (db) async {
+      await (db.update(db.connections)..where((c) => c.id.equals('h-db')))
+          .write(const ConnectionsCompanion(username: Value('deploy')));
+      await db.hostAccountsDao.setOtherSignIns('h-db', const [
+        HostSignIn('i-root', 'postgres'),
+        HostSignIn('i-ops-key'),
+        HostSignIn('i-ops-pw'),
+        HostSignIn('i-root'),
+        HostSignIn('i-deploy', 'www'),
+      ]);
+    });
+    await menuOf(tester, 'db-primary');
+    Finder entry(String token) => find.byKey(ValueKey('connect-as-$token'));
+    // The same key as the default, as another user: by its user, its key beside it.
+    expect(find.descendant(of: entry('i-root\npostgres'), matching: find.text(l10n.hostConnectAs('postgres'))),
+        findsOneWidget);
+    expect(find.descendant(of: entry('i-root\npostgres'), matching: find.text('root key')), findsOneWidget);
+    // Two that sign in as ops: the key in the words, which tells them apart.
+    expect(find.descendant(of: entry('i-ops-key'), matching: find.text(l10n.hostConnectAs('ops (ops key)'))),
+        findsOneWidget);
+    expect(find.descendant(of: entry('i-ops-pw'), matching: find.text(l10n.hostConnectAs('ops (ops password)'))),
+        findsOneWidget);
+    // The default's key as its own user, beside a default that signs in as deploy.
+    expect(find.descendant(of: entry('i-root'), matching: find.text(l10n.hostConnectAs('root'))), findsOneWidget);
+    // A user typed for a key whose own user is another: the user typed, never the key's.
+    expect(find.descendant(of: entry('i-deploy\nwww'), matching: find.text(l10n.hostConnectAs('www'))), findsOneWidget);
+    expect(find.text(l10n.hostConnectAs('deploy')), findsNothing);
+    expect(anyConnectAs, findsNWidgets(5));
+    // And the plain Connect says whom it signs in as.
+    expect(find.text('${l10n.commonConnect}  ${l10n.hostConnectDefaultAs('deploy')}', findRichText: true), findsOneWidget);
+
+    await tester.tap(find.text(l10n.hostConnectAs('postgres')));
+    await settle(tester);
+    expect(asked, [('h-db', 'i-root\npostgres')]);
+    await menuOf(tester, 'db-primary');
+    await tester.tap(find.text(l10n.hostConnectAs('www')));
+    await settle(tester);
+    expect(asked.last, ('h-db', 'i-deploy\nwww'));
+    await finish(tester);
   });
 
   desktopTest('a screen that does not give Connect as offers none', (tester) async {

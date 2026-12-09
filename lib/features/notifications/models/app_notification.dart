@@ -36,10 +36,13 @@ class AppNotification {
     DateTime? createdAt,
     this.actionLabel,
     this.onAction,
+    this.secondaryActionLabel,
+    this.onSecondaryAction,
     this.isRead = false,
     this.dismissAfter,
     this.transient = false,
     this.details,
+    this.detailsAsItIs = false,
     this.repeats = 1,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -69,6 +72,12 @@ class AppNotification {
   /// Callback fired when the action button is tapped.
   final VoidCallback? onAction;
 
+  /// A quieter second action beside [actionLabel] on the toast (Details
+  /// beside Update). Pressing it leaves the toast where it is. Kept in memory
+  /// only, like [onAction]; the bell shows only the first action.
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
+
   /// Whether the user has seen this notification in the bell history.
   /// Toasts that appear briefly are also marked read on dismissal.
   final bool isRead;
@@ -88,6 +97,11 @@ class AppNotification {
   /// (ErrorReport.build: scrubbed, in English). Kept in memory only, like
   /// the app's log it ends with: it is never written with the history.
   final String? details;
+
+  /// Whether Copy details copies [details] as they are, unscrubbed: a text
+  /// that holds nothing of the person's by how it was made (a local crash
+  /// report), and that scrubbing would spoil (its build ids read as data).
+  final bool detailsAsItIs;
 
   /// How many times this was said while it stood on screen: the same notice
   /// said again there is counted on it ([NotificationCenter.show]). 1 for a
@@ -154,9 +168,12 @@ class AppNotification {
     bool? isRead,
     String? actionLabel,
     VoidCallback? onAction,
+    String? secondaryActionLabel,
+    VoidCallback? onSecondaryAction,
     Duration? dismissAfter,
     bool? transient,
     String? details,
+    bool? detailsAsItIs,
     DateTime? createdAt,
     int? repeats,
   }) {
@@ -169,10 +186,13 @@ class AppNotification {
       createdAt: createdAt ?? this.createdAt,
       actionLabel: actionLabel ?? this.actionLabel,
       onAction: onAction ?? this.onAction,
+      secondaryActionLabel: secondaryActionLabel ?? this.secondaryActionLabel,
+      onSecondaryAction: onSecondaryAction ?? this.onSecondaryAction,
       isRead: isRead ?? this.isRead,
       dismissAfter: dismissAfter ?? this.dismissAfter,
       transient: transient ?? this.transient,
       details: details ?? this.details,
+      detailsAsItIs: detailsAsItIs ?? this.detailsAsItIs,
       repeats: repeats ?? this.repeats,
     );
   }

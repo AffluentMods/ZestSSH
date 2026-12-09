@@ -1,4 +1,5 @@
 import 'package:zestssh/features/ai/widgets/ai_panel.dart' show aiPanelOpenProvider, aiPendingSelectionProvider, showAiSheet;
+import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiWindowTakesOpen;
 import 'dart:async';
 import 'dart:io';
 
@@ -758,6 +759,19 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                           connectionLabel: sessionState.connectionLabel,
                         )
                     : null,
+                // The in-app AI (5.2): a phone's bar shows it (a computer's
+                // is in the pill bar). A session that is files only has
+                // no terminal for it to read.
+                onAi: filesOnly
+                    ? null
+                    : () {
+                        if (desktopShellInUse) {
+                          if (aiWindowTakesOpen(ref)) return;
+                          ref.read(aiPanelOpenProvider.notifier).state = true;
+                        } else {
+                          unawaited(showAiSheet(context, ref));
+                        }
+                      },
                 // Open the connection editor for this session's
                 // backing connection. Quick connects auto-save with a
                 // raw "user@host:port" label - this is the path to
@@ -1072,7 +1086,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       // (Where a computer's shell stands, its docked panel; else the sheet.)
       case ShortcutAction.toggleAiPanel:
         if (desktopShellInUse) {
-          ref.read(aiPanelOpenProvider.notifier).state = true;
+          if (!aiWindowTakesOpen(ref)) ref.read(aiPanelOpenProvider.notifier).state = true;
         } else {
           unawaited(showAiSheet(context, ref));
         }
@@ -2216,6 +2230,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
         case 'askAi':
           final selection = hasSelection ? _selectedText : null;
           if (desktopShellInUse) {
+            // The panel in its window of its own (5.3): that window comes forward, with the selection.
+            if (aiWindowTakesOpen(ref, selection: selection)) return;
             if (selection != null) ref.read(aiPendingSelectionProvider.notifier).state = selection;
             ref.read(aiPanelOpenProvider.notifier).state = true;
           } else {

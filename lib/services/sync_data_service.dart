@@ -11,6 +11,8 @@ import 'package:zestssh/features/highlights/highlight_style.dart' show TriggerHi
 import 'package:zestssh/features/triggers/trigger_action.dart' show TriggerAct;
 import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/session_logs/host_log_setting.dart';
 import 'package:zestssh/features/scripting/saved_scripts.dart';
@@ -31,7 +33,7 @@ import 'package:zestssh/database/daos/port_forward_rules_dao.dart';
 import 'package:zestssh/database/daos/snippet_categories_dao.dart';
 import 'package:zestssh/database/daos/snippets_dao.dart';
 import 'package:zestssh/database/database.dart';
-import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
+import 'package:zestssh/models/enums.dart' show AuthMethod, ConnectionProtocol;
 import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
 import 'package:zestssh/services/settings_service.dart';
@@ -131,8 +133,11 @@ String? _validateAgentSource(dynamic v) => _validAgentSources.contains(v) ? v as
 /// value from the blob is dropped, never passed to a password manager.
 String? _validatePasswordRef(dynamic v) => v is String ? PasswordRef.decode(v)?.encode() : null;
 
-String _validateAuthMethod(dynamic v) {
+String _validateAuthMethod(dynamic v, {bool deviceKeys = false}) {
   final s = v?.toString() ?? '';
+  // A key in this device's secure chip comes only from another profile on
+  // this same device ([SyncDataService.restoreAll]'s withDeviceKeys).
+  if (deviceKeys && s == 'deviceKey') return s;
   return _validAuthMethods.contains(s) ? s : 'password';
 }
 
@@ -320,6 +325,56 @@ Value<String?> _sessionLogFrom(Map<dynamic, dynamic> map) {
   if (v == null) return const Value(null);
   final kept = HostLogSetting.sanitize(v);
   return kept == null ? const Value.absent() : Value(kept);
+}
+
+/// A host's own user name (5.4) as a row from the blob ([map]) writes it over
+/// the one here. A version before 5.4 sends the row without the key: no word
+/// on it, which stays as it is here (absent). An empty text takes it away,
+/// and is kept as that so the change travels on; a name is kept only as
+/// `sanitizeHostUsername` takes it, and anything else (too long, a control
+/// character, not a text) leaves the one here as it is.
+Value<String?> _hostUsernameFrom(Map<dynamic, dynamic> map) {
+  if (!map.containsKey('username')) return const Value.absent();
+  final v = map['username'];
+  if (v == null) return const Value(null);
+  final kept = hostUsernameColumn(v);
+  return kept == null ? const Value.absent() : Value(kept);
+}
+
+/// A host's other sign-ins with the users they name (5.4) as a row from the
+/// blob ([map]) writes them over the ones here. A version before them sends
+/// the row without the key: no word on them, which stay as they are here
+/// (absent). A list is kept as `hostSignInsColumn` takes it (an empty one
+/// takes them away, and is kept as that so the change travels on); anything
+/// else leaves the ones here as they are. Which of the keys it names are on
+/// the host is not decided here: the host's other keys do, read after
+/// (`readOtherSignIns`).
+Value<String?> _hostSignInsFrom(Map<dynamic, dynamic> map) {
+  if (!map.containsKey('signIns')) return const Value.absent();
+  final v = map['signIns'];
+  if (v == null) return const Value(null);
+  final kept = hostSignInsColumn(v);
+  return kept == null ? const Value.absent() : Value(kept);
+}
+
+/// Optional boolean row-extra column (5.4: networks.matchAll and
+/// connections.networksAllowOnly). Missing key means the sending build predates
+/// the column, so leave the local value alone (absent). Explicit true/false/null
+/// updates the local column.
+Value<bool?> _boolOptFrom(Map<dynamic, dynamic> map, String key) {
+  if (!map.containsKey(key)) return const Value.absent();
+  final v = map[key];
+  if (v == null) return const Value(null);
+  if (v is bool) return Value(v);
+  if (v is num) return Value(v != 0);
+  return const Value.absent();
+}
+
+bool? _boolOptInsert(dynamic v) {
+  if (v == null) return null;
+  if (v is bool) return v;
+  if (v is num) return v != 0;
+  return null;
 }
 
 String? _capTextOpt(dynamic v, int maxLen) {
@@ -908,7 +963,10 @@ class SyncDataService {
   /// store, whose blob carries [kScriptsSyncedMax] of scripts at most ([scriptsToSync]; the
   /// ids left out are listed in it, [scriptsLeftOutKey], and their names kept in
   /// [scriptsLeftOut]); a backup, a profile's copy and the rest carry every script.
-  Future<Map<String, dynamic>> gatherAll({bool forSync = false}) async {
+  /// [withDeviceKeys]: keys in this device's secure chip (5.3) come too, only for a copy
+  /// into another profile on this same device, where the chip's key is; never for a sync
+  /// blob or a backup.
+  Future<Map<String, dynamic>> gatherAll({bool forSync = false, bool withDeviceKeys = false}) async {
     // Fetch all data in parallel
     final results = await Future.wait([
       _connectionsDao.getAll(),
@@ -925,7 +983,12 @@ class SyncDataService {
     ]);
 
     final connections = results[0] as List<Connection>;
-    final identities = results[1] as List<Identity>;
+    // A key in this device's secure hardware (5.3) stays here: never in a
+    // sync blob, a backup or a profile's copy, which all come from here.
+    final identities = [
+      for (final i in results[1] as List<Identity>)
+        if (withDeviceKeys || i.authMethod != AuthMethod.deviceKey.name) i,
+    ];
     final groups = results[2] as List<ConnectionGroup>;
     final knownHosts = results[3] as List<KnownHost>;
     final snippets = results[4] as List<Snippet>;
@@ -1173,7 +1236,7 @@ class SyncDataService {
       // Networks feature (schema v15 tables + the schema-v19 per-(rule,network)
       // port-forward overrides). Added to the sync/backup payload in blob
       // schema_version 6.
-      'networks': networks.map((n) => n.toJson()).toList(),
+      'networks': networks.map(networkJson).toList(),
       'host_network_overrides': hostNetworkOverrides.map(overrideJson).toList(),
       'port_forward_network_overrides':
           portForwardNetworkOverrides.map((o) => o.toJson()).toList(),
@@ -1300,6 +1363,25 @@ class SyncDataService {
     if (json['logonActions'] == null) json.remove('logonActions');
     // Its session log (5.0) likewise: carried once one was ever set.
     if (json['sessionLog'] == null) json.remove('sessionLog');
+    // Its own user name (5.4) likewise: carried once one was ever set (an
+    // empty text after it was taken away), so a host that never had one
+    // stays what a version before the column wrote ([_hostUsernameFrom]).
+    if (json['username'] == null) json.remove('username');
+    // Its other sign-ins with the users they name (5.4) likewise: carried
+    // once it ever had one (an empty list after they were taken away). Its
+    // other keys travel as they did, in `host_accounts`
+    // ([_hostSignInsFrom]).
+    if (json['signIns'] == null) json.remove('signIns');
+    // Network allow-list mode (5.4) likewise: carried once ever set.
+    if (json['networksAllowOnly'] == null) json.remove('networksAllowOnly');
+    return json;
+  }
+
+  /// A network as the blob carries it: its row's JSON, without matchAll (5.4)
+  /// while it was never set, so it stays what a version before the column wrote.
+  static Map<String, dynamic> networkJson(NetworkRow n) {
+    final json = n.toJson();
+    if (json['matchAll'] == null) json.remove('matchAll');
     return json;
   }
 
@@ -1350,8 +1432,9 @@ class SyncDataService {
   /// Each kind of row with fields in [rowExtrasKey]: the lists its rows
   /// travel in, and the fields.
   static const _rowExtras = <(String, List<String>, List<String>)>[
-    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog']),
+    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly']),
     ('connection_groups', ['connection_groups'], ['sessionLog']),
+    ('networks', ['networks'], ['matchAll']),
     ('host_network_overrides', ['host_network_overrides'], ['proxy']),
     ('terminal_triggers', ['terminal_triggers'], ['highlightStyle', 'triggerAction']),
   ];
@@ -1938,8 +2021,11 @@ class SyncDataService {
                         t.updatedAt.isNull())))
                 .go();
           case 'identities':
+            // A key in this device's chip (5.3) is this device's alone: no
+            // other device's deletion removes it (only its person, here).
             await (db.delete(db.identities)..where((t) =>
                     t.id.equals(id) &
+                    t.authMethod.equals(AuthMethod.deviceKey.name).not() &
                     (t.updatedAt.isSmallerOrEqualValue(deletedAt) |
                         t.updatedAt.isNull())))
                 .go();
@@ -2097,8 +2183,13 @@ class SyncDataService {
                 (rdpHostsHeld || ConnectionProtocol.kindClassOf(e.protocol) != ConnectionProtocol.kindClassRdp))
               e.id.toString(),
         ]);
-    await diff('identities', () async =>
-        (await _identitiesDao.getAll()).map((e) => e.id.toString()).toList());
+    // Not a key in this device's secure chip (5.3): it is never in the
+    // store, which does not mean it was deleted, and adopting the store's
+    // copy must never drop it.
+    await diff('identities', () async => [
+          for (final e in await _identitiesDao.getAll())
+            if (e.authMethod != AuthMethod.deviceKey.name) e.id.toString(),
+        ]);
     await diff('connection_groups', () async =>
         (await _groupsDao.getAll()).map((e) => e.id.toString()).toList());
     await diff('snippets', () async =>
@@ -2404,7 +2495,12 @@ class SyncDataService {
   /// A record it brings back that was deleted here is written
   /// as changed now, so that the deletion, which other devices hold too, does
   /// not remove it again at the next sync on any device.
-  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) async {
+  ///
+  /// [withDeviceKeys]: [data] is another profile's on this same device ([gatherAll]'s
+  /// withDeviceKeys), so a key in this device's chip in it stays one. From anywhere else
+  /// such a key is taken as no device key: a blob cannot make one.
+  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data,
+      {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) async {
     // FTPS hosts (3.4) and remote screens (4.0) are restored as the hosts
     // they are, and every row with what 5.0 added to it ([rowExtrasKey]).
     data = withHostListsJoined(withRowExtrasJoined(data));
@@ -2668,9 +2764,12 @@ class SyncDataService {
             final keyLabel = keyLabelGiven.trim().isEmpty ? keyUsername : keyLabelGiven;
             if (!fromThere('identities/$id', map['updatedAt'])) continue;
             final existing = await _identitiesDao.getById(id);
+            // A key in this device's secure chip (5.3) is this device's
+            // alone: nothing from a blob writes over it.
+            if (existing?.authMethod == AuthMethod.deviceKey.name) continue;
             // Whitelist authMethod + cap/strip the remaining free-text fields
             // (keyType/fingerprint/publicKeyData) the way label/username are.
-            final authMethod = _validateAuthMethod(map['authMethod']);
+            final authMethod = _validateAuthMethod(map['authMethod'], deviceKeys: withDeviceKeys);
             final keyType = _capTextOpt(map['keyType'], 64);
             final fingerprint = _capTextOpt(map['publicKeyFingerprint'], 128);
             final publicKeyData = _capTextOpt(map['publicKeyData'], 8192);
@@ -2841,6 +2940,9 @@ class SyncDataService {
                 proxy: _proxyFrom(map),
                 logonActions: _logonActionsFrom(map),
                 sessionLog: _sessionLogFrom(map),
+                username: _hostUsernameFrom(map),
+                signIns: _hostSignInsFrom(map),
+                networksAllowOnly: _boolOptFrom(map, 'networksAllowOnly'),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -2892,6 +2994,9 @@ class SyncDataService {
                 proxy: Value(ProxySetting.keepFromOutside(map['proxy'])),
                 logonActions: Value(LogonActions.sanitize(map['logonActions'])),
                 sessionLog: Value(HostLogSetting.sanitize(map['sessionLog'])),
+                username: Value(hostUsernameColumn(map['username'])),
+                signIns: Value(hostSignInsColumn(map['signIns'])),
+                networksAllowOnly: Value(_boolOptInsert(map['networksAllowOnly'])),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -2963,6 +3068,7 @@ class SyncDataService {
               iconFontFamily: Value(_capTextOpt(map['iconFontFamily'], 128)),
               iconFontPackage: Value(_capTextOpt(map['iconFontPackage'], 128)),
               triggersJson: Value(triggersJson),
+              matchAll: _boolOptFrom(map, 'matchAll'),
               isFallback: Value(_bool(map['isFallback'])),
               bringUpVpn: Value(_capTextOpt(map['bringUpVpn'], 128)),
               sortOrder: Value(_clampInt(map['sortOrder'], 0, 1 << 30)),

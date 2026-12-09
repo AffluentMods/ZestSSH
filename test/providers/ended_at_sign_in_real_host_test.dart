@@ -138,7 +138,7 @@ void main() {
       markTestSkipped('no test sshd that allows one failed sign-in at $sshHost:$oneTryPort');
       return;
     }
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await until(() => stateOf(id)?.status == SessionStatus.connected || stateOf(id)?.status == SessionStatus.error,
         'the connection');
     expect(stateOf(id)?.status, SessionStatus.connected, reason: '${stateOf(id)?.errorMessage}');

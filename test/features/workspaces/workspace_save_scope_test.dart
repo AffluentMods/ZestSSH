@@ -42,8 +42,8 @@ import '../../visual/shots_util.dart';
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
-  /// While set, only these hosts open: a plan's limit reached for the rest.
-  Set<String>? onlyOpens;
+  /// Ends [id] as a closed session does: gone from the open sessions.
+  void drop(String id) => state = {...state}..remove(id);
 
   void seed(String id, String connectionId, {String? label}) => state = {...state, id: _state(id, connectionId, label)};
 
@@ -63,14 +63,13 @@ class _Sessions extends ActiveSessionsNotifier {
       );
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false,
       String? usernameOverride,
       String? initialCommand,
       String? asAccount,
       bool unattended = false,
       Space? space}) {
-    if (onlyOpens != null && !onlyOpens!.contains(connection.id)) return null;
     final id = 'new-${connection.id}-${state.length}';
     seed(id, connection.id);
     return id;
@@ -115,6 +114,17 @@ void main() {
   late _Sessions sessions;
   late String tabA;
   late String tabB;
+
+  /// Closes every open pane whose host is not [hostId], as a person closing
+  /// them after the workspace opened: only [hostId] is still open.
+  void closeAllBut(String hostId) {
+    final tabs = container.read(workTabsProvider.notifier);
+    for (final e in container.read(activeSessionsProvider).entries.toList()) {
+      if (e.value.connectionId == hostId) continue;
+      tabs.removeSession(e.key);
+      sessions.drop(e.key);
+    }
+  }
 
   /// Two tabs: A with web-01 and web-02 side by side (group Nodes), B with
   /// db-01 (no group) and a local shell made for the moment.
@@ -274,8 +284,8 @@ void main() {
       ],
       hostNames: const {'h-web1': 'web-01', 'h-web2': 'web-02', 'h-db': 'db-01'},
     ));
-    sessions.onlyOpens = {'h-web1'};
     await tester.runAsync(() => launchWorkspace(_RefOf(container), id));
+    closeAllBut('h-web1');
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -508,8 +518,8 @@ void main() {
       expect(find.byKey(const ValueKey('workspace-update-offer')), findsNothing);
     });
 
-    // Found in review: where the plan's limit let only part of
-    // a workspace open, Update turned its tabs [web-01], [web-02], [db-01] into
+    // Found in review: where only part of a workspace was still open,
+    // Update turned its tabs [web-01], [web-02], [db-01] into
     // [web-01], and a split of two into one and an empty place.
     List<List<String>> tabsOf(SavedTabGroup group) => [
           for (final tab in group.tabs)
@@ -530,8 +540,8 @@ void main() {
         ],
         hostNames: const {'h-web1': 'web-01', 'h-web2': 'web-02', 'h-db': 'db-01'},
       ));
-      sessions.onlyOpens = {'h-web1'};
       await tester.runAsync(() => launchWorkspace(_RefOf(container), id));
+      closeAllBut('h-web1');
       expect(store.tabsOpenedFrom(id), hasLength(1));
       await pumpSave(tester);
       return id;
@@ -620,13 +630,15 @@ void main() {
         ],
         hostNames: const {'h-web1': 'web-01', 'h-web2': 'web-02'},
       ));
-      sessions.onlyOpens = {'h-web1'};
+      // web-02 is gone when the workspace opens: its pane stays an empty place.
+      closeAllBut('h-web1');
+      await tester.runAsync(() => (db.delete(db.connections)..where((t) => t.id.equals('h-web2'))).go());
       await tester.runAsync(() => launchWorkspace(_RefOf(container), id));
       await pumpSave(tester);
       return id;
     }
 
-    testWidgets('a split the limit left half open: Keep them puts the pane back in its place, the split as it was',
+    testWidgets('a split left half open: Keep them puts the pane back in its place, the split as it was',
         (tester) async {
       final id = await splitOpensOne(tester);
       await pressUpdate(tester);
@@ -641,7 +653,7 @@ void main() {
       expect((tree.second as PaneLeaf).sessionIds, ['h-web2']);
     });
 
-    testWidgets('a split the limit left half open: Remove them leaves no empty place', (tester) async {
+    testWidgets('a split left half open: Remove them leaves no empty place', (tester) async {
       final id = await splitOpensOne(tester);
       await pressUpdate(tester);
       await tester.tap(find.text(l10n.workspaceUpdateRemove));

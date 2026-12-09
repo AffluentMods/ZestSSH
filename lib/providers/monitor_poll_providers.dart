@@ -230,7 +230,8 @@ bool _reachedTheSame(Connection a, Connection b) =>
     a.identityId == b.identityId &&
     a.connectViaId == b.connectViaId &&
     a.proxy == b.proxy &&
-    a.compatibilityMode == b.compatibilityMode;
+    a.compatibilityMode == b.compatibilityMode &&
+    a.networksAllowOnly == b.networksAllowOnly;
 
 class AgentlessMonitorPoller
     extends StateNotifier<Map<String, MonitorHostStatus>> {

@@ -49,6 +49,7 @@ import 'package:zestssh/router/router.dart' show routerProvider;
 import 'package:zestssh/theme/terminal_themes.dart';
 import 'package:zestssh/ui/screens/error/database_error_screen.dart';
 import 'package:zestssh/ui/screens/error/migration_error_screen.dart';
+import 'package:zestssh/services/starting_window.dart';
 import 'package:zestssh/ui/screens/error/startup_error_screen.dart';
 import 'package:zestssh/ui/widgets/broken_widget_notice.dart';
 import 'package:zestssh/services/migration_backup_service.dart';
@@ -68,6 +69,8 @@ import 'package:zestssh/services/platform_licences.dart';
 import 'package:zestssh/ui/screens/error/mac_keychain_update_screen.dart';
 import 'package:zestssh/ui/screens/error/moving_data_screen.dart';
 import 'package:zestssh/services/app_instance_lock.dart';
+import 'package:zestssh/services/crash_reports/crash_reports_start.dart';
+import 'package:zestssh/services/crash_reports/dart_crash_capture.dart';
 
 /// Global [ProviderContainer] shared between the main window and all
 /// secondary (detached terminal) windows. Because `desktop_multi_window`
@@ -154,6 +157,15 @@ void _runMainWindow() {
 
     AppLogger.init();
     AppLogger.info('ZestSSH starting');
+    // Local crash reports (docs/crash-reports.md): a Rust panic, and the app's
+    // own errors that nothing caught, are written on this device from now on,
+    // and never sent. Errors are logged and shown as before.
+    await startCrashReports();
+    PlatformDispatcher.instance.onError = (error, stack) {
+      DartCrashCapture.uncaught(error, stack);
+      // (Not handled here: the engine goes on as it did without this.)
+      return false;
+    };
     // A computer's ZestSSH holds a lock for as long as it runs; a command
     // (zestssh admin) that finds it held says to close ZestSSH first and
     // ends. The app itself starts either way (found in a code audit).
@@ -175,6 +187,7 @@ void _runMainWindow() {
     FlutterError.onError = (details) {
       final msg = details.exceptionAsString();
       AppLogger.error('Flutter error: $msg', details.exception, details.stack);
+      DartCrashCapture.flutterError(details, ignored: msg.contains('_dependents.isEmpty'));
 
       // Suppress the _dependents.isEmpty assertion - it's a benign
       // race during widget disposal and doesn't affect app behaviour.
@@ -235,6 +248,11 @@ void _runMainWindow() {
 
     final SharedPreferences rawPrefs = await systemPreferences();
 
+    // The starting window's steps (Windows: lib/services/starting_window.dart),
+    // in the language the person chose.
+    final startingWords = StartingWindow.words(rawPrefs.getString('app_locale'));
+    StartingWindow.step(startingWords.startingReadingSettings);
+
     // ── Profiles (computers; to-do 60) ──────────────────────────
     // A person's data is in a profile, and a person's settings in its database.
     // Before anything opens: a move to profiles goes as far as it can without
@@ -246,6 +264,7 @@ void _runMainWindow() {
       // there would be, and a person who ends it has it to do again. Not _show: a
       // failure still has this screen to take the place of (StartupWindow.failed).
       sayMoving: () async {
+        unawaited(WindowService.ensureVisibleForStartupError());
         runApp(MovingDataApp(language: rawPrefs.getString('app_locale')));
         await WidgetsBinding.instance.endOfFrame.timeout(const Duration(seconds: 2), onTimeout: () {});
       },
@@ -266,6 +285,8 @@ void _runMainWindow() {
           ? RedactLevel.strict
           : RedactLevel.layout
       ..enabled = bootSettings.recordingModeEnabled;
+
+    StartingWindow.step(startingWords.startingOpeningData);
 
     // ── Pre-migration backup ────────────────────────────────────
     // A copy before opening the database where opening it will upgrade it (it
@@ -674,6 +695,7 @@ void _runMainWindow() {
     }
   }, (error, stack) {
     AppLogger.error('Unhandled error', error, stack);
+    DartCrashCapture.uncaught(error, stack);
     // Before a window was shown, nothing would ever say it: the window stayed
     // blank, or the starting screen stayed for good. The app failed before its
     // window could open (its settings, its keychain, the window itself): says
@@ -689,13 +711,21 @@ final StartupWindow _startupWindow = StartupWindow(
   start: () => main([]),
   wayOut: (error) => startWayOut(error, retry: () => _startupWindow.retry()),
   // Started for a command: the terminal is told and the program ends.
+  // If startup failed before WindowService.init showed the hidden desktop
+  // window (e.g. macOS hiddenWindowAtLaunch), reveal it so the error screen is visible.
   beforeSaying: () async {
+    await WindowService.ensureVisibleForStartupError();
     if (_adminArgs != null) await endAdminWithoutData();
   },
 );
 
 /// Shows [app] as the app's window.
-void _show(Widget app) => _startupWindow.showApp(app);
+void _show(Widget app) {
+  // On a computer the window may not be shown yet (WindowService.init comes
+  // after the data opens): what the start has to say needs one to say it in.
+  unawaited(WindowService.ensureVisibleForStartupError());
+  _startupWindow.showApp(app);
+}
 
 /// What did not open goes to a folder of its own and the app starts again, deleting
 /// nothing: the way out of a move that cannot finish, whichever screen it ended on.
@@ -732,6 +762,9 @@ void _runSecondaryWindow(int windowId, List<String> args) {
   installKeychainStore();
   // Fire-and-forget: file logging will be ready shortly after
   AppLogger.init();
+  // This window's own errors that nothing caught are written as local crash
+  // reports (the native side was set up by the main window, in this process).
+  unawaited(startCrashReports(native: false));
 
   // What the main window handed this window as it opened it.
   Map<String, dynamic>? editorPayload;
@@ -811,6 +844,7 @@ void _runSecondaryWindow(int windowId, List<String> args) {
       }).catchError((Object _) {/* the main window answers the next change */}));
     }, (error, stack) {
       AppLogger.error('Screen window unhandled error', error, stack);
+      DartCrashCapture.uncaught(error, stack);
     });
     return;
   }
@@ -843,6 +877,7 @@ void _runSecondaryWindow(int windowId, List<String> args) {
       // (A text input error of a window's first frames, as below.)
       if (msg.contains('view ID is null') || msg.contains('no client is set')) return;
       AppLogger.error('Terminal window unhandled error', error, stack);
+      DartCrashCapture.uncaught(error, stack);
     });
     return;
   }
@@ -864,6 +899,7 @@ void _runSecondaryWindow(int windowId, List<String> args) {
       }).catchError((Object _) {/* the main window answers the next change */}));
     }, (error, stack) {
       AppLogger.error('Editor window unhandled error', error, stack);
+      DartCrashCapture.uncaught(error, stack);
     });
     return;
   }

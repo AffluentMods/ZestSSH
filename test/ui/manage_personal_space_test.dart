@@ -16,6 +16,8 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/sync_providers.dart';
+import 'package:zestssh/providers/tree_providers.dart';
+import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/ui/screens/tree/manage_tree_screen.dart';
 
 /// Whether the account has Juiced, as the app holds it.
@@ -42,9 +44,14 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final l10n = lookupAppLocalizations(const Locale('en'));
 
-  Future<void> show(WidgetTester tester, {required bool syncOn, bool juiced = false}) async {
+  Future<void> show(WidgetTester tester,
+      {required bool syncOn,
+      bool juiced = false,
+      bool recording = false,
+      String? renamed,
+      UserProfile user = const UserProfile(uid: 'u1', email: 'alex@example.com')}) async {
     FlutterSecureStorage.setMockInitialValues({});
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({kTreeNameOverrideKey: ?renamed});
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
@@ -56,11 +63,11 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         databaseProvider.overrideWithValue(db),
         treeDatabaseProvider.overrideWithValue(db),
-        currentUserProvider.overrideWith((_) => const UserProfile(uid: 'u1', email: 'alex@example.com')),
+        currentUserProvider.overrideWith((_) => user),
         connectionsWithDetailsProvider.overrideWith((ref) => Stream.value(const [])),
         isCloudSyncProvider.overrideWith((ref) => _Juiced(juiced)),
         syncIsActiveProvider.overrideWith((ref) async => syncOn),
-        recordingModeProvider.overrideWith((ref) => false),
+        recordingModeProvider.overrideWith((ref) => recording),
       ],
       child: const MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -127,6 +134,28 @@ void main() {
     expect(said(l10n.orchardCreateTitle) || said(l10n.joinNotReady), isTrue);
     expect(said(l10n.orchardErrorSignedOut), isFalse);
     await tester.pump(const Duration(seconds: 16));
+  });
+
+  testWidgets('recording mode: the name given, the name it is derived from and the account are masked',
+      (tester) async {
+    Redactor.instance.enabled = true;
+    addTearDown(() => Redactor.instance.enabled = false);
+    const person = UserProfile(uid: 'u1', email: 'alexandra@example.com', displayName: 'Alexandra Quill');
+    await show(tester, syncOn: false, recording: true, user: person);
+    var shown = words(tester);
+    expect(shown, isNot(contains('Alexandra')));
+    expect(shown, isNot(contains('Quill')));
+    expect(shown, isNot(contains('example.com')));
+
+    await show(tester, syncOn: false, recording: true, user: person, renamed: 'Quill Family Servers');
+    shown = words(tester);
+    expect(shown, isNot(contains('Quill')));
+    expect(shown, isNot(contains('Alexandra')));
+  });
+
+  testWidgets('recording mode off: the name given is shown as it is', (tester) async {
+    await show(tester, syncOn: false, renamed: 'Quill Family Servers');
+    expect(words(tester), contains('Quill Family Servers'));
   });
 
   test('the words: the personal space by its new name, and Juiced sold for what it is', () {

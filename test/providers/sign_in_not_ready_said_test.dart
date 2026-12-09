@@ -138,7 +138,7 @@ void main() {
           createdAt: at,
           updatedAt: at,
         ));
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     final clock = Stopwatch()..start();
     while (stateOf(id)?.status != SessionStatus.error) {
       if (clock.elapsed > const Duration(seconds: 20)) fail('it did not fail: ${stateOf(id)?.status}');

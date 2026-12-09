@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:file_picker/file_picker.dart';
@@ -11,6 +12,7 @@ import 'package:zestssh/services/session_transcript_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isMobilePlatform;
 import 'package:zestssh/utils/windows_programs.dart';
 
 /// How a save attempt ended.
@@ -75,6 +77,8 @@ class TranscriptActions {
       fileLabel: SessionTranscriptService.recordingLabel(sessionId),
       write: (path, encrypt) =>
           SessionTranscriptService.saveToPath(sessionId, path, encrypt: encrypt),
+      text: (encrypt) => SessionTranscriptService.recordingText(sessionId, encrypt: encrypt),
+      onSavedByPicker: () => SessionTranscriptService.markSaved(sessionId),
     );
   }
 
@@ -101,16 +105,30 @@ class TranscriptActions {
       write: (path, encrypt) => SessionTranscriptService.saveTextToPath(
           transcript, path,
           encrypt: encrypt),
+      text: (_) => transcript,
     );
   }
 
+  /// A test's stand-in for [isMobilePlatform]: true runs the flow as an
+  /// Android tablet or an iPad in the computer's shell does.
+  @visibleForTesting
+  static bool? debugMobile;
+
+  static bool get _mobile => debugMobile ?? isMobilePlatform;
+
   /// Ask encrypted or plain, open Save As, write through [write], then
   /// confirm with a "Show in folder" toast and a notification-centre entry.
+  /// On an Android tablet or an iPad (5.3) the save picker takes the file's
+  /// bytes and writes them itself (it refuses to open without them), so
+  /// [text] gives what to save and [write] is not used; [onSavedByPicker]
+  /// is told when it saved.
   static Future<TranscriptSaveOutcome> _saveAs(
     BuildContext context,
     WidgetRef ref, {
     required String? fileLabel,
     required Future<String?> Function(String path, bool encrypt) write,
+    required String? Function(bool encrypt) text,
+    VoidCallback? onSavedByPicker,
   }) async {
     final l10n = AppLocalizations.of(context)!;
 
@@ -120,8 +138,24 @@ class TranscriptActions {
     if (encrypt == null) return TranscriptSaveOutcome.cancelled;
     if (!context.mounted) return TranscriptSaveOutcome.cancelled;
 
+    final mobile = _mobile;
+    Uint8List? bytes;
+    if (mobile) {
+      final plain = text(encrypt);
+      if (plain == null) {
+        showTopSnackBar(context, l10n.desktopTerminalAreaNothingToSave);
+        return TranscriptSaveOutcome.failed;
+      }
+      try {
+        bytes = await SessionTranscriptService.fileBytes(plain, encrypt: encrypt);
+      } catch (e) {
+        if (!context.mounted) return TranscriptSaveOutcome.failed;
+        showTopSnackBar(context, l10n.desktopTerminalAreaSaveTranscriptError, isError: true, details: '$e');
+        return TranscriptSaveOutcome.failed;
+      }
+    }
     final initialDir =
-        await SessionTranscriptService.defaultTranscriptsDirPath();
+        mobile ? null : await SessionTranscriptService.defaultTranscriptsDirPath();
     if (!context.mounted) return TranscriptSaveOutcome.cancelled;
 
     String? targetPath;
@@ -131,6 +165,7 @@ class TranscriptActions {
         fileName: SessionTranscriptService.suggestedFileNameFor(fileLabel,
             encrypt: encrypt),
         initialDirectory: initialDir,
+        bytes: bytes,
         lockParentWindow: true,
       );
     } catch (e) {
@@ -145,7 +180,13 @@ class TranscriptActions {
     }
     if (targetPath == null) return TranscriptSaveOutcome.cancelled;
 
-    final savedPath = await write(targetPath, encrypt);
+    String? savedPath;
+    if (mobile) {
+      savedPath = targetPath;
+      onSavedByPicker?.call();
+    } else {
+      savedPath = await write(targetPath, encrypt);
+    }
     if (!context.mounted) {
       return savedPath == null
           ? TranscriptSaveOutcome.failed
@@ -171,12 +212,14 @@ class TranscriptActions {
           ? l10n.terminalExportSaved(shownPath)
           : l10n.desktopTerminalAreaSavedAsPlainText(shownPath),
       isSuccess: true,
-      actionLabel: l10n.desktopTerminalAreaShowInFolder,
+      // A tablet has no file manager to show it in.
+      actionLabel: mobile ? null : l10n.desktopTerminalAreaShowInFolder,
       // A folder that does not open is said (it was
       // swallowed).
-      onAction: () async {
-        if (await revealInFileManager(savedPath) || !context.mounted) return;
-        showTopSnackBar(context, l10n.logViewCouldNotOpenFolder, isError: true, details: savedPath);
+      onAction: mobile ? null : () async {
+        final path = savedPath!;
+        if (await revealInFileManager(path) || !context.mounted) return;
+        showTopSnackBar(context, l10n.logViewCouldNotOpenFolder, isError: true, details: path);
       },
     );
     // The toast passes; the bell keeps the path.

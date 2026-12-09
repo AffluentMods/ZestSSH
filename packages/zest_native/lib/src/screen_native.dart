@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'guarded_callables.dart';
 import 'screen_bindings.dart';
 
 /// What the native layer calls a session back with: rust/src/screen/mod.rs's event kinds, a
@@ -159,9 +160,10 @@ class ScreenTexturePixels {
         };
 
   /// The frame's tiles, at their places in a picture of the frame's size (a frame of another
-  /// size first makes the picture that size, black). False where a tile was not taken.
+  /// size first makes the picture that size, black). False where a tile was not taken, or
+  /// nothing could be: this is let go, or [frame] was freed (its pixels are memory no longer its).
   bool put(ScreenFrame frame) {
-    if (_disposed) return false;
+    if (_disposed || frame.isFreed) return false;
     var all = true;
     for (final t in frame.tiles) {
       final taken = zestTexturePutC(
@@ -288,7 +290,12 @@ abstract interface class ScreenNative {
 class RustScreenNative implements ScreenNative {
   RustScreenNative();
 
-  final _callables = <int, NativeCallable<ScreenCallbackC>>{};
+  /// Each session's callback, guarded (guarded_callables.dart): one table for every
+  /// instance, so the finalizer that ends what an isolate left lives as long as the isolate.
+  static final _callables = GuardedCallables<ScreenCallbackC>(
+    zestScreenReleaseC,
+    Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(zestScreenForgetC),
+  );
   final _buffers = <int, (Pointer<Uint8>, int)>{};
 
   @override
@@ -319,7 +326,7 @@ class RustScreenNative implements ScreenNative {
       callable.close();
       return 0;
     }
-    _callables[handle] = callable;
+    _callables.hold(handle, callable);
     return handle;
   }
 
@@ -470,5 +477,5 @@ class RustScreenNative implements ScreenNative {
   }
 
   @override
-  void release(int handle) => _callables.remove(handle)?.close();
+  void release(int handle) => _callables.release(handle);
 }

@@ -28,13 +28,11 @@ import 'package:zestssh/services/local_state_store.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 
-/// The free tier (4.0): 5 sessions open at once on a computer, 3 on a phone
-/// (tablets and Chromebooks count as phones), and a remote screen's tab takes
-/// one of them as a terminal does. Its carrier SSH host is inside the screen's
-/// session and takes none.
+/// Sessions open at once are unlimited on every plan: a free account opens as
+/// many terminals and remote screens as it likes, on a computer and on a phone.
 ///
 /// Every host here is dialled and never answers, so each session stays
-/// connecting, which holds its place as a connected one does.
+/// connecting.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final en = lookupAppLocalizations(const Locale('en'));
@@ -90,7 +88,7 @@ void main() {
         ));
   }
 
-  Future<String?> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!);
+  Future<String> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!);
 
   /// The terminals web-1 to web-6, the carrier gw, and the screens desk and
   /// lab behind it.
@@ -103,38 +101,36 @@ void main() {
     await host('s-lab', 'lab', 'localhost', protocol: 'vnc', port: 5901, via: 'h-gw');
   }
 
-  test('5 on a computer and 3 on a phone, one line to change', () {
-    expect(freeSessionLimitDesktop, 5);
-    expect(freeSessionLimitMobile, 3);
-    expect(freeSessionLimit, isDesktopPlatform ? 5 : 3);
-  });
+  int live() => container
+      .read(activeSessionsProvider)
+      .values
+      .where((s) => s.status == SessionStatus.connected || s.status == SessionStatus.connecting)
+      .length;
 
-  test('a free account: terminals and one screen up to the limit, the screen counted once (its carrier is not '
-      'a session), and the next terminal or screen refused', () async {
-    await start(isPro: false);
-    await hosts();
-    final opened = <String>[];
-    for (var i = 1; i < freeSessionLimit; i++) {
-      opened.add((await open('h$i'))!);
-    }
-    final desk = (await open('s-desk'))!;
-    opened.add(desk);
-    expect(sessions().isScreen(desk), isTrue);
-    expect(sessions().occupiedSessionSlots, freeSessionLimit);
-    if (isDesktopPlatform) expect(opened, hasLength(5), reason: '4 terminals and 1 screen');
-
-    expect(await open('h6'), isNull, reason: 'the 6th on a computer, the 4th on a phone');
-    expect(await open('s-lab'), isNull, reason: 'a screen is refused as a terminal is');
-    expect(sessions().occupiedSessionSlots, freeSessionLimit);
-    expect(dialled, isNot(contains('web-6.example.com:22')));
-
-    // Closing one frees its place at once.
-    await sessions().endSession(desk);
-    expect(await open('h6'), isNotNull);
-    for (final id in container.read(activeSessionsProvider).keys.toList()) {
-      await sessions().endSession(id);
-    }
-  });
+  for (final phone in [false, true]) {
+    test('a free account opens 12 sessions at once, terminals and screens, each with a session id '
+        '(${phone ? 'phone' : 'computer'} layout)', () async {
+      debugTouchLayout = phone;
+      addTearDown(() => debugTouchLayout = null);
+      await start(isPro: false);
+      await hosts();
+      for (var i = 7; i <= 12; i++) {
+        await host('h$i', 'web-$i', 'web-$i.example.com');
+      }
+      final opened = <String>[
+        for (var i = 1; i <= 10; i++) await open('h$i'),
+        await open('s-desk'),
+        await open('s-lab'),
+      ];
+      expect(opened.toSet(), hasLength(12));
+      expect(sessions().isScreen(opened[10]), isTrue);
+      expect(sessions().isScreen(opened[11]), isTrue);
+      expect(live(), 12);
+      for (final id in container.read(activeSessionsProvider).keys.toList()) {
+        await sessions().endSession(id);
+      }
+    });
+  }
 
   test('a workspace containing an X program reopens that screen', () async {
     await start(isPro: true);
@@ -149,7 +145,7 @@ void main() {
     }
     expect(groups.byId('seed'), isNotNull);
     final tabs = container.read(workTabsProvider.notifier);
-    final original = sessions().startXProgram(saved, XProgramTarget('xclock', 800, 600))!;
+    final original = sessions().startXProgram(saved, XProgramTarget('xclock', 800, 600));
     tabs.onSessionCreated(original);
     expect(sessions().isXProgram(original), isTrue);
     final capture = groups.captureTabs(container.read(workTabsProvider).tabs)!;
@@ -169,7 +165,7 @@ void main() {
     await host('web', 'Web', 'web.example.test');
     final saved = (await tree.connectionsDao.getById('web'))!;
     final opened = [
-      for (var i = 0; i < 12; i++) sessions().startSession(saved, allowDuplicate: true)!,
+      for (var i = 0; i < 12; i++) sessions().startSession(saved, allowDuplicate: true),
     ];
     final live = container.read(activeSessionsProvider).length;
     for (final id in opened.toSet()) {
@@ -177,20 +173,6 @@ void main() {
     }
     expect(opened.toSet(), hasLength(opened.length));
     expect(live, opened.length);
-  });
-
-  test('Squeezed: no limit, screens included', () async {
-    await start(isPro: true);
-    await hosts();
-    for (var i = 1; i <= 6; i++) {
-      expect(await open('h$i'), isNotNull);
-    }
-    expect(await open('s-desk'), isNotNull);
-    expect(await open('s-lab'), isNotNull);
-    expect(sessions().occupiedSessionSlots, 8);
-    for (final id in container.read(activeSessionsProvider).keys.toList()) {
-      await sessions().endSession(id);
-    }
   });
 }
 

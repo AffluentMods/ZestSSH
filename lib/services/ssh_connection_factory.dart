@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/networks/engine/connection_resolver.dart' show HostUnreachableException, ResolvedConnection;
 import 'package:zestssh/features/orchards/certs/team_certificate_login.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
@@ -287,7 +288,9 @@ class SshConnectionFactory {
         await _ref.read(identitiesDaoProvider).getById(identityId);
     if (identity == null) return null;
 
-    final username = identity.username;
+    // The host's own user name (5.4) stands above its key's
+    // ([signInUsername]); a network rule's is put above both by the caller.
+    final username = signInUsername(host: connection.username, key: identity.username);
     final crud = _ref.read(identityCrudProvider);
 
     // A key in a watched Crate signs in only to that Crate's hosts, in a
@@ -405,7 +408,7 @@ class SshConnectionFactory {
         try {
           final keyPair = await teamCertificateLogin(
               _ref.read(orchardServiceProvider), _ref.read(databaseProvider), identity,
-              ask: false);
+              userName: username, ask: false);
           return (username: username, password: null, keyPairs: [keyPair]);
         } catch (_) {
           return null;
@@ -419,6 +422,11 @@ class SshConnectionFactory {
       case 'passwordManager':
         // Fetched from the person's password manager, which may ask them
         // (3.0): never in the background.
+        return null;
+
+      case 'deviceKey':
+        // A key in this device's secure chip (5.3) signs only when the
+        // person approves it: never in the background.
         return null;
 
       default:

@@ -1555,6 +1555,23 @@ void main() {
 /// what a test sets, what is kept per database or client object and goes with it, a cache
 /// of a fixed computation, or a device's own state.
 const _nobodys = <String>{
+  // One device key prompt at a time (5.3): the prompt before, until it is answered; it holds no
+  // key, no host and nothing of a person.
+  'services/device_keys/device_keys.dart _lastPrompt',
+  // The AI app questions on screen in a dialog now (5.2): each only while its dialog is open,
+  // taken out as it closes, so none is put up twice; what a question holds is the dialog's, gone with it.
+  'features/mcp/widgets/mcp_dialogs.dart _inDialog',
+  // Local crash reports (docs/crash-reports.md): the device's folder, which app and system
+  // this is, the writers a report names, and which errors this run wrote. A report holds
+  // nothing of a person (its message scrubbed), and the folder is the device's, beside the
+  // profiles.
+  'services/crash_report_file.dart sources',
+  'services/crash_reports/crash_reports_start.dart current',
+  'services/crash_reports/dart_crash_capture.dart _isolatePort',
+  'services/crash_reports/dart_crash_capture.dart _written',
+  'services/crash_reports/dart_crash_capture.dart active',
+  'services/crash_reports/dart_crash_capture.dart app',
+  'services/crash_reports/dart_crash_capture.dart store',
   // Open engine textures by id, so a failed surface attach reaches its texture: each leaves as
   // its screen view is disposed, and every screen ends at a change of profile.
   'features/screens/view/screen_texture.dart _surfaces',

@@ -50,7 +50,7 @@ Search matches what ran, the host and who did it. The filters narrow the list by
 kind of thing it was (a command, a snippet, a batch, a connection, a session opened, a workflow, a script,
 a scheduled task, or anything else) and by how it ended. The line under them counts what is shown.
 
-Settings > AI apps still lists what AI apps did last; **See all in Activity** under it opens this list
+Settings > AI > AI apps still lists what AI apps did last; **See all in Activity** under it opens this list
 showing AI apps' entries.
 
 ## Where it is kept

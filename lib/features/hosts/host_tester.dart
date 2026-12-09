@@ -11,7 +11,8 @@ import 'package:zest_ssh_core/dartssh2.dart'
     show SSHClient, SSHKeyPair, SSHSocket, SSHAuthAbortError, SSHAuthFailError, SSHHostkeyError;
 import 'package:zest_native/screen.dart' show ScreenChannel;
 import 'package:zestssh/core/errors/error_codes.dart';
-import 'package:zestssh/database/database.dart' show AppDatabase, Connection;
+import 'package:zestssh/database/database.dart' show AppDatabase, Connection, Identity;
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/host_cas/host_cas.dart' show hostCertificateTrustIn;
 import 'package:zestssh/features/hosts/widgets/host_card.dart' show screenCarrierKind;
 import 'package:zestssh/features/hosts/widgets/host_network_overrides_section.dart' show EffectiveTestConfig;
@@ -44,6 +45,7 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart'
     show TestTunnel, activeSessionsProvider, connectionFailureText, hostKeyNotAcceptedText;
 import 'package:zestssh/services/jump_host_failure.dart' show JumpChainBroken, JumpHostFailure;
+import 'package:zestssh/services/device_keys/device_key_sign_in.dart';
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/ftps/ftps_session.dart' show FtpsTeamPins;
 import 'package:zestssh/services/known_hosts_service.dart' show HostKeyVerifyResult;
@@ -215,6 +217,12 @@ class HostTester {
   /// it did not go through ([went] false): a session would not go through
   /// them either (Connect via needs Squeezed), so the test went directly,
   /// and says so. Where it went through them it needs no note.
+  /// The user a test of [cfg] with the key [identity] signs in as: the one
+  /// the config itself names (a network rule's, or the host's own user name
+  /// as the form has it, 5.4), else the key's ([signInUsername]).
+  static String _testedUser(EffectiveTestConfig cfg, Identity identity) =>
+      signInUsername(networkRule: cfg.username?.trim(), key: identity.username);
+
   String _jumpNote(AppLocalizations l10n, EffectiveTestConfig cfg, {required bool went}) {
     if (cfg.jumpChain.isEmpty || went) return '';
     return ' ${l10n.connectionTestJumpDirectNote}';
@@ -424,10 +432,10 @@ class HostTester {
             try {
               keyPairs = [
                 await teamCertificateLogin(ref.read(orchardServiceProvider), ref.read(databaseProvider), identity,
-                    wait: const Duration(seconds: 5)),
+                    userName: _testedUser(cfg, identity), wait: const Duration(seconds: 5)),
               ];
             } catch (e) {
-              throw ConnectionTestSaid(teamCertificateFailureMessage(gl10n, e, identity.username), e);
+              throw ConnectionTestSaid(teamCertificateFailureMessage(gl10n, e, _testedUser(cfg, identity)), e);
             }
           } else if (identity.authMethod == 'hardwareToken') {
             // A key held by an SSH agent (the system's, 1Password's,
@@ -448,6 +456,21 @@ class HostTester {
               ];
             } on FormatException catch (e) {
               throw ConnectionTestSaid(l10n.connAgentKeyNotOnFile(label), e);
+            }
+          } else if (identity.authMethod == 'deviceKey') {
+            // A key in this device's secure chip (5.3), as a session signs
+            // with it: the person is watching the test, and approves it.
+            final label = identity.label.isNotEmpty ? identity.label : identity.username;
+            try {
+              keyPairs = [
+                deviceKeyPairFor(l10n,
+                    id: identity.id, publicKeyLine: identity.publicKeyData, host: host, keyLabel: label),
+              ];
+            } on FormatException catch (e) {
+              throw ConnectionTestSaid(l10n.deviceKeyNotReadable(label), e);
+            }
+            if (identity.passwordAfterKey) {
+              passwordAfterKey = () => _testPasswordAfterKey(identity.id, cfg);
             }
           } else if (identity.authMethod == 'passwordManager') {
             // From the person's password manager (3.0), as a
@@ -470,10 +493,9 @@ class HostTester {
       // overrides the SSH username) wins over the identity-derived one. Null
       // or empty means "no override" - keep the identity's username (or the
       // Settings' default user).
-      final overrideUsername = cfg.username?.trim();
-      if (overrideUsername != null && overrideUsername.isNotEmpty) {
-        username = overrideUsername;
-      }
+      // (The order is [signInUsername]'s; [username] is the key's by here,
+      // or the default.)
+      username = signInUsername(networkRule: cfg.username?.trim(), key: username);
 
       final knownHostsService = ref.read(knownHostsServiceProvider);
 
@@ -650,9 +672,8 @@ class HostTester {
       );
     } on TeamCertificateUnavailable catch (e) {
       stopwatch.stop();
-      final user = cfg.identityKeyId == null
-          ? ''
-          : (await ref.read(identitiesDaoProvider).getById(cfg.identityKeyId!))?.username ?? '';
+      final key = cfg.identityKeyId == null ? null : await ref.read(identitiesDaoProvider).getById(cfg.identityKeyId!);
+      final user = key == null ? (cfg.username?.trim() ?? '') : _testedUser(cfg, key);
       return HostTestResult(success: false, message: teamCertificateMessage(l10n, e, user));
     } on SSHAuthFailError catch (e) {
       stopwatch.stop();
@@ -824,7 +845,7 @@ class HostTester {
       if (keyId != null) {
         final identity = await ref.read(identitiesDaoProvider).getById(keyId);
         if (identity != null) {
-          if (username == null || username.isEmpty) username = identity.username;
+          username = _testedUser(cfg, identity);
           if (identity.authMethod == 'password') {
             password = await ref.read(identityCrudProvider).getPassword(identity.id);
           } else if (identity.authMethod == 'passwordManager') {

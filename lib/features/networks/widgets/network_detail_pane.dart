@@ -89,6 +89,7 @@ class NetworkDetailPane extends ConsumerWidget {
       derivedMatchExpression(
         controller.triggers,
         isFallback: controller.isFallback,
+        matchAll: controller.matchAll,
         displaySsid: (s) => Redactable.network(s).displayIn(ref),
       ),
     ).displayIn(ref);

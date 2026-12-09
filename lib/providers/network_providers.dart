@@ -224,16 +224,7 @@ final hostNetworkResolutionsProvider =
       networkId: net.id,
     );
 
-    // Check skip BEFORE isEmpty so a skip-only override is never mistaken
-    // for "inherits".
-    final HostNetworkStatus status;
-    if (override != null && override.skipHost == true) {
-      status = HostNetworkStatus.unreachable;
-    } else if (override == null || override.isEmpty) {
-      status = HostNetworkStatus.inherits;
-    } else {
-      status = HostNetworkStatus.overrides;
-    }
+    final status = ConnectionResolver.statusFor(host: host, override: override);
 
     ResolvedConnection? preview;
     if (status != HostNetworkStatus.unreachable) {

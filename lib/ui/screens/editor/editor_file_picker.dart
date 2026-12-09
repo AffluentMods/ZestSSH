@@ -19,6 +19,7 @@ import 'package:zestssh/providers/sftp_pins_provider.dart';
 import 'package:zestssh/providers/sftp_sessions_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/ftps/ftps_pane_file_source.dart';
+import 'package:zestssh/ui/screens/editor/editor_sftp_reconnect.dart';
 import 'package:zestssh/services/ftps/ftps_session.dart';
 import 'package:zestssh/services/session_ssh.dart';
 import 'package:zestssh/services/sftp_error_messages.dart';
@@ -104,6 +105,7 @@ class EditorPickRefused implements Exception, HasTypeName {
 List<EditorPickPlace> editorPickPlaces(WidgetRef ref, AppLocalizations l10n, EditorSource? current,
     {bool? thisComputer}) {
   final places = <EditorPickPlace>[];
+  final container = ProviderScope.containerOf(ref.context, listen: false);
   final local = const EditorHost.thisComputer().key;
   final currentFiles = current?.folderFiles;
   if (current != null && currentFiles != null && current.sibling(current.path) != null) {
@@ -188,16 +190,8 @@ List<EditorPickPlace> editorPickPlaces(WidgetRef ref, AppLocalizations l10n, Edi
           path: entry.path,
           hostLabel: label,
           host: host,
-          reconnectWith: () async {
-            final again = ref.read(sftpSessionsProvider.notifier).get(sid);
-            if (again != null && again.isOpen) return again;
-            try {
-              await service.open();
-              return service;
-            } catch (_) {
-              return null;
-            }
-          },
+          // The app's container, not a widget's ref: the tab outlives this picker.
+          reconnectWith: () => reconnectEditorSftp(container, sid, service),
         );
       },
       startFolder: ref.read(lastSftpPathsProvider).get(sid),

@@ -72,7 +72,7 @@ void main() {
   });
 
   test("a phone's settings search finds it on that page", () {
-    final found = searchPhoneSettings('default username', en);
+    final found = searchPhoneSettings('default username', en, largeScreen: false);
     expect(found.map((s) => s.page), contains(PhoneSettingsPage.terminal));
   });
 }

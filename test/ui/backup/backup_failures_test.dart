@@ -507,13 +507,13 @@ class _Data implements SyncDataService {
   final List<Map<String, dynamic>> restored = [];
 
   @override
-  Future<Map<String, dynamic>> gatherAll({bool forSync = false}) async {
+  Future<Map<String, dynamic>> gatherAll({bool forSync = false, bool withDeviceKeys = false}) async {
     if (gatherThrows != null) throw gatherThrows!;
     return const {};
   }
 
   @override
-  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false}) async {
+  Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data, {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) async {
     if (restoreThrows != null) throw restoreThrows!;
     if (restoreError != null) return SyncRestoreResult(success: false, recordsRestored: 0, error: restoreError);
     restored.add(data);

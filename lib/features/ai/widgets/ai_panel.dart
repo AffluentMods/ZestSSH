@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,21 +9,35 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/ai/ai_conversation.dart';
 import 'package:zestssh/features/ai/ai_provider.dart';
 import 'package:zestssh/features/ai/ai_settings.dart';
+import 'package:zestssh/features/mcp/mcp_in_app_mode.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/mcp/mcp_scopes.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show McpCommandBox;
-import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart' show AiLockedView, aiFailureWords;
+import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart' show mcpScopeWords, showMcpScopeDialog;
+import 'package:zestssh/features/scripting/host_scope.dart';
+import 'package:zestssh/features/ai/widgets/ai_markdown.dart';
+import 'package:zestssh/features/ai/widgets/ai_room_apps.dart';
+import 'package:zestssh/features/ai/widgets/ai_room_waiting.dart';
+import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart'
+    show aiFailureWords, aiProfileShown, aiUseProfile;
+import 'package:zestssh/features/ai/widgets/ai_window.dart'
+    show AiInItsOwnWindow, aiPopOutOfferedProvider, aiWindowProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
+import 'package:xterm/xterm.dart' show TerminalResizeHold;
+import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider;
 import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/settings_jump_provider.dart';
 import 'package:zestssh/providers/settings_providers.dart' show recordingModeProvider;
 import 'package:zestssh/router/routes.dart';
-import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse;
+import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse, isDesktopPlatform, isTouchLayout;
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show sessionIdInFront;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/ui/widgets/paste_question.dart' show pasteLineBreaks, showPasteQuestion;
+import 'package:zestssh/ui/widgets/terminal_paste.dart' show pasteTextIntoTerminal;
 import 'package:zestssh/ui/widgets/dock_panel.dart';
 import 'package:zestssh/ui/widgets/recording_masked_controller.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -46,21 +61,114 @@ final aiPanelOpenProvider = StateProvider<bool>((ref) => false);
 /// waits for a later message.
 final aiPendingSelectionProvider = StateProvider<String?>((ref) => null);
 
-/// The width of the AI dock.
+/// What is written in the panel's box and not sent yet, while a panel is on screen: the panel that
+/// takes over (the dock's moving to its window of its own, 5.3, or back) starts with it.
+final aiDraftProvider = StateProvider<String>((ref) => '');
+
+/// The width of the AI dock until the person drags its edge (5.2: it is kept, [kAiDockWidthKey]).
 const kAiDockWidth = 420.0;
 
-/// The panel as a dock beside the terminal (a computer).
-class AiDock extends ConsumerWidget {
+/// The narrowest and widest the AI dock can be dragged. However wide it was left, it never takes more
+/// than [kAiDockMaxShare] of the window, so what it sits beside keeps room.
+const kAiDockMinWidth = 340.0;
+const kAiDockMaxWidth = 900.0;
+const kAiDockMaxShare = 0.6;
+
+/// Where the AI dock's width is kept (a layout choice: Reset all settings puts it back).
+const kAiDockWidthKey = 'ai_dock_width';
+
+/// The AI dock's width as kept, within its bounds.
+final aiDockWidthProvider = StateProvider<double>((ref) {
+  final kept = ref.read(sharedPreferencesProvider).getDouble(kAiDockWidthKey) ?? kAiDockWidth;
+  return kept.clamp(kAiDockMinWidth, kAiDockMaxWidth).toDouble();
+});
+
+/// The width the dock is drawn at in a window [windowWidth] wide when [wanted] was chosen.
+double aiDockShownWidth(double wanted, double windowWidth) {
+  final most = (windowWidth * kAiDockMaxShare).clamp(0.0, kAiDockMaxWidth).toDouble();
+  return wanted.clamp(kAiDockMinWidth, kAiDockMaxWidth).clamp(0.0, most).toDouble();
+}
+
+/// The panel as a dock beside the terminal (a computer). Its left edge is a grip: dragging it makes
+/// the dock wider or narrower, and the width is kept for the next time it opens.
+class AiDock extends ConsumerStatefulWidget {
   const AiDock({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return DockPanel(
-      width: kAiDockWidth,
-      title: kInAppAiName,
-      onClose: () => ref.read(aiPanelOpenProvider.notifier).state = false,
-      headerAction: const _NewConversationButton(),
-      child: const AiPanel(),
+  ConsumerState<AiDock> createState() => _AiDockState();
+}
+
+class _AiDockState extends ConsumerState<AiDock> {
+  double? _fromX;
+  double _fromWidth = 0;
+
+  void _start(DragStartDetails d, double shown) {
+    // The terminals keep their rows and columns until the drag ends, as for the files dock: each new
+    // size lays out every line of their scrollback again.
+    if (_fromX == null) TerminalResizeHold.hold();
+    _fromX = d.globalPosition.dx;
+    _fromWidth = shown;
+  }
+
+  void _update(DragUpdateDetails d, double most) {
+    final from = _fromX;
+    if (from == null) return;
+    // The dock grows as its edge moves left, away from it.
+    final next = (_fromWidth + from - d.globalPosition.dx).clamp(kAiDockMinWidth, most < kAiDockMinWidth ? kAiDockMinWidth : most);
+    ref.read(aiDockWidthProvider.notifier).state = next.toDouble();
+  }
+
+  void _end() {
+    if (_fromX == null) return;
+    _fromX = null;
+    TerminalResizeHold.release();
+    unawaited(ref.read(sharedPreferencesProvider).setDouble(kAiDockWidthKey, ref.read(aiDockWidthProvider)));
+  }
+
+  @override
+  void dispose() {
+    if (_fromX != null) TerminalResizeHold.release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    final most = (windowWidth * kAiDockMaxShare).clamp(0.0, kAiDockMaxWidth).toDouble();
+    final shown = aiDockShownWidth(ref.watch(aiDockWidthProvider), windowWidth);
+    final inWindow = ref.watch(aiWindowProvider);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.resizeColumn,
+          child: GestureDetector(
+            key: const ValueKey('ai-dock-grip'),
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onHorizontalDragStart: (d) => _start(d, shown),
+            onHorizontalDragUpdate: (d) => _update(d, most),
+            onHorizontalDragEnd: (_) => _end(),
+            onHorizontalDragCancel: _end,
+            // A 6px hit area; the dock draws its own hairline on this edge.
+            child: const SizedBox(width: 6, height: double.infinity),
+          ),
+        ),
+        DockPanel(
+          width: shown,
+          title: kInAppAiName,
+          onClose: () => ref.read(aiPanelOpenProvider.notifier).state = false,
+          // In its window of its own (5.3), the panel's buttons are there: here only that it is, with
+          // Dock it back.
+          headerAction: inWindow
+              ? null
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (ref.watch(aiPopOutOfferedProvider)) const _PopOutButton(),
+                  const AiNewConversationButton(),
+                ]),
+          child: inWindow ? const AiInItsOwnWindow() : const AiPanel(),
+        ),
+      ],
     );
   }
 }
@@ -89,7 +197,7 @@ Future<void> showAiSheet(BuildContext context, WidgetRef ref, {String? selection
                     child: Text(kInAppAiName,
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
                   ),
-                  const _NewConversationButton(),
+                  const AiNewConversationButton(),
                   IconButton(
                     icon: Icon(LucideIcons.x, size: 18, color: AppColors.v3TextSecondary),
                     onPressed: () => Navigator.of(context, rootNavigator: true).maybePop(),
@@ -106,8 +214,22 @@ Future<void> showAiSheet(BuildContext context, WidgetRef ref, {String? selection
   );
 }
 
-class _NewConversationButton extends ConsumerWidget {
-  const _NewConversationButton();
+/// Pop out (5.3): the panel in a window of its own, which can sit on another monitor.
+class _PopOutButton extends ConsumerWidget {
+  const _PopOutButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+        key: const ValueKey('ai-pop-out'),
+        tooltip: AppLocalizations.of(context)!.aiPopOut,
+        icon: Icon(LucideIcons.externalLink, size: 16, color: AppColors.v3TextSecondary),
+        onPressed: () => unawaited(ref.read(aiWindowProvider.notifier).popOut()),
+      );
+}
+
+/// New conversation, in the panel's header (the dock's, the sheet's, its window's).
+class AiNewConversationButton extends ConsumerWidget {
+  const AiNewConversationButton({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -117,7 +239,7 @@ class _NewConversationButton extends ConsumerWidget {
       key: const ValueKey('ai-new'),
       tooltip: l10n.aiPanelNew,
       icon: Icon(LucideIcons.messageSquarePlus, size: 16, color: AppColors.v3TextSecondary),
-      onPressed: empty || !ref.watch(isProProvider)
+      onPressed: empty
           ? null
           : () {
               ref.read(aiPendingSelectionProvider.notifier).state = null;
@@ -143,6 +265,9 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   late final StateController<String?> _pendingSelection;
   bool _attachSession = false;
 
+  /// The session [_attachSession] was ticked for.
+  String? _attachSessionId;
+
   /// Whether the selection offered goes with the next message: only once the person chose it.
   bool _attachSelection = false;
 
@@ -152,20 +277,38 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     // While a panel is on screen, its questions are answered on its cards.
     _shown = ref.read(inAppQuestionsShownProvider.notifier);
     _pendingSelection = ref.read(aiPendingSelectionProvider.notifier);
+    _draft = ref.read(aiDraftProvider.notifier);
+    // What was being written in the panel this one takes over from (the dock's, moving to its window
+    // or back), kept as it is written.
+    _input.text = _draft.state;
+    _input.addListener(_keepDraft);
     WidgetsBinding.instance.addPostFrameCallback((_) => _shown.state++);
+  }
+
+  late final StateController<String> _draft;
+
+  void _keepDraft() {
+    if (_draft.state != _input.text) _draft.state = _input.text;
   }
 
   @override
   void dispose() {
     final shown = _shown;
     final pending = _pendingSelection;
+    final draft = _draft;
     Future.microtask(() {
       try {
         shown.state--;
-        // The panel closed: a selection that was offered and not sent is not kept for later.
-        pending.state = null;
+        // The last panel closed: a selection that was offered and not sent is not kept for later,
+        // nor what was being written. (A panel moving to its window or back hands them over: the
+        // other is on screen by then.)
+        if (shown.state <= 0) {
+          pending.state = null;
+          draft.state = '';
+        }
       } catch (_) {}
     });
+    _input.removeListener(_keepDraft);
     _input.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -186,12 +329,22 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     return (id: id, label: s.connectionLabel, host: Redactable.host(s.connectionLabel));
   }
 
+  /// A tool call's question is open: the conversation waits for the person, not for the AI.
+  static bool _waitsForPerson(AiChat chat) => chat.items.any((i) =>
+      i is AiToolItem && i.card.state == AiToolCardState.asking && (i.card.question?.isOpen ?? false));
+
+  /// Whether the session in front goes with the next message: ticked, and still the session it
+  /// was ticked for. It stays ticked from one message to the next; another session coming to the
+  /// front unticks it, so a terminal the person did not choose is never sent.
+  bool _sessionAttached(({String id, String label, Redactable host})? front) =>
+      _attachSession && front != null && front.id == _attachSessionId;
+
   Future<void> _send() async {
     final chat = ref.read(aiConversationProvider.notifier);
     final attached = <AiAttachment>[];
     final front = _front();
-    if (_attachSession && front != null) {
-      attached.add(AiSessionAttachment(sessionId: front.id, hostName: front.label));
+    if (_sessionAttached(front)) {
+      attached.add(AiSessionAttachment(sessionId: front!.id, hostName: front.label));
     }
     final selection = ref.read(aiPendingSelectionProvider);
     if (_attachSelection && selection != null && selection.trim().isNotEmpty) {
@@ -200,10 +353,9 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     final text = _input.text;
     if (text.trim().isEmpty && attached.isEmpty) return;
     _input.clear();
-    setState(() {
-      _attachSession = false;
-      _attachSelection = false;
-    });
+    // The session stays attached for the next message (it is asked about one host for a while);
+    // a selection was that text, sent once.
+    setState(() => _attachSelection = false);
     if (attached.any((a) => a is AiSelectionAttachment)) ref.read(aiPendingSelectionProvider.notifier).state = null;
     _toEnd();
     await chat.send(text, attached: attached);
@@ -214,7 +366,6 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     ref.maskWhileRecording([_input]);
-    if (!ref.watch(isProProvider)) return const AiLockedView();
     final settings = ref.watch(aiSettingsProvider);
     final hints = ref.watch(aiKeyHintsProvider).valueOrNull ?? const {};
     final setUp = settings.model.isNotEmpty &&
@@ -228,32 +379,121 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       if (_attachSelection) setState(() => _attachSelection = false);
     });
 
+    final tab = isDesktopPlatform ? ref.watch(aiRoomTabProvider) : AiRoomTab.chat;
     return Column(
       children: [
-        Expanded(
-          child: chat.items.isEmpty
-              ? _Empty(setUp: setUp)
-              : ListView.builder(
-                  key: const ValueKey('ai-conversation'),
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                  itemCount: chat.items.length + (chat.running ? 1 : 0),
-                  itemBuilder: (context, i) {
-                    if (i == chat.items.length) return const _Working();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _item(context, l10n, chat, chat.items[i]),
-                    );
-                  },
-                ),
-        ),
-        Container(
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.v3BorderSubtle))),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        // Which AI answers and which hosts it may use, each a press away (5.2).
+        AiRoomHeader(settings: settings),
+        // Chat and AI apps (a computer only: other AI apps reach ZestSSH there).
+        if (isDesktopPlatform) const AiRoomTabs(),
+        // Another AI app's question waiting for the person (5.2), answered with Review in its dialog.
+        const AiRoomWaiting(),
+        if (tab == AiRoomTab.apps)
+          const Expanded(child: AiRoomApps())
+        else ...[
+          Expanded(
+            child: chat.items.isEmpty
+                ? _Empty(setUp: setUp, front: front, onStarter: front == null ? null : (words) => _start(words, front))
+                : ListView.builder(
+                    key: const ValueKey('ai-conversation'),
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    // (No "working" mark under a card that waits for the person: nothing is working.)
+                    itemCount: chat.items.length + (chat.running && !_waitsForPerson(chat) ? 1 : 0),
+                    itemBuilder: (context, i) {
+                      if (i == chat.items.length) {
+                        // The model writing a tool's call (a long script is a long wait): said which.
+                        final last = chat.items.last;
+                        final tool = last is AiAnswerItem ? last.preparing : null;
+                        return _Working(label: tool == null ? null : aiToolTitle(l10n, tool));
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _item(context, l10n, chat, chat.items[i], front),
+                      );
+                    },
+                  ),
+          ),
+          _composer(context, l10n, chat, setUp, front, selection),
+        ],
+      ],
+    );
+  }
+
+  /// A starter chosen (5.2): its words in the box and the host in front ticked to go with them,
+  /// both shown; nothing is sent until the person sends it.
+  void _start(String words, ({String id, String label, Redactable host}) front) {
+    _input.text = words;
+    _input.selection = TextSelection.collapsed(offset: words.length);
+    setState(() {
+      _attachSession = true;
+      _attachSessionId = front.id;
+    });
+    _focus.requestFocus();
+  }
+
+  /// The message box (5.2): one card with what goes with the message, the text, how much of the
+  /// conversation's room is used, and Send or Stop. Enter sends on a computer (Shift+Enter is a new
+  /// line); a phone's Enter is a new line, as its keyboard says.
+  Widget _composer(BuildContext context, AppLocalizations l10n, AiChat chat, bool setUp,
+      ({String id, String label, Redactable host})? front, String? selection) {
+    final offered = selection != null && selection.trim().isNotEmpty;
+    final canType = setUp && !chat.tokenCapReached;
+    final touch = isTouchLayout;
+    final used = (chat.usage.total * 100 / kAiMaxTokensPerConversation).clamp(0, 100).floor();
+    final usage = l10n.aiPanelUsage(
+      chat.toolCallsThisTurn,
+      kAiMaxToolCallsPerTurn,
+      _count(context, chat.usage.total),
+      _count(context, kAiMaxTokensPerConversation),
+    );
+    final field = TextField(
+      key: const ValueKey('ai-input'),
+      controller: _input,
+      focusNode: _focus,
+      enabled: canType,
+      minLines: 1,
+      maxLines: 6,
+      keyboardType: TextInputType.multiline,
+      textInputAction: touch ? TextInputAction.newline : null,
+      style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: l10n.aiPanelInputHint,
+        // No line of its own in any state: the card around it is the box.
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        contentPadding: const EdgeInsets.symmetric(vertical: 6),
+      ),
+    );
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+        child: ListenableBuilder(
+          listenable: _focus,
+          builder: (context, child) => Container(
+            key: const ValueKey('ai-composer'),
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+            decoration: BoxDecoration(
+              color: AppColors.v3Surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _focus.hasFocus ? AppColors.brandOrange.withValues(alpha: 0.7) : AppColors.v3BorderSubtle,
+                width: _focus.hasFocus ? 1.5 : 1,
+              ),
+            ),
+            child: child,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (front != null || (selection != null && selection.trim().isNotEmpty))
+              if (front != null || offered) ...[
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -264,10 +504,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                         visualDensity: VisualDensity.compact,
                         avatar: Icon(LucideIcons.terminalSquare, size: 14, color: AppColors.v3TextSecondary),
                         label: Text(l10n.aiPanelAttachSession(front.host.displayIn(ref)), style: const TextStyle(fontSize: 12)),
-                        selected: _attachSession,
-                        onSelected: (v) => setState(() => _attachSession = v),
+                        selected: _sessionAttached(front),
+                        onSelected: (v) => setState(() {
+                          _attachSession = v;
+                          _attachSessionId = v ? front.id : null;
+                        }),
                       ),
-                    if (selection != null && selection.trim().isNotEmpty)
+                    if (offered)
                       FilterChip(
                         key: const ValueKey('ai-attach-selection'),
                         visualDensity: VisualDensity.compact,
@@ -278,71 +521,67 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                       ),
                   ],
                 ),
-              if (selection != null && selection.trim().isNotEmpty) ...[
-                const SizedBox(height: 6),
-                _SelectionPreview(selection),
+                if (offered) ...[
+                  const SizedBox(height: 6),
+                  _SelectionPreview(selection),
+                ],
+                const SizedBox(height: 4),
               ],
+              if (touch)
+                field
+              else
+                CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.enter): () {
+                      if (!chat.running && setUp) unawaited(_send());
+                    },
+                  },
+                  child: field,
+                ),
               const SizedBox(height: 6),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Expanded(
-                    child: CallbackShortcuts(
-                      bindings: {
-                        const SingleActivator(LogicalKeyboardKey.enter): () {
-                          if (!chat.running && setUp) unawaited(_send());
-                        },
-                      },
-                      child: TextField(
-                        key: const ValueKey('ai-input'),
-                        controller: _input,
-                        focusNode: _focus,
-                        enabled: setUp && !chat.tokenCapReached,
-                        minLines: 1,
-                        maxLines: 6,
-                        keyboardType: TextInputType.multiline,
-                        style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: l10n.aiPanelInputHint,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
+                  // How much of the conversation's room is used, and the tool calls of this message;
+                  // the whole of it in words on hover and for a screen reader.
+                  Tooltip(
+                    message: usage,
+                    child: Container(
+                      key: const ValueKey('ai-usage'),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.v3Background,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppColors.v3BorderSubtle),
+                      ),
+                      child: Text(
+                        '$used% \u00b7 ${chat.toolCallsThisTurn}/$kAiMaxToolCallsPerTurn',
+                        semanticsLabel: usage,
+                        style: TextStyle(fontSize: 11, color: AppColors.v3TextTertiary),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const Spacer(),
                   chat.running
-                      ? ZestButton(
+                      ? _RoundButton(
                           key: const ValueKey('ai-stop'),
-                          label: l10n.aiPanelStop,
                           icon: LucideIcons.square,
-                          variant: ZestButtonVariant.secondary,
+                          label: l10n.aiPanelStop,
+                          filled: false,
                           onPressed: () => ref.read(aiConversationProvider.notifier).stop(),
                         )
-                      : ZestButton(
+                      : _RoundButton(
                           key: const ValueKey('ai-send'),
+                          icon: LucideIcons.arrowUp,
                           label: l10n.aiPanelSend,
-                          icon: LucideIcons.send,
-                          variant: ZestButtonVariant.primary,
-                          onPressed: setUp && !chat.tokenCapReached ? _send : null,
+                          filled: true,
+                          onPressed: canType ? _send : null,
                         ),
                 ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                l10n.aiPanelUsage(
-                  chat.toolCallsThisTurn,
-                  kAiMaxToolCallsPerTurn,
-                  _count(context, chat.usage.total),
-                  _count(context, kAiMaxTokensPerConversation),
-                ),
-                key: const ValueKey('ai-usage'),
-                style: TextStyle(fontSize: 11, color: AppColors.v3TextTertiary),
               ),
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -356,9 +595,15 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     return out.toString();
   }
 
-  Widget _item(BuildContext context, AppLocalizations l10n, AiChat chat, AiItem item) => switch (item) {
+  Widget _item(BuildContext context, AppLocalizations l10n, AiChat chat, AiItem item,
+          ({String id, String label, Redactable host})? front) =>
+      switch (item) {
         AiUserItem() => _UserBubble(item),
-        AiAnswerItem() => _Answer(item),
+        AiAnswerItem() => _Answer(
+            item,
+            done: !(chat.running && identical(item, chat.items.last)),
+            pasteTo: front == null ? null : (id: front.id, host: front.host),
+          ),
         AiToolItem(:final card) => AiToolCardView(card: card, key: ValueKey('ai-card-${card.id}')),
         AiNoticeItem() => _Notice(item, canRetry: chat.canRetry && identical(item, chat.items.last)),
       };
@@ -408,29 +653,296 @@ class _SelectionPreview extends ConsumerWidget {
   }
 }
 
-class _Empty extends ConsumerWidget {
-  const _Empty({required this.setUp});
+/// The top of the AI room (5.2): the provider and model that answer (pressed: Settings > AI) and the
+/// hosts the in-app AI may use (pressed: the same choice as on that page). A compatible service is
+/// named by its address, masked in recording mode like a host.
+class AiRoomHeader extends ConsumerWidget {
+  const AiRoomHeader({super.key, required this.settings});
 
-  final bool setUp;
+  final AiSettings settings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.sparkles, size: 28, color: AppColors.accentInk),
-            const SizedBox(height: 12),
-            Text(
-              setUp ? l10n.aiPanelEmpty : l10n.aiPanelSetUp,
-              key: ValueKey(setUp ? 'ai-empty' : 'ai-set-up'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary),
+    final provider =
+        settings.kind.typedAddress ? Redactable.host(settings.providerName).displayIn(ref) : settings.providerName;
+    final scope = ref.watch(mcpScopesProvider)[kInAppAiName] ?? const HostScope.none();
+    final profiles = ref.watch(aiProfilesProvider);
+    // (Saved AI profiles are Squeezed's: on the free plan the pill opens Settings > AI.)
+    final several = profiles.length > 1 && ref.watch(isProProvider);
+    // A named profile by its name (the provider's is in the menu); else the provider, as before.
+    final shown = settings.profileName.isNotEmpty ? Redactable.freeText(settings.profileName).displayIn(ref) : provider;
+    final mode = ref.watch(aiPermissionModeProvider);
+    final hosts = _RoomPill(
+      key: const ValueKey('ai-room-hosts'),
+      icon: LucideIcons.network,
+      label: mcpScopeWords(l10n, scope),
+      tooltip: l10n.mcpScopeTitle(kInAppAiName),
+      onTap: () => unawaited(showMcpScopeDialog(context, ref, kInAppAiName, name: kInAppAiName)),
+    );
+    final may = Builder(
+      // (Its own context: the menu opens under the pill.)
+      builder: (pill) => _RoomPill(
+        key: const ValueKey('ai-room-mode'),
+        icon: aiModeIcon(mode),
+        label: aiModeWords(l10n, mode),
+        tooltip: l10n.aiModeTitle(kInAppAiName),
+        // Reading without asking is the one choice that asks less than before: it stands out.
+        tone: mode == AiPermissionMode.readsOnItsOwn ? AppColors.v3Warning : null,
+        onTap: () => unawaited(_modeMenu(pill, ref)),
+      ),
+    );
+    final model = Builder(
+      builder: (pill) => _RoomPill(
+        key: const ValueKey('ai-room-model'),
+        icon: LucideIcons.sparkles,
+        label: settings.model.isEmpty ? shown : '$shown · ${settings.model}',
+        tooltip: several ? l10n.aiProfileSwitchTip : l10n.aiPanelOpenSettings,
+        onTap: several
+            ? () => unawaited(_profileMenu(pill, ref, settings))
+            : () => ref.read(aiSettingsOpenerProvider)(context),
+      ),
+    );
+    // A phone or a tablet: the three as chips on one line, the room kept for the conversation.
+    if (isTouchLayout) {
+      return Container(
+        key: const ValueKey('ai-context'),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.v3BorderSubtle))),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(spacing: 6, runSpacing: 6, children: [hosts, may, model]),
+        ),
+      );
+    }
+    // A computer: what the AI may use and do, and who answers, each in words with its label.
+    return Container(
+      key: const ValueKey('ai-context'),
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+      padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+      decoration: BoxDecoration(
+        color: AppColors.v3Surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.v3BorderSubtle),
+      ),
+      child: Column(
+        children: [
+          _ContextRow(label: l10n.aiCtxHosts, child: hosts),
+          _ContextRow(label: l10n.aiCtxMay, child: may),
+          _ContextRow(label: l10n.aiModelLabel, child: model),
+        ],
+      ),
+    );
+  }
+}
+
+/// One row of the context card: its label, then its chip.
+class _ContextRow extends StatelessWidget {
+  const _ContextRow({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(children: [
+          SizedBox(
+            width: 64,
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: AppColors.v3TextTertiary)),
+          ),
+          Flexible(child: Align(alignment: AlignmentDirectional.centerStart, child: child)),
+        ]),
+      );
+}
+
+/// The words of [mode], as its chip and its menu say them.
+String aiModeWords(AppLocalizations l10n, AiPermissionMode mode) => switch (mode) {
+      AiPermissionMode.askAll => l10n.aiModeAskAll,
+      AiPermissionMode.readsOnItsOwn => l10n.aiModeReadsOnItsOwn,
+      AiPermissionMode.readOnly => l10n.aiModeReadOnly,
+    };
+
+/// What [mode] means, in a sentence.
+String aiModeMeaning(AppLocalizations l10n, AiPermissionMode mode) => switch (mode) {
+      AiPermissionMode.askAll => l10n.aiModeAskAllDesc,
+      AiPermissionMode.readsOnItsOwn => l10n.aiModeReadsOnItsOwnDesc,
+      AiPermissionMode.readOnly => l10n.aiModeReadOnlyDesc,
+    };
+
+IconData aiModeIcon(AiPermissionMode mode) => switch (mode) {
+      AiPermissionMode.askAll => LucideIcons.shieldCheck,
+      AiPermissionMode.readsOnItsOwn => LucideIcons.eye,
+      AiPermissionMode.readOnly => LucideIcons.bookOpen,
+    };
+
+/// The menu of what ZestSSH AI may do without asking (5.4): each choice with what it means, the one
+/// in use ticked. Taken at the AI's next call, a run going on too.
+Future<void> _modeMenu(BuildContext pill, WidgetRef ref) async {
+  final l10n = AppLocalizations.of(pill)!;
+  final box = pill.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(pill).context.findRenderObject() as RenderBox?;
+  if (box == null || overlay == null) return;
+  final at = box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay);
+  final now = ref.read(aiPermissionModeProvider);
+  final chosen = await showMenu<AiPermissionMode>(
+    context: pill,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
+    color: AppColors.v3Surface,
+    constraints: const BoxConstraints(maxWidth: 340),
+    items: [
+      for (final m in AiPermissionMode.values)
+        PopupMenuItem<AiPermissionMode>(
+          key: ValueKey('ai-mode-${m.name}'),
+          value: m,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(
+                width: 22,
+                child: m == now ? Icon(LucideIcons.check, size: 14, color: AppColors.v3TextPrimary) : null,
+              ),
+              Flexible(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(aiModeWords(l10n, m),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
+                  const SizedBox(height: 2),
+                  Text(aiModeMeaning(l10n, m),
+                      style: TextStyle(fontSize: 12, height: 1.35, color: AppColors.v3TextSecondary)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+    ],
+  );
+  if (chosen == null || chosen == now) return;
+  await ref.read(aiPermissionModeProvider.notifier).set(chosen);
+}
+
+/// The profile menu (5.2): every profile, the one in use ticked, and Manage profiles (Settings > AI).
+/// While an answer is being written the profiles are shown but not chosen.
+Future<void> _profileMenu(BuildContext pill, WidgetRef ref, AiSettings settings) async {
+  final l10n = AppLocalizations.of(pill)!;
+  final box = pill.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(pill).context.findRenderObject() as RenderBox?;
+  if (box == null || overlay == null) return;
+  final at = box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay);
+  final running = ref.read(aiConversationProvider).running;
+  const manage = '';
+  final style = TextStyle(fontSize: 13, color: AppColors.v3TextPrimary);
+  final chosen = await showMenu<String>(
+    context: pill,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
+    color: AppColors.v3Surface,
+    items: [
+      for (final p in ref.read(aiProfilesProvider))
+        PopupMenuItem<String>(
+          key: ValueKey('ai-room-profile-${p.id}'),
+          value: p.id,
+          enabled: !running,
+          height: 36,
+          child: Row(children: [
+            SizedBox(
+              width: 22,
+              child: p.id == settings.profileId ? Icon(LucideIcons.check, size: 14, color: AppColors.v3TextPrimary) : null,
             ),
-            if (!setUp) ...[
+            Flexible(child: Text(aiProfileShown(ref, p), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          ]),
+        ),
+      const PopupMenuDivider(height: 8),
+      PopupMenuItem<String>(
+        key: const ValueKey('ai-room-profiles-manage'),
+        value: manage,
+        height: 36,
+        child: Row(children: [
+          SizedBox(width: 22, child: Icon(LucideIcons.settings, size: 14, color: AppColors.v3TextSecondary)),
+          Text(l10n.aiProfileManage, style: style),
+        ]),
+      ),
+    ],
+  );
+  if (chosen == null || !pill.mounted) return;
+  if (chosen == manage) {
+    ref.read(aiSettingsOpenerProvider)(pill);
+  } else {
+    await aiUseProfile(pill, ref, chosen);
+  }
+}
+
+class _RoomPill extends StatelessWidget {
+  const _RoomPill({super.key, required this.icon, required this.label, required this.tooltip, required this.onTap, this.tone});
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  /// A color it is drawn in, where it says something to notice.
+  final Color? tone;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: Material(
+          color: tone == null ? AppColors.v3Background : tone!.withValues(alpha: 0.10),
+          shape: StadiumBorder(side: BorderSide(color: tone == null ? AppColors.v3BorderSubtle : tone!.withValues(alpha: 0.35))),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(9, 4, 10, 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: tone ?? AppColors.v3TextSecondary),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: tone ?? AppColors.v3TextPrimary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _Empty extends ConsumerWidget {
+  const _Empty({required this.setUp, this.front, this.onStarter});
+
+  final bool setUp;
+
+  /// The session in front, which the heading names.
+  final ({String id, String label, Redactable host})? front;
+
+  /// A starter chosen; none offered without a session in front (each is about "this server").
+  final ValueChanged<String>? onStarter;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    if (!setUp) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.sparkles, size: 28, color: AppColors.accentInk),
+              const SizedBox(height: 12),
+              Text(
+                l10n.aiPanelSetUp,
+                key: const ValueKey('ai-set-up'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary),
+              ),
               const SizedBox(height: 12),
               ZestButton(
                 key: const ValueKey('ai-open-settings'),
@@ -439,11 +951,108 @@ class _Empty extends ConsumerWidget {
                 onPressed: () => ref.read(aiSettingsOpenerProvider)(context),
               ),
             ],
+          ),
+        ),
+      );
+    }
+    final mode = ref.watch(aiPermissionModeProvider);
+    final host = front;
+    // Each starter by its place in this list (its key), shown with the error one first where the
+    // terminal in front shows an error (5.4). Read here only: nothing of the screen is sent.
+    final starters = [
+      (0, LucideIcons.activity, l10n.aiStarterSlow),
+      (1, LucideIcons.alertCircle, l10n.aiStarterError),
+      (2, LucideIcons.heartPulse, l10n.aiStarterHealth),
+    ];
+    if (host != null && aiErrorOnScreen(ref, host.id)) starters.insert(0, starters.removeAt(1));
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              host == null ? l10n.aiEmptyHeadingNone : l10n.aiEmptyHeading(host.host.displayIn(ref)),
+              key: const ValueKey('ai-empty'),
+              style: TextStyle(fontSize: 16, height: 1.3, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              aiModeMeaning(l10n, mode),
+              key: const ValueKey('ai-empty-mode'),
+              style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary),
+            ),
+            if (onStarter != null) ...[
+              const SizedBox(height: 14),
+              for (final (i, icon, words) in starters)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _Starter(key: ValueKey('ai-starter-$i'), icon: icon, words: words, onPressed: () => onStarter!(words)),
+                ),
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+/// A starter (5.4): a whole-width button with its icon; pressed, its words go in the box.
+class _Starter extends StatelessWidget {
+  const _Starter({super.key, required this.icon, required this.words, required this.onPressed});
+
+  final IconData icon;
+  final String words;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        child: Material(
+          color: AppColors.v3Surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: AppColors.v3BorderSubtle),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(children: [
+                  Icon(icon, size: 16, color: AppColors.accentInk),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(words, style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary))),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Words a terminal prints when something went wrong.
+final _errorWords = RegExp(
+  r'\b(error|errors|failed|failure|fatal|denied|refused|not found|no such file|exception|traceback|segmentation fault|panic)\b',
+  caseSensitive: false,
+);
+
+/// Whether the last lines of the terminal of session [sessionId] show an error (5.4: the error starter
+/// goes first). Looked at on this device only.
+bool aiErrorOnScreen(WidgetRef ref, String sessionId) {
+  final terminal = ref.read(activeSessionsProvider)[sessionId]?.session?.terminal;
+  if (terminal == null) return false;
+  final lines = terminal.buffer.lines;
+  // The lines up to the cursor's (the screen's rows under it are empty).
+  final end = (terminal.buffer.absoluteCursorY + 1).clamp(0, lines.length);
+  for (var i = end > 15 ? end - 15 : 0; i < end; i++) {
+    if (_errorWords.hasMatch(lines[i].getText())) return true;
+  }
+  return false;
 }
 
 /// Opens Settings > AI: a computer's Settings window on its AI page, or a phone's page (the sheet
@@ -460,15 +1069,84 @@ final aiSettingsOpenerProvider = Provider<void Function(BuildContext context)>((
     });
 
 class _Working extends StatelessWidget {
-  const _Working();
+  const _Working({this.label});
+
+  /// What the model is writing a call of, where it is.
+  final String? label;
 
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(children: [
           SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.v3AccentPrimary)),
+          if (label != null) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label!,
+                key: const ValueKey('ai-working-tool'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: AppColors.v3TextTertiary),
+              ),
+            ),
+          ],
         ]),
       );
+}
+
+/// Send or Stop: a round button in the message box, named for a screen reader and on hover.
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({super.key, required this.icon, required this.label, required this.filled, this.onPressed});
+
+  final IconData icon;
+  final String label;
+  final bool filled;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = onPressed != null;
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        enabled: on,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          shape: CircleBorder(side: filled ? BorderSide.none : BorderSide(color: AppColors.v3BorderSubtle)),
+          color: filled ? (on ? AppColors.brandOrange : AppColors.v3BorderSubtle) : AppColors.v3Background,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onPressed,
+            child: SizedBox(
+              width: 32,
+              height: 32,
+              child: Icon(icon, size: 16, color: filled ? Colors.white : AppColors.v3TextPrimary),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// [code] from an AI answer into the terminal of session [sessionId] (5.2): never with the line
+/// break that would run it, and a block of more than one line asked about first, through the app's
+/// one paste ([pasteTextIntoTerminal]: its check for dangerous commands as any paste has).
+Future<bool> aiPasteIntoSession(BuildContext context, WidgetRef ref, String sessionId, String code) async {
+  final terminal = ref.read(activeSessionsProvider)[sessionId]?.session?.terminal;
+  if (terminal == null) return false;
+  final text = code.replaceFirst(RegExp(r'[\r\n]+$'), '');
+  if (text.trim().isEmpty) return false;
+  // The paste asks where the shell would run each line as it arrives; where it would not (the
+  // shell asked for bracketed paste) a block of lines is asked about here: every block, once.
+  if (pasteLineBreaks(text) > 0 && terminal.bracketedPasteMode) {
+    if (!await showPasteQuestion(context, text, runs: false)) return false;
+  }
+  if (!context.mounted) return false;
+  return pasteTextIntoTerminal(context, ref, terminal, text);
 }
 
 class _UserBubble extends StatelessWidget {
@@ -513,19 +1191,51 @@ class _UserBubble extends StatelessWidget {
   }
 }
 
-class _Answer extends StatelessWidget {
-  const _Answer(this.item);
+class _Answer extends ConsumerStatefulWidget {
+  const _Answer(this.item, {required this.done, this.pasteTo});
 
   final AiAnswerItem item;
+
+  /// The answer is whole (Copy is offered then).
+  final bool done;
+
+  /// The session in front, where a code block's code can be pasted.
+  final ({String id, Redactable host})? pasteTo;
+
+  @override
+  ConsumerState<_Answer> createState() => _AnswerState();
+}
+
+class _AnswerState extends ConsumerState<_Answer> {
+  bool _thinkingShown = false;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final item = widget.item;
     final text = item.text.toString();
     final thinking = item.thinking.toString();
+    final pasteTo = widget.pasteTo;
+    // While the screen is recorded the answer is drawn masked, as before; else as the Markdown
+    // the AI is asked to write (code blocks with Copy, lists, links asked about before they open).
+    final masked = Redactable.freeText(text).displayIn(ref) != text;
+    final quiet = TextStyle(fontSize: 11, color: AppColors.v3TextTertiary);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Who answers (5.2).
+        if (item.model != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(children: [
+              Icon(LucideIcons.sparkles, size: 12, color: AppColors.accentInk),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(item.model!,
+                    key: const ValueKey('ai-answer-model'), maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
+              ),
+            ]),
+          ),
         if (thinking.isNotEmpty && text.isEmpty)
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(LucideIcons.brain, size: 13, color: AppColors.v3TextTertiary),
@@ -537,11 +1247,103 @@ class _Answer extends StatelessWidget {
               ),
             ),
           ]),
-        if (text.isNotEmpty)
+        // Its thinking kept once the answer comes (5.2: it went away), shown when asked for.
+        if (thinking.isNotEmpty && text.isNotEmpty) ...[
+          InkWell(
+            key: const ValueKey('ai-answer-thinking-toggle'),
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _thinkingShown = !_thinkingShown),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(LucideIcons.brain, size: 13, color: AppColors.v3TextTertiary),
+                const SizedBox(width: 6),
+                Text(l10n.aiPanelThinking, style: quiet),
+                Icon(_thinkingShown ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                    size: 13, color: AppColors.v3TextTertiary),
+              ]),
+            ),
+          ),
+          if (_thinkingShown)
+            Padding(
+              padding: const EdgeInsets.only(left: 19, top: 2, bottom: 6),
+              child: RedactedText(
+                Redactable.freeText(thinking),
+                key: const ValueKey('ai-answer-thinking'),
+                style: TextStyle(fontSize: 12, height: 1.4, fontStyle: FontStyle.italic, color: AppColors.v3TextTertiary),
+              ),
+            ),
+          const SizedBox(height: 4),
+        ],
+        if (text.isNotEmpty && masked)
           SelectionArea(
             child: RedactedText(Redactable.freeText(text), style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextPrimary)),
           ),
+        if (text.isNotEmpty && !masked)
+          AiAnswerMarkdown(
+            text,
+            key: const ValueKey('ai-answer-markdown'),
+            onPasteCode: pasteTo == null ? null : (code) => unawaited(aiPasteIntoSession(context, ref, pasteTo.id, code)),
+            pasteCodeLabel: pasteTo == null ? null : l10n.aiPanelPasteInto(pasteTo.host.displayIn(ref)),
+          ),
+        if (widget.done && text.isNotEmpty)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: IconButton(
+              key: const ValueKey('ai-answer-copy'),
+              tooltip: l10n.copy,
+              iconSize: 14,
+              visualDensity: VisualDensity.compact,
+              color: AppColors.v3TextTertiary,
+              onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+              icon: const Icon(LucideIcons.copy),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// Lets the in-app AI use the host it was refused (5.2), the person's one press: added to its chosen
+/// hosts, or, where it is let use whole groups, the hosts choice opened (a host is not added to
+/// groups). The host by its name, never masked: it is what is being allowed. Then it says that the
+/// AI can be asked again.
+class _AllowHost extends ConsumerWidget {
+  const _AllowHost(this.host);
+
+  final ({String id, String name}) host;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final scope = ref.watch(mcpScopesProvider)[kInAppAiName] ?? const HostScope.none();
+    if (scope.kind == HostScopeKind.all || (scope.kind == HostScopeKind.hosts && scope.ids.contains(host.id))) {
+      return Row(children: [
+        Icon(LucideIcons.check, size: 13, color: AppColors.success),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(l10n.aiHostAllowed(host.name),
+              key: const ValueKey('ai-host-allowed'), style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary)),
+        ),
+      ]);
+    }
+    if (scope.kind == HostScopeKind.groups) {
+      return ZestButton(
+        key: const ValueKey('ai-allow-host'),
+        label: l10n.mcpScopeChoose,
+        icon: LucideIcons.listChecks,
+        variant: ZestButtonVariant.secondary,
+        onPressed: () => unawaited(showMcpScopeDialog(context, ref, kInAppAiName, name: kInAppAiName)),
+      );
+    }
+    return ZestButton(
+      key: const ValueKey('ai-allow-host'),
+      label: l10n.aiAllowHost(kInAppAiName, host.name),
+      icon: LucideIcons.plus,
+      variant: ZestButtonVariant.secondary,
+      onPressed: () => unawaited(ref
+          .read(mcpScopesProvider.notifier)
+          .set(kInAppAiName, HostScope.hosts({...scope.ids, host.id}))),
     );
   }
 }
@@ -560,7 +1362,8 @@ String aiToolTitle(AppLocalizations l10n, String name) => switch (name) {
       _ => name,
     };
 
-/// One tool call: what it wants, its question (the MCP question, answered here), then its result.
+/// One tool call (5.4): one line of what it did (what, the command, how it ended), its result folded
+/// under it; while its question is open, the question card in its place.
 class AiToolCardView extends ConsumerStatefulWidget {
   const AiToolCardView({super.key, required this.card});
 
@@ -580,6 +1383,7 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
     final card = widget.card;
     final question = card.question;
     final asking = card.state == AiToolCardState.asking && question != null && question.isOpen && inlineQuestion(question);
+    if (asking) return _ask(context, l10n, card, question);
     final inDialog = question != null && question.isOpen && !inlineQuestion(question);
     final (icon, color, status) = switch (card.state) {
       AiToolCardState.asking => (LucideIcons.helpCircle, AppColors.v3Warning, l10n.aiToolAsking),
@@ -587,103 +1391,186 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
       AiToolCardState.done => (LucideIcons.check, AppColors.v3Success, ''),
       AiToolCardState.failed => (LucideIcons.x, AppColors.v3Error, ''),
       AiToolCardState.denied => (LucideIcons.ban, AppColors.v3TextTertiary, l10n.aiToolDenied),
+      AiToolCardState.pasted => (LucideIcons.clipboardPaste, AppColors.v3TextSecondary, l10n.aiToolPasted),
       AiToolCardState.notRun => (LucideIcons.minusCircle, AppColors.v3TextTertiary, l10n.aiToolNotRun),
     };
-    // While its question is open, the card shows what is asked about as it is, never masked: the
-    // command of the question itself (what would be typed), the host and the script by their names.
+    // A question open in a dialog shows what it asks about as it is, never masked (what the person is
+    // asked to allow); any other command is masked as a command while recording.
     final open = question != null && question.isOpen;
     final command = open && question is McpRunRequest ? question.command : card.input?['command'];
     final result = card.result;
+    final quiet = TextStyle(fontSize: 12, color: AppColors.v3TextTertiary);
+    final line = Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Row(children: [
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(aiToolTitle(l10n, card.name),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.v3TextPrimary)),
+            if (command is String && command.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: open ? _CommandLine(command) : _MaskedCommandLine(command),
+              ),
+            if (open && question.hostName.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(top: 2), child: Text(question.hostName, style: quiet)),
+            // How it ended, in words, where a mark is not enough (denied, pasted, not run, running).
+            if (status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(status, style: TextStyle(fontSize: 12, color: color)),
+              ),
+          ]),
+        ),
+        if (result != null) ...[
+          const SizedBox(width: 8),
+          Text(_open ? l10n.aiToolHideResult : l10n.aiToolShowResult,
+              style: TextStyle(fontSize: 12, color: AppColors.accentInk)),
+        ],
+      ]),
+    );
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: AppColors.v3Background,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: asking ? AppColors.v3AccentPrimary.withValues(alpha: 0.6) : AppColors.v3BorderSubtle),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.v3BorderSubtle),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(aiToolTitle(l10n, card.name),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
+          // The whole line opens and folds its result (it can be put away again).
+          if (result == null)
+            line
+          else
+            InkWell(
+              key: ValueKey(_open ? 'ai-result-hide-${card.id}' : 'ai-result-${card.id}'),
+              onTap: () => setState(() => _open = !_open),
+              child: line,
             ),
-            if (status.isNotEmpty) Text(status, style: TextStyle(fontSize: 11, color: color)),
-          ]),
-          if (question != null && question.hostName.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            open
-                ? Text(question.hostName, style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary))
-                : RedactedText(Redactable.host(question.hostName),
-                    style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary)),
-          ],
-          if (open && question is McpReadScriptRequest) ...[
-            const SizedBox(height: 4),
-            Text(question.scriptName,
-                key: ValueKey('ai-script-${card.id}'),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
-          ],
-          if (command is String) ...[
-            const SizedBox(height: 6),
-            open ? McpCommandBox(command) : _MaskedCommand(command),
-          ],
-          if (asking) ...[
-            const SizedBox(height: 8),
-            _questionBody(l10n, question),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              ZestButton(
-                key: ValueKey('ai-allow-${card.id}'),
-                label: _allowLabel(l10n, question),
-                icon: LucideIcons.check,
-                variant: ZestButtonVariant.primary,
-                onPressed: () => question.reply(true),
+          if (inDialog)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 10, 8),
+              child: Text(l10n.aiToolInDialog, style: TextStyle(fontSize: 12, color: AppColors.v3Warning)),
+            ),
+          // Refused as out of its hosts (5.2): let it use this one, with one press.
+          if (card.outOfScope != null && card.state == AiToolCardState.failed)
+            Padding(padding: const EdgeInsets.fromLTRB(32, 0, 10, 10), child: _AllowHost(card.outOfScope!)),
+          if (_open && result != null)
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 240),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: AppColors.v3Surface,
+                border: Border(top: BorderSide(color: AppColors.v3BorderSubtle)),
               ),
-              ZestButton(
-                key: ValueKey('ai-deny-${card.id}'),
-                label: l10n.mcpDeny,
-                icon: LucideIcons.x,
-                variant: ZestButtonVariant.secondary,
-                onPressed: () => question.reply(false),
-              ),
-            ]),
-          ],
-          if (inDialog) ...[
-            const SizedBox(height: 6),
-            Text(l10n.aiToolInDialog, style: TextStyle(fontSize: 12, color: AppColors.v3Warning)),
-          ],
-          if (result != null && !asking) ...[
-            const SizedBox(height: 6),
-            if (_open)
-              Container(
-                width: double.infinity,
-                constraints: const BoxConstraints(maxHeight: 220),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: AppColors.v3Surface, borderRadius: BorderRadius.circular(6)),
-                child: SingleChildScrollView(
-                  child: RedactedText(Redactable.freeText(result),
+              child: SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (command is String && !open) ...[
+                    _MaskedCommand(command),
+                    const SizedBox(height: 6),
+                  ],
+                  RedactedText(Redactable.freeText(result),
                       style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, height: 1.4, color: AppColors.v3TextSecondary)),
-                ),
-              )
-            else
-              InkWell(
-                key: ValueKey('ai-result-${card.id}'),
-                onTap: () => setState(() => _open = true),
-                child: Text(l10n.aiToolShowResult, style: TextStyle(fontSize: 12, color: AppColors.accentInk)),
+                ]),
               ),
-          ],
+            ),
         ],
       ),
     );
   }
 
+  /// The question card (5.4): what the AI asks in a heading, the host and the command as they are
+  /// (never masked: it is what is being allowed), the dangers found, and buttons that name what they
+  /// do. A command can be pasted into its terminal instead, for the person to read and run.
+  Widget _ask(BuildContext context, AppLocalizations l10n, AiToolCard card, McpRequest question) {
+    final host = question.hostName;
+    final run = question is McpRunRequest;
+    final sessionId = card.input?['session_id'];
+    final title = switch (question) {
+      McpRunRequest() => l10n.aiAskRunTitle(host),
+      McpReadRequest() => l10n.aiAskReadTitle(host),
+      McpOpenRequest() => l10n.aiAskOpenTitle(host),
+      McpReadScriptRequest(:final scriptName) => l10n.aiAskScriptTitle(scriptName),
+      _ => aiToolTitle(l10n, card.name),
+    };
+    return Container(
+      key: ValueKey('ai-ask-${card.id}'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(AppColors.v3AccentPrimary.withValues(alpha: 0.06), AppColors.v3Surface),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.v3AccentPrimary.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(LucideIcons.helpCircle, size: 15, color: AppColors.accentInk),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(title,
+                  key: question is McpReadScriptRequest ? ValueKey('ai-script-${card.id}') : null,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          _questionBody(l10n, question),
+          if (question is McpRunRequest) ...[
+            const SizedBox(height: 8),
+            McpCommandBox(question.command),
+          ],
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            ZestButton(
+              key: ValueKey('ai-allow-${card.id}'),
+              label: run ? l10n.aiAskRunOn(host) : _allowLabel(l10n, question),
+              icon: run ? LucideIcons.play : LucideIcons.check,
+              variant: ZestButtonVariant.primary,
+              onPressed: () => question.reply(true),
+            ),
+            if (run && sessionId is String)
+              ZestButton(
+                key: ValueKey('ai-paste-${card.id}'),
+                label: l10n.aiAskPasteInstead,
+                icon: LucideIcons.clipboardPaste,
+                variant: ZestButtonVariant.secondary,
+                onPressed: () => unawaited(_pasteInstead(card, question, sessionId)),
+              ),
+            ZestButton(
+              key: ValueKey('ai-deny-${card.id}'),
+              label: l10n.aiAskNotNow,
+              variant: ZestButtonVariant.ghost,
+              onPressed: () => question.reply(false),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  /// "Paste, don't run": the command into its session's terminal without Enter (the app's one paste,
+  /// with its checks), and the AI told the person has it; nothing is run. Where the paste does not
+  /// happen (the session ended, the person said no to it), the question stays.
+  Future<void> _pasteInstead(AiToolCard card, McpRunRequest question, String sessionId) async {
+    final pasted = await aiPasteIntoSession(context, ref, sessionId, question.command);
+    if (!pasted || !question.isOpen) return;
+    card.pasted = true;
+    question.reply(false);
+  }
+
   /// The question's words, as the MCP dialog says them, the host by its name (never masked: it is
   /// what is being allowed).
   Widget _questionBody(AppLocalizations l10n, McpRequest question) {
-    final style = TextStyle(fontSize: 12, height: 1.4, color: AppColors.v3TextSecondary);
+    final style = TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.v3TextSecondary);
     final host = question.hostName;
     final text = switch (question) {
       McpOpenRequest() => l10n.mcpOpenBody,
@@ -697,7 +1584,13 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
       if (dangers)
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
-          child: Text(l10n.mcpRunDanger, style: style.copyWith(color: AppColors.v3Warning, fontWeight: FontWeight.w600)),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(LucideIcons.alertTriangle, size: 13, color: AppColors.v3Warning),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(l10n.mcpRunDanger, style: style.copyWith(color: AppColors.v3Warning, fontWeight: FontWeight.w600)),
+            ),
+          ]),
         ),
       Text(text, style: style),
     ]);
@@ -708,6 +1601,31 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
         McpRunRequest() => l10n.mcpRunAllow,
         _ => l10n.mcpReadAllow,
       };
+}
+
+/// A command on one line of a tool call, as it is (a question open in a dialog).
+class _CommandLine extends StatelessWidget {
+  const _CommandLine(this.command);
+
+  final String command;
+
+  @override
+  Widget build(BuildContext context) => Text(
+        command.replaceAll(RegExp(r'\s*\n\s*'), ' '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, color: AppColors.v3TextSecondary),
+      );
+}
+
+/// A command on one line of a tool call, masked as a command while recording.
+class _MaskedCommandLine extends ConsumerWidget {
+  const _MaskedCommandLine(this.command);
+
+  final String command;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => _CommandLine(Redactable.command(command).displayIn(ref));
 }
 
 /// A command of a call that is not asking (it waits its turn, ran or was denied), drawn as the MCP

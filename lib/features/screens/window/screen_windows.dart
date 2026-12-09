@@ -64,6 +64,11 @@ class ScreenWindows {
   final _shown = <String, _Shown>{};
   Timer? _watch;
 
+  /// The screens on their way back to their tab: their window is closing,
+  /// and the tab takes the picture again once it has (its view gone from the
+  /// engine), not while both are drawn.
+  final _returning = <String, Future<void>>{};
+
   /// Whether the window showing [sessionId] is in front, by its own word
   /// ([kScreenWindowFrontMethod]): false for a screen in no window, and for
   /// a window that has not said.
@@ -73,13 +78,18 @@ class ScreenWindows {
   /// id: a tab listens and shows "in its own window" in the picture's place.
   final ValueNotifier<Set<String>> shown = ValueNotifier(const {});
 
-  bool isShown(String sessionId) => _shown.containsKey(sessionId);
+  /// Whether [sessionId] is shown in a window of its own, or its window is
+  /// still closing.
+  bool isShown(String sessionId) => _shown.containsKey(sessionId) || _returning.containsKey(sessionId);
 
   /// Opens a window of its own for [session] ([payload] names it), or brings
   /// the one it has to the front. False where there is no session to show or
   /// the window could not be opened; the screen then stays in its tab.
   Future<bool> open(ScreenSession session, ScreenWindowPayload payload, {Offset at = const Offset(120, 100)}) async {
     final sessionId = payload.sessionId;
+    // A window of it still closing: opened again once it has gone.
+    final returning = _returning[sessionId];
+    if (returning != null) await returning;
     final have = _shown[sessionId];
     if (have != null) {
       try {
@@ -90,19 +100,26 @@ class ScreenWindows {
       return true;
     }
     if (session.isClosed || session.isReader || session.handle != payload.handle) return false;
-    final int id;
+    final frame = at & openSize;
+    int? made;
     try {
-      id = await backend.createWindow(jsonEncode(<String, Object?>{
+      final id = made = await backend.createWindow(jsonEncode(<String, Object?>{
         ...payload.toJson(),
         // The new window has no settings of its own: it is handed them.
         'locale': gl10n.localeName,
         ...windowThemePayload(),
+        // Made where it is placed, at its size: placed, it sizes nothing again.
+        kOpenFrameKey: openFrameToJson(frame),
       }));
-      await backend.place(id, at & openSize, title);
+      await backend.place(id, frame, title);
     } catch (e, stack) {
       AppLogger.error('A screen window could not be opened', e, stack);
+      // A window made and then not placed goes again, the way every window
+      // goes: nothing of it is left open, drawn or listed.
+      if (made != null) await _close(made);
       return false;
     }
+    final id = made;
     // Ended while the window was being made: nothing to show in it.
     if (session.isClosed) {
       unawaited(_close(id));
@@ -133,14 +150,26 @@ class ScreenWindows {
   /// where it has none.
   Future<void> bringBack(String sessionId) async {
     final s = _shown.remove(sessionId);
-    if (s == null) return;
-    _changed();
-    // The tab's view has taken over where there is one (it was told just
-    // now); with none, nobody sees the session: it is paused and nothing is
-    // shared until a view opens.
-    ScreenSessionViews.of(s.session)
-      ..leaveClipboard(s.view)
-      ..unseenBy(s.view);
+    if (s == null) return _returning[sessionId];
+    final back = _returning[sessionId] = _bringBack(sessionId, s);
+    try {
+      await back;
+    } finally {
+      _returning.remove(sessionId);
+      // The tab is told now, once the window and its view are gone (the
+      // runner answers its close once the engine has let the view go): it
+      // takes the picture again with no other view of it still drawn.
+      _changed();
+      // The tab's view has taken over where there is one; with none, nobody
+      // sees the session: it is paused and nothing is shared until a view
+      // opens.
+      ScreenSessionViews.of(s.session)
+        ..leaveClipboard(s.view)
+        ..unseenBy(s.view);
+    }
+  }
+
+  Future<void> _bringBack(String sessionId, _Shown s) async {
     // Not waited for: nothing more is passed on from here either way, and the
     // window should not stay open for as long as a stream takes to let go.
     unawaited(s.events.cancel());
@@ -207,6 +236,11 @@ class ScreenWindows {
       _watch ??= Timer.periodic(watchEvery, (_) => unawaited(_look()));
     }
   }
+
+  /// A window was closed with its own button, where the backend hears of it
+  /// (a view of the main engine: view_windows.dart): its screen is back in
+  /// its tab now, not at the next look.
+  Future<void> windowClosed() => _look();
 
   /// A window its person closed with its own button: the screen is back in
   /// its tab.

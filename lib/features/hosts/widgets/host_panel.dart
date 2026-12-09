@@ -162,7 +162,7 @@ class HostPanel extends ConsumerWidget {
     final watchable = conn.protocol.toLowerCase() == 'ssh';
     final hostName = conn.label.isNotEmpty ? conn.label : conn.host;
     // No key chosen: the default user in Settings, as a session signs in.
-    final String user = item.identity?.username ?? ref.watch(defaultUsernameProvider);
+    final String user = item.signInUser ?? ref.watch(defaultUsernameProvider);
     // A remote screen is signed in to by no user: its card's own line, which
     // says where it listens and the host it is reached through.
     final address = ConnectionProtocol.storedIsScreen(conn.protocol)

@@ -48,6 +48,30 @@ void main() {
     expect(SyncService.debugDecryptsOffIsolate, 1);
   });
 
+  test('a payload under the encrypt threshold is sealed on the calling isolate, one over it in a worker, '
+      'and both open to the same data', () async {
+    final defaultEncryptFrom = SyncService.encryptOffIsolateFrom;
+    addTearDown(() => SyncService.encryptOffIsolateFrom = defaultEncryptFrom);
+    expect(defaultEncryptFrom, 256 * 1024);
+    SyncService.debugEncryptsOffIsolate = 0;
+
+    final small = data(3);
+    final here = await SyncService.encrypt(small, key, salt);
+    expect(SyncService.debugEncryptsOffIsolate, 0);
+
+    // A fake size: the threshold is moved under this payload's.
+    SyncService.encryptOffIsolateFrom = 0;
+    final there = await SyncService.encrypt(small, key, salt);
+    expect(SyncService.debugEncryptsOffIsolate, 1);
+
+    // The same layout (salt, nonce, tag, ciphertext of the same length), a new nonce each time.
+    expect(there.length, here.length);
+    expect(there.sublist(0, 32), salt);
+    expect(there.sublist(32, 44), isNot(here.sublist(32, 44)));
+    expect(await SyncService.decrypt(there, key), small);
+    expect(await SyncService.decrypt(here, key), small);
+  });
+
   test('in a worker, a wrong key and damaged data fail as they do on the calling isolate', () async {
     final sealed = await SyncService.encrypt(data(3), key, salt);
     Future<SyncDecryptionException> failure(Uint8List package, SecretKey k) async {

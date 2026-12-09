@@ -4,6 +4,9 @@
 
 use std::ffi::{CStr, CString, c_char};
 
+#[cfg(any(feature = "vnc", feature = "rdp", feature = "mosh", feature = "script"))]
+pub mod callback;
+pub mod crash;
 pub mod ftps;
 #[cfg(feature = "mosh")]
 pub mod mosh;
@@ -26,6 +29,18 @@ const VERSION: &str = concat!("zest_native ", env!("CARGO_PKG_VERSION"), "\0");
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_native_version() -> *const c_char {
     VERSION.as_ptr().cast()
+}
+
+/// Local crash reports (crash.rs, docs/crash-reports.md): the library's panics are written from
+/// now on to [folder], naming the app as [app] ("5.0.1+327") and the system as [os]. 1 when set
+/// up, 0 when a string is missing or not UTF-8. Nothing is sent anywhere.
+///
+/// # Safety
+/// Each pointer is null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_crash_reports_install(folder: *const c_char, app: *const c_char, os: *const c_char) -> i32 {
+    // SAFETY: the caller's promise, passed on.
+    unsafe { crash::install_c(folder, app, os) }
 }
 
 /// A new FTPS handle, not connected yet: a number other than 0.
@@ -111,13 +126,13 @@ pub unsafe extern "C" fn zest_vnc_probe(request: *const c_char) -> *mut c_char {
 /// Remote screens (4.0, feature "vnc" or "rdp"): starts a session from a JSON request
 /// (screen::OpenRequest) whose engine reads what [zest_screen_feed] gets and writes through
 /// [callback] (kind SEND). Returns its handle, or 0 when the request is wrong. Every session ends
-/// with a CLOSED callback, its last; [zest_screen_close] must be called, and CLOSED have come,
-/// before [callback] goes. The request holds the password: the caller wipes its copy once this
-/// returns.
+/// with a CLOSED callback, its last; [zest_screen_close] must be called, and CLOSED have come or
+/// [zest_screen_release] have returned, before [callback] goes. The request holds the password:
+/// the caller wipes its copy once this returns.
 ///
 /// # Safety
 /// [request] must be a valid NUL-terminated string; [callback] must stay callable from any thread
-/// until the session's CLOSED callback came.
+/// until the session's CLOSED callback came or [zest_screen_release] returned.
 #[cfg(any(feature = "vnc", feature = "rdp"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zest_screen_open(request: *const c_char, callback: screen::Callback) -> u64 {
@@ -502,7 +517,8 @@ pub extern "C" fn zest_texture_free(id: u64) {
 /// its user data a texture's number: the app's runner registers it with that number.
 ///
 /// # Safety
-/// Called by one engine's raster thread, as the engine calls such a callback.
+/// What it returns is read only until its release callback is called, once, as an engine does
+/// with such a callback. A call while what it lent last is still out returns null.
 #[cfg(any(feature = "vnc", feature = "rdp"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zest_texture_pixel_buffer(
@@ -636,6 +652,22 @@ pub extern "C" fn zest_screen_close(handle: u64) {
     screen::close(handle)
 }
 
+/// The caller is done with session [handle]'s callback: nothing calls it from now on. Returns once
+/// no call to it is under way; the callback may go then.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_release(handle: u64) {
+    screen::release(handle)
+}
+
+/// A Dart `NativeFinalizer`'s: the isolate that made session [token]'s callback (its handle, as a
+/// pointer's address) is gone. Nothing calls the callback again, and the session ends.
+#[cfg(any(feature = "vnc", feature = "rdp"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_screen_forget(token: *mut std::ffi::c_void) {
+    screen::forget(token as usize as u64)
+}
+
 /// Ends every screen session there is, as [zest_screen_close] ends one: for a runner whose
 /// engine is going while the process stays (Android's activity destroyed under a running
 /// service), when nothing is left that could end them one by one. Returns how many it ended.
@@ -648,7 +680,8 @@ pub extern "C" fn zest_screen_close_all() -> u32 {
 /// Mosh (4.0, feature "mosh"): starts a session from a JSON request (mosh::OpenRequest: the
 /// server's addresses, the port and key mosh-server printed, the terminal's size) on a thread of
 /// its own. Returns its handle, or 0 when the request is wrong. Everything later comes through
-/// [callback] (mosh::event), CLOSED last; [zest_mosh_close] must be called, and CLOSED have come,
+/// [callback] (mosh::event), CLOSED last; [zest_mosh_close] must be called, and CLOSED have come
+/// (or [zest_mosh_release] have returned),
 /// before [callback] goes. The request holds the session key: the caller wipes its copy once
 /// this returns.
 ///
@@ -696,6 +729,22 @@ pub extern "C" fn zest_mosh_resize(handle: u64, cols: u32, rows: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_mosh_close(handle: u64) {
     mosh::close(handle)
+}
+
+/// The caller is done with Mosh session [handle]'s callback: nothing calls it from now on.
+/// Returns once no call to it is under way; the callback may go then.
+#[cfg(feature = "mosh")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_mosh_release(handle: u64) {
+    mosh::release(handle)
+}
+
+/// A Dart `NativeFinalizer`'s: the isolate that made Mosh session [token]'s callback (its handle,
+/// as a pointer's address) is gone. Nothing calls the callback again, and the session ends.
+#[cfg(feature = "mosh")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_mosh_forget(token: *mut std::ffi::c_void) {
+    mosh::forget(token as usize as u64)
 }
 
 /// Frees bytes a Mosh callback handed over.
@@ -762,6 +811,22 @@ pub extern "C" fn zest_script_stop(handle: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_script_abandon(handle: u64) -> i32 {
     script::abandon(handle).map_or(-1, |n| n.min(i32::MAX as usize) as i32)
+}
+
+/// The caller is done with run [handle]'s callback: nothing calls it from now on. Returns once no
+/// call to it is under way; the callback may go then.
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_script_release(handle: u64) {
+    script::release(handle)
+}
+
+/// A Dart `NativeFinalizer`'s: the isolate that made run [token]'s callback (its handle, as a
+/// pointer's address) is gone. Nothing calls the callback again, and the run is stopped.
+#[cfg(feature = "script")]
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_script_forget(token: *mut std::ffi::c_void) {
+    script::forget(token as usize as u64)
 }
 
 /// Frees bytes a script callback handed over.

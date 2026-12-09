@@ -147,7 +147,7 @@ void main() {
       );
 
   Future<String> connected(Connection host) async {
-    final id = sessions.startSession(host, allowDuplicate: true)!;
+    final id = sessions.startSession(host, allowDuplicate: true);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected, what: 'connected');
     return id;
   }
@@ -156,7 +156,7 @@ void main() {
   Future<void> declined(Connection host) async {
     answer = false;
     final before = asked.length;
-    final id = sessions.startSession(host, allowDuplicate: true)!;
+    final id = sessions.startSession(host, allowDuplicate: true);
     await until(() => asked.length > before, what: 'the question');
     await until(() => container.read(activeSessionsProvider)[id]?.status != SessionStatus.connecting, what: 'ended');
     await pumpEventQueue();
@@ -246,7 +246,7 @@ void main() {
 
   test('with nobody there it asks nothing and runs nothing', () async {
     final host = await arrived('h1', startup: 'uptime');
-    final id = sessions.startSession(host, unattended: true)!;
+    final id = sessions.startSession(host, unattended: true);
     await until(() => container.read(activeSessionsProvider)[id]?.status != SessionStatus.connecting, what: 'ended');
     await pumpEventQueue();
     expect(asked, isEmpty);

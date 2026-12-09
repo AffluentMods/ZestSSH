@@ -6,6 +6,8 @@ import 'package:zestssh/core/models/host_icon_limits.dart';
 import 'package:zestssh/core/models/shared_pins.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
 import 'package:zestssh/models/enums.dart';
@@ -73,8 +75,11 @@ class OrchardItemStore {
   /// set on a VNC host only; a team host's shared SFTP bookmarks, 4.0, set
   /// only where a member shared one). A record that leaves one out clears it.
   static const writtenOnlyWhenSet = <String, Set<String>>{
-    // Logon actions (5.0) as well.
-    'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions'},
+    // Logon actions (5.0) as well, a host's own user name, its other
+    // sign-ins with the users they name, and network allow-list mode (5.4).
+    'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions', 'username', 'sign_ins', 'networks_allow_only'},
+    // A network's AND/OR match mode (5.4).
+    'networks': {'match_all'},
     // A network rule's proxy (5.0).
     'host_network_overrides': {'proxy'},
   };
@@ -218,6 +223,16 @@ class OrchardItemStore {
       // wherever it says), nor the tick that lets one go over Telnet. Each
       // member's device asks before they first run there, and after a change.
       if (host.containsKey('logon_actions')) host['logon_actions'] = LogonActions.forTeam(host['logon_actions']);
+      // The user the host signs in as (5.4), as a name within its bounds:
+      // anything else (too long, a control character, not a text) is
+      // dropped and the host kept, signing in as its key's user.
+      if (host.containsKey('username')) host['username'] = sanitizeHostUsername(host['username']);
+      // Its other sign-ins with the users they name (5.4), as a list within
+      // its bounds: anything else is dropped and the host kept, its other
+      // keys (host_accounts) each signing in as their own user. A key the
+      // list names that is not among them is no sign-in (readOtherSignIns),
+      // so a record gives a host no key its rows do not show.
+      if (host.containsKey('sign_ins')) host['sign_ins'] = hostSignInsColumn(host['sign_ins']);
     }
     // A network's "Reach via" host (bring_up_vpn) is a way to the hosts of
     // its own vault [crateId]: one that names a host this device holds in

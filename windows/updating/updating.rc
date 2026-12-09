@@ -1,0 +1,7 @@
+// zestssh_updating.exe: the app's icon (the window draws it at its top left).
+// Its manifest (each monitor's scale) is updating.exe.manifest, embedded by
+// the build.
+#include <winres.h>
+#include "../runner/resource.h"
+
+IDI_APP_ICON ICON "../runner/resources/app_icon.ico"

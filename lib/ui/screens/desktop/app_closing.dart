@@ -158,21 +158,16 @@ Future<void> saveOpenTabs(
 /// A host that is gone ([hostOf] null) leaves its pane, the split it was in
 /// giving its room to the other side; an empty place stays one; a tab left
 /// with no session is not among [tabs], and the tabs after it still open.
-/// Each tab comes with its [index] in [snapshots]. Where [start] gives no
-/// session (the plan's session limit) nothing more is started, what opened
-/// stays, and [limitReached] says so.
-Future<({List<({int index, PaneNode tree})> tabs, bool limitReached})> openKeptTabs(
+/// Each tab comes with its [index] in [snapshots].
+Future<List<({int index, PaneNode tree})>> openKeptTabs(
   List<TabSnapshot> snapshots, {
   required Future<Connection?> Function(String connectionId) hostOf,
-  required String? Function(Connection host, SessionLaunch? launch) start,
+  required String Function(Connection host, SessionLaunch? launch) start,
   void Function(String sessionId, SftpPanePaths paths)? seedPaths,
 }) async {
-  var limitReached = false;
-
   Future<PaneNode?> walk(PaneNode node, TabSnapshot snap) async {
     if (node is PaneLeaf) {
       if (node.isPlaceholder) return PaneLeaf.placeholder(type: node.type);
-      if (limitReached) return null;
       final launches = [...?snap.launches[node.id]];
       SessionLaunch? launchFor(String cid) {
         final at = launches.indexWhere((l) => l.host == cid);
@@ -186,12 +181,7 @@ Future<({List<({int index, PaneNode tree})> tabs, bool limitReached})> openKeptT
         final launch = launchFor(cid);
         final conn = await hostOf(cid);
         if (conn == null) continue;
-        final sid = start(conn, launch);
-        if (sid == null) {
-          limitReached = true;
-          break;
-        }
-        sids.add(sid);
+        sids.add(start(conn, launch));
       }
       if (sids.isEmpty) return null;
       final paths = snap.panePaths[node.id];
@@ -209,12 +199,12 @@ Future<({List<({int index, PaneNode tree})> tabs, bool limitReached})> openKeptT
   }
 
   final out = <({int index, PaneNode tree})>[];
-  for (var i = 0; i < snapshots.length && !limitReached; i++) {
+  for (var i = 0; i < snapshots.length; i++) {
     final tree = await walk(snapshots[i].paneTreeOfConnIds, snapshots[i]);
     if (tree == null || tree.allLeaves.every((l) => l.isPlaceholder)) continue;
     out.add((index: i, tree: tree));
   }
-  return (tabs: out, limitReached: limitReached);
+  return out;
 }
 
 /// Held remote deletes made as the app quits, with a hard 5s limit so a stalled

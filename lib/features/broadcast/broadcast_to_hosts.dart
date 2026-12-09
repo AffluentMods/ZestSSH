@@ -9,11 +9,9 @@ import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/broadcast_provider.dart';
 import 'package:zestssh/providers/connection_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart' show confirmUnencryptedConnection;
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
 
@@ -27,30 +25,24 @@ import 'package:zestssh/ui/widgets/zest_sheet.dart';
 
 /// What "Broadcast to hosts" made: the tab, and whether the plan's limit
 /// kept some of the hosts from opening.
-typedef BroadcastOpened = ({String? tabId, int opened, bool limited});
+typedef BroadcastOpened = ({String? tabId, int opened});
 
 /// Opens [hosts] for typing into all at once: each one's session (a host
 /// that is open already is not opened twice), together in one tab in its
-/// grid, in front, broadcasting. A free plan opens as many new ones as it
-/// allows, in the order given, and says the rest were kept back
-/// ([limited]); hosts that are open already are gathered all the same.
+/// grid, in front, broadcasting; hosts that are open already are gathered
+/// all the same.
 BroadcastOpened openForBroadcast(WidgetRef ref, List<Connection> hosts) {
   final sessions = ref.read(activeSessionsProvider.notifier);
   final tabs = ref.read(workTabsProvider.notifier);
   final ids = <String>[];
-  var limited = false;
   for (final host in hosts) {
     final id = sessions.startSession(host);
-    if (id == null) {
-      limited = true;
-      continue;
-    }
     tabs.onSessionCreated(id);
     ids.add(id);
   }
   final tab = tabs.gatherInTab(ids);
   if (tab != null) ref.read(broadcastModeProvider.notifier).startTab(tab);
-  return (tabId: tab, opened: ids.length, limited: limited);
+  return (tabId: tab, opened: ids.length);
 }
 
 /// Opens "Broadcast to hosts" and, once hosts are picked, opens them for
@@ -79,18 +71,9 @@ Future<BroadcastOpened?> showBroadcastToHosts(BuildContext context, WidgetRef re
 }
 
 /// "Broadcast to hosts" from start to end: the hosts are picked, opened and
-/// shown together, typing to all; a plan that let only some of them open
-/// says so.
+/// shown together, typing to all.
 Future<void> broadcastToHostsFlow(BuildContext context, WidgetRef ref, {Set<String> preselected = const {}}) async {
-  final opened = await showBroadcastToHosts(context, ref, preselected: preselected);
-  if (opened == null || !context.mounted) return;
-  if (opened.limited) {
-    showTopSnackBar(
-      context,
-      AppLocalizations.of(context)!.desktopShellFreeTierLimit(freeSessionLimit),
-      isError: true,
-    );
-  }
+  await showBroadcastToHosts(context, ref, preselected: preselected);
 }
 
 /// The fewest hosts a broadcast is for.
@@ -117,23 +100,12 @@ class _BroadcastToHostsDialogState extends ConsumerState<BroadcastToHostsDialog>
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final all = ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[];
-    final sessions = ref.watch(activeSessionsProvider);
-    final isPro = ref.watch(isProProvider);
 
     // (Not a host that cannot be ticked, whatever handed it over.)
     final picked = [
       for (final c in all)
         if (_picked.contains(c.connection.id) && noTerminalReason(c.connection, l10n) == null) c.connection,
     ];
-    final openHere = {
-      for (final s in sessions.values)
-        if (s.status == SessionStatus.connected || s.status == SessionStatus.connecting) s.connectionId,
-    };
-    // A free plan opens [freeSessionLimit] at once; a host open already
-    // takes no new place.
-    final newOnes = picked.where((c) => !openHere.contains(c.id)).length;
-    final room = freeSessionLimit - ref.read(activeSessionsProvider.notifier).occupiedSessionSlots;
-    final overLimit = !isPro && newOnes > room;
     final enough = picked.length >= kBroadcastFewestHosts;
     // A phone's sheet scrolls as one, the keyboard taking the height of a list
     // of its own.
@@ -159,21 +131,7 @@ class _BroadcastToHostsDialogState extends ConsumerState<BroadcastToHostsDialog>
         children: [
           if (sheet) checklist else Flexible(child: checklist),
           const SizedBox(height: 8),
-          if (overLimit)
-            Row(
-              key: const ValueKey('broadcast-hosts-limit'),
-              children: [
-                Icon(LucideIcons.info, size: 14, color: ZestColors.statusWarning),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.broadcastToHostsLimit(freeSessionLimit),
-                    style: TextStyle(fontSize: 12, color: ZestColors.statusWarning),
-                  ),
-                ),
-              ],
-            )
-          else if (!enough)
+          if (!enough)
             Text(
               l10n.broadcastToHostsPickTwo,
               style: TextStyle(fontSize: 12, color: ZestColors.textTertiary),
@@ -183,7 +141,7 @@ class _BroadcastToHostsDialogState extends ConsumerState<BroadcastToHostsDialog>
       primaryAction: (
         label: l10n.broadcastToHostsOpen(picked.length),
         icon: LucideIcons.radio,
-        onPressed: enough && !overLimit ? () => Navigator.of(context).pop(picked) : null,
+        onPressed: enough ? () => Navigator.of(context).pop(picked) : null,
       ),
       secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
     );

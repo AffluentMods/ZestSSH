@@ -3372,6 +3372,7 @@ curve25519-dalek
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -5954,6 +5955,9 @@ What changed against 0.12.0, and nothing else:
     its own decoder, and the licensing header's "invalid security header flags" ended the
     connection before the session opened (IronRDP issue #1629). Upstream IronRDP's own fix,
     905c28b3a4 (#2128), line for line.
+  - src/connection_activation.rs: GeneralExtraFlags::LONG_CREDENTIALS_SUPPORTED is set in the
+    client Confirm Active General capability set. Without it, Windows Server 2012 logs on to a
+    black screen. Upstream IronRDP's fix, be86727bce.
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - Long dashes in src/lib.rs are plain hyphens: this repository keeps none. No code changed by it.
@@ -9693,6 +9697,29 @@ What changed against 0.14.0, and nothing else:
     JS_DefinePropertyValueInt64, JS_DeletePropertyInt64) ask the handler too, so fill over an
     object whose prototype is a typed array (a write there stores nothing, so the loop costs no
     memory) ends at Stop and the time limit. Each change is marked "ZestSSH" in a comment. Nothing else in quickjs/ was changed.
+  - quickjs/ (26 November 2026, after a review of 5.0): Stop and the time limit were seen only when
+    the interrupt handler was next asked, once in 10,000 jumps and calls however long each took (a
+    loop of calls on a large string ran for minutes past both), and two native loops never asked it.
+    Changed: JS_INTERRUPT_COUNTER_INIT is 100 (was 10000); JSRuntime holds two byte pointers,
+    zest_stop_now and zest_time_up, set by the new JS_SetZestPollFlags (declared in quickjs.h) and
+    read by js_poll_interrupts, which asks the handler at once while either byte is not zero
+    (zest_native sets one at Stop and the other from a thread when the run's time is up); the Proxy
+    ownKeys trap's duplicate check and its check of the target's keys (js_proxy_get_own_property_names,
+    each key against all before it) ask the handler at every key; js_string_normalize throws
+    "out of memory" where unicode_normalize failed (it returned an exception with no value).
+    libunicode.c: sort_cc sorts a run of more than ZEST_SORT_CC_INSERTION_MAX (32) combining marks
+    with zest_sort_cc_run, a stable counting sort by combining class in time as long as the run (the
+    insertion sort took time squared on a run out of order, with no poll: String.prototype.normalize
+    and localeCompare of a few megabytes held a run for hours); a shorter run is sorted as before.
+    sort_cc takes the allocator and returns -1 where memory ran out, which unicode_normalize gives
+    as its failure. Each change is marked "ZestSSH".
+    Later: the two poll bytes are Rust AtomicBools written by other threads, and the plain
+    volatile read of them was a data race in C's terms. quickjs.c now reads them with a relaxed
+    atomic load through zest_poll_flag_load (and the type zest_poll_flag_t), defined beside
+    quickjs-c-atomics.h's include: C11 atomic_load_explicit where that header gives C11 atomics
+    (MSVC through build.rs's /experimental:c11atomics, clang, GCC 4.9 and later), the
+    __atomic_load_n builtin where it falls back to GCC's builtins, and the volatile read only
+    where a compiler has neither. Marked "ZestSSH".
   - build.rs (the same day): one line, `cargo:rerun-if-changed=quickjs`, so that a change to the C
     sources compiles them again (the crate's build script names only environment variables, so a
     build kept the C it had compiled before).

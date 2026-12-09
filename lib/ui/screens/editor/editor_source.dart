@@ -241,6 +241,9 @@ class SftpEditorSource extends EditorSource {
 
   @override
   Future<void> write(Uint8List bytes) async {
+    // A file service closed under the tab (the files screen it came from
+    // closed it as it went): one try at a live one before the save fails.
+    if (!_service.isOpen) await reconnect();
     await _service.uploadFile(path, bytes);
     onSaved?.call();
   }
@@ -277,7 +280,12 @@ class SftpEditorSource extends EditorSource {
   @override
   Future<bool> reconnect() async {
     if (_service.isOpen) return true;
-    final fresh = await reconnectWith?.call();
+    SftpService? fresh;
+    try {
+      fresh = await reconnectWith?.call();
+    } catch (_) {
+      // A reconnect that throws is a reconnect that failed: the tab says so.
+    }
     if (fresh != null && fresh.isOpen) _service = fresh;
     return _service.isOpen;
   }

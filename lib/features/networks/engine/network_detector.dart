@@ -83,10 +83,19 @@ class NetworkDetector {
   bool matches(Network net, NetworkState state) =>
       matchingTrigger(net, state) != null;
 
-  /// The FIRST trigger of [net] that matches [state], or null if none do.
-  /// Drives both [matches] and the why-matched [NetworkMatch.reason].
+  /// The winning trigger of [net] for [state], or null if [net] does not match.
+  /// When [net.matchAll] is true (and not a fallback), every trigger must match
+  /// and the first trigger is returned as the representative reason. Otherwise
+  /// the first matching trigger wins (OR).
   @visibleForTesting
   NetworkTrigger? matchingTrigger(Network net, NetworkState state) {
+    if (net.triggers.isEmpty) return null;
+    if (net.matchAll && !net.isFallback) {
+      for (final t in net.triggers) {
+        if (!_triggerMatches(t, state)) return null;
+      }
+      return net.triggers.first;
+    }
     for (final t in net.triggers) {
       if (_triggerMatches(t, state)) return t;
     }
@@ -170,24 +179,67 @@ Set<String> shadowedNetworkIds(List<Network> networksInOrder) {
       dead.add(net.id);
       continue;
     }
-    final everyTriggerCovered = net.triggers.every(
-      (t) => _triggerCoveredByEarlier(t, networksInOrder, i),
-    );
-    if (everyTriggerCovered) dead.add(net.id);
+    if (net.matchAll) {
+      // Every trigger of [net] holds simultaneously whenever [net] matches.
+      // Any single earlier network guaranteed to match under that conjunction
+      // shadows [net].
+      final shadowed = _coveredByAnyEarlierAll(net.triggers, networksInOrder, i);
+      if (shadowed) dead.add(net.id);
+    } else {
+      final everyTriggerCovered = net.triggers.every(
+        (t) => _triggerCoveredByEarlier(t, networksInOrder, i),
+      );
+      if (everyTriggerCovered) dead.add(net.id);
+    }
   }
   return dead;
 }
 
-/// True if [t] is covered by any trigger on a network positioned before
-/// [uptoIndex] in evaluation order.
+/// True if some earlier network always matches whenever all [targetTriggers]
+/// match simultaneously.
+bool _coveredByAnyEarlierAll(
+  List<NetworkTrigger> targetTriggers,
+  List<Network> networks,
+  int uptoIndex,
+) {
+  for (var j = 0; j < uptoIndex; j++) {
+    final earlier = networks[j];
+    if (earlier.triggers.isEmpty) continue;
+    if (earlier.matchAll && !earlier.isFallback) {
+      // An earlier AND network matches whenever each of its own triggers is
+      // implied by at least one trigger in [targetTriggers].
+      final allImplied = earlier.triggers.every(
+        (e) => targetTriggers.any((t) => _triggerCovers(e, t)),
+      );
+      if (allImplied) return true;
+    } else {
+      // An earlier OR network matches whenever any of its triggers is implied
+      // by any trigger in [targetTriggers].
+      final anyImplied = earlier.triggers.any(
+        (e) => targetTriggers.any((t) => _triggerCovers(e, t)),
+      );
+      if (anyImplied) return true;
+    }
+  }
+  return false;
+}
+
+/// True if [t] is covered by any network positioned before [uptoIndex] in
+/// evaluation order.
 bool _triggerCoveredByEarlier(
   NetworkTrigger t,
   List<Network> networks,
   int uptoIndex,
 ) {
   for (var j = 0; j < uptoIndex; j++) {
-    for (final earlier in networks[j].triggers) {
-      if (_triggerCovers(earlier, t)) return true;
+    final earlier = networks[j];
+    if (earlier.triggers.isEmpty) continue;
+    if (earlier.matchAll && !earlier.isFallback) {
+      if (earlier.triggers.every((e) => _triggerCovers(e, t))) return true;
+    } else {
+      for (final e in earlier.triggers) {
+        if (_triggerCovers(e, t)) return true;
+      }
     }
   }
   return false;

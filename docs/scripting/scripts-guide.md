@@ -308,7 +308,7 @@ it never runs with the step left out.
 
 ## AI apps
 
-With Settings > AI apps > "Let AI apps use ZestSSH" on, an AI app on your computer (Claude Code, Cursor,
+With Settings > AI > AI apps > "Let AI apps use ZestSSH" on, an AI app on your computer (Claude Code, Cursor,
 VS Code and others) can list your hosts, open sessions you can see, read them and run commands, each
 step asked of you as the reference describes.
 

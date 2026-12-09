@@ -37,6 +37,12 @@ final Map<ShortcutAction, ShortcutKey> defaultShortcutBindings = {
   ShortcutAction.toggleFullscreen: ShortcutKey(
     keyId: LogicalKeyboardKey.f11.keyId,
   ),
+  // Shift+F11 next to F11's fullscreen (the macOS View menu also offers
+  // Ctrl+Cmd+Shift+F beside Ctrl+Cmd+F).
+  ShortcutAction.toggleFocusMode: ShortcutKey(
+    keyId: LogicalKeyboardKey.f11.keyId,
+    shift: true,
+  ),
   // Only where the keyboard is not in a terminal: there F1 is the program's
   // own (mc's and htop's help), as every key is.
   ShortcutAction.supportHub: ShortcutKey(

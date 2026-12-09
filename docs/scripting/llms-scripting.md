@@ -22,7 +22,7 @@
   step runs only on hosts whose key allows unattended runs, and anything off its approved plan (a line
   it does not type, or its lines in another order) is refused; so is any command the dangerous command check flags, unless the person ticked "Let these
   run when nobody is there" when they approved the plan.
-- The person's own AI app can use ZestSSH through MCP (Settings > AI apps, on this computer only, with
+- The person's own AI app can use ZestSSH through MCP (Settings > AI > AI apps, on this computer only, with
   an access token): list hosts, list and open sessions, read a session's output, run a command. Opening a
   host is asked once per host, reading once per session, and every command every time.
 - Through MCP the person's AI app can also list their scripts (list_scripts: names and descriptions,
@@ -47,7 +47,7 @@
   on reads ******** to the script, and wherever the host prints it later a read or a waitFor gets ********
   in its place (a host can print it in another form). A run an AI app started (run_script) types none: the call is refused (blocked), since
   what the host prints back goes to the app.
-- The person chooses which of their hosts each AI app may use (Settings > AI apps), and a script reaches
+- The person chooses which of their hosts each AI app may use (Settings > AI > AI apps), and a script reaches
   only its own hosts (by default the hosts its plan names). A host outside is never listed and is refused
   with the code out_of_scope before anyone is asked. A new AI app reaches no host until the person chooses.
 - The scripting API is versioned (now version 1). A script says the version it was written for on a line

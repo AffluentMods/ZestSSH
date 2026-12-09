@@ -856,7 +856,7 @@ void main() {
     Future<Connection> prod() async => (await db.connectionsDao.getById('h-prod'))!;
 
     // Open: it connects.
-    final first = sessions().startSession(await prod())!;
+    final first = sessions().startSession(await prod());
     await until(() => stateOf(first)?.status == SessionStatus.connected, what: 'the session');
     await until(() => host.sockets.length == 1, what: 'the host\'s side of it');
 
@@ -870,7 +870,7 @@ void main() {
     // (Asked for again, the app shows the session that is up; a second one
     // beside it is what "Duplicate session" starts.)
     expect(sessions().startSession(await prod()), first);
-    final second = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final second = sessions().startSession(await prod(), allowDuplicate: true);
     expect(second, isNot(first));
     await until(() => stateOf(second)?.status == SessionStatus.error, what: 'the refusal');
     expect(host.sockets, hasLength(1), reason: 'nothing more reached the host');
@@ -883,13 +883,13 @@ void main() {
     expect(shown.tip, isNull);
 
     // A host of the Crate beside it connects as ever.
-    final third = sessions().startSession(other)!;
+    final third = sessions().startSession(other);
     await until(() => stateOf(third)?.status == SessionStatus.connected, what: 'the session to the other Crate');
     await until(() => host.sockets.length == 2, what: 'its side of it');
 
     // Back in contact: the host of the Crate that was closed connects.
     await reached();
-    final fourth = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final fourth = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(fourth)?.status == SessionStatus.connected, what: 'the session, once open again');
     await until(() => host.sockets.length == 3, what: 'the host\'s side of it');
   });
@@ -907,7 +907,7 @@ void main() {
     expect((refusal.accessOver, refusal.hours, refusal.orchardId, '$refusal'), (true, 0, orchardId, over));
     expect(orchardErrorMessage(refusal, l10n), over);
 
-    final first = sessions().startSession(await prod())!;
+    final first = sessions().startSession(await prod());
     await until(() => stateOf(first)?.status == SessionStatus.error, what: 'the refusal');
     expect(host.sockets, isEmpty, reason: 'nothing reached the host');
     expect(container.read(connectionErrorProvider)!.errorMessage, translator.saidByApp(over));
@@ -918,7 +918,7 @@ void main() {
     await limit(production, 24);
     clock += 24 * _hour + 1;
     await LocalStateStore(db).write(kAccessUntilState, jsonEncode({production: clock - 1}));
-    final both = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final both = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(both)?.status == SessionStatus.error, what: 'the refusal, again');
     expect(container.read(connectionErrorProvider)!.errorMessage, translator.saidByApp(over));
     expect(container.read(offlinePassOfferProvider), isEmpty);
@@ -926,7 +926,7 @@ void main() {
 
     // Held for a minute more: it connects.
     await LocalStateStore(db).write(kAccessUntilState, jsonEncode({production: clock + 60}));
-    final second = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final second = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(second)?.status == SessionStatus.connected, what: 'the session');
     await until(() => host.sockets.length == 1, what: 'its side of it');
   });
@@ -947,7 +947,7 @@ void main() {
     clock += 24 * _hour + 1;
     // The refusal names its Orchard, for whatever shows it.
     expect((await itemClosedIn(db, 'host', 'h-prod'))!.orchardId, orchardId);
-    final first = sessions().startSession(await prod())!;
+    final first = sessions().startSession(await prod());
     await until(() => stateOf(first)?.status == SessionStatus.error, what: 'the refusal');
     expect(offers(), {'h-prod': (orchardId: orchardId, crateId: production)});
     expect(told, 1);
@@ -960,29 +960,29 @@ void main() {
     final dead = gone.port;
     await gone.close();
     await db.customStatement('UPDATE connections SET port = ? WHERE id = ?', [dead, 'h-prod']);
-    final second = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final second = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(second)?.status == SessionStatus.error, what: 'the failure');
     expect(offers(), isEmpty);
     expect(told, 2);
     // The same failure again: nothing was kept, and nobody is told anything.
-    final again = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final again = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(again)?.status == SessionStatus.error, what: 'the failure, again');
     expect(offers(), isEmpty);
     expect(told, 2);
 
     // Offered again when it is closed again, and gone when the host connects.
     clock += 24 * _hour + 1;
-    final third = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final third = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(third)?.status == SessionStatus.error, what: 'the refusal');
     expect(offers(), {'h-prod': (orchardId: orchardId, crateId: production)});
     await reached();
     await db.customStatement('UPDATE connections SET port = ? WHERE id = ?', [host.port, 'h-prod']);
-    final fourth = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final fourth = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(fourth)?.status == SessionStatus.connected, what: 'the session');
     expect(offers(), isEmpty);
     expect(told, 4);
     // Connected once more: nothing was kept, and nobody is told anything.
-    final fifth = sessions().startSession(await prod(), allowDuplicate: true)!;
+    final fifth = sessions().startSession(await prod(), allowDuplicate: true);
     await until(() => stateOf(fifth)?.status == SessionStatus.connected, what: 'another session');
     expect(offers(), isEmpty);
     expect(told, 4);
@@ -1042,7 +1042,7 @@ void main() {
     clock += 24 * _hour + 1;
     Future<void> refused(Connection connection, String what) async {
       container.read(connectionErrorProvider.notifier).state = null;
-      final id = sessions().startSession(connection)!;
+      final id = sessions().startSession(connection);
       await until(() => stateOf(id)?.status == SessionStatus.error, what: what);
       expect(container.read(connectionErrorProvider)!.errorMessage, translator.saidByApp(closedProduction),
           reason: what);

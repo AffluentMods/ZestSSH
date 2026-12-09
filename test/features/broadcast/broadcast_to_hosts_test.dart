@@ -28,22 +28,20 @@ import 'package:zestssh/features/orchards/spaces.dart' show Space;
 
 /// Sessions without hosts behind them: opening one is a session that says
 /// it is connecting; one to a host already open is that one (as the app
-/// does it); past [limit] new ones nothing opens.
+/// does it).
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
-  int? limit;
   final opened = <String>[];
 
   void set(Map<String, SessionState> s) => state = s;
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false, String? usernameOverride, String? initialCommand, String? asAccount, bool unattended = false, Space? space}) {
     for (final e in state.entries) {
       if (e.value.connectionId == connection.id) return e.key;
     }
-    if (limit != null && opened.length >= limit!) return null;
     final id = 'x-${connection.id}';
     opened.add(id);
     state = {...state, id: _state(id, connection.id, connection.label, connection.host)};
@@ -303,38 +301,14 @@ void main() {
       );
     });
 
-    testWidgets('a paid plan picks as many as there are', (tester) async {
-      await openDialog(tester);
+    testWidgets('every plan picks as many as there are', (tester) async {
+      await openDialog(tester, pro: false);
       for (final name in ['web-01', 'web-02', 'web-03', 'db-primary', 'build-runner']) {
         await tester.tap(find.text(name));
         await settle(tester);
       }
       expect(find.byKey(const ValueKey('broadcast-hosts-limit')), findsNothing);
       expect(await pressOpen(tester, 5), isTrue);
-    });
-
-    testWidgets('a free plan picks no more than it opens at once; a host open already takes no place', (tester) async {
-      final (c, _) = await openDialog(tester, pro: false);
-      // db-primary open in all but three of the plan's places (two sessions
-      // on a computer, where it opens five): three places left.
-      (c.read(activeSessionsProvider.notifier) as _Sessions).set({
-        for (var i = 0; i < freeSessionLimit - 3; i++) 's4-$i': _state('s4-$i', 'h4', 'db-primary', '10.50.0.21'),
-      });
-      await settle(tester);
-      for (final name in ['web-01', 'web-02', 'web-03', 'db-primary']) {
-        await tester.tap(find.text(name));
-        await settle(tester);
-      }
-      expect(find.byKey(const ValueKey('broadcast-hosts-limit')), findsNothing, reason: 'db-primary is open already');
-      await tester.tap(find.text('build-runner'));
-      await settle(tester);
-      expect(find.text(l10n.broadcastToHostsLimit(freeSessionLimit)), findsOneWidget);
-      expect(await pressOpen(tester, 5), isFalse);
-      // One less, and it opens.
-      await tester.tap(find.text('build-runner'));
-      await settle(tester);
-      expect(find.byKey(const ValueKey('broadcast-hosts-limit')), findsNothing);
-      expect(await pressOpen(tester, 4), isTrue);
     });
 
     testWidgets('Cancel gives nothing back', (tester) async {
@@ -350,7 +324,7 @@ void main() {
 
   group('Opening them', () {
     Future<(ProviderContainer, BroadcastOpened Function())> open(WidgetTester tester, List<String> ids,
-        {int? limit, Map<String, SessionState> before = const {}}) async {
+        {Map<String, SessionState> before = const {}}) async {
       BroadcastOpened? result;
       final c = await pump(
         tester,
@@ -365,7 +339,6 @@ void main() {
         ),
       );
       final sessions = c.read(activeSessionsProvider.notifier) as _Sessions;
-      sessions.limit = limit;
       if (before.isNotEmpty) sessions.set(before);
       await settle(tester);
       await tester.tap(find.text('Open'));
@@ -377,7 +350,6 @@ void main() {
       final (c, result) = await open(tester, ['h1', 'h2', 'h3', 'h4', 'h5']);
       final tab = result().tabId!;
       expect(result().opened, 5);
-      expect(result().limited, isFalse);
       final tabs = c.read(workTabsProvider);
       expect(tabs.activeTabId, tab);
       final it = tabs.tabs.firstWhere((t) => t.id == tab);
@@ -400,39 +372,6 @@ void main() {
       expect(c.read(workTabsProvider).tabs, hasLength(1));
     });
 
-    testWidgets('past the limit, a host that is open already is gathered all the same', (tester) async {
-      final (c, result) = await open(
-        tester,
-        ['h1', 'h2', 'h4'],
-        limit: 1,
-        before: {'s4': _state('s4', 'h4', 'db-primary', '10.50.0.21')},
-      );
-      expect(result().limited, isTrue, reason: 'web-02 did not open');
-      final tab = c.read(workTabsProvider).tabs.firstWhere((t) => t.id == result().tabId);
-      expect(tab.paneTree.allLeaves.map((l) => l.sessionId), ['x-h1', 's4']);
-      expect(c.read(broadcastModeProvider).broadcasts(tab.id), isTrue);
-    });
-
-    testWidgets('a plan that opens fewer opens what it can, and says the rest were kept back', (tester) async {
-      final (c, result) = await open(tester, ['h1', 'h2', 'h3'], limit: 2);
-      expect(result().opened, 2);
-      expect(result().limited, isTrue);
-      expect(c.read(broadcastModeProvider).broadcasts(result().tabId!), isTrue);
-    });
-
-    testWidgets('one that could open alone does not broadcast to nobody', (tester) async {
-      final (c, result) = await open(tester, ['h1', 'h2'], limit: 1);
-      expect(result().opened, 1);
-      expect(result().limited, isTrue);
-      expect(c.read(broadcastModeProvider).any, isFalse);
-    });
-
-    testWidgets('none that could open is nothing', (tester) async {
-      final (c, result) = await open(tester, ['h1', 'h2'], limit: 0);
-      expect(result().tabId, isNull);
-      expect(result().opened, 0);
-      expect(c.read(workTabsProvider).tabs, isEmpty);
-    });
   });
 
   // What is typed to all of them crosses the network to a Telnet host as it

@@ -422,7 +422,7 @@ void main() {
     expect(aiAddressProblem('http://172.32.0.1'), AiAddressProblem.httpNotPrivate);
     expect(aiAddressProblem('ftp://example.com'), AiAddressProblem.notAnAddress);
     expect(aiAddressProblem('https://user:pw@example.com'), AiAddressProblem.notAnAddress);
-    expect(aiBaseOf('https://openrouter.ai/api/v1/'), 'https://openrouter.ai/api');
+    expect(aiBaseOf('https://openrouter.ai/api/v1/'), 'https://openrouter.ai/api/v1');
   });
 
   test('a stream that goes quiet past its idle limit fails as unreachable', () async {

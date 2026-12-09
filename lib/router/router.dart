@@ -24,6 +24,7 @@ import 'package:zestssh/features/automation/automation_tab.dart';
 import 'package:zestssh/router/link_pages.dart' show OpenInShell, openAutomationTab;
 import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
 import 'package:zestssh/ui/screens/identity/identity_list_screen.dart';
+import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
 import 'package:zestssh/ui/screens/identity/key_generation_screen.dart';
 import 'package:zestssh/ui/screens/security/pin_setup_screen.dart';
 import 'package:zestssh/ui/screens/security/lock_curtain.dart';
@@ -464,6 +465,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: Routes.keyGeneration,
         builder: (context, state) => const KeyGenerationScreen(),
+      ),
+      GoRoute(
+        path: Routes.deviceKeyNew,
+        builder: (context, state) =>
+            DeviceKeyScreen(start: state.extra is DeviceKeyStart ? state.extra as DeviceKeyStart : null),
       ),
 
       // ── Terminal ─────────────────────────────────────────────────

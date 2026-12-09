@@ -220,7 +220,7 @@ void main() {
 
   Future<String> open() async {
     final connection = (await db.connectionsDao.getById('h1'))!;
-    final id = notifier().startSession(connection)!;
+    final id = notifier().startSession(connection);
     await until(() => sessions()[id]?.status == SessionStatus.connected, what: 'the session');
     return id;
   }

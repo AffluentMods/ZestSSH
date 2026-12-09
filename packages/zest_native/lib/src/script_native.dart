@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'guarded_callables.dart';
 import 'script_bindings.dart';
 
 /// What the native layer calls a run back with: rust/src/script/mod.rs's event kinds, a number,
@@ -57,7 +58,12 @@ abstract interface class ScriptNative {
 class RustScriptNative implements ScriptNative {
   RustScriptNative();
 
-  final _callables = <int, NativeCallable<ScriptCallbackC>>{};
+  /// Each run's callback, guarded (guarded_callables.dart): one table for every
+  /// instance, so the finalizer that ends what an isolate left lives as long as the isolate.
+  static final _callables = GuardedCallables<ScriptCallbackC>(
+    zestScriptReleaseC,
+    Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(zestScriptForgetC),
+  );
 
   @override
   int open(String requestJson, ScriptNativeEvent onEvent) {
@@ -80,7 +86,7 @@ class RustScriptNative implements ScriptNative {
       callable.close();
       return 0;
     }
-    _callables[handle] = callable;
+    _callables.hold(handle, callable);
     return handle;
   }
 
@@ -103,5 +109,5 @@ class RustScriptNative implements ScriptNative {
   int abandon(int handle) => zestScriptAbandonC(handle);
 
   @override
-  void release(int handle) => _callables.remove(handle)?.close();
+  void release(int handle) => _callables.release(handle);
 }

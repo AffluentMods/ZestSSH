@@ -1089,7 +1089,7 @@ class _ServerCard extends ConsumerWidget {
     final identity = connection.identity;
     // Recording mode: the rejected user named in the status tooltip and the
     // Can't-check line is the display form.
-    final rejectedUserRaw = identity?.username;
+    final rejectedUserRaw = connection.signInUser;
     final rejectedUser = rejectedUserRaw == null
         ? null
         : Redactable.username(rejectedUserRaw).displayIn(ref);

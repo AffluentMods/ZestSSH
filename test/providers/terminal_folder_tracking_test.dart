@@ -94,7 +94,7 @@ void main() {
   test('on the free tier the folder the shell says is kept for its session, said again only when it changes, and '
       'forgotten when the session ends', () async {
     final notifier = container.read(activeSessionsProvider.notifier);
-    final id = notifier.startSession((await db.connectionsDao.getById('h1'))!)!;
+    final id = notifier.startSession((await db.connectionsDao.getById('h1'))!);
     await until(
       () => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected && hosts.isNotEmpty,
       what: 'the session',

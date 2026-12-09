@@ -25,6 +25,7 @@ import 'package:zestssh/features/orchards/move/item_transfer.dart' show Transfer
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show showMoveCopyDialog, transferOffer;
 import 'package:zestssh/features/hosts/connect_link.dart' show quickConnectLinkText;
 import 'package:zestssh/features/hosts/delete_host.dart' show deleteOneHost;
+import 'package:zestssh/features/hosts/host_sign_ins.dart' show accountBesideDefault;
 import 'package:zestssh/features/hosts/host_share_file.dart';
 import 'package:zestssh/features/shortcuts/tablet_shortcuts.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
@@ -39,7 +40,6 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/providers/identity_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/security_providers.dart' show isAppLockedProvider;
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
@@ -611,7 +611,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// [asAccount]: signed in with that one of the host's other accounts (3.0,
   /// accounts per host: "Connect as"); its default where null.
   Future<void> _connectTo(ConnectionWithDetails item, {String? asAccount}) async {
-    final account = asAccount == item.connection.identityId ? null : asAccount;
+    final account = accountBesideDefault(asAccount,
+        defaultKey: item.connection.identityId, hostUser: item.connection.username);
     // ── Check for existing active/backgrounded session (of this account) ──
     final sessions = ref.read(activeSessionsProvider);
     final notifier = ref.read(activeSessionsProvider.notifier);
@@ -627,40 +628,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       // Resume existing session - don't start a new one
       context.push('/terminal/${existing.key}');
       return;
-    }
-
-    // ── Free tier: limit concurrent sessions, not saved connections ──
-    final isPro = ref.read(isProProvider);
-    if (!isPro) {
-      // Counts only slots genuinely held: a session the user is closing frees
-      // its slot at once, so they need not wait out the close delay to open
-      // another (see [ActiveSessionsNotifier.occupiedSessionSlots]).
-      final activeCount =
-          ref.read(activeSessionsProvider.notifier).occupiedSessionSlots;
-      if (activeCount >= freeSessionLimit) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showMaterialBanner(
-          MaterialBanner(
-            content: Text(l10n.homeFreeSessionLimit(freeSessionLimit)),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).hideCurrentMaterialBanner();
-                  context.push(Routes.upgrade);
-                },
-                child: Text(l10n.upgrade),
-              ),
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).hideCurrentMaterialBanner();
-                },
-                child: Text(l10n.cancel),
-              ),
-            ],
-          ),
-        );
-        return;
-      }
     }
 
     // Warn the user before establishing a cleartext Telnet connection.
@@ -680,17 +647,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final sessionId = ref
         .read(activeSessionsProvider.notifier)
         .startSession(item.connection, asAccount: account);
-    if (sessionId == null) {
-      if (mounted) {
-        showTopSnackBar(
-          context,
-          AppLocalizations.of(context)!.homeFreeSessionLimitSnack(freeSessionLimit),
-          actionLabel: AppLocalizations.of(context)!.upgrade,
-          onAction: () => context.push(Routes.upgrade),
-        );
-      }
-      return;
-    }
 
     // (The host's last use is stamped by its session once it is connected,
     // as on a computer: stamped here, a connection that failed was "used",
@@ -730,10 +686,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final sessionId = ref
         .read(activeSessionsProvider.notifier)
         .startSession(demoConnection, allowDuplicate: false);
-
-    if (sessionId != null) {
-      context.push('/terminal/$sessionId');
-    }
+    context.push('/terminal/$sessionId');
   }
 
   /// Open an on-device local shell (Android only). The mobile counterpart to
@@ -767,19 +720,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final sessionId = ref
         .read(activeSessionsProvider.notifier)
         .startSession(localConnection, space: const TreeSpace());
-    if (sessionId == null) {
-      // Free-tier concurrent-session cap hit - surface it (like _connectTo)
-      // rather than failing silently.
-      if (context.mounted) {
-        showTopSnackBar(
-          context,
-          AppLocalizations.of(context)!.homeFreeSessionLimitSnack(freeSessionLimit),
-          actionLabel: AppLocalizations.of(context)!.upgrade,
-          onAction: () => context.push(Routes.upgrade),
-        );
-      }
-      return;
-    }
     context.push('/terminal/$sessionId');
   }
 
@@ -1855,7 +1795,7 @@ class _IdentitiesList extends ConsumerWidget {
       tone: ZestDialogTone.destructive,
       title: l10n.homeDeleteIdentityTitle(Redactable.keyName(identity.label).display),
       body: connectionCount > 0 ? l10n.homeDeleteIdentityUsedBy(connectionCount) : l10n.homeDeleteIdentityUnused,
-      bullets: users,
+      bullets: [...users, if (identity.authMethod == 'deviceKey') l10n.deviceKeyDeleteErased],
       confirmLabel: l10n.delete,
     );
     if (confirmed == true) {
@@ -2024,6 +1964,7 @@ class _IdentityTile extends ConsumerWidget {
     final avatarIcon = switch (identity.authMethod) {
       'certificate' || 'teamCertificate' => LucideIcons.award,
       'hardwareToken' => LucideIcons.usb,
+      'deviceKey' => LucideIcons.fingerprint,
       'passwordManager' => LucideIcons.asterisk,
       'password' => LucideIcons.lock,
       _ => LucideIcons.keyRound,

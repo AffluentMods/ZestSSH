@@ -344,7 +344,7 @@ class HostBulkEditPanelState extends ConsumerState<HostBulkEditPanel> {
 
     final users = [
       for (final h in hosts)
-        if (bulkTakesKey(h.connection.protocol)) Redactable.username(h.identity?.username ?? defaultUser).displayIn(ref),
+        if (bulkTakesKey(h.connection.protocol)) Redactable.username(h.signInUser ?? defaultUser).displayIn(ref),
     ];
     final ports = [
       for (final h in hosts)

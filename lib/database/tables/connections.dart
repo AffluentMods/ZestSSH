@@ -105,8 +105,8 @@ class Connections extends Table {
   /// Whether this host is opted in to agentless SSH monitoring (v20). When
   /// true, the background AgentlessMonitorPoller periodically SSH-connects
   /// using the host's saved credentials and refreshes its server stats
-  /// WITHOUT opening a terminal tab/PTY and WITHOUT counting against the
-  /// terminal-session cap. A synced property of the host, mirroring [pinned].
+  /// WITHOUT opening a terminal tab/PTY. A synced property of the host,
+  /// mirroring [pinned].
   BoolColumn get monitored => boolean().withDefault(const Constant(false))();
 
   /// SFTP directory pins for this host (schema v30): a JSON
@@ -195,6 +195,39 @@ class Connections extends Table {
   /// device in a team's record (a member's own choice). Nullable and
   /// additive.
   TextColumn get sessionLog => text().nullable()();
+
+  /// The user the host signs in as (5.4, v66), whatever key or password it
+  /// signs in with: as `User` in an ssh config. Read by
+  /// `hostUsernameOf` (lib/features/hosts/sign_in_username.dart), and ordered
+  /// among the other names of a sign-in by `signInUsername` there. NULL on
+  /// every host that never had one, which signs in as its key's user, and
+  /// then left out of what syncs and of a team's record, so every host
+  /// travels exactly as it did before the column; an empty text once it was
+  /// taken away, so that the change travels. Never a secret. Nullable and
+  /// additive.
+  TextColumn get username => text().nullable()();
+
+  /// The host's other sign-ins (5.4, v67) where one names a user of its own,
+  /// uses the default key again, or a key comes twice: a JSON list in their
+  /// order, each a key (identity) and the user it signs in as, as
+  /// `encodeHostSignIns` writes it. Read only by `otherSignInsOf`
+  /// (lib/features/hosts/host_sign_ins.dart), together with `host_accounts`,
+  /// which stays the list of the host's other keys that versions before 5.4
+  /// read and a team's rules are checked against. NULL on every host that
+  /// never had such a sign-in, whose other keys each sign in as their own
+  /// user, and then left out of what syncs and of a team's record, so every
+  /// host travels exactly as it did before the column; an empty list once
+  /// they were taken away, so that the change travels. Never a secret.
+  /// Nullable and additive.
+  TextColumn get signIns => text().nullable()();
+
+  /// Whether this host is reachable only on networks that have an explicit
+  /// allow or override row (5.4, v68). NULL or false = reachable on any
+  /// network unless skipped (default); true = unreachable on unlisted networks
+  /// (allow-list mode). Left out of personal sync and team records while null;
+  /// set to false when switched back to any network so the change travels.
+  /// Nullable and additive.
+  BoolColumn get networksAllowOnly => boolean().nullable()();
 
   DateTimeColumn get lastConnected => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();

@@ -3,6 +3,9 @@ import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
+import 'package:zestssh/ui/screens/connection/widgets/sign_in_cards.dart';
 import 'package:zestssh/features/session_logs/host_log_setting.dart';
 import 'package:zestssh/features/session_logs/session_log_editor.dart';
 import 'package:zestssh/features/logon_actions/logon_actions.dart';
@@ -139,9 +142,6 @@ InputDecoration _fieldDecorationTall({String? hintText}) =>
 /// The Hosts `.chip` corner radius.
 const double _kChipRadius = 7.0;
 
-/// Add another key's Create new key, told apart from a key's id (ids are
-/// UUIDs, never this).
-const String _kCreateNewKey = '\u0000create-new-key';
 
 /// Create or edit an SSH connection.
 ///
@@ -362,6 +362,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   // Whom a host with no key chosen signs in as, typed on the form; Save makes
   // a key that holds the name for it ([_signInAsTyped]).
   final _usernameController = TextEditingController();
+
+  /// The host's own user name (5.4), which stands above its key's; offered
+  /// while a key is chosen ([_namesOwnUser]).
+  final _hostUsernameController = TextEditingController();
   final _hostController = TextEditingController();
   final _portController = TextEditingController(text: '22');
   final _noteController = TextEditingController();
@@ -395,6 +399,43 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// The form asks whom the host signs in as: a host that signs in with a
   /// key, none chosen, and not a remote screen (its key holds its password).
   bool get _typesUsername => _signsInWithKey && !_screen && _identityId == null;
+
+  /// The form offers a user name of the host's own (5.4), which it signs in
+  /// as in place of its key's: a host that signs in with a key, one chosen,
+  /// and not a remote screen. With none chosen the form asks whom it signs
+  /// in as already ([_typesUsername]), so there is one Username at a time.
+  bool get _namesOwnUser => _signsInWithKey && !_screen && _identityId != null;
+
+  /// The host's own user name as the form has it: the one typed while it is
+  /// offered, else none.
+  String? get _hostUsernameOfForm => _namesOwnUser ? sanitizeHostUsername(_hostUsernameController.text) : null;
+
+  /// The host's own user name as Save writes it (5.4): the form's; none
+  /// where the field is empty or no key is chosen (kept as taken away on a
+  /// host that had one, so that travels: [hostUsernameToKeep]); as it was
+  /// for a kind of host the form does not offer it for.
+  String? _hostUsernameToSave() {
+    final loaded = _loadedRow?.username;
+    if (!_signsInWithKey || _screen) return loaded;
+    return hostUsernameToKeep(_hostUsernameOfForm, loaded);
+  }
+
+  /// The host's network allow-list mode as Save writes it (5.4): true when
+  /// "Only chosen networks" is selected; false when switched back to "Any
+  /// network" on a host that previously had it set (so personal sync carries
+  /// the change); null when never set.
+  bool? _networksAllowOnlyToSave() {
+    final loaded = _loadedRow?.networksAllowOnly;
+    if (_screen) return loaded;
+    final state = _networkOverridesKey.currentState;
+    if (state == null || !state.isLoaded) return loaded;
+    // The mode as the host has it (not chosen here, or chosen and put back):
+    // the column as it was. Also while the host's own has only just been read
+    // and the section has not taken it yet, which read as "Any network" chosen.
+    if (!state.allowOnlyChanged) return loaded;
+    if (state.allowOnly) return true;
+    return loaded != null ? false : null;
+  }
 
   bool get _signsInWithKey => const {
         ConnectionProtocol.ssh,
@@ -703,11 +744,164 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// edits. Set true before [_loadConnection], cleared at its end.
   bool _hydrating = false;
 
-  /// Flag the form dirty. No-op while hydrating (loading an existing host) or
-  /// once already dirty, so it stays cheap to call from every onChanged.
+  /// Something on the form changed: works out again whether what Save would
+  /// write ([_wouldSave]) is another than what the form was opened with or
+  /// saved last ([_saved]), so a change that is put back turns Save changes
+  /// off again (it stayed on once anything had changed). No-op while
+  /// hydrating (loading an existing host). Reads only what the form holds, so
+  /// it stays cheap to call from every onChanged.
   void _markDirty() {
-    if (_hydrating || _dirty) return;
-    setState(() => _dirty = true);
+    if (_hydrating || _saved == null) return;
+    final changed = _changed();
+    if (changed != _dirty) setState(() => _dirty = changed);
+  }
+
+  /// What Save would write when the form was opened (a new host: the empty
+  /// form as first shown), then as it was saved last; null until it is known
+  /// (a saved host is still being read).
+  _HostSave? _saved;
+
+  /// A new host opened with a name, an address or a port of its own already
+  /// in it (a session being saved as a host, a remote screen added for a
+  /// host, a Serial host): to be saved as it stands, whatever is changed and
+  /// put back. The one part that stays on once it is on.
+  bool _seeded = false;
+
+  /// The rules per network and the reachable-on mode as they were saved last
+  /// by this form; null while it has not saved them (what the section read
+  /// is what they are compared with then).
+  String? _networkRulesSaved;
+
+  /// Whether what Save would write is another than [_saved].
+  bool _changed() => _seeded || _wouldSave() != _saved;
+
+  /// Whether the form has changes to save, as it stands now (for what is
+  /// asked outside a build).
+  bool get _dirtyNow => (_hydrating || _saved == null) ? _dirty : _changed();
+
+  /// The host's row as Save writes it, from the form as it stands: the one
+  /// value [_save] writes its columns from and [_wouldSave] compares, so a
+  /// column cannot be written from one thing and compared by another.
+  /// [port] is null where the Port field holds no number (Save refuses it).
+  _HostRow _rowToSave() {
+    // Local shell has no network host/port: coerce to safe sentinels so the
+    // DB host-length constraint and int.parse never reject a host-less shell
+    // (hot fix - Address/Port are irrelevant for a local shell). A blank
+    // nickname falls back to "Local Shell" rather than an empty host.
+    final isLocal = _protocol == ConnectionProtocol.localShell;
+    final typedHost = _hostController.text.trim();
+    final portField = int.tryParse(_portController.text);
+    final saved = isLocal || portField == null ? null : savedAddress(typedHost, portField);
+    final rawHost = saved?.host ?? typedHost;
+    final typedLabel = _labelController.text.trim();
+    final wolMac = _wolMacController.text.trim();
+    final wolBroadcast = _wolBroadcastController.text.trim();
+    final note = _noteController.text.trim();
+    final startup = _startupController.text.trim();
+    return (
+      // Generate a label from host if nickname is empty.
+      label: typedLabel.isNotEmpty
+          ? typedLabel
+          : (isLocal ? AppLocalizations.of(context)!.connectionEditLocalShellDefault : rawHost),
+      host: isLocal ? (rawHost.isEmpty ? 'localhost' : rawHost) : rawHost,
+      port: isLocal ? (int.tryParse(_portController.text.trim()) ?? 22) : saved?.port,
+      protocol: _protocol.name,
+      identityId: _identityId,
+      groupId: _groupId,
+      snippetId: _snippetId,
+      connectViaId: _connectViaId,
+      // A remote screen's options; none for any other host.
+      screenOptions: _screenOptionsToSave(),
+      // What a local session runs (4.2); none for any other host.
+      localProgram: _localProgramOfForm.encode(),
+      // Its proxy (5.0): none is kept where none was ever set; one this
+      // version cannot read as it is.
+      proxy: _proxyUnreadable ? _loadedRow?.proxy : ProxySetting.toKeep(_proxyOfForm, _loadedRow?.proxy),
+      logonActions: _logonActionsToSave(),
+      sessionLog: _sessionLogToSave(),
+      username: _hostUsernameToSave(),
+      networksAllowOnly: _networksAllowOnlyToSave(),
+      colorIndex: _colorIndex,
+      colorValue: _colorValue,
+      iconId: _iconId,
+      customIcon: _customIcon,
+      iconColor: _iconColor,
+      zlibCompression: _zlibCompression,
+      forwardAgent: _forwardAgent,
+      compatibilityMode: _compatibilitySaved,
+      keepAliveSeconds: _keepAliveSeconds,
+      wolMacAddress: wolMac.isEmpty ? null : wolMac,
+      wolBroadcastAddress: wolBroadcast.isEmpty ? null : wolBroadcast,
+      envVars: _serializeEnvVars(),
+      note: note.isEmpty ? null : note,
+      startupCommand: startup.isEmpty ? null : startup,
+    );
+  }
+
+  /// The user typed with no key chosen, whom Save makes a key for
+  /// ([_signInAsTyped]); empty where it makes none.
+  String _signInAsToSave() {
+    if (_protocol == ConnectionProtocol.localShell || !_typesUsername) return '';
+    final user = _usernameController.text.trim();
+    return user == ref.read(defaultUsernameProvider) ? '' : user;
+  }
+
+  /// The host's other sign-ins as Save writes them, in one value.
+  static String _signInsPrint(Iterable<HostSignIn> signIns) =>
+      jsonEncode([for (final s in signIns) [s.identityId, s.username]]);
+
+  /// The form's other sign-ins, as Save writes them.
+  List<HostSignIn> _otherSignInsToSave() =>
+      [for (final o in _others) HostSignIn(o.identityId, sanitizeHostUsername(o.user.text) ?? '')];
+
+  /// The rules per network and the reachable-on mode, where they are another
+  /// than the ones saved (as the section read them, or as this form saved
+  /// them last); null where they are the same, or not read yet.
+  String? _networkRulesToSave() {
+    final state = _networkOverridesKey.currentState;
+    if (state == null || !state.isLoaded) return null;
+    final rules = state.savePrint;
+    final saved = _networkRulesSaved;
+    if (saved != null) return rules == saved ? null : rules;
+    return state.changed ? rules : null;
+  }
+
+  /// Everything Save would write, from the form as it stands: the host's row
+  /// and what is kept beside it. Two forms that give the same value save the
+  /// same host. Never logged or shown: it holds what was typed.
+  _HostSave _wouldSave() => (
+        row: _rowToSave(),
+        signInAs: _signInAsToSave(),
+        terminalTheme: _terminalThemeId,
+        sessionLogFolder: sessionLogFoldersHere ? (_sessionLogFolder ?? '') : null,
+        tags: jsonEncode(_tags),
+        otherSignIns: _signInsPrint(_otherSignInsToSave()),
+        networkRules: _networkRulesToSave(),
+        typed: _typedToSave(),
+      );
+
+  /// What is typed or chosen where Save refuses it, or writes the row without
+  /// it, so that the row alone does not tell it from the form as it was
+  /// opened: an RD Gateway as typed (one with no address a gateway can have is
+  /// not written, and Save says so), a proxy's port as typed (one out of range
+  /// is left out), and a keepalive of one's own being typed.
+  String _typedToSave() => jsonEncode([
+        if (_screen && _rdp && _throughGateway)
+          [_gatewayHostController.text.trim(), _gatewayPortController.text.trim(), _gatewayKeyId]
+        else
+          null,
+        _proxyOfForm.isNetworkProxy ? _proxyPortController.text.trim() : null,
+        _showCustomKeepAlive,
+      ]);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A new host: the form as first shown is what a change is told from.
+    if (widget.connectionId == null && _saved == null) {
+      _saved = _wouldSave();
+      _dirty = _changed();
+    }
   }
 
   /// [c] marks the form changed when its words change, not when its cursor or
@@ -760,12 +954,44 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// (the field is live from first paint, so this race is reachable).
   bool _tagsDirty = false;
 
-  /// The host's other accounts (3.0, accounts per host): identities it can
-  /// also be signed in to with, in their order, never [_identityId]. Loaded
-  /// and saved as the tags are, with the same two guards.
-  List<String> _otherAccounts = const [];
+  /// The host's other sign-ins (5.4; accounts per host, 3.0), each a card
+  /// under the default one: the key it signs in with and the user it names,
+  /// in their order. The same key may come more than once, with another
+  /// user. Loaded and saved as the tags are, with the same two guards.
+  final List<_OtherSignIn> _others = [];
+  int _nextSignIn = 0;
   bool _otherAccountsLoaded = false;
   bool _otherAccountsDirty = false;
+
+  /// Save found two sign-ins that are the same: from then on the later one
+  /// says so under its fields, as the form stands.
+  bool _signInsChecked = false;
+
+  /// A card for another sign-in with [identityId] as [user]. Its User marks
+  /// the form changed when its words change.
+  _OtherSignIn _newOther(String identityId, [String user = '']) {
+    final other = _OtherSignIn(_nextSignIn++, identityId, user);
+    var words = user;
+    other.user.addListener(() {
+      if (other.user.text == words) return;
+      words = other.user.text;
+      _otherAccountsDirty = true;
+      _markDirty();
+    });
+    return other;
+  }
+
+  /// Lets go of what [gone] cards held, once the frame that still draws
+  /// their fields is over.
+  void _dropCards(Iterable<_OtherSignIn> gone) {
+    final cards = gone.toList();
+    if (cards.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final c in cards) {
+        c.dispose();
+      }
+    });
+  }
 
   /// Accent for the inspector chrome (rail, section headers, field focus,
   /// title strip). This is the BRAND accent, deliberately NOT the per-
@@ -803,6 +1029,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     for (final c in [
       _labelController,
       _usernameController,
+      _hostUsernameController,
       _hostController,
       _portController,
       _noteController,
@@ -856,6 +1083,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       if (widget.initialLabel != null && widget.initialLabel!.isNotEmpty) {
         _labelController.text = widget.initialLabel!;
       }
+      // Opened with a name, an address or a port of its own already in it (a
+      // session being saved as a host, a remote screen added for a host, a
+      // Serial host with its port): a host that can be saved as it stands, as
+      // it could before.
+      _seeded = _labelController.text.isNotEmpty ||
+          _hostController.text.isNotEmpty ||
+          _portController.text != '${ref.read(defaultPortProvider)}';
     }
   }
 
@@ -870,6 +1104,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   Future<void> _loadConnection() async {
     final dao = ref.read(connectionsDaoProvider);
     final connection = await dao.getById(widget.connectionId!);
+    // What Save would write for the host as it was read, each part taken as
+    // it arrives: what a change is told from.
+    _HostSave? asRead;
     if (connection != null && mounted) {
       _loadedRow = connection;
       // Load per-connection terminal theme from SharedPreferences
@@ -910,6 +1147,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           }
         }
         _identityId = connection.identityId;
+        _hostUsernameController.text = hostUsernameOf(connection) ?? '';
         _groupId = connection.groupId;
         _snippetId = connection.snippetId;
         _connectViaId = connection.connectViaId;
@@ -963,6 +1201,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           }
         }
       });
+      // The row's part, before anything else is waited for: a field changed
+      // while the tags and the sign-ins are read is a change. Its tags, other
+      // sign-ins and rules per network are filled in as read below.
+      asRead = _wouldSave();
 
       // Load tags off the main setState - tags live in their own
       // table and the dao read is async. The form is happy to
@@ -978,17 +1220,38 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         });
       }
       final loadedAccounts =
-          await ref.read(hostAccountsDaoProvider).otherAccountsOf(widget.connectionId!);
+          await ref.read(hostAccountsDaoProvider).otherSignInsOf(widget.connectionId!);
       if (mounted) {
         setState(() {
-          if (!_otherAccountsDirty) _otherAccounts = loadedAccounts;
+          if (!_otherAccountsDirty) {
+            _dropCards(_others);
+            _others
+              ..clear()
+              ..addAll([for (final s in loadedAccounts) _newOther(s.identityId, s.username)]);
+          }
           _otherAccountsLoaded = true;
         });
       }
+      asRead = (
+        row: asRead.row,
+        signInAs: asRead.signInAs,
+        terminalTheme: asRead.terminalTheme,
+        sessionLogFolder: asRead.sessionLogFolder,
+        typed: asRead.typed,
+        tags: jsonEncode(loadedTags),
+        otherSignIns: _signInsPrint(
+            [for (final s in loadedAccounts) HostSignIn(s.identityId, sanitizeHostUsername(s.username) ?? '')]),
+        // As the section read them: it says where they are another.
+        networkRules: null,
+      );
     }
     // Hydration finished (whether or not the connection existed) - from here
     // on, controller/dropdown changes are real user edits.
     _hydrating = false;
+    if (!mounted) return;
+    _saved = asRead ?? _wouldSave();
+    // Whatever was changed while the host was read.
+    _markDirty();
   }
 
   @override
@@ -996,6 +1259,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     if (ConnectionEditScreen._dockedClose == _askToClose) ConnectionEditScreen._dockedClose = null;
     _labelController.dispose();
     _usernameController.dispose();
+    _hostUsernameController.dispose();
+    for (final o in _others) {
+      o.dispose();
+    }
     _hostController.dispose();
     _socketController.dispose();
     _localProgramController.dispose();
@@ -1051,7 +1318,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// Cancel. Routed through by the header's close button and (on
   /// mobile) the back button, so no in-progress edit is lost silently.
   Future<void> _confirmDiscardThenClose() async {
-    if (!_dirty) {
+    if (!_dirtyNow) {
       _closeEditor();
       return;
     }
@@ -1071,6 +1338,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    // Whether there is anything to save, from the form as it is drawn: every
+    // change draws it again, whichever way it was made.
+    _dirty = _dirtyNow;
     // Recording mode: the header and preview compose their strings inside
     // AnimatedBuilders (which rebuild on their own), so this screen watches
     // the mode and level here to re-run them on a toggle.
@@ -1205,6 +1475,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         l10n.zestHostFieldNickname,
         l10n.zestHostFieldAddress,
         l10n.zestHostFieldIdentity,
+        // A sign-in's card (5.4): its two names stand in the same column.
+        l10n.hostSignInUser,
+        l10n.hostSignInWith,
         l10n.zestHostFieldGroup,
         l10n.zestHostFieldNote,
         l10n.hostIconLabel,
@@ -1406,7 +1679,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           Expanded(
             child: AnimatedBuilder(
               animation: Listenable.merge(
-                  [_labelController, _hostController, _portController, _usernameController]),
+                  [_labelController, _hostController, _portController, _usernameController, _hostUsernameController]),
               builder: (context, _) {
                 final label = _labelController.text.trim();
                 final host = _hostController.text.trim();
@@ -1522,7 +1795,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   Widget _moveCopyButton({MoveCopyButtonBuilder? builder}) => MoveCopyMenuButton(
         kind: TransferKinds.host,
         itemKey: widget.connectionId!,
-        hasUnsavedChanges: () => _dirty,
+        hasUnsavedChanges: () => _dirtyNow,
         onMoved: () {
           if (mounted) _closeEditor();
         },
@@ -1569,7 +1842,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     if (_identityId == null) return _typesUsername ? _usernameController.text.trim() : '';
     final identities = identitiesAsync.valueOrNull ?? const <Identity>[];
     final id = identities.where((i) => i.id == _identityId).firstOrNull;
-    return id?.username ?? '';
+    // The host's own user name stands above its key's ([signInUsername]).
+    return signInUsername(host: _hostUsernameOfForm, key: id?.username);
   }
 
   /// One scrollable section pane inside the docked inspector's IndexedStack.
@@ -1700,23 +1974,20 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           _buildScreenSocketField(l10n)
         else
           _buildAddressPortRow(l10n),
-        const SizedBox(height: 7),
-        // Identity / key - hidden for protocols that don't use one
-        // (telnet, local shell).
-        _buildIdentityDropdown(l10n, identitiesAsync),
-        if (_typesUsername) ...[
-          const SizedBox(height: 7),
-          ZestField.custom(
-            label: l10n.identityUsername,
-            child: _usernameBox(_kValStyle, _fieldDecoration(hintText: ref.watch(defaultUsernameProvider))),
-          ),
-        ],
+        // Who it signs in as, and with what. A remote screen's key holds its
+        // password: its Key field alone. Every other host that signs in with
+        // a key or a password: one card per sign-in (5.4). Hidden for
+        // protocols that sign in with neither (telnet, local shell).
         if (_screen) ...[
+          const SizedBox(height: 7),
+          _buildIdentityDropdown(l10n, identitiesAsync),
           _screenNote(_rdp ? l10n.connectionEditRdpPasswordNote : l10n.connectionEditScreenPasswordNote,
               key: const ValueKey('host-edit-screen-password-note')),
           _buildScreenMore(l10n),
-        ] else
-          _buildOtherAccounts(l10n, identitiesAsync),
+        ] else if (_signsInWithKey) ...[
+          const SizedBox(height: 16),
+          _buildSignIns(l10n, identitiesAsync),
+        ],
       ],
     );
   }
@@ -2125,8 +2396,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
 
   Widget _buildIdentityDropdown(
     AppLocalizations l10n,
-    AsyncValue<List<dynamic>> identitiesAsync,
-  ) {
+    AsyncValue<List<dynamic>> identitiesAsync, {
+    String? label,
+  }) {
     if (!_signsInWithKey) return const SizedBox.shrink();
     return identitiesAsync.when(
       data: (identities) {
@@ -2160,7 +2432,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             setState(() => _pickDefaultAccount(v));
             _markDirty();
           },
-          frame: (value) => ZestField.custom(label: l10n.zestHostFieldIdentity, child: value),
+          // [label]: "With", in a sign-in's card.
+          semanticLabel: label,
+          frame: (value) => ZestField.custom(label: label ?? l10n.zestHostFieldIdentity, child: value),
         );
       },
       loading: () => const LinearProgressIndicator(),
@@ -2171,16 +2445,6 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// Create new key, from the key list: the key editor, and the key made
   /// there is the one the host signs in with.
   void _createIdentity() => _createKeyThen((newId) => _identityId = newId);
-
-  /// Create new key, from Add another key: the key made in the key editor
-  /// joins the host's other accounts (adding
-  /// another key had no way to make one).
-  void _createOtherAccount() => _createKeyThen((newId) {
-        if (newId != _identityId && !_otherAccounts.contains(newId)) {
-          _otherAccounts = [..._otherAccounts, newId];
-          _otherAccountsDirty = true;
-        }
-      });
 
   /// Opens the key editor; the key made there, if any, is given to [use].
   void _createKeyThen(void Function(String newId) use) {
@@ -2193,149 +2457,385 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     });
   }
 
-  /// [id] becomes the identity the host is signed in to with by default. It
-  /// leaves the other accounts if it was one; with none chosen, the first
-  /// other account takes its place, since a host's other accounts stand
-  /// beside a default one.
+  /// [id] becomes the key the host's default sign-in uses (its card's
+  /// With). With none chosen, the first other sign-in takes its place, user
+  /// and key, since a host's other sign-ins stand beside a default one. The
+  /// user typed on the card stays on it: what was typed with no key chosen
+  /// is the user the key chosen signs in as, and the other way round.
   void _pickDefaultAccount(String? id) {
-    var others = [for (final o in _otherAccounts) if (o != id) o];
-    if (id == null && others.isNotEmpty) {
-      id = others.first;
-      others = others.sublist(1);
+    if (id == null && _others.isNotEmpty) {
+      _promote(_others.first);
+      return;
     }
-    if (others.length != _otherAccounts.length) _otherAccountsDirty = true;
+    final had = _identityId;
     _identityId = id;
-    _otherAccounts = others;
+    if (had == null && id != null) {
+      final typed = _usernameController.text.trim();
+      if (typed.isNotEmpty && _hostUsernameController.text.trim().isEmpty) _hostUsernameController.text = typed;
+      _usernameController.clear();
+    } else if (had != null && id == null) {
+      final typed = _hostUsernameController.text.trim();
+      if (typed.isNotEmpty && _usernameController.text.trim().isEmpty) _usernameController.text = typed;
+      _hostUsernameController.clear();
+    }
+    if (id == null) return;
+    // Another card that is now the default over again (this key, and no
+    // user of its own where the default names none) is the default's.
+    if (sanitizeHostUsername(_hostUsernameController.text) == null) {
+      final same = [
+        for (final o in _others)
+          if (o.identityId == id && sanitizeHostUsername(o.user.text) == null) o,
+      ];
+      if (same.isNotEmpty) {
+        _others.removeWhere(same.contains);
+        _otherAccountsDirty = true;
+        _dropCards(same);
+      }
+    }
   }
 
-  /// The host's other accounts (3.0, accounts per host), below its default
-  /// identity: each with "Use by default" (it and the default change
-  /// places) and Remove, and "Add an account" with the identities the host
-  /// does not have yet. Shown where the host has a default identity, for
-  /// the protocols that use one.
-  Widget _buildOtherAccounts(AppLocalizations l10n, AsyncValue<List<dynamic>> identitiesAsync, {bool phone = false}) {
-    if (!_signsInWithKey) return const SizedBox.shrink();
-    if (_identityId == null && _otherAccounts.isEmpty) return const SizedBox.shrink();
-    final identities = identitiesAsync.valueOrNull;
-    if (identities == null) return const SizedBox.shrink();
-    final byId = {for (final i in identities) i.id as String: i};
-    String name(dynamic i) => '${Redactable.keyName(i.label as String).displayIn(ref)} '
-        '(${Redactable.username(i.username as String).displayIn(ref)})';
-    final shown = [for (final id in _otherAccounts) if (byId.containsKey(id)) id];
-    final addable = [
-      for (final i in identities)
-        if (i.id != _identityId && !_otherAccounts.contains(i.id)) i,
-    ];
-    void change(void Function() edit) {
-      setState(() {
-        edit();
-        _otherAccountsDirty = true;
-        _otherAccountsLoaded = true;
-      });
-      _markDirty();
-    }
+  /// [card] takes the default sign-in's place, user and key, and is no
+  /// other sign-in any more (the default was removed, or its key taken off).
+  void _promote(_OtherSignIn card) {
+    _others.remove(card);
+    _identityId = card.identityId;
+    _hostUsernameController.text = card.user.text;
+    _otherAccountsDirty = true;
+    _dropCards([card]);
+  }
 
-    // Indented to where the Identity field's value starts, so each other
-    // identity reads as the field going on (a phone's names are above its
-    // values: not indented).
-    final start = phone ? 0.0 : zestFieldValueStart(context);
-    return Padding(
-      padding: EdgeInsetsDirectional.only(start: start, top: shown.isEmpty ? 4 : 6),
-      child: Column(
-        key: const ValueKey('host-accounts'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final id in shown)
-            Container(
-              key: ValueKey('host-account-$id'),
-              margin: const EdgeInsets.only(bottom: 6),
-              constraints: const BoxConstraints(minHeight: 40),
-              padding: const EdgeInsetsDirectional.only(start: 12),
-              decoration: BoxDecoration(
-                color: ZestTokens.surfaceSunken,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: ZestTokens.border),
-              ),
-              child: Row(
-                children: [
-                  Icon(LucideIcons.cornerDownRight, size: 15, color: ZestTokens.textTertiary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(name(byId[id]), style: _kValStyle, overflow: TextOverflow.ellipsis),
-                  ),
-                  TextButton(
-                    key: ValueKey('host-account-default-$id'),
-                    onPressed: () => change(() {
-                      final at = _otherAccounts.indexOf(id);
-                      final previous = _identityId;
-                      final others = [..._otherAccounts];
-                      if (previous == null) {
-                        others.removeAt(at);
-                      } else {
-                        others[at] = previous;
-                      }
-                      _identityId = id;
-                      _otherAccounts = others;
-                    }),
-                    child: Text(l10n.hostAccountsMakeDefault),
-                  ),
-                  IconButton(
-                    key: ValueKey('host-account-remove-$id'),
-                    tooltip: l10n.commonRemove,
-                    icon: Icon(LucideIcons.x, size: 16, color: ZestTokens.textTertiary),
-                    onPressed: () => change(() => _otherAccounts = [for (final o in _otherAccounts) if (o != id) o]),
-                  ),
-                ],
-              ),
-            ),
-          // Shown with no other key left to pick too: Create new key makes one.
-          if (_identityId != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: PopupMenuButton<String>(
-                key: const ValueKey('host-accounts-add'),
-                tooltip: l10n.hostAccountsHelp,
-                onSelected: (id) => id == _kCreateNewKey
-                    ? _createOtherAccount()
-                    : change(() => _otherAccounts = [..._otherAccounts, id]),
-                itemBuilder: (_) => [
-                  for (final i in addable)
-                    PopupMenuItem<String>(
-                      key: ValueKey('host-accounts-add-${i.id}'),
-                      value: i.id as String,
-                      child: Text(name(i)),
+  /// "Use by default" on [card]: it and the default sign-in change places,
+  /// user and key both.
+  void _makeDefault(_OtherSignIn card) {
+    final key = _identityId;
+    final user = _hostUsernameController.text;
+    _identityId = card.identityId;
+    _hostUsernameController.text = card.user.text;
+    if (key == null) {
+      _others.remove(card);
+      _dropCards([card]);
+    } else {
+      card.identityId = key;
+      card.user.text = user;
+    }
+  }
+
+  /// "Add another sign-in": a card with the default's key and no user yet,
+  /// the cursor in its User, since another user with the same key is what a
+  /// second sign-in most often is.
+  void _addSignIn() {
+    final key = _identityId;
+    if (key == null) return;
+    final card = _newOther(key);
+    _changeSignIns(() => _others.add(card));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _others.contains(card)) card.focus.requestFocus();
+    });
+  }
+
+  /// A change of the host's sign-ins made on the form.
+  void _changeSignIns(VoidCallback edit) {
+    setState(() {
+      edit();
+      _otherAccountsDirty = true;
+      _otherAccountsLoaded = true;
+    });
+    _markDirty();
+  }
+
+  /// Whom a card signs in as: the user typed on it, else its key's
+  /// ([signInUsername]).
+  static String _cardUser(String typed, String? keyUser) => signInUsername(host: typed, key: keyUser ?? '');
+
+  /// What [card] says where it is a sign-in the host has already (the same
+  /// key as the same user, on the default card or on one above it): such a
+  /// pair is refused, never merged. Null where it is one of its own.
+  String? _sameSignInAs(AppLocalizations l10n, _OtherSignIn card, Map<String, dynamic> byId) {
+    final key = byId[card.identityId];
+    if (key == null) return null;
+    final user = _cardUser(card.user.text, key.username as String);
+    bool same(String? identityId, String typed) =>
+        identityId == card.identityId && _cardUser(typed, byId[identityId]?.username as String?) == user;
+    var twice = same(_identityId, _hostUsernameController.text);
+    for (final o in _others) {
+      if (identical(o, card)) break;
+      if (same(o.identityId, o.user.text)) twice = true;
+    }
+    if (!twice) return null;
+    return l10n.hostSignInDuplicate(
+      Redactable.username(user).displayIn(ref),
+      Redactable.keyName(key.label as String).displayIn(ref),
+    );
+  }
+
+  /// A key as a card's With names it: its name and its own user.
+  String _keyChoiceName(dynamic i) => '${Redactable.keyName(i.label as String).displayIn(ref)} '
+      '(${Redactable.username(i.username as String).displayIn(ref)})';
+
+  /// The host's sign-ins (5.4), one card each: who it signs in as (User)
+  /// and with what (With). The first is the default, which a plain connect
+  /// uses (`connections.identity_id` and `connections.username`); the others
+  /// are offered under "Connect as" (the host's other sign-ins). A card's
+  /// User left empty signs in as its key's own user, as every host did
+  /// before; a name typed there is used for this host only. Under the cards,
+  /// "Add another sign-in" and what a plain connect does. For the protocols
+  /// that sign in with a key or a password, a remote screen aside.
+  Widget _buildSignIns(AppLocalizations l10n, AsyncValue<List<dynamic>> identitiesAsync, {bool phone = false}) {
+    return identitiesAsync.when(
+      loading: () => const LinearProgressIndicator(),
+      error: (_, _) => Text(l10n.connectionErrorLoadingIdentities),
+      data: (identities) {
+        final byId = <String, dynamic>{for (final i in identities) i.id as String: i};
+        // (A card whose key is not here is kept as it is, and not shown.)
+        final shown = [
+          for (final o in _others)
+            if (byId.containsKey(o.identityId)) o,
+        ];
+        final count = shown.length + 1;
+        return ListenableBuilder(
+          listenable: Listenable.merge([
+            _hostUsernameController,
+            _usernameController,
+            _hostController,
+            for (final o in shown) o.user,
+          ]),
+          builder: (context, _) => Column(
+            key: const ValueKey('host-sign-ins'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (phone) PhoneFormLabel(l10n.hostSignInSection) else ZestSectionHeader(label: l10n.hostSignInSection),
+              _defaultSignInCard(l10n, identities, byId, next: shown.firstOrNull, count: count, phone: phone),
+              for (final (i, o) in shown.indexed)
+                _otherSignInCard(l10n, identities, byId, o, number: i + 2, count: count, phone: phone),
+              // Offered once the default has a key: another sign-in stands
+              // beside one.
+              if (_identityId != null)
+                Tooltip(
+                  message: l10n.hostSignInAddTip,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ZestButton(
+                      key: const ValueKey('host-sign-in-add'),
+                      label: l10n.hostSignInAdd,
+                      icon: LucideIcons.plus,
+                      size: phone ? ZestButtonSize.large : ZestButtonSize.medium,
+                      onPressed: _addSignIn,
                     ),
-                  if (addable.isNotEmpty) const PopupMenuDivider(),
-                  PopupMenuItem<String>(
-                    key: const ValueKey('host-accounts-create'),
-                    value: _kCreateNewKey,
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.plusCircle, size: 16, color: AppColors.accentInk),
-                        const SizedBox(width: 10),
-                        Text(l10n.connectionCreateNewIdentity),
-                      ],
-                    ),
-                  ),
-                ],
-                // Words to click, not a button (a finger's height on a phone).
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: phone ? 13 : 3),
-                  child: Text(
-                    l10n.hostAccountsAddAnother,
-                    style: TextStyle(fontSize: 12.5, color: AppColors.accentInk, fontWeight: FontWeight.w500),
                   ),
                 ),
+              const SizedBox(height: 8),
+              SignInResultLine(
+                key: const ValueKey('host-sign-in-result'),
+                words: _signInResult(l10n, byId, others: shown.isNotEmpty),
+                phone: phone,
               ),
-            ),
-          if (shown.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(l10n.hostAccountsHelp, style: TextStyle(fontSize: 11.5, color: ZestTokens.textTertiary)),
-          ],
-        ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// What a plain connect does, as the form stands: whom it signs in as at
+  /// the host's address and with which key, and where the other sign-ins
+  /// are; with no key chosen, as whom and that the password is asked for.
+  String _signInResult(AppLocalizations l10n, Map<String, dynamic> byId, {required bool others}) {
+    final key = byId[_identityId];
+    if (key == null) {
+      final typed = _usernameController.text.trim();
+      return typed.isEmpty
+          ? l10n.hostFormSignsInAsDefault(Redactable.username(ref.watch(defaultUsernameProvider)).displayIn(ref))
+          : l10n.hostFormSignsInAsTyped(Redactable.username(typed).displayIn(ref));
+    }
+    final user = _cardUser(_hostUsernameController.text, key.username as String);
+    final host = _hostController.text.trim();
+    final target = [
+      if (user.isNotEmpty) Redactable.username(user).displayIn(ref),
+      if (host.isNotEmpty) Redactable.address(host).displayIn(ref),
+    ].join('@');
+    final name = Redactable.keyName(key.label as String).displayIn(ref);
+    return others ? l10n.hostSignInResultOthers(target, name) : l10n.hostSignInResult(target, name);
+  }
+
+  /// A card's User, under its name: beside it on a computer, above it on a
+  /// phone.
+  List<Widget> _cardUserField(AppLocalizations l10n, Widget box, {required bool phone}) => phone
+      ? [PhoneFormLabel(l10n.hostSignInUser), PhoneFormBox(child: box)]
+      : [ZestField.custom(label: l10n.hostSignInUser, child: box)];
+
+  /// Under a card's User while a name is typed there that is not its key's:
+  /// what the key's own user is, and the action that goes back to it (it
+  /// empties the field).
+  Widget _keyUserLine(AppLocalizations l10n, String keyUser, VoidCallback onUse, Key actionKey, {required bool phone}) {
+    final shown = Redactable.username(keyUser).displayIn(ref);
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: phone ? 0 : zestFieldValueStart(context), top: 2),
+      child: SignInKeyUserLine(
+        words: l10n.hostSignInKeyUser(shown),
+        actionLabel: l10n.hostSignInUseKeyUser(shown),
+        actionKey: actionKey,
+        onUse: onUse,
+        phone: phone,
       ),
     );
   }
+
+  /// The default sign-in's card: its User is the host's own user name while
+  /// a key is chosen, and the name a key is made for while none is (as the
+  /// form always asked whom a host with no key signs in as); its With is the
+  /// key list, a phone's with its choice between a key and a password.
+  /// [next]: the sign-in that takes its place where it is removed.
+  Widget _defaultSignInCard(
+    AppLocalizations l10n,
+    List<dynamic> identities,
+    Map<String, dynamic> byId, {
+    required _OtherSignIn? next,
+    required int count,
+    required bool phone,
+  }) {
+    final keyUser = byId[_identityId]?.username as String?;
+    final typed = _identityId == null ? null : sanitizeHostUsername(_hostUsernameController.text);
+    final style = phone ? phoneFormValueStyle() : _kValStyle;
+    final hint = _identityId == null ? ref.watch(defaultUsernameProvider) : _keyUserHint(l10n, keyUser);
+    final decoration = phone ? _phoneDecoration(hint) : _fieldDecoration(hintText: hint);
+    return SignInCard(
+      key: const ValueKey('host-sign-in-default'),
+      semanticsLabel: l10n.hostSignInCardLabel(1, count),
+      defaultBadge: l10n.hostSignInDefaultBadge,
+      removeLabel: next == null ? null : l10n.commonRemove,
+      removeTooltip: l10n.hostSignInRemoveTip,
+      removeKey: const ValueKey('host-sign-in-remove-default'),
+      onRemove: next == null ? null : () => _changeSignIns(() => _promote(next)),
+      phone: phone,
+      children: [
+        ..._cardUserField(
+          l10n,
+          _identityId == null ? _usernameBox(style, decoration) : _hostUsernameBox(style, decoration),
+          phone: phone,
+        ),
+        if (typed != null && keyUser != null && keyUser.isNotEmpty && typed != keyUser)
+          _keyUserLine(l10n, keyUser, _hostUsernameController.clear,
+              const ValueKey('host-sign-in-use-key-user-default'),
+              phone: phone),
+        SizedBox(height: phone ? 10 : 7),
+        if (phone) ...[
+          PhoneFormLabel(l10n.hostSignInWith),
+          _buildPhoneSignIn(l10n, AsyncData([for (final i in identities) i as Identity])),
+        ] else
+          _buildIdentityDropdown(l10n, AsyncData(identities), label: l10n.hostSignInWith),
+      ],
+    );
+  }
+
+  /// The card of another sign-in ([card]): its User, its With (every key of
+  /// the space; Create new key makes one for it), "Use by default" and
+  /// Remove, and, once Save found it to be a sign-in the host has already,
+  /// what to do about it.
+  Widget _otherSignInCard(
+    AppLocalizations l10n,
+    List<dynamic> identities,
+    Map<String, dynamic> byId,
+    _OtherSignIn card, {
+    required int number,
+    required int count,
+    required bool phone,
+  }) {
+    final keyUser = byId[card.identityId]?.username as String? ?? '';
+    final typed = sanitizeHostUsername(card.user.text);
+    final style = phone ? phoneFormValueStyle() : _kValStyle;
+    final hint = _keyUserHint(l10n, keyUser);
+    final decoration = phone ? _phoneDecoration(hint) : _fieldDecoration(hintText: hint);
+    return SignInCard(
+      key: ValueKey('host-sign-in-${card.uid}'),
+      semanticsLabel: l10n.hostSignInCardLabel(number, count),
+      makeDefaultLabel: l10n.hostAccountsMakeDefault,
+      makeDefaultTooltip: l10n.hostSignInMakeDefaultTip,
+      makeDefaultKey: ValueKey('host-sign-in-make-default-${card.uid}'),
+      onMakeDefault: () => _changeSignIns(() => _makeDefault(card)),
+      removeLabel: l10n.commonRemove,
+      removeTooltip: l10n.hostSignInRemoveTip,
+      removeKey: ValueKey('host-sign-in-remove-${card.uid}'),
+      onRemove: () => _changeSignIns(() {
+        _others.remove(card);
+        _dropCards([card]);
+      }),
+      phone: phone,
+      children: [
+        ..._cardUserField(l10n, _otherUserBox(card, style, decoration), phone: phone),
+        if (typed != null && keyUser.isNotEmpty && typed != keyUser)
+          _keyUserLine(l10n, keyUser, card.user.clear, ValueKey('host-sign-in-use-key-user-${card.uid}'),
+              phone: phone),
+        SizedBox(height: phone ? 10 : 7),
+        if (phone) PhoneFormLabel(l10n.hostSignInWith),
+        ZestSelect<String>(
+          key: ValueKey('host-sign-in-with-${card.uid}'),
+          value: card.identityId,
+          large: phone,
+          semanticLabel: l10n.hostSignInWith,
+          items: [
+            // Masked label; the item's value stays the real id.
+            for (final i in identities) ZestSelectItem(i.id as String, _keyChoiceName(i)),
+          ],
+          actions: [
+            ZestSelectAction(
+              l10n.connectionCreateNewIdentity,
+              icon: LucideIcons.plusCircle,
+              onPressed: () => _createKeyThen((newId) {
+                card.identityId = newId;
+                _otherAccountsDirty = true;
+              }),
+            ),
+          ],
+          onChanged: (v) {
+            // The one it has, picked again: nothing changed.
+            if (v == card.identityId) return;
+            _changeSignIns(() => card.identityId = v);
+          },
+          frame: (value) =>
+              phone ? PhoneFormBox(child: value) : ZestField.custom(label: l10n.hostSignInWith, child: value),
+        ),
+        // Two sign-ins that are the same are refused by Save, which says so
+        // here; then as the form stands, until they differ.
+        FormField<void>(
+          validator: (_) {
+            final words = _sameSignInAs(l10n, card, byId);
+            if (words != null) _signInsChecked = true;
+            return words;
+          },
+          builder: (_) {
+            final words = _signInsChecked ? _sameSignInAs(l10n, card, byId) : null;
+            return words == null
+                ? const SizedBox.shrink()
+                : SignInCardError(words, key: ValueKey('host-sign-in-same-${card.uid}'), phone: phone);
+          },
+        ),
+      ],
+    );
+  }
+
+  /// The User of another sign-in's card: masked while recording mode is on,
+  /// and held to what a user name holds, as the host's own
+  /// ([_hostUsernameBox]).
+  Widget _otherUserBox(_OtherSignIn card, TextStyle style, InputDecoration decoration) => RecordingMaskedFormField(
+        controller: card.user,
+        mask: (raw) => Redactable.username(raw).display,
+        style: style,
+        decoration: decoration,
+        child: TextFormField(
+          key: ValueKey('host-sign-in-user-${card.uid}'),
+          controller: card.user,
+          focusNode: card.focus,
+          style: style,
+          decoration: decoration,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.visiblePassword,
+          inputFormatters: [
+            FilteringTextInputFormatter.deny(RegExp(r'[\x00-\x1f\x7f-\x9f]')),
+            LengthLimitingTextInputFormatter(kMaxHostUsername),
+          ],
+        ),
+      );
 
   /// Basic tab body - a single scrolling column: Connection fields, the
   /// Organise section (group, colour label, tags, note), then the live preview
@@ -3109,16 +3609,20 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                 _buildPhoneAddressPort(l10n),
               // Hidden for protocols that sign in with no key (Telnet, a
               // local shell).
-              if (_signsInWithKey) ...[
-                const SizedBox(height: 14),
-                _buildPhoneSignIn(l10n, identitiesAsync),
-              ],
+              // A remote screen's key holds its password: its list alone.
+              // Every other host that signs in with a key or a password:
+              // one card per sign-in (5.4). Hidden for protocols that sign
+              // in with neither (Telnet, a local shell).
               if (_screen) ...[
+                const SizedBox(height: 14),
+                _buildPhoneSignIn(l10n, identitiesAsync, label: l10n.hostFormSignsInWith),
                 _screenNote(_rdp ? l10n.connectionEditRdpPasswordNote : l10n.connectionEditScreenPasswordNote,
                     key: const ValueKey('host-edit-screen-password-note')),
                 _buildScreenMore(l10n, phone: true),
-              ] else
-                _buildOtherAccounts(l10n, identitiesAsync, phone: true),
+              ] else if (_signsInWithKey) ...[
+                const SizedBox(height: 14),
+                _buildSignIns(l10n, identitiesAsync, phone: true),
+              ],
               const SizedBox(height: 14),
               _buildPhoneNickname(l10n),
               const SizedBox(height: 18),
@@ -3203,7 +3707,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// remote screen sign in with a user name and a password a key holds, so
   /// their list is whole. A host with none chosen signs in as Settings'
   /// default user and asks for the password: said under the list.
-  Widget _buildPhoneSignIn(AppLocalizations l10n, AsyncValue<List<Identity>> identitiesAsync) {
+  ///
+  /// [label]: its name above it ("Signs in with", for a remote screen); in a
+  /// sign-in's card the card names it ("With").
+  Widget _buildPhoneSignIn(AppLocalizations l10n, AsyncValue<List<Identity>> identitiesAsync, {String? label}) {
     return identitiesAsync.when(
       data: (identities) {
         final split = !_ftps && !_screen;
@@ -3214,7 +3721,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           key: const ValueKey('host-form-sign-in'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PhoneFormLabel(l10n.hostFormSignsInWith),
+            if (label != null) PhoneFormLabel(label),
             if (split) ...[
               PhoneSegments<bool>(
                 choices: [
@@ -3244,6 +3751,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               // Nothing chosen shows what to do; None is offered to take a
               // choice back.
               hint: passwords && split ? l10n.hostFormChoosePassword : l10n.hostFormChooseKey,
+              semanticLabel: label ?? l10n.hostSignInWith,
               items: [
                 if (_identityId != null) ZestSelectItem(null, l10n.none),
                 for (final i in listed)
@@ -3265,34 +3773,6 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               },
               frame: (value) => PhoneFormBox(child: value),
             ),
-            // None chosen: whom it signs in as, typed here or Settings'
-            // default user, and that the password is asked for (a screen's
-            // own note says what its key holds).
-            if (_typesUsername) ...[
-              const SizedBox(height: 10),
-              PhoneFormLabel(l10n.identityUsername),
-              PhoneFormBox(
-                child: _usernameBox(
-                    phoneFormValueStyle(), _phoneDecoration(ref.watch(defaultUsernameProvider))),
-              ),
-              ListenableBuilder(
-                listenable: _usernameController,
-                builder: (context, _) {
-                  final typed = _usernameController.text.trim();
-                  return Padding(
-                    key: const ValueKey('host-form-sign-in-default'),
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      typed.isEmpty
-                          ? l10n.hostFormSignsInAsDefault(
-                              Redactable.username(ref.watch(defaultUsernameProvider)).displayIn(ref))
-                          : l10n.hostFormSignsInAsTyped(Redactable.username(typed).displayIn(ref)),
-                      style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textMuted),
-                    ),
-                  );
-                },
-              ),
-            ],
           ],
         );
       },
@@ -3300,6 +3780,37 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       error: (_, _) => Text(l10n.connectionErrorLoadingIdentities),
     );
   }
+
+  /// What an empty User of a sign-in's card says: the user of its key
+  /// ([keyUser]) and that it is the key's, which is whom it signs in as
+  /// while the field is empty. Shown as recording mode shows a user name.
+  String? _keyUserHint(AppLocalizations l10n, String? keyUser) => keyUser == null || keyUser.isEmpty
+      ? null
+      : l10n.hostSignInUserHint(Redactable.username(keyUser).displayIn(ref));
+
+  /// The host's own Username (5.4), offered while a key is chosen: masked
+  /// while recording mode is on, as a user name is everywhere. What a user
+  /// name never holds cannot be typed or pasted into it (a control
+  /// character, more than [kMaxHostUsername] characters).
+  Widget _hostUsernameBox(TextStyle style, InputDecoration decoration) => RecordingMaskedFormField(
+        controller: _hostUsernameController,
+        mask: (raw) => Redactable.username(raw).display,
+        style: style,
+        decoration: decoration,
+        child: TextFormField(
+          key: const ValueKey('host-form-host-username'),
+          controller: _hostUsernameController,
+          style: style,
+          decoration: decoration,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.visiblePassword,
+          inputFormatters: [
+            FilteringTextInputFormatter.deny(RegExp(r'[\x00-\x1f\x7f-\x9f]')),
+            LengthLimitingTextInputFormatter(kMaxHostUsername),
+          ],
+        ),
+      );
 
   /// Username, where no key is chosen: masked while recording mode is on, as
   /// a user name is everywhere.
@@ -3326,9 +3837,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// signs in as it and asks for the password when it connects, which can be
   /// saved then. Nothing for Settings' default user, whom a host with no key
   /// signs in as already.
-  Future<void> _signInAsTyped(String host) async {
+  Future<String?> _signInAsTyped(String host) async {
     final user = _usernameController.text.trim();
-    if (!_typesUsername || user.isEmpty || user == ref.read(defaultUsernameProvider)) return;
+    if (!_typesUsername || user.isEmpty || user == ref.read(defaultUsernameProvider)) return null;
     final id = await ref.read(identityCrudProvider).create(
           label: '$user@$host',
           username: user,
@@ -3336,6 +3847,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         );
     ref.invalidate(identitiesProvider);
     _identityId = id;
+    return id;
   }
 
   /// A phone's Nickname, said to be optional (the address names a host that
@@ -4659,7 +5171,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     return EffectiveTestConfig(
       host: _hostController.text.trim(),
       port: int.tryParse(_portController.text.trim()) ?? 0,
-      username: typed.isEmpty ? null : typed,
+      // The host's own user name (5.4) where one is typed: the test signs in
+      // as it, above the key's, as a session will once it is saved.
+      username: _hostUsernameOfForm ?? (typed.isEmpty ? null : typed),
       identityKeyId: _identityId,
       jumpChain:
           _connectViaId == null ? const <String>[] : <String>[_connectViaId!],
@@ -5082,7 +5596,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     final identity = _identityId == null
         ? null
         : identities.where((i) => i.id == _identityId).firstOrNull;
-    final baseUsername = identity?.username ?? '';
+    // The host's own user name (5.4) stands above its key's.
+    final baseUsername = signInUsername(host: _hostUsernameOfForm, key: identity?.username);
 
     final port = int.tryParse(_portController.text) ?? 22;
 
@@ -5101,6 +5616,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       baseIdentityKeyId: _identityId,
       baseJumpChain: baseJumpChain,
       accentColor: _accentColor,
+      initialAllowOnly: _loadedRow?.networksAllowOnly == true,
       // Only the fields of a rule the protocol follows as it connects.
       fields: RuleFields.of(_protocol.name),
       // Per-network "Test as this network" reuses the SAME probes as the
@@ -5108,6 +5624,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       isTesting: _isTesting,
       onTestReachability: _testReachability,
       onTestFullAuth: _testFullAuth,
+      // A changed rule or reachable-on mode is a change to the host: Save
+      // changes turns on (it stayed off, so the change could not be saved).
+      onChanged: _markDirty,
     );
   }
 
@@ -5688,6 +6207,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       await ref
           .read(hostNetworkOverridesRepositoryProvider)
           .replaceForHost(resolvedHostId, drafts);
+      // What reads this host's rules through the provider sees the saved ones.
+      ref.invalidate(hostNetworkOverridesProvider(resolvedHostId));
     }
 
     // Replace the tag set wholesale. Empty list clears tags. Only persist
@@ -5701,8 +6222,18 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
 
     // The other accounts, the same way: only once they were loaded.
     if (_otherAccountsLoaded && (fresh || _otherAccountsDirty)) {
-      await ref.read(hostAccountsDaoProvider).setOtherAccounts(resolvedHostId, _otherAccounts);
+      await ref.read(hostAccountsDaoProvider).setOtherSignIns(resolvedHostId, _otherSignInsToSave());
     }
+  }
+
+  /// Save went through: what the form holds is what is saved, and what a
+  /// change is told from now on.
+  void _noteSaved() {
+    final rules = _networkOverridesKey.currentState;
+    if (rules != null && rules.isLoaded) _networkRulesSaved = rules.savePrint;
+    _seeded = false;
+    _saved = _wouldSave();
+    _dirty = false;
   }
 
   Future<void> _save() async {
@@ -5778,30 +6309,17 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       final crud = ref.read(connectionCrudProvider);
       final prefs = ref.read(sharedPreferencesProvider);
 
-      // Local shell has no network host/port: coerce to safe sentinels so the
-      // DB host-length constraint and int.parse never reject a host-less shell
-      // (hot fix - Address/Port are irrelevant for a local shell). A blank
-      // nickname falls back to "Local Shell" rather than an empty host.
+      // The host's row as the form has it ([_rowToSave]): every column below
+      // is written from it, and it is what Save changes is told from. Read
+      // before a key is made below (the host's own user name with it: a name
+      // typed with no key chosen is that key's, never the host's).
+      final row = _rowToSave();
       final isLocal = _protocol == ConnectionProtocol.localShell;
-      final typedHost = _hostController.text.trim();
-      final saved = isLocal ? null : savedAddress(typedHost, int.parse(_portController.text));
-      final rawHost = saved?.host ?? typedHost;
-      final effectiveHost =
-          isLocal ? (rawHost.isEmpty ? 'localhost' : rawHost) : rawHost;
-      final effectivePort = isLocal
-          ? (int.tryParse(_portController.text.trim()) ?? 22)
-          : saved!.port;
-      // Generate a label from host if nickname is empty.
-      final label = _labelController.text.trim().isNotEmpty
-          ? _labelController.text.trim()
-          : (isLocal
-              ? AppLocalizations.of(context)!.connectionEditLocalShellDefault
-              : rawHost);
-
-      final wolMac = _wolMacController.text.trim();
-      final wolBroadcast = _wolBroadcastController.text.trim();
-
-      final envVarsJson = _serializeEnvVars();
+      final effectiveHost = row.host;
+      // A Port that holds no number (its field refuses it before this) is
+      // not saved, as before: the parse throws, and that is said below.
+      final effectivePort = row.port ?? int.parse(_portController.text);
+      final label = row.label;
 
       // Resolved host id - known up front for an edit, captured from the
       // `crud.create` return value for a new host. Used after the host save
@@ -5812,7 +6330,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       String? savedIn;
 
       // A user name typed with no key chosen: the key that holds it, chosen.
-      if (!isLocal) await _signInAsTyped(effectiveHost);
+      final madeKey = isLocal ? null : await _signInAsTyped(effectiveHost);
+      final formIdentityId = madeKey ?? row.identityId;
 
       if (widget.connectionId != null) {
         // A team's host keeps its kind class (FTPS 3.4, screens 4.0): said here, before
@@ -5845,21 +6364,19 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         // audit).
         final now = await ref.read(connectionsDaoProvider).getById(widget.connectionId!);
         final kept = keptFromSync(_loadedRow, now);
-        final note = _noteController.text.trim().isEmpty ? null : _noteController.text.trim();
-        final startup = _startupController.text.trim().isEmpty ? null : _startupController.text.trim();
-        final identityId = kept(_identityId, (c) => c.identityId);
-        final groupId = kept(_groupId, (c) => c.groupId);
-        final snippetId = kept(_snippetId, (c) => c.snippetId);
-        final connectViaId = kept(_connectViaId, (c) => c.connectViaId);
-        final colorValue = kept(_colorValue, (c) => c.colorValue);
-        final mac = kept(wolMac.isEmpty ? null : wolMac, (c) => c.wolMacAddress);
-        final broadcast = kept(wolBroadcast.isEmpty ? null : wolBroadcast, (c) => c.wolBroadcastAddress);
-        final keptNote = kept(note, (c) => c.note);
-        final keptStartup = kept(startup, (c) => c.startupCommand);
+        final identityId = kept(formIdentityId, (c) => c.identityId);
+        final groupId = kept(row.groupId, (c) => c.groupId);
+        final snippetId = kept(row.snippetId, (c) => c.snippetId);
+        final connectViaId = kept(row.connectViaId, (c) => c.connectViaId);
+        final colorValue = kept(row.colorValue, (c) => c.colorValue);
+        final mac = kept(row.wolMacAddress, (c) => c.wolMacAddress);
+        final broadcast = kept(row.wolBroadcastAddress, (c) => c.wolBroadcastAddress);
+        final keptNote = kept(row.note, (c) => c.note);
+        final keptStartup = kept(row.startupCommand, (c) => c.startupCommand);
         // The RD Gateway is a field of its own inside the options column: one a sync brought, took
         // away or changed while the editor was open stays as the sync left it, unless the person
         // changed Reach through here (a host that lost its gateway would open the PC directly).
-        var screenOptions = _screenOptionsToSave();
+        var screenOptions = row.screenOptions;
         if (screenOptions != null && _rdp && now != null) {
           final form = ScreenOptions.decode(screenOptions);
           final gateway = kept<ScreenGateway?>(form.gateway, (c) => ScreenOptions.decode(c.screenOptions).gateway);
@@ -5876,7 +6393,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           label: kept(label, (c) => c.label),
           host: kept(effectiveHost, (c) => c.host),
           port: kept(effectivePort, (c) => c.port),
-          protocol: _protocol.name,
+          protocol: row.protocol,
           identityId: identityId,
           clearIdentityId: identityId == null,
           groupId: groupId,
@@ -5890,38 +6407,43 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           setScreenOptions: true,
           // What a local session runs (4.2); none for any other host. Kept as
           // a sync left it where the form's is still the one it read.
-          localProgram: kept(_localProgramOfForm.encode(), (c) => LocalProgram.decode(c.localProgram).encode()),
+          localProgram: kept(row.localProgram, (c) => LocalProgram.decode(c.localProgram).encode()),
           setLocalProgram: true,
           // Its proxy (5.0): kept as a sync left it where the form's is still
           // the one it read; none is kept where none was ever set.
-          proxy: kept(
-              _proxyUnreadable ? _loadedRow?.proxy : ProxySetting.toKeep(_proxyOfForm, _loadedRow?.proxy), (c) => c.proxy),
+          proxy: kept(row.proxy, (c) => c.proxy),
           setProxy: true,
           // Its logon actions (5.0): kept as a sync left them where the
           // form's are still the ones it read.
-          logonActions: kept(_logonActionsToSave(), (c) => c.logonActions),
+          logonActions: kept(row.logonActions, (c) => c.logonActions),
           setLogonActions: true,
           // Its session log (5.0): kept as a sync left it where the form's is
           // still the one it read.
-          sessionLog: kept(_sessionLogToSave(), (c) => c.sessionLog),
+          sessionLog: kept(row.sessionLog, (c) => c.sessionLog),
           setSessionLog: true,
-          colorIndex: kept(_colorIndex, (c) => c.colorIndex),
+          // Its own user name (5.4): kept as a sync left it where the form's
+          // is still the one it read.
+          username: kept(row.username, (c) => c.username),
+          setUsername: true,
+          networksAllowOnly: kept(row.networksAllowOnly, (c) => c.networksAllowOnly),
+          setNetworksAllowOnly: true,
+          colorIndex: kept(row.colorIndex, (c) => c.colorIndex),
           colorValue: colorValue,
           clearColorValue: colorValue == null,
-          iconId: _iconId,
-          customIcon: _customIcon,
+          iconId: row.iconId,
+          customIcon: row.customIcon,
           setIcon: true,
-          iconColor: _iconColor,
+          iconColor: row.iconColor,
           setIconColor: true,
-          zlibCompression: kept(_zlibCompression, (c) => c.zlibCompression),
-          forwardAgent: kept(_forwardAgent, (c) => c.forwardAgent),
-          compatibilityMode: kept(_compatibilitySaved, (c) => c.compatibilityMode),
-          keepAliveSeconds: kept(_keepAliveSeconds, (c) => c.keepAliveSeconds),
+          zlibCompression: kept(row.zlibCompression, (c) => c.zlibCompression),
+          forwardAgent: kept(row.forwardAgent, (c) => c.forwardAgent),
+          compatibilityMode: kept(row.compatibilityMode, (c) => c.compatibilityMode),
+          keepAliveSeconds: kept(row.keepAliveSeconds, (c) => c.keepAliveSeconds),
           wolMacAddress: mac,
           clearWolMacAddress: mac == null,
           wolBroadcastAddress: broadcast,
           clearWolBroadcastAddress: broadcast == null,
-          envVars: kept(envVarsJson, (c) => c.envVars),
+          envVars: kept(row.envVars, (c) => c.envVars),
           note: keptNote,
           clearNote: keptNote == null,
           startupCommand: keptStartup,
@@ -5937,34 +6459,32 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             label: label,
             host: effectiveHost,
             port: effectivePort,
-            protocol: _protocol.name,
-            identityId: _identityId,
-            groupId: _groupId,
-            snippetId: _snippetId,
-            connectViaId: _connectViaId,
-            screenOptions: _screenOptionsToSave(),
-            localProgram: _localProgramOfForm.encode(),
-            proxy: ProxySetting.toKeep(_proxyOfForm, null),
-            logonActions: _logonActionsToSave(),
-            sessionLog: _sessionLogToSave(),
-            colorIndex: _colorIndex,
-            colorValue: _colorValue,
-            iconId: _iconId,
-            customIcon: _customIcon,
-            iconColor: _iconColor,
-            zlibCompression: _zlibCompression,
-            forwardAgent: _forwardAgent,
-            compatibilityMode: _compatibilitySaved,
-            keepAliveSeconds: _keepAliveSeconds,
-            wolMacAddress: wolMac.isEmpty ? null : wolMac,
-            wolBroadcastAddress: wolBroadcast.isEmpty ? null : wolBroadcast,
-            envVars: envVarsJson,
-            note: _noteController.text.trim().isEmpty
-                ? null
-                : _noteController.text.trim(),
-            startupCommand: _startupController.text.trim().isEmpty
-                ? null
-                : _startupController.text.trim(),
+            protocol: row.protocol,
+            identityId: formIdentityId,
+            groupId: row.groupId,
+            snippetId: row.snippetId,
+            connectViaId: row.connectViaId,
+            screenOptions: row.screenOptions,
+            localProgram: row.localProgram,
+            proxy: row.proxy,
+            logonActions: row.logonActions,
+            sessionLog: row.sessionLog,
+            username: row.username,
+            networksAllowOnly: row.networksAllowOnly,
+            colorIndex: row.colorIndex,
+            colorValue: row.colorValue,
+            iconId: row.iconId,
+            customIcon: row.customIcon,
+            iconColor: row.iconColor,
+            zlibCompression: row.zlibCompression,
+            forwardAgent: row.forwardAgent,
+            compatibilityMode: row.compatibilityMode,
+            keepAliveSeconds: row.keepAliveSeconds,
+            wolMacAddress: row.wolMacAddress,
+            wolBroadcastAddress: row.wolBroadcastAddress,
+            envVars: row.envVars,
+            note: row.note,
+            startupCommand: row.startupCommand,
           );
           // Its terminal theme, where one was chosen (it was kept for a host
           // that was there alone: a new host's was dropped).
@@ -6000,7 +6520,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
         final created = widget.connectionId == null;
-        setState(() => _dirty = false);
+        setState(_noteSaved);
         showTopSnackBar(
           context,
           savedIn != null
@@ -7595,3 +8115,79 @@ T Function<T>(T form, T Function(Connection row) of) keptFromSync(Connection? lo
   final moved = loaded != null && now != null && now.updatedAt != loaded.updatedAt;
   return <T>(T form, T Function(Connection row) of) => moved && form == of(loaded) ? of(now) : form;
 }
+
+/// Another sign-in of the host, as its card holds it in the editor (5.4):
+/// the key it signs in with, and the user typed for it (empty: its key's).
+class _OtherSignIn {
+  _OtherSignIn(this.uid, this.identityId, String user) : user = TextEditingController(text: user);
+
+  /// What its card and fields are told apart by while the form is open.
+  final int uid;
+
+  /// `identities.id`.
+  String identityId;
+
+  final TextEditingController user;
+
+  /// Its User's, so a card just added has the cursor.
+  final FocusNode focus = FocusNode();
+
+  void dispose() {
+    user.dispose();
+    focus.dispose();
+  }
+}
+
+/// A host's row as its editor's Save writes it, column by column
+/// (`_rowToSave`): a record, so two of them are equal exactly where every
+/// column is, and a column added here must be given wherever one is made.
+typedef _HostRow = ({
+  String label,
+  String host,
+  int? port,
+  String protocol,
+  String? identityId,
+  String? groupId,
+  String? snippetId,
+  String? connectViaId,
+  String? screenOptions,
+  String? localProgram,
+  String? proxy,
+  String? logonActions,
+  String? sessionLog,
+  String? username,
+  bool? networksAllowOnly,
+  int colorIndex,
+  int? colorValue,
+  String? iconId,
+  String? customIcon,
+  int? iconColor,
+  bool zlibCompression,
+  bool forwardAgent,
+  bool compatibilityMode,
+  int keepAliveSeconds,
+  String? wolMacAddress,
+  String? wolBroadcastAddress,
+  String envVars,
+  String? note,
+  String? startupCommand,
+});
+
+/// Everything a host's editor would save (`_wouldSave`): its row, and what
+/// Save keeps beside the row (the user typed with no key chosen, whom Save
+/// makes a key for; its terminal theme and the folder of its session logs
+/// on this device; its tags; its other sign-ins; its rules per network and
+/// reachable-on mode where they are another than the ones saved; what is
+/// typed where Save refuses it or leaves it out of the row). Save changes is
+/// on while this is another than the one the form was opened with or saved
+/// last.
+typedef _HostSave = ({
+  _HostRow row,
+  String signInAs,
+  String? terminalTheme,
+  String? sessionLogFolder,
+  String tags,
+  String otherSignIns,
+  String? networkRules,
+  String typed,
+});

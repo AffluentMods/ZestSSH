@@ -153,74 +153,94 @@ class PricingModal extends ConsumerWidget {
       ownership = _TierOwnership.free;
     }
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    final cards = [
         // Free
-        Expanded(
-          child: _TierCard(
-            tierName: l10n.pricingTierFree,
-            priceLabel: l10n.pricingTierFree,
-            priceSubtitle: l10n.pricingForever,
-            features: [
-              l10n.pricingFeatureSessionLimit(freeSessionLimitDesktop, freeSessionLimitMobile),
-              l10n.pricingFeatureBasicSsh,
-              l10n.pricingFeatureJetBrainsMono,
-            ],
-            isCurrent: ownership == _TierOwnership.free,
-            isRecommended: false,
-            onUpgrade: null,
-          ),
+        _TierCard(
+          tierName: l10n.pricingTierFree,
+          priceLabel: l10n.pricingTierFree,
+          priceSubtitle: l10n.pricingForever,
+          features: [
+            l10n.pricingFeatureUnlimitedSessions,
+            l10n.pricingFeatureZestAi,
+            l10n.pricingFeatureBasicSsh,
+            l10n.pricingFeatureJetBrainsMono,
+          ],
+          isCurrent: ownership == _TierOwnership.free,
+          isRecommended: false,
+          onUpgrade: null,
         ),
-        const SizedBox(width: 16),
 
         // Pro
-        Expanded(
-          child: _TierCard(
-            tierName: l10n.pricingTierSqueezed,
-            priceLabel: '\$9.99',
-            priceSubtitle: l10n.pricingOneTime,
-            features: [
-              l10n.pricingFeatureUnlimitedSessions,
-              l10n.pricingFeatureSnippetsLibrary,
-              l10n.pricingFeatureAutomationEngine,
-              l10n.pricingFeatureSftpBrowser,
-              l10n.pricingFeatureCustomThemes,
-              l10n.pricingFeaturePerConnectionThemes,
-              l10n.pricingFeatureJumpHosts,
-            ],
-            isCurrent: ownership == _TierOwnership.pro,
-            isRecommended: true,
-            onUpgrade: ownership.index < _TierOwnership.pro.index
-                ? () => _handleUpgrade(context, 'zestssh_pro')
-                : null,
-          ),
+        _TierCard(
+          tierName: l10n.pricingTierSqueezed,
+          priceLabel: '\$9.99',
+          priceSubtitle: l10n.pricingOneTime,
+          features: [
+            l10n.pricingFeatureAiProfiles,
+            l10n.pricingFeatureSnippetsLibrary,
+            l10n.pricingFeatureAutomationEngine,
+            l10n.pricingFeatureSftpBrowser,
+            l10n.pricingFeatureCustomThemes,
+            l10n.pricingFeaturePerConnectionThemes,
+            l10n.pricingFeatureJumpHosts,
+          ],
+          isCurrent: ownership == _TierOwnership.pro,
+          isRecommended: true,
+          onUpgrade: ownership.index < _TierOwnership.pro.index
+              ? () => _handleUpgrade(context, 'zestssh_pro')
+              : null,
         ),
-        const SizedBox(width: 16),
 
         // Bundle (bundle)
-        Expanded(
-          child: _TierCard(
-            tierName: l10n.pricingTierBundle,
-            priceLabel: '\$29.99',
-            priceSubtitle: l10n.pricingOneTime,
-            strikethroughPrice: '\$34.98',
-            features: [
-              l10n.pricingFeatureEverythingSqueezed,
-              l10n.pricingFeatureJuicedCloud,
-              l10n.pricingFeatureZeroKnowledge,
-              // No priority support here: the terms give it to Business.
-            ],
-            isCurrent: ownership == _TierOwnership.strongbox,
-            isRecommended: false,
-            onUpgrade: ownership.index < _TierOwnership.strongbox.index
-                ? () => _handleUpgrade(context, 'zestssh_bundle')
-                : null,
-          ),
+        _TierCard(
+          tierName: l10n.pricingTierBundle,
+          priceLabel: '\$29.99',
+          priceSubtitle: l10n.pricingOneTime,
+          strikethroughPrice: '\$34.98',
+          features: [
+            l10n.pricingFeatureEverythingSqueezed,
+            l10n.pricingFeatureJuicedCloud,
+            l10n.pricingFeatureZeroKnowledge,
+            // No priority support here: the terms give it to Business.
+          ],
+          isCurrent: ownership == _TierOwnership.strongbox,
+          isRecommended: false,
+          onUpgrade: ownership.index < _TierOwnership.strongbox.index
+              ? () => _handleUpgrade(context, 'zestssh_bundle')
+              : null,
         ),
-      ],
-    );
+    ];
+
+    // Side by side where each card is wide enough for its words; on a phone
+    // (three cards about 50 wide inside, narrower than a word such as
+    // "Unlimited" or a price) one under the other, each the dialog's width.
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth < _sideBySideMinWidth) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, card) in cards.indexed) ...[
+              if (i > 0) const SizedBox(height: 16),
+              card,
+            ],
+          ],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, card) in cards.indexed) ...[
+            if (i > 0) const SizedBox(width: 16),
+            Expanded(child: card),
+          ],
+        ],
+      );
+    });
   }
+
+  /// The narrowest row of tier cards drawn side by side: three cards about
+  /// 170 wide each with the gaps between them.
+  static const double _sideBySideMinWidth = 540;
 
   // ── Tagline ──────────────────────────────────────────────────────
 

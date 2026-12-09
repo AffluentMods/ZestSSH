@@ -64,6 +64,10 @@ class ViewWindows {
   /// arguments and the window it came from.
   Future<Object?> Function(String method, Object? arguments, int from)? mainCall;
 
+  /// What closes a window its person closed with its own button, by the
+  /// window's id, where its owner does that itself (any other is closed).
+  final Map<int, Future<void> Function()> closeRequestedOf = {};
+
   /// How long a new view may take to reach the framework.
   static const viewWait = Duration(seconds: 3);
 
@@ -77,15 +81,42 @@ class ViewWindows {
   Future<Object?> _onCall(MethodCall call) async {
     if (call.method == 'closeRequested') {
       final id = (call.arguments as Map?)?['id'];
-      if (id is int) await close(id);
+      // A window whose owner closes it its own way: the AI panel's goes back
+      // to its dock first, so it is never on screen in neither.
+      final own = id is int ? closeRequestedOf[id] : null;
+      if (own != null) {
+        await own();
+      } else if (id is int) {
+        await close(id);
+        // A screen's window: its tab takes the picture back now (the window
+        // and its view are gone), not up to a second later at the next look.
+        // (Where the screens' windows are these windows.)
+        final screens = ScreenWindows.instance;
+        final backend = screens.backend;
+        if (backend is ViewWindowsBackend && identical(backend._w, this)) await screens.windowClosed();
+      }
     }
     return null;
   }
 
   /// A new window, hidden until [place], with a view of this engine: its id
-  /// and its view.
-  Future<(int, ui.FlutterView)> open({int width = 1100, int height = 720}) async {
-    final answer = await _channel.invokeMapMethod<String, Object?>('open', {'width': width, 'height': height});
+  /// and its view. Given the [frame] it will be placed at (logical pixels),
+  /// the runner makes the window there and the view at its size, so placing
+  /// it sizes nothing again (each size of a view makes its surface again);
+  /// with none, [width] by [height] where Windows puts it.
+  Future<(int, ui.FlutterView)> open({int width = 1100, int height = 720, ui.Rect? frame}) async {
+    _hearViewFocus();
+    final answer = await _channel.invokeMapMethod<String, Object?>('open', {
+      if (frame != null) ...{
+        'x': frame.left.round(),
+        'y': frame.top.round(),
+        'width': frame.width.round(),
+        'height': frame.height.round(),
+      } else ...{
+        'width': width,
+        'height': height,
+      },
+    });
     final id = answer?['id'];
     final viewId = answer?['viewId'];
     if (id is! int || viewId is! int) throw StateError('The window could not be opened');
@@ -135,6 +166,49 @@ class ViewWindows {
 
   Future<void> fullScreen(int id, bool on) => _channel.invokeMethod<void>('fullScreen', {'id': id, 'on': on});
 
+  /// The work area of each monitor (logical pixels, as [place] takes a
+  /// frame); null where the runner cannot say.
+  Future<List<ui.Rect>?> monitors() async {
+    final List<Object?>? answer;
+    try {
+      answer = await _channel.invokeListMethod<Object?>('monitors');
+    } catch (_) {
+      return null;
+    }
+    if (answer == null) return null;
+    final all = <ui.Rect>[
+      for (final m in answer)
+        if (m is Map &&
+            m['x'] is num &&
+            m['y'] is num &&
+            m['width'] is num &&
+            m['height'] is num &&
+            (m['width'] as num) > 0 &&
+            (m['height'] as num) > 0)
+          ui.Rect.fromLTWH((m['x'] as num).toDouble(), (m['y'] as num).toDouble(), (m['width'] as num).toDouble(),
+              (m['height'] as num).toDouble()),
+    ];
+    return all.isEmpty ? null : all;
+  }
+
+  /// The view the system's keyboard focus is in, as the engine says it
+  /// (heard once a window has been opened).
+  int? _focusedView;
+  _ViewFocus? _viewFocus;
+
+  void _hearViewFocus() {
+    if (_viewFocus != null) return;
+    final heard = _viewFocus = _ViewFocus(this);
+    WidgetsBinding.instance.addObserver(heard);
+  }
+
+  /// Whether window [id] is the one in front: the engine said its view took
+  /// the keyboard, and has not said it lost it since.
+  bool isFocused(int id) {
+    final view = windows.value[id]?.view;
+    return view != null && view.viewId == _focusedView;
+  }
+
   /// The windows open.
   List<int> get ids => windows.value.keys.toList();
 
@@ -151,6 +225,7 @@ class ViewWindows {
       });
 
   Future<void> _close(int id) async {
+    closeRequestedOf.remove(id);
     if (windows.value.containsKey(id)) {
       windows.value = {...windows.value}..remove(id);
       try {
@@ -163,6 +238,22 @@ class ViewWindows {
       await _channel.invokeMethod<void>('close', {'id': id});
     } catch (_) {
       // Gone already.
+    }
+  }
+}
+
+/// Hears which view has the system's keyboard focus ([ViewWindows.isFocused]).
+class _ViewFocus with WidgetsBindingObserver {
+  _ViewFocus(this._w);
+
+  final ViewWindows _w;
+
+  @override
+  void didChangeViewFocus(ui.ViewFocusEvent event) {
+    if (event.state == ui.ViewFocusState.focused) {
+      _w._focusedView = event.viewId;
+    } else if (_w._focusedView == event.viewId) {
+      _w._focusedView = null;
     }
   }
 }
@@ -186,7 +277,7 @@ class ViewWindowsBackend implements EditorWindowBackend {
     final editor = raw['type'] == 'editor';
     final terminal = raw['type'] == kTerminalWindowType;
     if (screen == null && !editor && !terminal) throw ArgumentError('Not a screen\'s, an editor\'s or a terminal\'s window');
-    final (id, view) = await _w.open();
+    final (id, view) = await _w.open(frame: openFrameOf(raw));
     if (terminal) {
       _terminals.add(id);
       _w.show(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/database/database.dart' show Connection;
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/hosts/connect_as.dart';
 import 'package:zestssh/features/hosts/connect_link.dart' show quickConnectLinkText;
 import 'package:zestssh/features/hosts/quick_target.dart';
@@ -13,10 +14,8 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart' show identityCrudProvider;
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
-import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/utils/host_search.dart';
@@ -163,14 +162,8 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     if (named != null) {
       if (!mounted) return;
       if (named.protocol == 'telnet' && !await _telnetAnyway(l10n)) return;
-      if (!ref.read(isProProvider) &&
-          ref.read(activeSessionsProvider.notifier).occupiedSessionSlots >= freeSessionLimit) {
-        _showFreeLimit(l10n);
-        return;
-      }
       final sessionId = ref.read(activeSessionsProvider.notifier).startSession(named);
       if (!mounted) return;
-      if (sessionId == null) return _showFreeLimit(l10n);
       _clear();
       context.push('/terminal/$sessionId');
       return;
@@ -188,16 +181,6 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
 
     setState(() => _isConnecting = true);
     try {
-      // ── Free tier: limit concurrent sessions ──
-      // Slots genuinely held: a session being closed frees its slot at once,
-      // so opening another need not wait out the close delay (see
-      // [ActiveSessionsNotifier.occupiedSessionSlots]).
-      if (!ref.read(isProProvider) &&
-          ref.read(activeSessionsProvider.notifier).occupiedSessionSlots >= freeSessionLimit) {
-        _showFreeLimit(l10n);
-        return;
-      }
-
       // A key whose user is the one typed, where there is one that sends no
       // password: a password key is for the server it was saved for, and
       // taken by its user alone it gave that password to whatever address
@@ -212,7 +195,7 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
       // again; a new one is saved, signed in with that key.
       final dao = ref.read(connectionsDaoProvider);
       final saved = await dao.findByHostPort(target.host, target.port);
-      final String? sessionId;
+      final String sessionId;
       if (saved == null) {
         // A host keeps its user in its key: with no key of the user typed, a
         // password key of that user is made for it, with no password (asked
@@ -256,10 +239,6 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
             .startSession(open.host, usernameOverride: open.user, asAccount: open.account);
       }
       if (!mounted) return;
-      if (sessionId == null) {
-        _showFreeLimit(l10n);
-        return;
-      }
       // startSession is non-blocking: the terminal shows it connecting.
       _clear();
       context.push('/terminal/$sessionId');
@@ -280,8 +259,8 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
 
   /// How a session to the saved host [saved] is opened as the user typed:
   /// signed in with its own account where no user is typed or the one typed
-  /// is its key's (or it has no key); with one of its other accounts whose
-  /// user it is (3.0, accounts per host); else as the user typed, to its
+  /// is its key's (or it has no key); with one of its other sign-ins whose
+  /// user it is (3.0, accounts per host; its own user or its key's, 5.4); else as the user typed, to its
   /// address as a host not saved, with [keyOfUser] (a key of that user)
   /// where there is one, and not with the host's own key, which is another
   /// account's. A Telnet host is the host itself whatever user is typed:
@@ -292,7 +271,10 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     final user = target.user;
     if (user == null || saved.protocol == 'telnet') return (host: saved, user: user, account: null);
     final own = saved.identityId == null ? null : await ref.read(identitiesDaoProvider).getById(saved.identityId!);
-    if (own == null || own.username == user) return (host: saved, user: user, account: null);
+    // The user the host signs in as: its own user name (5.4) where it has
+    // one, else its key's.
+    final signsInAs = savedHostUser(saved, own?.username);
+    if (signsInAs == null || signsInAs == user) return (host: saved, user: user, account: null);
     final other = (await hostAccountChoicesNow(ref, saved.id)).where((a) => a.username == user).firstOrNull;
     if (other != null) return (host: saved, user: null, account: other.id);
     final quick = quickConnectionOf(target);
@@ -326,29 +308,6 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     return proceed == true && mounted;
   }
 
-  /// The free plan's limit on sessions open at once, with the way to more.
-  void _showFreeLimit(AppLocalizations l10n) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showMaterialBanner(
-      MaterialBanner(
-        content: Text(l10n.hostsHomeFreeTierLimit),
-        actions: [
-          TextButton(
-            onPressed: () {
-              messenger.hideCurrentMaterialBanner();
-              context.push(Routes.upgrade);
-            },
-            child: Text(l10n.upgrade),
-          ),
-          TextButton(
-            onPressed: messenger.hideCurrentMaterialBanner,
-            child: Text(l10n.desktopDismiss),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// The saved host that what was typed in the bar names, or null to dial it
@@ -372,5 +331,5 @@ ConnectionWithDetails? savedHostNamedAs(List<ConnectionWithDetails> hosts, Strin
 
 /// The kinds of key a user typed in the bar may sign in with on any address:
 /// none of them sends a password (a key file, a certificate, a hardware key,
-/// a team's certificate).
-const Set<String> kKeysThatSendNoPassword = {'publicKey', 'certificate', 'hardwareToken', 'teamCertificate'};
+/// a team's certificate, a key in this device's secure chip).
+const Set<String> kKeysThatSendNoPassword = {'publicKey', 'certificate', 'hardwareToken', 'teamCertificate', 'deviceKey'};

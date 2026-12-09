@@ -5,9 +5,11 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/update_providers.dart';
 import 'package:zestssh/services/background_update.dart' show BackgroundReady, sameRelease;
 import 'package:zestssh/theme/app_colors.dart';
-import 'package:zestssh/ui/widgets/update_check_now.dart' show openUpdate;
+import 'package:zestssh/ui/widgets/update_check_now.dart'
+    show openReleaseNotes, openUpdate, releaseNotesOpenerProvider, releaseNotesUrl;
 
-/// A slim, dismissible banner shown when a newer app version is available.
+/// A slim, dismissible banner shown when a newer app version is available,
+/// with Update and, before it, Details (the release's notes on the website).
 ///
 /// Renders nothing when there is no update (or it was dismissed / disabled,
 /// or the title bar's "Update available" is hidden for it:
@@ -85,7 +87,31 @@ class UpdateBanner extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 12),
+            // The release's notes on the website, in the browser: the quiet
+            // one, before Update. None where the build has no website.
+            if (releaseNotesUrl(update.version).isNotEmpty) ...[
+              TextButton(
+                key: const ValueKey('update-banner-details'),
+                onPressed: () => openReleaseNotes(context, ref.read(releaseNotesOpenerProvider), update.version),
+                style: TextButton.styleFrom(
+                  foregroundColor: ink,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 32),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'GeistSans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                child: Text(l10n.updateNoticeDetails),
+              ),
+              const SizedBox(width: 4),
+            ],
             TextButton(
+              key: const ValueKey('update-banner-update'),
               // The update's dialog, as the title bar's pill opens it (the
               // download page on a build that does not update itself).
               onPressed: () => openUpdate(context, ref, update),

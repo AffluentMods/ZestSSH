@@ -196,11 +196,14 @@ void main() {
       // personal sync (4.0).
       // What a local session runs (4.2) is carried only where set, on a Local
       // shell host. A proxy, logon actions and a session log setting (5.0)
-      // are carried only once set.
+      // are carried only once set. A host's own user name (5.4) likewise, its
+      // other sign-ins with the users they name, and network allow-list mode.
       expect(
           ssh.keys.toSet(),
-          _host('ssh').toJson().keys.toSet().difference(
-              {'screenOptions', 'sharedPins', 'localProgram', 'proxy', 'logonActions', 'sessionLog'}));
+          _host('ssh').toJson().keys.toSet().difference({
+            'screenOptions', 'sharedPins', 'localProgram', 'proxy', 'logonActions', 'sessionLog', 'username',
+            'signIns', 'networksAllowOnly',
+          }));
       final options = ScreenOptions.encodeDefaults();
       expect(SyncDataService.hostJson(_host('vnc', screenOptions: options))['screenOptions'], options);
     });

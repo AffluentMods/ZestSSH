@@ -10,16 +10,13 @@ import 'package:zestssh/features/orchards/move/item_transfer.dart' show Transfer
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show showMoveCopyDialog, transferOffer;
 import 'package:zestssh/features/selection/item_selection.dart' show deleteSelection;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/pinned_hosts_provider.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart';
 import 'package:zestssh/ui/widgets/selection_bar.dart' show PhoneSelectionAppBar;
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_bottom_nav.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
 
@@ -149,19 +146,11 @@ class PhoneHostSelectionBar extends ConsumerWidget {
       if (!ok) hosts = [for (final c in hosts) if (c.protocol != 'telnet') c];
     }
     if (hosts.isEmpty) return;
-    final l10n = AppLocalizations.of(context)!;
     final container = ProviderScope.containerOf(context, listen: false);
-    // Said on the app's page: this bar goes with the selection.
-    final page = Navigator.of(context, rootNavigator: true).context;
     final run = openPhoneSessions(container, hosts, size: batches ? kOpenBatchSize : hosts.length);
     ref.read(hostMultiSelectProvider.notifier).exit();
     onOpened?.call();
-    final kept = await run;
-    if (kept.isNotEmpty && page.mounted) {
-      // Host names in a toast are painted: they go through the host rule.
-      final names = kept.map((n) => Redactable.host(n).display).join(', ');
-      showTopSnackBar(page, l10n.hostsSelNotOpenedPlan(names, freeSessionLimit), isWarning: true);
-    }
+    await run;
   }
 
   /// More: Pin (or Unpin, where all are), Delete, and, with one host
@@ -257,21 +246,14 @@ class PhoneHostSelectionBar extends ConsumerWidget {
 
 /// Starts a session to each of [hosts] on a phone, [size] at a time: each
 /// batch once the one before has connected or failed (or a minute has gone
-/// by). Returns the names of those the free plan kept back.
-Future<List<String>> openPhoneSessions(ProviderContainer container, List<Connection> hosts, {required int size}) async {
-  final kept = <String>[];
+/// by).
+Future<void> openPhoneSessions(ProviderContainer container, List<Connection> hosts, {required int size}) async {
   for (var start = 0; start < hosts.length; start += size) {
     final end = start + size > hosts.length ? hosts.length : start + size;
     final ids = <String>[];
     for (final host in hosts.sublist(start, end)) {
-      final id = container.read(activeSessionsProvider.notifier).startSession(host);
-      if (id == null) {
-        kept.add(host.label.isNotEmpty ? host.label : host.host);
-      } else {
-        ids.add(id);
-      }
+      ids.add(container.read(activeSessionsProvider.notifier).startSession(host));
     }
     if (end < hosts.length && ids.isNotEmpty) await settledSessions(container, ids, kOpenBatchPatience);
   }
-  return kept;
 }

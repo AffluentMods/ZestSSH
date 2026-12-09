@@ -12,6 +12,7 @@
 #include "injected_key_fix.h"
 #include "screen_texture.h"
 #include "single_instance.h"
+#include "starting_window.h"
 #include <desktop_multi_window/desktop_multi_window_plugin.h>
 
 namespace {
@@ -32,6 +33,17 @@ constexpr char kKeyGrabChannel[] = "zestssh/key_grab";
 constexpr char kKeyGrabEvents[] = "zestssh/key_grab/events";
 // Full screen on all monitors' channel, as screen_span.dart names it.
 constexpr char kMonitorSpanChannel[] = "zestssh/monitor_span";
+// The starting window's steps, as lib/services/starting_window.dart names it.
+constexpr char kStartingChannel[] = "zestssh/starting";
+
+std::wstring WideFromUtf8(const std::string& text) {
+  if (text.empty()) return std::wstring();
+  const int size = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  if (size <= 0) return std::wstring();
+  std::wstring wide(size, L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+  return wide;
+}
 }  // namespace
 
 LRESULT CALLBACK FlutterWindow::InjectedKeySubclassProc(
@@ -118,6 +130,28 @@ bool FlutterWindow::OnCreate() {
           return;
         }
         result->NotImplemented();
+      });
+
+  // The starting window (main.cpp) hears each step of the start from Dart,
+  // in the person's language, and "done" where no window follows.
+  starting_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), kStartingChannel,
+          &flutter::StandardMethodCodec::GetInstance());
+  starting_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "step") {
+          const auto* text = std::get_if<std::string>(call.arguments());
+          if (text != nullptr) starting_window::Step(WideFromUtf8(*text));
+          result->Success();
+        } else if (call.method_name() == "done") {
+          starting_window::End();
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
       });
 
   SetUpPointerCapture();
@@ -371,6 +405,7 @@ void FlutterWindow::OnDestroy() {
   key_events_ = nullptr;
   key_channel_ = nullptr;
   deep_link_channel_ = nullptr;
+  starting_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -382,6 +417,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // The app's window on screen: the starting window's work is done.
+  if (message == WM_SHOWWINDOW && wparam) {
+    starting_window::End();
+  }
+
   // A second start of the app handing over its link (single_instance.h):
   // this window to the front, and the link to Dart.
   if (message == WM_COPYDATA) {

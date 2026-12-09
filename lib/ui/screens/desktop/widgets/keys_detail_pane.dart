@@ -380,6 +380,11 @@ class KeysDetailPane extends ConsumerWidget {
                 const SizedBox(height: 8),
                 _InlineNote(text: l10n.zestKeysAgentReadOnly),
               ],
+              // A key in this device's secure chip (5.3): what that means.
+              if (controller.authMethod == AuthMethod.deviceKey) ...[
+                const SizedBox(height: 8),
+                _InlineNote(key: const ValueKey('device-key-note'), text: l10n.deviceKeyNote),
+              ],
             ],
             // A key's own password, tried after the key where a server does
             // not take it (3.0, accounts per host).
@@ -451,8 +456,12 @@ class KeysDetailPane extends ConsumerWidget {
               ItemVersionsLink(kind: 'key', itemKey: identity.id, name: identity.label),
 
               // ── Unattended runs (security opt-in) ────────────────────
-              const SizedBox(height: 20),
-              _UnattendedSection(controller: controller),
+              // Never for a key in this device's secure chip: it asks the
+              // person each time (5.3).
+              if (identity.authMethod != AuthMethod.deviceKey.name) ...[
+                const SizedBox(height: 20),
+                _UnattendedSection(controller: controller),
+              ],
 
               // Standalone fingerprint copy - for cert / agent identities whose
               // material isn't shown by the inline key section above.

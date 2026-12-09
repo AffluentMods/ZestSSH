@@ -26,3 +26,13 @@ external int zestScriptAbandonC(int handle);
 
 @Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'zest_script_free_bytes', isLeaf: true)
 external void zestScriptFreeBytesC(Pointer<Uint8> data, int len);
+
+/// Nothing calls the run's callback from now on: returns once no call to it is under way
+/// (rust/src/callback.rs), so the callable may then be closed.
+@Native<Void Function(Uint64)>(symbol: 'zest_script_release')
+external void zestScriptReleaseC(int handle);
+
+/// A NativeFinalizer's: the isolate that made the run's callback is gone ([token] is its
+/// handle). Nothing calls the callback again, and the run is stopped.
+@Native<Void Function(Pointer<Void>)>(symbol: 'zest_script_forget')
+external void zestScriptForgetC(Pointer<Void> token);

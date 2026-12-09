@@ -62,17 +62,27 @@ void main() {
     }
   });
 
-  test('on a phone it is what it always was, and a database Reset set aside', () async {
+  test('on a phone it is what it always was, a database Reset set aside, and the crash reports', () async {
     final database = Directory(p.join(root.path, 'support'));
-    final targets = await WipeTargets.onThisDevice(handover: handover, databaseFolder: database);
+    final targets =
+        await WipeTargets.onThisDevice(handover: handover, databaseFolder: database, crashBase: database);
     final docs = p.join(root.path, 'docs');
     expect(targets.ownedDirectories.map((d) => p.normalize(d.path)), [
       p.join(docs, 'ZestSSH', 'session-logs'),
       p.join(docs, 'ZestSSH', 'transcripts'),
       // Every host and key of before the reset, which the key a wipe keeps opens.
       p.join(database.path, AppDatabase.resetAsideFolder),
+      // The device's local crash reports (docs/crash-reports.md).
+      p.join(database.path, 'crash-reports'),
     ]);
     expect(targets.ownedFiles.any((set) => set.matches('zestssh_logs_1.txt')), isTrue);
+  });
+
+  test('on a computer a profile\'s wipe leaves the device\'s crash reports (Everything takes them)', () async {
+    Profiles.turnOn();
+    Profiles.bind(ActiveProfile(id: 'aaaa', dir: root));
+    final targets = await WipeTargets.onThisDevice(handover: handover, crashBase: root);
+    expect(targets.ownedDirectories.map((d) => p.basename(d.path)), isNot(contains('crash-reports')));
   });
 
   // Found in a security review: a hand-over

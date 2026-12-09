@@ -575,7 +575,7 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
   /// written `~` in the folder column.
   Map<String?, String?> _usersByConnection() {
     final all = ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[];
-    return {for (final c in all) c.connection.id: c.identity?.username};
+    return {for (final c in all) c.connection.id: c.signInUser};
   }
 
   ConnectionWithDetails? _hostOf(CommandHistoryEntry e) {

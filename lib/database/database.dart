@@ -297,7 +297,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// This app's schema version, for what must know it before a database opens
   /// (whether opening one will upgrade it: [MigrationBackupService]).
-  static const int currentSchemaVersion = 65;
+  static const int currentSchemaVersion = 68;
 
   /// What every connection to the app's own database file is set to as it
   /// opens: write-ahead logging, and a wait of up to five seconds for a lock
@@ -961,6 +961,31 @@ class AppDatabase extends _$AppDatabase {
         // whose triggers are made again when the database opens. (Schema 63
         // and 64 are other changes of this version.)
         await _createTableIfAbsent(m, hostCas);
+      }
+      if (from < 66) {
+        // A host's own user name (5.4): the user it signs in as, whatever
+        // key it uses. Null for every host there is, so each signs in as its
+        // key's user, as it did, and left out of what syncs and of a team's
+        // record while null. Additive; the triggers that carry a record's
+        // columns are made again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.username);
+      }
+      if (from < 67) {
+        // A host's other sign-ins with a user of their own (5.4): which
+        // user each signs in as, and a key that is on the host more than
+        // once. Null for every host there is, whose other keys
+        // (host_accounts, which is not touched) each sign in as their own
+        // user, as they did, and left out of what syncs and of a team's
+        // record while null. Additive; the triggers that carry a record's
+        // columns are made again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.signIns);
+      }
+      if (from < 68) {
+        // Networks AND/OR rule matching and host network allow-list mode (5.4):
+        // nullable and additive, null for existing rows (OR / any network).
+        // Schema 67 is the sign-in cards' column above.
+        await _addColumnIfAbsent(m, networks, networks.matchAll);
+        await _addColumnIfAbsent(m, connections, connections.networksAllowOnly);
       }
 
       // Verify migration didn't corrupt data.

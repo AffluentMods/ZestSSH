@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/orchards/guardrails.dart' show OrchardAccessRefused, itemSwitchesIn, revealAsksAgainIn;
 import 'package:zestssh/features/orchards/record/orchard_record.dart' show CrateSwitches;
 import 'package:zestssh/features/orchards/rules/crate_offline.dart' show requireCratesOpenIn;
@@ -102,7 +103,8 @@ Future<List<String>> _hostSignIns(AppDatabase db, String connectionId, String? a
   final connection = await db.connectionsDao.getById(connectionId);
   if (connection == null) return const [];
   final ids = <String>[
-    ?account,
+    // (An account is a key and, where it names one, a user: its key.)
+    if (account != null) ?HostSignIn.tryFromToken(account)?.identityId,
     ?connection.identityId,
     ...await db.hostAccountsDao.otherAccountsOf(connectionId),
   ];

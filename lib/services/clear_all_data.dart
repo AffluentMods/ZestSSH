@@ -2,8 +2,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/ai/ai_settings.dart' show kAiSecretNames;
+import 'package:zestssh/features/ai/ai_profiles.dart' show kAiOwnSlotPrefix, kAiProfileActiveKey, kAiProfilesKey;
 import 'package:zestssh/features/command_window/command_window.dart' show CommandWindowHistoryNotifier;
 import 'package:zestssh/features/mcp/mcp_tokens.dart' show kMcpLegacyTokenKey, kMcpTokensKey;
+import 'package:zestssh/services/device_keys/device_keys.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
 
 /// Settings > Data > Clear all data, once "DELETE" was typed: this device's
@@ -44,6 +46,8 @@ Future<void> clearAllDataOnThisDevice({
   final secrets = SecureStorageIdentitySecrets(secureStorage, sealedBy: tree);
   for (final identity in await tree.identitiesDao.getAll()) {
     await secrets.deleteAll(identity.id);
+    // A key in this device's secure chip (5.3) is erased from the chip.
+    if (identity.authMethod == 'deviceKey') await eraseDeviceKey(identity.id);
   }
   await tree.connectionsDao.deleteAll();
   await tree.identitiesDao.deleteAll();
@@ -63,6 +67,13 @@ Future<void> clearAllDataOnThisDevice({
   for (final name in kAiSecretNames) {
     await secureStorage.delete(key: name);
   }
+  // Each AI profile's own keys (5.2), whatever profiles were made, and the list of them (names the
+  // person typed).
+  for (final name in (await secureStorage.readAll()).keys.where((n) => n.startsWith(kAiOwnSlotPrefix)).toList()) {
+    await secureStorage.delete(key: name);
+  }
+  await preferences.remove(kAiProfilesKey);
+  await preferences.remove(kAiProfileActiveKey);
   await secureStorage.delete(key: kMcpTokensKey);
   await secureStorage.delete(key: kMcpLegacyTokenKey);
   if (forgetAiApps != null) await forgetAiApps();

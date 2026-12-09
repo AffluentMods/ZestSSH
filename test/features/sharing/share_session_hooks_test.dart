@@ -232,7 +232,7 @@ void main() {
   Future<String> teamSession({bool tcp = true}) async {
     await container.read(spaceControllerProvider).switchTo(OrchardSpace(orchardId));
     final connection = await addHost(container.read(orchardDatabasesProvider)[orchardId]!, 'h-web1');
-    final id = container.read(activeSessionsProvider.notifier).startSession(connection)!;
+    final id = container.read(activeSessionsProvider.notifier).startSession(connection);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected,
         what: 'the session');
     if (tcp) await until(() => host.sockets.isNotEmpty, what: 'the host\'s side of it');
@@ -261,7 +261,7 @@ void main() {
 
     // A host in the Tree: ZestSSH knows nobody to share it with.
     final mine = await addHost(tree, 'h-mine');
-    final treeSession = container.read(activeSessionsProvider.notifier).startSession(mine)!;
+    final treeSession = container.read(activeSessionsProvider.notifier).startSession(mine);
     await until(() => container.read(activeSessionsProvider)[treeSession]?.status == SessionStatus.connected);
     expect(await sharing.availabilityFor(treeSession), (null, ShareUnavailable.notInCrate));
     expect(container.read(activeSessionsProvider.notifier).sessionDatabaseOf('h-mine'), same(tree));

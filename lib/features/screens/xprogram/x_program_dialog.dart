@@ -12,13 +12,11 @@ import 'package:zestssh/features/screens/session/screen_target.dart';
 import 'package:zestssh/features/screens/xprogram/x_program_recent.dart';
 import 'package:zestssh/features/screens/xprogram/x_program_script.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimit;
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/theme/desktop_dimensions.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/session_chrome.dart' show kSessionHeaderHeight;
 import 'package:zestssh/ui/widgets/hit_area.dart';
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
 
@@ -80,18 +78,13 @@ Future<XProgramTarget?> showXProgramDialog(BuildContext context, {required Conne
   return XProgramTarget(program, size.width, size.height);
 }
 
-/// On a phone: asks, opens the X program's screen and shows it; says so where
-/// the plan's session limit keeps it from opening.
+/// On a phone: asks, opens the X program's screen and shows it.
 Future<void> openXProgramOnPhone(BuildContext context, Connection host) async {
   final target = await showXProgramDialog(context, host: host);
   if (target == null || !context.mounted) return;
   final id = ProviderScope.containerOf(context, listen: false)
       .read(activeSessionsProvider.notifier)
       .startXProgram(host, target);
-  if (id == null) {
-    showTopSnackBar(context, AppLocalizations.of(context)!.homeFreeSessionLimitSnack(freeSessionLimit), isError: true);
-    return;
-  }
   await context.push('/terminal/$id');
 }
 

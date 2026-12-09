@@ -138,7 +138,7 @@ void main() {
     final listener = await PlayedListener.bind();
     final shows = PlayedHostKey.ed25519();
     await synced(listener, shows);
-    final id = sessions().startSession((await db.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await db.connectionsDao.getById('h-web'))!);
     final server = PlayedServer(line: await listener.line(), hostKey: shows);
     addTearDown(server.hangUp);
     await server.greet();

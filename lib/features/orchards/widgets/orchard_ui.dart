@@ -21,6 +21,7 @@ import 'package:zestssh/features/orchards/team/join_readiness.dart' show readyTo
 import 'package:zestssh/features/orchards/team/team_sync_offer.dart' show offerTeamSync;
 import 'package:zestssh/services/sync/sync_failure.dart' show cloudDeviceLimitWords;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/tree_providers.dart';
@@ -29,6 +30,7 @@ import 'package:zestssh/services/cloud/cloud_reach.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -61,6 +63,31 @@ String treeDisplayName(WidgetRef ref, AppLocalizations l10n) {
     return l10n.treeSelectorNamedTree(email.split('@').first);
   }
   return l10n.treeSelectorMyTree;
+}
+
+/// Whether [name] is the app's own word for the personal space ("Personal"
+/// in the language on screen), not a name the person gave it.
+bool isBuiltInTreeName(String name, AppLocalizations l10n) =>
+    name == l10n.treeSelectorPersonal ||
+    name == l10n.treeSelectorMyTree ||
+    name == l10n.manageTreeDefaultName;
+
+/// A space's name in a space selector. The app's own word for the personal
+/// space is not the person's data, so recording mode shows it as it is; any
+/// other name (a team's, a personal space given a name) is masked.
+class SpaceNameText extends StatelessWidget {
+  const SpaceNameText(this.name, {super.key, this.style, this.overflow});
+
+  final String name;
+  final TextStyle? style;
+  final TextOverflow? overflow;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    if (isBuiltInTreeName(name, l10n)) return Text(name, style: style, overflow: overflow);
+    return RedactedText(Redactable.account(name), style: style, overflow: overflow);
+  }
 }
 
 /// A team's name as it is shown: "Acme" for a team named "Acme" (it was

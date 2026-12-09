@@ -98,7 +98,7 @@ void main() {
 
   /// What a session to [connection] says of how it failed, as its screen shows it.
   Future<ConnectionError> failureOf(Connection connection) async {
-    final id = sessions().startSession(connection)!;
+    final id = sessions().startSession(connection);
     final clock = Stopwatch()..start();
     while (stateOf(id)?.status != SessionStatus.error) {
       if (stateOf(id)?.status == SessionStatus.connected) fail('it connected');

@@ -1,6 +1,7 @@
 import 'package:xml/xml.dart';
 import 'package:zestssh/features/hosts/proxy_import.dart';
 import 'package:zestssh/features/cloud_import/cloud_machine.dart' show cleanCloudText;
+import 'package:zestssh/features/cloud_import/csv/ansible_inventory.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/paste_list.dart';
 import 'package:zestssh/features/cloud_import/csv/rdp_file.dart';
@@ -9,7 +10,7 @@ import 'package:zestssh/features/cloud_import/import_away.dart';
 /// Where a host file comes from: a spreadsheet, another SSH app's own file
 /// (3.0, the Migration Assistant; FileZilla's and WinSCP's since 3.4, for
 /// their FTP and FTPS sites), or a list pasted one host per line.
-enum HostFileKind { csv, mobaxterm, securecrt, putty, filezilla, winscp, mremoteng, remmina, rdpfile, paste }
+enum HostFileKind { csv, mobaxterm, securecrt, putty, filezilla, winscp, mremoteng, remmina, rdpfile, ansible, paste }
 
 /// Whether [text] is MobaXterm's settings or sessions export: a `[Bookmarks`
 /// section.
@@ -62,6 +63,7 @@ HostFileKind hostFileKindOf(String text) {
   if (isMRemoteNgFile(text)) return HostFileKind.mremoteng;
   if (isRemminaFile(text)) return HostFileKind.remmina;
   if (isRdpFile(text)) return HostFileKind.rdpfile;
+  if (isAnsibleInventory(text)) return HostFileKind.ansible;
   return HostFileKind.csv;
 }
 
@@ -80,6 +82,7 @@ CsvHostFile readHostFile(String text, {bool rdp = false, String? name}) {
     HostFileKind.mremoteng => readMRemoteNgHosts(text, rdp: rdp),
     HostFileKind.remmina => readRemminaHosts(text, rdp: rdp),
     HostFileKind.rdpfile => readRdpFileHosts(text, rdp: rdp, fileName: name),
+    HostFileKind.ansible => readAnsibleInventory(text),
     HostFileKind.paste => readPastedHosts(text),
   };
 }

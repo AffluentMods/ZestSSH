@@ -19,6 +19,9 @@ class DockPanel extends StatelessWidget {
     this.headerAction,
     this.footer,
     this.width = 400,
+    this.closeIcon,
+    this.closeTooltip,
+    this.closeKey,
   });
 
   final String title;
@@ -35,6 +38,12 @@ class DockPanel extends StatelessWidget {
   /// Sticky footer (a form's actions), separated by a hairline.
   final Widget? footer;
   final double width;
+
+  /// The X's icon, tooltip and key where it does something else that puts the
+  /// panel away (the AI panel in a window of its own: Dock it back).
+  final IconData? closeIcon;
+  final String? closeTooltip;
+  final Key? closeKey;
 
   @override
   Widget build(BuildContext context) {
@@ -93,9 +102,10 @@ class DockPanel extends StatelessWidget {
                     ),
                     ?headerAction,
                     IconButton(
-                      icon: Icon(LucideIcons.x,
+                      key: closeKey,
+                      icon: Icon(closeIcon ?? LucideIcons.x,
                           size: 20, color: AppColors.v3TextSecondary),
-                      tooltip: l10n.close,
+                      tooltip: closeTooltip ?? l10n.close,
                       onPressed: onClose,
                     ),
                   ],

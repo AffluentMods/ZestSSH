@@ -453,7 +453,7 @@ void main() {
     test('a jump host whose banner has a link: the person is shown it, naming the jump host and where it leads, the '
         'sign-in to it waits, the session opens, and the notice is withdrawn', () async {
       final chain = await savedChain();
-      final id = container.read(activeSessionsProvider.notifier).startSession((await tree.connectionsDao.getById('h-web'))!)!;
+      final id = container.read(activeSessionsProvider.notifier).startSession((await tree.connectionsDao.getById('h-web'))!);
       SessionState? state() => container.read(activeSessionsProvider)[id];
       final bastion = await bastionWithBanner(chain);
       final notice = await shownNotice();
@@ -485,7 +485,7 @@ void main() {
 
     test("Cancel at a jump host's link ends the session's try at once, as a cancel: no error is shown", () async {
       final chain = await savedChain();
-      final id = container.read(activeSessionsProvider.notifier).startSession((await tree.connectionsDao.getById('h-web'))!)!;
+      final id = container.read(activeSessionsProvider.notifier).startSession((await tree.connectionsDao.getById('h-web'))!);
       await bastionWithBanner(chain);
       final notice = await shownNotice();
       final clock = Stopwatch()..start();

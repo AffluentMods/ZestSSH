@@ -235,4 +235,6 @@ codegen-units = 1
 # (screen::run_session), where a panic in the code that reads a server's bytes (IronRDP, sspi,
 # the VNC engine) now closes that session instead of ending the app.
 panic = "unwind"
+# The app's builds of Windows, Linux and macOS keep symbols for crash reports apart from what ships
+# (hook/build.dart's symbolsEnvironment: line tables, a PDB, a .debug file, a dSYM).
 strip = true

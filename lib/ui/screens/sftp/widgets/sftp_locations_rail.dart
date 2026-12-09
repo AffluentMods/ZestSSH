@@ -156,12 +156,16 @@ class RailGroup {
 /// locations. Purely presentational - the screen
 /// supplies the groups + navigation callbacks.
 class SftpLocationsRail extends StatefulWidget {
-  const SftpLocationsRail({super.key, required this.groups, this.onCollapse});
+  const SftpLocationsRail({super.key, required this.groups, this.onCollapse, this.leading});
 
   final List<RailGroup> groups;
 
   /// Collapse the rail to a thin strip. Null → no toggle.
   final VoidCallback? onCollapse;
+
+  /// Shown at the start of the rail's top line, before its collapse button (the way back to the
+  /// editor, SftpEditorButton).
+  final Widget? leading;
 
   @override
   State<SftpLocationsRail> createState() => _SftpLocationsRailState();
@@ -202,16 +206,27 @@ class _SftpLocationsRailState extends State<SftpLocationsRail> {
       ),
       child: Column(
         children: [
-          if (widget.onCollapse != null)
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                tooltip: AppLocalizations.of(context)!.desktopCollapseSidebar,
-                icon: const Icon(LucideIcons.chevronsLeft, size: 15),
-                color: AppColors.textSecondary,
-                visualDensity: VisualDensity.compact,
-                onPressed: widget.onCollapse,
-              ),
+          if (widget.onCollapse != null || widget.leading != null)
+            Row(
+              children: [
+                if (widget.leading != null)
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Align(alignment: Alignment.centerLeft, child: widget.leading),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                if (widget.onCollapse != null)
+                  IconButton(
+                    tooltip: AppLocalizations.of(context)!.desktopCollapseSidebar,
+                    icon: const Icon(LucideIcons.chevronsLeft, size: 15),
+                    color: AppColors.textSecondary,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onCollapse,
+                  ),
+              ],
             ),
           // Two independently-scrolling regions with a draggable divider so a
           // host with twenty pins can't push the other source off the bottom.

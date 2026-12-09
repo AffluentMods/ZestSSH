@@ -175,7 +175,7 @@ void main() {
     // The log of the session as it grows: a session that is given up goes with its log.
     var log = <String>[];
     final host = (await tree.connectionsDao.getById('h-web'))!;
-    final id = sessions().startSession(host)!;
+    final id = sessions().startSession(host);
     void keep(Map<String, SessionState> states) {
       final lines = states[id]?.connectionLog;
       if (lines != null && lines.length >= log.length) log = List.of(lines);

@@ -63,7 +63,7 @@ void main() {
     expect(
         ours.map((c) => c.name), containsAll(['OrchardServerException', 'StaleCrateKey', 'SyncKeysMismatchException']));
     // (And the two that are made from the SSH core's errors are told from them.)
-    expect(classes.where(ofTheCore).map((c) => c.name), unorderedEquals(['HostKeyNotAccepted', 'AgentSignInAborted', 'FidoSignInAborted', 'WorkerCarriedError']));
+    expect(classes.where(ofTheCore).map((c) => c.name), unorderedEquals(['HostKeyNotAccepted', 'AgentSignInAborted', 'FidoSignInAborted', 'DeviceKeySignInAborted', 'WorkerCarriedError']));
   });
 
   test('each spells out what its type is called, by its own name', () {

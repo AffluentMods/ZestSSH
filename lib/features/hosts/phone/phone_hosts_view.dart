@@ -1330,7 +1330,7 @@ String _addressOf(WidgetRef ref, ConnectionWithDetails host) {
         withKind: false);
     return Redactable.freeText(line).displayIn(ref);
   }
-  final user = host.identity?.username;
+  final user = host.signInUser;
   final address = Redactable.address(hostWithPort(c.host, c.port)).displayIn(ref);
   return user == null ? address : '${Redactable.username(user).displayIn(ref)}@$address';
 }
@@ -1433,7 +1433,7 @@ class _HostSheet extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final conn = host.connection;
     final group = host.group;
-    final connectAs = connectAsItems(l10n, ref, accounts, defaultUsername: host.identity?.username);
+    final connectAs = connectAsItems(l10n, ref, accounts, defaultUsername: host.signInUser);
     final canWake = actions.wake != null && conn.wolMacAddress != null;
     final sshLike = conn.protocol == 'ssh' || conn.protocol == 'mosh' || conn.protocol == 'et';
     final screens = ref.watch(screensOfHostProvider(conn.id));
@@ -1701,7 +1701,7 @@ class _HostSheet extends ConsumerWidget {
   }
 
   /// Which of the host's other accounts to connect as.
-  Future<void> _pickAccount(BuildContext context, List<({String id, String text})> items) async {
+  Future<void> _pickAccount(BuildContext context, List<ConnectAsItem> items) async {
     final picked = await showZestSheet<String>(
       context: context,
       child: ZestSheetFrame(
@@ -1717,6 +1717,8 @@ class _HostSheet extends ConsumerWidget {
                     key: ValueKey('connect-as-${a.id}'),
                     icon: LucideIcons.user,
                     label: a.text,
+                    // The key it signs in with, where the words do not say it.
+                    value: a.detail,
                     onTap: () => Navigator.of(sheet).pop(a.id),
                   ),
                 ),

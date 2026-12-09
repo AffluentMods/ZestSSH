@@ -40,13 +40,16 @@ String maskedCidr(String cidr, [WidgetRef? ref]) {
 String summariseTriggers(
   BuildContext context,
   List<NetworkTrigger> triggers, {
+  bool matchAll = false,
   WidgetRef? ref,
 }) {
   if (triggers.isEmpty) return '-';
   final l10n = AppLocalizations.of(context)!;
   final first = describeTrigger(context, triggers.first, ref: ref);
   if (triggers.length == 1) return first;
-  return l10n.networksTriggerSummaryMulti(first, triggers.length - 1);
+  return matchAll
+      ? l10n.networksTriggerSummaryMultiAll(first, triggers.length - 1)
+      : l10n.networksTriggerSummaryMulti(first, triggers.length - 1);
 }
 
 /// Localized description of a single trigger. Useful in the editor's

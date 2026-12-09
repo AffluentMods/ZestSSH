@@ -41,6 +41,8 @@ import 'package:zestssh/features/tickets/support_setup.dart' show setupSettingFo
 import 'package:zestssh/ui/screens/settings/reachability_checks_setting.dart';
 import 'package:zestssh/ui/screens/settings/widgets/font_picker.dart';
 import 'package:zestssh/ui/screens/settings/widgets/theme_picker.dart';
+import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart' show HostFileKind;
+import 'package:zestssh/ui/screens/settings/ansible_inventory_export.dart';
 import 'package:zestssh/ui/screens/settings/ssh_config_export.dart';
 import 'package:zestssh/ui/screens/sync/sync_now.dart';
 import 'package:zestssh/ui/screens/profile/profile_screen.dart';
@@ -159,12 +161,29 @@ class SettingsBody extends ConsumerStatefulWidget {
 /// What a phone's Settings search finds the setting [label] names by
 /// ("Terminal and SSH > Scrollback buffer"): the name a phone's Settings
 /// gives it, else a computer's, whichever the search finds; null where it
-/// finds neither (Ask Astryx then shows no button for it).
-String? phoneSettingSearchFor(String label, AppLocalizations l10n) {
+/// finds neither (Ask Astryx then shows no button for it). [largeScreen] as
+/// [searchPhoneSettings] takes it.
+String? phoneSettingSearchFor(String label, AppLocalizations l10n, {required bool largeScreen}) {
   for (final name in [setupSettingFor(label)?.nameIn(l10n, phone: true), settingRowNameFor(label, l10n)]) {
-    if (name != null && searchPhoneSettings(name, l10n).isNotEmpty) return name;
+    if (name != null && searchPhoneSettings(name, l10n, largeScreen: largeScreen).isNotEmpty) return name;
   }
   return null;
+}
+
+/// Layout on a large screen (a tablet, 4.1.1): the choice General's row opens, and its search result.
+Future<void> chooseLargeScreenLayout(BuildContext context, WidgetRef ref) async {
+  final l10n = AppLocalizations.of(context)!;
+  final picked = await showZestChoice<LargeScreenLayout>(
+    context,
+    title: l10n.largeLayoutLabel,
+    subtitle: l10n.largeLayoutDesc,
+    selected: ref.read(largeScreenLayoutProvider),
+    choices: [
+      ZestChoice(value: LargeScreenLayout.computer, label: l10n.largeLayoutComputer),
+      ZestChoice(value: LargeScreenLayout.tabs, label: l10n.largeLayoutTabs),
+    ],
+  );
+  if (picked != null) ref.read(largeScreenLayoutProvider.notifier).set(picked);
 }
 
 class _SettingsBodyState extends ConsumerState<SettingsBody> {
@@ -183,7 +202,9 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
         if (!mounted) return;
         ref.read(settingsRowJumpProvider.notifier).state = null;
         final l10n = AppLocalizations.of(context);
-        final shown = l10n == null ? null : phoneSettingSearchFor(label, l10n);
+        final shown = l10n == null
+            ? null
+            : phoneSettingSearchFor(label, l10n, largeScreen: canBeLargeScreen(MediaQuery.sizeOf(context)));
         if (shown == null) return;
         setState(() {
           _search.text = shown;
@@ -212,6 +233,8 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
         showPhoneAutoBackupConfig(context, ref);
       case PhoneSettingsPage.language:
         showLanguagePickerDialog(context, ref);
+      case PhoneSettingsPage.largeLayout:
+        chooseLargeScreenLayout(context, ref);
       case PhoneSettingsPage.appearance:
         context.push(Routes.appearance);
       case PhoneSettingsPage.terminal:
@@ -242,7 +265,7 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
   /// What the phone's search finds: each setting, with the page it is on
   /// under it (or, for a page itself, what it holds); a tap opens the page.
   List<Widget> _searchResults(BuildContext context, AppLocalizations l10n) {
-    final found = searchPhoneSettings(_query, l10n);
+    final found = searchPhoneSettings(_query, l10n, largeScreen: canBeLargeScreen(MediaQuery.sizeOf(context)));
     if (found.isEmpty) {
       return [
         Padding(
@@ -414,19 +437,7 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
                     ? l10n.largeLayoutTabs
                     : l10n.largeLayoutComputer,
                 subtitleMaxLines: null,
-                onTap: () async {
-                  final picked = await showZestChoice<LargeScreenLayout>(
-                    context,
-                    title: l10n.largeLayoutLabel,
-                    subtitle: l10n.largeLayoutDesc,
-                    selected: ref.read(largeScreenLayoutProvider),
-                    choices: [
-                      ZestChoice(value: LargeScreenLayout.computer, label: l10n.largeLayoutComputer),
-                      ZestChoice(value: LargeScreenLayout.tabs, label: l10n.largeLayoutTabs),
-                    ],
-                  );
-                  if (picked != null) ref.read(largeScreenLayoutProvider.notifier).set(picked);
-                },
+                onTap: () => chooseLargeScreenLayout(context, ref),
               ),
             PhoneListRow(
               key: const ValueKey('settings-appearance'),
@@ -1342,6 +1353,16 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
               },
             ),
             ListTile(
+              key: const ValueKey('import-data-ansible'),
+              leading: const Icon(LucideIcons.fileCode),
+              title: const Text('Ansible'),
+              subtitle: Text(l10n.ansibleImpDesc),
+              onTap: () {
+                Navigator.pop(ctx);
+                openCsvImport(context, kind: HostFileKind.ansible);
+              },
+            ),
+            ListTile(
               leading: const Icon(LucideIcons.keyRound),
               title: Text(l10n.settingsMobPuttyPrivateKey),
               onTap: () {
@@ -1403,6 +1424,16 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
               onTap: () {
                 Navigator.pop(ctx);
                 exportSshConfig(context, ref);
+              },
+            ),
+            ListTile(
+              key: const ValueKey('export-data-ansible'),
+              leading: const Icon(LucideIcons.fileCode),
+              title: Text(l10n.ansibleExportTitle),
+              subtitle: Text(l10n.ansibleExportDesc),
+              onTap: () {
+                Navigator.pop(ctx);
+                exportAnsibleInventory(context, ref);
               },
             ),
             const SizedBox(height: 8),

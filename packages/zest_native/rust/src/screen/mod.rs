@@ -6,7 +6,9 @@
 //! reads from its SSH channel in with `zest_screen_feed`, and the bytes the engine writes go out
 //! to Dart through one C callback (a `NativeCallable.listener` on the Dart side), which writes
 //! them to the channel. No local port is opened, so no other program on the device can reach the
-//! remote screen through us.
+//! remote screen through us. The callback is guarded (crate::callback): once Dart releases it
+//! ([release]), or the isolate that made it is gone ([forget]), nothing calls it again, whatever
+//! the session's thread is still doing.
 //!
 //! The picture lives here ([Framebuffer], RGBA, opaque): the engine's rectangles are drawn into
 //! it, the tiles they touch are marked dirty, and at the end of each server update Dart is told
@@ -48,6 +50,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use crate::callback::Family;
 
 pub use framebuffer::{FramePacket, FrameTile, Framebuffer, MAX_VIEWS, MAX_VIEW_DIVIDE, free_packet};
 pub use pipe::{DartStream, Mailbox, Pipe, TransportEnd};
@@ -278,25 +282,34 @@ pub const FEED_LOW_MARK: usize = 1 << 20;
 
 /// The callback into Dart: (session, kind, a, data, len). `data` (when not null) is the
 /// library's, freed by Dart with `zest_screen_free_bytes(data, len)` once read.
-pub type Callback = extern "C" fn(u64, u32, i64, *mut u8, usize);
+pub type Callback = crate::callback::Callback;
 
-/// Calls Dart from any thread of the session.
+/// Calls Dart from any thread of the session, through the session's guarded callback: nothing
+/// once it was released.
 #[derive(Clone, Copy)]
 pub struct Notifier {
     pub handle: u64,
-    pub callback: Callback,
 }
 
 impl Notifier {
-    pub fn signal(&self, kind: u32, a: i64) {
-        (self.callback)(self.handle, kind, a, std::ptr::null_mut(), 0);
+    /// Session [handle]'s, calling [callback] until it is released.
+    pub fn new(handle: u64, callback: Callback) -> Self {
+        crate::callback::set(Family::Screen, handle, callback);
+        Self { handle }
     }
 
-    /// Hands [bytes] to Dart, which frees them.
+    pub fn signal(&self, kind: u32, a: i64) {
+        crate::callback::call(Family::Screen, self.handle, kind, a, std::ptr::null_mut(), 0);
+    }
+
+    /// Hands [bytes] to Dart, which frees them (freed here where the callback was released).
     pub fn bytes(&self, kind: u32, a: i64, bytes: Vec<u8>) {
         let len = bytes.len();
         let ptr = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
-        (self.callback)(self.handle, kind, a, ptr, len);
+        if !crate::callback::call(Family::Screen, self.handle, kind, a, ptr, len) {
+            // SAFETY: made just above, and handed to no one.
+            unsafe { free_bytes(ptr, len) };
+        }
     }
 
     pub fn json(&self, kind: u32, value: serde_json::Value) {
@@ -662,7 +675,7 @@ pub fn open(request_json: &str, callback: Callback) -> Result<u64, String> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let request: OpenRequest = serde_json::from_str(request_json).map_err(|e| format!("request: {e}"))?;
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-    let notifier = Notifier { handle, callback };
+    let notifier = Notifier::new(handle, callback);
     let session = Arc::new(Session {
         pipe: Arc::new(Pipe::new(notifier)),
         frame: Arc::new(Mutex::new(Framebuffer::new(request.tile_size))),
@@ -682,27 +695,48 @@ pub fn open(request_json: &str, callback: Callback) -> Result<u64, String> {
             let s = session.clone();
             Box::new(move || rdp_session::run(s, request, notifier))
         }
-        other => return Err(format!("no screen engine {other:?} in this build")),
+        other => {
+            release(handle);
+            return Err(format!("no screen engine {other:?} in this build"));
+        }
     };
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let thread = std::thread::Builder::new()
         .name(format!("zest-screen-{handle}"))
         .spawn(move || {
             run();
-            // The receiver hears the end (CLOSED was the session's last callback).
+            // CLOSED was the session's last callback: nothing of it calls Dart again.
+            release(handle);
+            // The receiver hears the end.
             drop(done_tx);
         })
-        .map_err(|e| format!("thread: {e}"))?;
+        .map_err(|e| {
+            release(handle);
+            format!("thread: {e}")
+        })?;
     *session.thread.held() = Some(thread);
     *session.done.held() = Some(done_rx);
     sessions().held().insert(handle, session);
     Ok(handle)
 }
 
+/// Dart is done with session [handle]'s callback: nothing calls it from now on. Returns once no
+/// call to it is under way, so Dart may close its `NativeCallable` then. Twice is once.
+pub fn release(handle: u64) {
+    crate::callback::clear(Family::Screen, handle);
+}
+
+/// The isolate that made session [handle]'s callback is gone (Dart's finalizer for it ran):
+/// nothing calls it again, and the session ends, since nothing is left to show or end it.
+pub fn forget(handle: u64) {
+    release(handle);
+    close(handle);
+}
+
 /// Ends a session: the engine stops at its next piece of work, and its thread is joined when it
 /// ends within [CLOSE_WAIT] (it nearly always does), else left to end by itself. Either way its
 /// last callback is CLOSED, which may come after this returns: the caller keeps the callback
-/// until CLOSED (Dart releases its `NativeCallable` then). Never blocks for longer than
+/// until CLOSED (Dart releases its `NativeCallable` then, [release]). Never blocks for longer than
 /// [CLOSE_WAIT] (found in a security review: a server's flood once kept this waiting for minutes on
 /// Dart's UI isolate).
 pub fn close(handle: u64) {
@@ -724,7 +758,9 @@ pub fn close(handle: u64) {
 }
 
 /// Ends every session, as [close] ends one (each waited on for [CLOSE_WAIT] at most): for when
-/// what opened them is gone and can end none of them. Returns how many there were.
+/// what opened them is gone and can end none of them. Each still says CLOSED to a callback that
+/// was not released (the isolate may outlive its runner's engine); one whose isolate is gone was
+/// forgotten by its finalizer ([forget]) and is called no more. Returns how many there were.
 pub fn close_all() -> usize {
     let handles: Vec<u64> = sessions().held().keys().copied().collect();
     for handle in &handles {

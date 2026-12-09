@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/utils/type_name.dart';
 
@@ -26,6 +27,7 @@ class ResolvedConnection {
     required this.address,
     required this.port,
     required this.username,
+    this.ruleUsername,
     required this.identityKeyId,
     required this.jumpChain,
     required this.bringUpVpnHostId,
@@ -44,10 +46,16 @@ class ResolvedConnection {
 
   final int port;
 
-  /// SSH username. Override wins; else inherited from the identity (which
-  /// is the project's source of truth for the username - the Connection
-  /// row doesn't carry one of its own).
+  /// The user the host signs in as on this network, as far as the route
+  /// knows it: the network rule's, else the host's own (5.4), else its
+  /// key's ([signInUsername]); empty where there is none of them. What a
+  /// preview shows. A sign-in takes [ruleUsername] and its own reading of
+  /// the key, which knows of an account chosen for the session too.
   final String username;
+
+  /// The user name the host's rule for this network sets, or null where it
+  /// sets none: the one name of a sign-in only the route knows.
+  final String? ruleUsername;
 
   /// Identity (key/credential) row id, or null if the host has no
   /// identity attached. Override wins.
@@ -107,10 +115,15 @@ class HostNetworkResolution {
 /// `skipHost: true`. The connect flow should catch this and surface a
 /// localized toast - not a crash.
 class HostUnreachableException implements Exception, HasTypeName {
-  HostUnreachableException(this.hostName, this.networkName);
+  HostUnreachableException(this.hostName, this.networkName, {this.notChosen = false});
 
   final String hostName;
   final String networkName;
+
+  /// Whether it is refused because the host is reached on chosen networks
+  /// only (5.4) and this network is not one of them, and not because it is
+  /// set to skip on this network: what is said of it differs.
+  final bool notChosen;
 
   @override
   String toString() =>
@@ -254,6 +267,35 @@ class ConnectionResolver {
     return _identities.getById(id);
   }
 
+  /// Whether [host] may be reached on a network given its per-network
+  /// [override]. An explicit `skipHost == true` always denies; when
+  /// `host.networksAllowOnly == true` (allow-list mode), any network without
+  /// an explicit allow (`skipHost == false`) or override row is denied.
+  static bool isReachable({
+    required Connection host,
+    required HostNetworkOverride? override,
+  }) {
+    if (override?.skipHost == true) return false;
+    if (host.networksAllowOnly == true) {
+      return override != null && !override.isEmpty;
+    }
+    return true;
+  }
+
+  /// Effective per-network status for [host] given its [override].
+  static HostNetworkStatus statusFor({
+    required Connection host,
+    required HostNetworkOverride? override,
+  }) {
+    if (!isReachable(host: host, override: override)) {
+      return HostNetworkStatus.unreachable;
+    }
+    if (override == null || override.isEmpty || override.isExplicitAllow) {
+      return HostNetworkStatus.inherits;
+    }
+    return HostNetworkStatus.overrides;
+  }
+
   /// Pure merge over already-fetched inputs. Public because two production
   /// paths use it: [resolve] (the live connect flow) and the per-network
   /// resolution preview (`hostNetworkResolutionsProvider`), plus unit tests
@@ -264,11 +306,15 @@ class ConnectionResolver {
     required HostNetworkOverride? override,
     required Network network,
   }) {
-    if (override?.skipHost == true) {
-      throw HostUnreachableException(host.label, network.name);
+    if (!isReachable(host: host, override: override)) {
+      throw HostUnreachableException(host.label, network.name, notChosen: override?.skipHost != true);
     }
 
-    final username = override?.username ?? identity?.username ?? '';
+    final username = signInUsername(
+      networkRule: override?.username,
+      host: host.username,
+      key: identity?.username,
+    );
     final identityKeyId = override?.identityKeyId ?? host.identityId;
     final jumpChain = _resolveJumpChain(override: override, host: host, reachVia: network.bringUpVpn);
 
@@ -278,6 +324,7 @@ class ConnectionResolver {
       address: override?.address ?? host.host,
       port: override?.port ?? host.port,
       username: username,
+      ruleUsername: override?.username,
       identityKeyId: identityKeyId,
       jumpChain: jumpChain,
       bringUpVpnHostId: network.bringUpVpn,

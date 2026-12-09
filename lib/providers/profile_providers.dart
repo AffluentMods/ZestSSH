@@ -18,6 +18,7 @@ import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart' show forgetUnwatchedNotYet;
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart' show TeamSessionLogs;
 import 'package:zestssh/features/orchards/watch/session_watch.dart' show SessionWatches;
+import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiWindowProvider;
 import 'package:zestssh/features/screens/window/screen_windows.dart';
 import 'package:zestssh/features/terminal_windows/terminal_windows.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart' show TriggerSlowPatterns;
@@ -445,6 +446,8 @@ class ProfileController {
     // The terminal windows show sessions of the profile: they close (their
     // sessions end just below with every other).
     await TerminalWindows.instance.closeAll();
+    // The AI panel's window of its own shows the conversation of the profile before: it closes.
+    await _ref.read(aiWindowProvider.notifier).closeWindow();
     // A recording of what was typed (Record as script) is the person's who
     // was here: discarded, never kept as a draft in the next one's Scripts,
     // before the sessions it follows end.

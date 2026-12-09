@@ -250,11 +250,11 @@ Future<void> _pickConnection(
 // reveal gate); everything painted - the preview, the diagram, the picker
 // value - takes the display forms below (recording mode).
 String _hostOf(ConnectionWithDetails? c) => c?.connection.host ?? '';
-String? _userOf(ConnectionWithDetails? c) => c?.identity?.username;
+String? _userOf(ConnectionWithDetails? c) => c?.signInUser;
 String _hostShown(WidgetRef ref, ConnectionWithDetails? c) =>
     c == null ? '' : Redactable.address(c.connection.host).displayIn(ref);
 String? _userShown(WidgetRef ref, ConnectionWithDetails? c) {
-  final user = c?.identity?.username;
+  final user = c?.signInUser;
   return user == null ? null : Redactable.username(user).displayIn(ref);
 }
 

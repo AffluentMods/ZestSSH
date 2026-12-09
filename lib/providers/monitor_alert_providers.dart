@@ -5,6 +5,7 @@ import 'package:zestssh/models/workflow_event.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/monitoring/monitor_evaluation.dart';
 import 'package:zestssh/features/monitoring/monitor_host_alerts.dart';
 import 'package:zestssh/features/monitoring/monitor_state_ui.dart';
@@ -208,7 +209,10 @@ class MonitorAlertEngine extends StateNotifier<void> {
   /// known.
   String? _signsInAs(Connection c) {
     for (final identity in _ref.read(identitiesProvider).valueOrNull ?? const <Identity>[]) {
-      if (identity.id == c.identityId) return Redactable.username(identity.username).display;
+      if (identity.id == c.identityId) {
+        // The host's own user name (5.4) stands above its key's.
+        return Redactable.username(signInUsername(host: c.username, key: identity.username)).display;
+      }
     }
     return null;
   }

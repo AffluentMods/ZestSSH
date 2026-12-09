@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'guarded_callables.dart';
 import 'mosh_bindings.dart';
 
 /// What the native layer calls a session back with: rust/src/mosh/mod.rs's event kinds, a
@@ -58,7 +59,12 @@ abstract interface class MoshNative {
 class RustMoshNative implements MoshNative {
   RustMoshNative();
 
-  final _callables = <int, NativeCallable<MoshCallbackC>>{};
+  /// Each session's callback, guarded (guarded_callables.dart): one table for every
+  /// instance, so the finalizer that ends what an isolate left lives as long as the isolate.
+  static final _callables = GuardedCallables<MoshCallbackC>(
+    zestMoshReleaseC,
+    Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(zestMoshForgetC),
+  );
 
   @override
   int open(String requestJson, MoshNativeEvent onEvent) {
@@ -88,7 +94,7 @@ class RustMoshNative implements MoshNative {
       callable.close();
       return 0;
     }
-    _callables[handle] = callable;
+    _callables.hold(handle, callable);
     return handle;
   }
 
@@ -113,5 +119,5 @@ class RustMoshNative implements MoshNative {
   void close(int handle) => zestMoshCloseC(handle);
 
   @override
-  void release(int handle) => _callables.remove(handle)?.close();
+  void release(int handle) => _callables.release(handle);
 }

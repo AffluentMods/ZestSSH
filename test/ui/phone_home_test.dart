@@ -14,6 +14,8 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/ai/widgets/ai_panel.dart' show AiPanel;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/spaces.dart';
@@ -569,6 +571,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const ValueKey('phone-more')), findsOneWidget, reason: 'back on More after $row');
     }
+    await finish(tester);
+  });
+
+  testWidgets('More opens ZestSSH AI with no terminal open (5.3)', (tester) async {
+    await pumpPhone(tester);
+    await tester.tap(tab(4));
+    await settle(tester);
+    final row = find.byKey(const ValueKey('more-ai'));
+    // In the middle of the list, clear of the bottom bar.
+    await Scrollable.ensureVisible(tester.element(row), alignment: 0.5);
+    await settle(tester);
+    expect(find.descendant(of: row, matching: find.text(kInAppAiName)), findsOneWidget);
+    await tester.tap(row);
+    await settle(tester);
+    expect(find.byType(AiPanel), findsOneWidget);
     await finish(tester);
   });
 

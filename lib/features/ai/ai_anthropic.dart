@@ -163,7 +163,7 @@ class AnthropicClient implements AiClient {
         try {
           final response = await transport.send(
             client!,
-            () => http.Request('POST', Uri.parse('$_base/v1/messages'))
+            () => http.Request('POST', Uri.parse('$_base/messages'))
               ..headers.addAll(headers)
               ..body = payload,
             key: _key,
@@ -223,7 +223,7 @@ class AnthropicClient implements AiClient {
     final out = <AiModelInfo>[];
     String? after;
     for (var page = 0; page < 5; page++) {
-      final url = Uri.parse('$_base/v1/models').replace(queryParameters: {
+      final url = Uri.parse('$_base/models').replace(queryParameters: {
         'limit': '1000',
         'after_id': ?after,
       });

@@ -92,6 +92,13 @@ What changed against 0.14.0, and nothing else:
     and localeCompare of a few megabytes held a run for hours); a shorter run is sorted as before.
     sort_cc takes the allocator and returns -1 where memory ran out, which unicode_normalize gives
     as its failure. Each change is marked "ZestSSH".
+    Later: the two poll bytes are Rust AtomicBools written by other threads, and the plain
+    volatile read of them was a data race in C's terms. quickjs.c now reads them with a relaxed
+    atomic load through zest_poll_flag_load (and the type zest_poll_flag_t), defined beside
+    quickjs-c-atomics.h's include: C11 atomic_load_explicit where that header gives C11 atomics
+    (MSVC through build.rs's /experimental:c11atomics, clang, GCC 4.9 and later), the
+    __atomic_load_n builtin where it falls back to GCC's builtins, and the volatile read only
+    where a compiler has neither. Marked "ZestSSH".
   - build.rs (the same day): one line, `cargo:rerun-if-changed=quickjs`, so that a change to the C
     sources compiles them again (the crate's build script names only environment variables, so a
     build kept the C it had compiled before).

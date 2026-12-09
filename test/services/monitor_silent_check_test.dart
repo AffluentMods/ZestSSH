@@ -73,6 +73,21 @@ void main() {
     expect(await silent('h-db'), isFalse, reason: "the network's key would ask for a password");
   });
 
+  // A host's own user name (5.4): what a poll, an unattended run and a jump
+  // hop of either sign in as, read with nobody there.
+  test("what is read with nobody there signs in as the user the host names, else as its key's", () async {
+    final factory = container.read(sshConnectionFactoryProvider);
+    Future<String?> userOf(String? username) async {
+      await (tree.update(tree.connections)..where((c) => c.id.equals('h-db')))
+          .write(ConnectionsCompanion(username: Value(username)));
+      return (await factory.resolveCredentialsSilently((await tree.connectionsDao.getById('h-db'))!))?.username;
+    }
+
+    expect(await userOf(null), 'deploy', reason: "none named: the key's, as before");
+    expect(await userOf('ops'), 'ops');
+    expect(await userOf(''), 'deploy', reason: 'taken away: none');
+  });
+
   test('a host set to skip on this network is passed on to the poll, which says so and dials nothing', () async {
     network.skipped.add('h-web');
     expect(await silent('h-web'), isTrue,

@@ -758,8 +758,16 @@ class AppUpdater {
   /// [beforeStart] runs once everything is checked, just before the start
   /// (an update at quit notes itself there: nothing is noted for a file
   /// that turned out changed).
+  ///
+  /// [window] (Windows, an update that opens the app again): once the setup
+  /// is installing, the small window that stays on screen until the new
+  /// version is up ([UpdateWindowText], windows/updating). Never a reason for
+  /// the update to fail.
   Future<void> launch(PreparedUpdate prepared,
-      {UpdateCancelToken? cancel, void Function()? onWaiting, Future<void> Function()? beforeStart}) async {
+      {UpdateCancelToken? cancel,
+      void Function()? onWaiting,
+      Future<void> Function()? beforeStart,
+      UpdateWindowText? window}) async {
     try {
       for (final c in prepared.checks) {
         await _checkStill(File(c.path), sha256: c.sha256, size: c.size);
@@ -774,7 +782,7 @@ class AppUpdater {
       rethrow;
     }
     await beforeStart?.call();
-    if (prepared.waitsForSetupLog) return _launchSetup(prepared, cancel, onWaiting);
+    if (prepared.waitsForSetupLog) return _launchSetup(prepared, cancel, onWaiting, window);
     try {
       await _start(prepared.executable, prepared.arguments, mode: ProcessStartMode.detached);
     } catch (e) {
@@ -783,7 +791,8 @@ class AppUpdater {
     }
   }
 
-  Future<void> _launchSetup(PreparedUpdate prepared, UpdateCancelToken? cancel, void Function()? onWaiting) async {
+  Future<void> _launchSetup(
+      PreparedUpdate prepared, UpdateCancelToken? cancel, void Function()? onWaiting, UpdateWindowText? window) async {
     final log = File(prepared.logPath);
     final marker = File(windowsCancelMarkerFor(prepared.logPath));
     try {
@@ -810,8 +819,15 @@ class AppUpdater {
 
     final since = DateTime.now();
     var told = false;
+    // Installing: the window that says so, where the app opens again after.
+    Future<void> installing() async {
+      if (window != null && ended == null && prepared.arguments.contains('/RELAUNCH')) {
+        await _startUpdateWindow(prepared, setup.pid, window);
+      }
+    }
+
     while (true) {
-      if (await log.exists()) return;
+      if (await log.exists()) return installing();
       final code = ended;
       if (code != null) {
         if (await log.exists()) return;
@@ -836,6 +852,41 @@ class AppUpdater {
         onWaiting?.call();
       }
       await Future<void>.delayed(_setupPoll);
+    }
+  }
+
+  /// Starts the window shown while the update installs (windows/updating):
+  /// zestssh_updating.exe and the C++ runtime it needs are copied out of the
+  /// install folder, which the setup is about to replace, into this update's
+  /// own folder, and started from there. It watches the setup [setupPid],
+  /// fills its bar from the setup's log, and goes once the new version is on
+  /// screen. A copy without the program (a build from before it), or any
+  /// failure here, shows nothing and changes nothing else.
+  Future<void> _startUpdateWindow(PreparedUpdate prepared, int setupPid, UpdateWindowText text) async {
+    try {
+      final here = p.dirname(_executable);
+      final program = File(p.join(here, kUpdateWindowProgram));
+      if (!await program.exists()) return;
+      final dir = p.dirname(prepared.logPath);
+      final copy = p.join(dir, kUpdateWindowProgram);
+      await program.copy(copy);
+      for (final name in kUpdateWindowRuntime) {
+        final dll = File(p.join(here, name));
+        if (await dll.exists()) await dll.copy(p.join(dir, name));
+      }
+      await _start(copy, updateWindowArgs(text, setupPid: setupPid, logPath: prepared.logPath, files: _fileCount(here)),
+          mode: ProcessStartMode.detached);
+    } catch (_) {
+      // (The update goes on without its window.)
+    }
+  }
+
+  /// How many files are in [dir] and below: about how many the setup writes.
+  static int _fileCount(String dir) {
+    try {
+      return Directory(dir).listSync(recursive: true, followLinks: false).whereType<File>().length;
+    } on FileSystemException {
+      return 0;
     }
   }
 
@@ -958,6 +1009,47 @@ List<String> windowsInstallerArgs({required String logPath, bool relaunch = true
       '/FROMAPP',
       if (onQuitPid != null) '/ONQUIT=$onQuitPid' else if (relaunch) '/RELAUNCH',
       '/LOG=$logPath',
+    ];
+
+/// The window shown while an update installs after "Update and restart"
+/// (Windows): windows/updating/updating.cpp, built beside zestssh.exe.
+const String kUpdateWindowProgram = 'zestssh_updating.exe';
+
+/// The C++ runtime the window's program needs beside it, copied with it from
+/// the install folder (windows/CMakeLists.txt puts these there).
+const List<String> kUpdateWindowRuntime = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+
+/// What the update's window says, in the person's language: [from] and [to]
+/// are the versions at its top right, then its steps.
+class UpdateWindowText {
+  const UpdateWindowText({
+    required this.from,
+    required this.to,
+    required this.checked,
+    required this.installing,
+    required this.opening,
+    required this.failed,
+  });
+
+  final String from;
+  final String to;
+  final String checked;
+  final String installing;
+  final String opening;
+  final String failed;
+}
+
+/// The window's arguments (windows/updating/updating.cpp): each one argument,
+/// never joined into a command line by hand.
+List<String> updateWindowArgs(UpdateWindowText text, {required int setupPid, required String logPath, required int files}) => [
+      '--setup-pid', '$setupPid',
+      '--log', logPath,
+      '--files', '$files',
+      '--corner', '${text.from} \u2192 ${text.to}',
+      '--checked', text.checked,
+      '--installing', text.installing,
+      '--opening', text.opening,
+      '--failed', text.failed,
     ];
 
 /// What the Windows setup leaves beside its log where it installed nothing

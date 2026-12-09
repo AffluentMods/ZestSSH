@@ -85,7 +85,6 @@ void main() {
   late AppDatabase tree;
   late Terminal terminal;
   late _Shell shell;
-  late _Pro pro;
   late FakeAiClient fake;
   final asked = <McpRequest>[];
   var answer = true;
@@ -103,7 +102,7 @@ void main() {
     container = ProviderContainer(overrides: [
       currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
       sharedPreferencesProvider.overrideWithValue(store),
-      isProProvider.overrideWith((ref) => pro = _Pro(squeezed)),
+      isProProvider.overrideWith((ref) => _Pro(squeezed)),
       scriptConnectorProvider.overrideWithValue(TestConnector((_) => throw StateError('nothing is opened here'))),
       mcpNavigatorProvider.overrideWithValue(() => null),
       aiClientFactoryProvider.overrideWithValue((kind, {required key, baseUrl}) {
@@ -330,18 +329,12 @@ void main() {
     expect(now().canRetry, isTrue);
   });
 
-  test('Squeezed only: on the free plan nothing is sent; the plan ending stops a run', () async {
-    await start(prefs: allHosts, squeezed: false, replies: [textReply('x')]);
-    expect(await chat().send('hello'), AiNotSent.notSqueezed);
-    expect(fake.sent, isEmpty);
-    expect(now().items, isEmpty);
-
-    pro.state = true;
-    final run = chat().send('hello again');
-    await pumpEventQueue();
-    // (The first reply is scripted: a second request would be held.)
-    await run;
+  test('free on every plan (5.2): the free plan sends and gets its answer', () async {
+    await start(prefs: allHosts, squeezed: false, replies: [textReply('Up for 3 days.')]);
+    expect(await chat().send('hello'), isNull);
     expect(fake.sent, hasLength(1));
+    expect(now().items.whereType<AiAnswerItem>(), hasLength(1));
+    expect(now().items.whereType<AiNoticeItem>(), isEmpty, reason: 'nothing stopped it');
   });
 
   test('a call whose input does not fit its tool is not run and nothing is asked', () async {

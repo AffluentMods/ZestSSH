@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pointycastle/export.dart' as pc;
 import 'package:share_plus/share_plus.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/services/connection_share_url_service.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
@@ -118,7 +119,10 @@ class ConnectionShareService {
     if (identity != null) {
       data['identity'] = {
         'label': identity.label,
-        'username': identity.username,
+        // The user the host signs in as: its own user name (5.4) where it
+        // has one, else the key's. Whoever opens the file makes a key for
+        // that user, on any version.
+        'username': signInUsername(host: connection.username, key: identity.username),
         'authMethod': identity.authMethod,
         'keyType': identity.keyType,
         'colorIndex': identity.colorIndex,

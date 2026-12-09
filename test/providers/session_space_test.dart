@@ -151,7 +151,7 @@ void main() {
     final listener = await _Place.bind();
     addTearDown(listener.close);
     final shows = await treeHost(listener);
-    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await signsInWithTheKey(listener, shows, first);
 
     teamSpaceOnScreen();
@@ -166,7 +166,7 @@ void main() {
     final listener = await _Place.bind();
     addTearDown(listener.close);
     final shows = await treeHost(listener);
-    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await signsInWithTheKey(listener, shows, first);
     await sessions().endSession(first);
 
@@ -183,7 +183,7 @@ void main() {
     addTearDown(saved.close);
     addTearDown(office.close);
     final shows = await treeHost(saved, office: office);
-    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final first = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await signsInWithTheKey(office, shows, first);
 
     teamSpaceOnScreen();

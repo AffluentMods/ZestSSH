@@ -38,7 +38,7 @@ String? completeSshTarget(String typed, Iterable<ConnectionWithDetails> hosts) {
     final c = h.connection;
     if (c.protocol != 'ssh' || c.host.isEmpty) continue;
     final port = c.port == 22 ? '' : ' -p ${c.port}';
-    final user = h.identity?.username;
+    final user = h.signInUser;
     for (final target in [
       if (user != null && user.isNotEmpty) '$user@${c.host}$port',
       '${c.host}$port',

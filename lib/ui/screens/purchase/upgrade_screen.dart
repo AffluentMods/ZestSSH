@@ -279,7 +279,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           priceSubtitle: l10n.upgradeLifetime,
           accentColor: AppColors.brandOrange,
           features: [
-            l10n.upgradeFeatureUnlimitedConnections,
             l10n.upgradeFeatureAllThemes,
             // (It said unlimited snippets and variable substitution, which
             // every tier has.)
@@ -385,7 +384,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           accentColor: AppColors.brandOrange,
           isHighlighted: true,
           features: [
-            l10n.upgradeFeatureUnlimitedConnections,
             l10n.upgradeFeatureAllThemes,
             // (It said unlimited snippets and variable substitution, which
             // every tier has.)

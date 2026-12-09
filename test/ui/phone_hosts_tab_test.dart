@@ -57,7 +57,7 @@ class _Sessions extends ActiveSessionsNotifier {
   final users = <String?>[];
 
   @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,

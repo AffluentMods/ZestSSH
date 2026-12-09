@@ -187,6 +187,32 @@ void main() {
     await tester.pump(const Duration(minutes: 10));
   });
 
+  // A customer on 5.1.0 (Android phone): "layout" listed Layout on a large screen, which a phone's
+  // Settings does not show, and the result opened the Language sheet.
+  testWidgets('Layout on a large screen: not found on a phone; on a tablet found under General, opening its own '
+      'choice and not Language', (tester) async {
+    await _pump(tester, const Scaffold(body: SettingsBody(bottomPadding: 16)));
+    await _type(tester, 'layout');
+    expect(_found(), isNot(contains(_en.largeLayoutLabel)), reason: 'a phone has no such row');
+    expect(searchPhoneSettings('large screen', _en, largeScreen: false).map((s) => s.page),
+        isNot(contains(PhoneSettingsPage.largeLayout)));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 10));
+
+    await _pump(tester, const Scaffold(body: SettingsBody(bottomPadding: 16)), size: const Size(800, 1280));
+    expect(find.byKey(const ValueKey('settings-large-layout')), findsOneWidget, reason: 'the row this result is');
+    await _type(tester, 'layout');
+    expect(_found(), contains(_en.largeLayoutLabel));
+    expect(PhoneSettingsPage.largeLayout.nameIn(_en), _en.settingsInlineSectionGeneral);
+    await tester.tap(find.text(_en.largeLayoutLabel));
+    await tester.pumpAndSettle();
+    expect(find.text(_en.largeLayoutComputer), findsWidgets, reason: 'the layout choice');
+    expect(find.text(_en.largeLayoutTabs), findsWidgets);
+    expect(find.text(_en.settingsLanguage), findsNothing, reason: 'not the Language sheet');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 10));
+  });
+
   // A design review found a phone's search listed the
   // terminal's font twice, "Terminal font" (Appearance) and "Font" (Terminal),
   // and its size twice. Now the font's rows are

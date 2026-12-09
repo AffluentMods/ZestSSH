@@ -30,24 +30,19 @@ import 'package:zestssh/services/ssh_service.dart';
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
   var _n = 0;
-  bool refuseNext = false;
   final accounts = <String, String?>{};
 
   @override
   String? accountOf(String sessionId) => accounts[sessionId];
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false,
       String? usernameOverride,
       String? initialCommand,
       String? asAccount,
       bool unattended = false,
       Space? space}) {
-    if (refuseNext) {
-      refuseNext = false;
-      return null;
-    }
     final id = 's-${++_n}-${connection.id}';
     accounts[id] = asAccount;
     state = {
@@ -128,24 +123,11 @@ void main() {
     return (leaves, result, container);
   }
 
-  test('a refused workspace launch leaves the next ordinary session visible', () async {
-    final (_, _, container) = await launch(PaneLeaf(id: 'a', sessionIds: ['h-web']));
-    final sessions = container.read(activeSessionsProvider.notifier) as _Sessions;
-    final conn = (await container.read(connectionsDaoProvider).getById('h-web'))!;
-    sessions.refuseNext = true;
-    final retry = await container.read(savedTabGroupsProvider.notifier).launchResolving('w-ops');
-    expect(retry.unresolvedHostNames, contains('web-01'));
-    final sid = sessions.startSession(conn, allowDuplicate: true)!;
-    expect(container.read(activeSessionsProvider).containsKey(sid), isTrue);
-    final visible = container.read(workTabsProvider).tabs.expand((t) => t.paneTree.allLeaves).expand((l) => l.sessionIds);
-    expect(visible, contains(sid));
-  });
-
   test('a workspace reopens a terminal with the account used when saving it', () async {
     final (_, _, container) = await launch(PaneLeaf(id: 'a', sessionIds: ['h-web']));
     final sessions = container.read(activeSessionsProvider.notifier) as _Sessions;
     final conn = (await container.read(connectionsDaoProvider).getById('h-web'))!;
-    final sid = sessions.startSession(conn, allowDuplicate: true, asAccount: 'read-only')!;
+    final sid = sessions.startSession(conn, allowDuplicate: true, asAccount: 'read-only');
     final tab = container.read(workTabsProvider).tabs.singleWhere((t) => t.paneTree.allLeaves.any((l) => l.sessionIds.contains(sid)));
     final groups = container.read(savedTabGroupsProvider.notifier);
     final saved = groups.saveCaptured('Read only', groups.captureTabs([tab])!);
@@ -162,8 +144,8 @@ void main() {
     final (_, _, container) = await launch(PaneLeaf(id: 'a', sessionIds: ['h-web']));
     final sessions = container.read(activeSessionsProvider.notifier) as _Sessions;
     final conn = (await container.read(connectionsDaoProvider).getById('h-web'))!;
-    final own = sessions.startSession(conn, allowDuplicate: true)!;
-    final other = sessions.startSession(conn, allowDuplicate: true, asAccount: 'read-only')!;
+    final own = sessions.startSession(conn, allowDuplicate: true);
+    final other = sessions.startSession(conn, allowDuplicate: true, asAccount: 'read-only');
     final groups = container.read(savedTabGroupsProvider.notifier);
     final saved = groups.saveCaptured(
         'Stacked', groups.captureTabs([WorkTab(paneTree: PaneLeaf(id: 'l-both', sessionIds: [own, other]))])!);

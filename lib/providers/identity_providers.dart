@@ -11,6 +11,7 @@ import 'package:zestssh/features/password_managers/password_manager_approvals.da
 import 'package:zestssh/features/password_managers/password_manager_ref.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/services/device_keys/device_keys.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/local_program_failure.dart' show LocalProgramTrust;
 import 'package:zestssh/services/key_import_service.dart' show publicKeyLineNamed, publicKeyLineOf;
@@ -189,9 +190,12 @@ class IdentityCrudNotifier {
     String? passwordRef,
     String? agentSource,
     bool passwordAfterKey = false,
+    String? id,
   }) async {
     _checkSecretLengths(password, privateKeyPem, keyPassphrase);
-    final id = const Uuid().v4();
+    // [id] given: a key in this device's secure chip (5.3), whose chip's key
+    // was made under the identity's id before it was saved.
+    id ??= const Uuid().v4();
 
     await _dao.insertIdentity(IdentitiesCompanion(
       id: Value(id),
@@ -268,6 +272,13 @@ class IdentityCrudNotifier {
     bool clearPassword = false,
   }) async {
     _checkSecretLengths(password, privateKeyPem, keyPassphrase);
+    // A key in this device's secure chip (5.3) stays one: made another kind,
+    // its chip's key would be left behind, named by nothing.
+    if (authMethod != null && authMethod != AuthMethod.deviceKey.name) {
+      if ((await _dao.getById(id))?.authMethod == AuthMethod.deviceKey.name) {
+        throw StateError("A key in this device's secure chip cannot become another kind of key");
+      }
+    }
     // Audit an unattended-runs change (only when it actually flips), reading the
     // stored row so a no-op save never logs a spurious security event.
     if (allowUnattended != null) {
@@ -341,6 +352,8 @@ class IdentityCrudNotifier {
   /// [create] writes. A hardware or agent key is not held here, an OpenSSH
   /// certificate key has a certificate [create] does not write, and a team
   /// certificate belongs to its Crate's authority.
+  /// (Not a key in this device's secure chip: a copy would name a key the
+  /// chip does not have.)
   static bool canDuplicate(Identity identity) =>
       !identity.usesAgent &&
       const {'password', 'publicKey', 'passwordManager'}.contains(identity.authMethod);
@@ -405,6 +418,9 @@ class IdentityCrudNotifier {
   /// secrets. Those were changed first, and a refused delete still lost them.
   Future<void> delete(String id) async {
     final db = _connectionsDao.attachedDatabase;
+    // A key in this device's secure chip (5.3) is erased from the chip once
+    // its key is gone: nothing else can use it, and nothing brings it back.
+    final onDevice = (await _dao.getById(id))?.authMethod == AuthMethod.deviceKey.name;
     // A team's secrets are rows of its database; your own are in this
     // device's secure storage, which no transaction takes back: cleared only
     // once the key is gone.
@@ -417,6 +433,7 @@ class IdentityCrudNotifier {
     if (!secretsInDatabase) await _secrets.deleteAll(id);
     // What this device agreed to for its password manager reference goes with it.
     await _passwordRefTrust?.forget(passwordRefTrustKey(id));
+    if (onDevice) await eraseDeviceKey(id);
   }
 
   /// Set an identity as the default.

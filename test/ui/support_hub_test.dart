@@ -1308,6 +1308,110 @@ void main() {
       await finish(tester);
     });
 
+    // A local crash report attached by Report it (the crash notice, Settings'
+    // crash reports): shown first in what is sent, and sent only with the report.
+    const crashText = 'ZestSSH crash report 1\napp: 5.0.1+327\nos: windows 10.0.26300\narch: x86_64\n'
+        'source: windows-runner\ntime: 2026-12-02T15:04:05Z\nkind: EXCEPTION_ACCESS_VIOLATION\n'
+        'frames:\n  0 flutter_windows.dll+0x3a1f2c\nmodules:\n'
+        '  flutter_windows.dll pdb=flutter_windows.dll.pdb:5E1A3C77B0D84E1B9A0C2D4E6F708192:1\nend\n';
+
+    testWidgets('a crash report from Report it is shown first in what is sent, and goes with a Private bug', (tester) async {
+      final container = await pumpHub(tester, compose: TicketType.bug);
+      container.read(supportHubCrashReportProvider.notifier).state =
+          const CrashAttachment(name: 'report-20261202T150405Z.txt', text: crashText);
+      await settle(tester);
+      expect(tester.widget<Checkbox>(find.byKey(const ValueKey('hub-crash-report'))).value, isTrue);
+      expect(find.text(l10n.crashReportAttachNote), findsOneWidget);
+      await fill(tester, 'hub-title', 'The app closed');
+      await fill(tester, 'hub-body', 'While an upload ran.');
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-see-sent')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-see-sent')));
+      await settle(tester);
+      final shown = tester.widget<SelectableText>(find.byKey(const ValueKey('hub-sent-diagnostics'))).data!;
+      expect(shown, startsWith(crashText.trimRight()), reason: 'first, as it was written (its build ids whole)');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(server.calls('/tickets'), isEmpty, reason: 'nothing goes before Send');
+
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-visibility-private')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-visibility-private')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-send')));
+      await settle(tester);
+      final j = jsonDecode(server.calls('/tickets').single.body) as Map;
+      expect(j['diagnostics'], startsWith(crashText.trimRight()));
+      expect(j['diagnostics'], contains('ZestSSH diagnostics'), reason: 'and the diagnostics a Private bug ticks');
+      expect(container.read(supportHubCrashReportProvider), isNull, reason: 'it went with the report');
+      await tester.pump(const Duration(seconds: 4));
+      await finish(tester);
+    });
+
+    testWidgets('a crash report unticked does not go', (tester) async {
+      final container = await pumpHub(tester, compose: TicketType.bug);
+      container.read(supportHubCrashReportProvider.notifier).state =
+          const CrashAttachment(name: 'report-20261202T150405Z.txt', text: crashText);
+      await settle(tester);
+      await fill(tester, 'hub-title', 'The app closed');
+      await fill(tester, 'hub-body', 'While an upload ran.');
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-crash-report')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-crash-report')));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-visibility-private')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-visibility-private')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-send')));
+      await settle(tester);
+      final j = jsonDecode(server.calls('/tickets').single.body) as Map;
+      expect(j['diagnostics'], startsWith('ZestSSH diagnostics'));
+      expect(j['diagnostics'], isNot(contains('crash report')));
+      await tester.pump(const Duration(seconds: 4));
+      await finish(tester);
+    });
+
+    // A public report's diagnostics are everyone's: a crash report goes only with a Private one.
+    testWidgets('Report it opens a Private bug; chosen Public, the crash report is left out and the form says why',
+        (tester) async {
+      final container = await pumpHub(tester, compose: TicketType.bug);
+      container.read(supportHubCrashReportProvider.notifier).state =
+          const CrashAttachment(name: 'report-20261202T150405Z.txt', text: crashText);
+      await settle(tester);
+      // Private from the start: the box to attach it is there (it is only on a Private one).
+      expect(find.byKey(const ValueKey('hub-crash-report')), findsOneWidget);
+      expect(find.text(l10n.crashReportPrivateOnly), findsNothing);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-visibility-public')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-visibility-public')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('hub-crash-report')), findsNothing);
+      expect(find.text(l10n.crashReportPrivateOnly), findsOneWidget);
+      await fill(tester, 'hub-title', 'The app closed');
+      await fill(tester, 'hub-body', 'While an upload ran.');
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-see-sent')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-see-sent')));
+      await settle(tester);
+      final shown = find.byKey(const ValueKey('hub-sent-diagnostics'));
+      if (shown.evaluate().isNotEmpty) {
+        expect(tester.widget<SelectableText>(shown).data, isNot(contains('crash report')));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+
+      // Back to Private: attached again, ticked.
+      await tester.ensureVisible(find.byKey(const ValueKey('hub-visibility-private')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('hub-visibility-private')));
+      await settle(tester);
+      expect(tester.widget<Checkbox>(find.byKey(const ValueKey('hub-crash-report'))).value, isTrue);
+      expect(container.read(supportHubCrashReportProvider), isNotNull);
+      await finish(tester);
+    });
+
     testWidgets('diagnostics unticked go nowhere; "See exactly what\'s sent" shows the request and the diagnostics, scrubbed', (tester) async {
       AppLogger.forget();
       AppLogger.remember(LogRecord(Level.WARNING, 'SFTP write to deploy@web-01.example.com stalled', 'ZestSSH'));

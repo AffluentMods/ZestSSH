@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:zest_ssh_core/dartssh2.dart';
+import 'package:zestssh/services/device_keys/device_key_pair.dart';
+import 'package:zestssh/services/device_keys/device_keys.dart' show DeviceKeyFailureKind;
 import 'package:zestssh/services/fido/fido_key_pair.dart';
 import 'package:zestssh/services/fido/fido_signer.dart';
 import 'package:zestssh/services/jump_host_failure.dart';
@@ -1058,6 +1060,10 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
       // key's sign-in was ended for good, so nothing else was tried, and it
       // is said as a cancel.
       if (e is FidoSignInAborted && e.failure.kind == FidoFailureKind.cancelled) throw const SshPromptCancelled();
+      // And cancelling the prompt of a key in this device's secure chip.
+      if (e is DeviceKeySignInAborted && e.failure.kind == DeviceKeyFailureKind.cancelled) {
+        throw const SshPromptCancelled();
+      }
       // What stopped the password saved with the key from going (an
       // Orchard's rule, or its person cancelling), or a question (a run with
       // nobody there to answer it): said as that.
@@ -1160,8 +1166,8 @@ class SshService implements ShellService, ShellEndReason, ShellExit, ShellOneOff
 
   /// Authenticate WITHOUT opening a PTY shell - used by the agentless Server
   /// Monitor poller, which runs one-shot stat commands via [client].execute()
-  /// and never needs an interactive terminal (no PTY, so it never counts
-  /// against the terminal-session cap). Reuses the EXACT socket / algorithm /
+  /// and never needs an interactive terminal (no PTY). Reuses the EXACT
+  /// socket / algorithm /
   /// host-key / userauth path as [connect]; the only difference is the absent
   /// shell() + stdout/stderr wiring. On success [client] is ready for
   /// [SSHClient.execute]; the caller owns teardown via [disconnect].

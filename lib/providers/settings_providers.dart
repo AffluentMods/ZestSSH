@@ -565,6 +565,18 @@ final askBeforeTrustingKeysProvider = StateProvider<bool>((ref) {
   return ref.read(settingsServiceProvider).askBeforeTrustingNewKeys;
 });
 
+// Desktop session bar and split pane look (device-only)
+
+/// Whether the desktop session header buttons show icons only with tooltips.
+final compactSessionBarProvider = StateProvider<bool>((ref) {
+  return ref.read(settingsServiceProvider).compactSessionBar;
+});
+
+/// Whether unfocused panes in a split layout are dimmed.
+final dimInactivePanesProvider = StateProvider<bool>((ref) {
+  return ref.read(settingsServiceProvider).dimInactivePanes;
+});
+
 // ── Setting persistence helpers ──────────────────────────────────
 
 /// Helper that persists a settings change and updates the provider.
@@ -991,6 +1003,18 @@ class SettingsUpdater {
     await _ref.read(settingsServiceProvider).setExtraKeyboardPosition(position);
     _ref.read(extraKeyboardPositionProvider.notifier).state = position;
     _nudgeSync('extra_keyboard_position');
+  }
+
+  /// Compact session bar: device-only, so no sync nudge.
+  Future<void> setCompactSessionBar(bool enabled) async {
+    await _ref.read(settingsServiceProvider).setCompactSessionBar(enabled);
+    _ref.read(compactSessionBarProvider.notifier).state = enabled;
+  }
+
+  /// Dim inactive split panes: device-only, so no sync nudge.
+  Future<void> setDimInactivePanes(bool enabled) async {
+    await _ref.read(settingsServiceProvider).setDimInactivePanes(enabled);
+    _ref.read(dimInactivePanesProvider.notifier).state = enabled;
   }
 }
 

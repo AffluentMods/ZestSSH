@@ -301,24 +301,9 @@ void main() {
     expect(run.runs.single.command, 'systemctl reload nginx');
   });
 
-  testWidgets('the free plan runs on as many hosts at once as it opens sessions: more ticked says so, and Run '
-      'waits', (tester) async {
-    final hosts = [for (var i = 1; i <= runOnHostsFreeLimit + 1; i++) 'web$i'];
-    await open(tester, hosts: hosts, pro: false);
-    await tester.enterText(find.byKey(const ValueKey('run-command')), 'uptime');
-    await tester.tap(find.byKey(const ValueKey('run-group-none')));
-    await tester.pump();
-    expect(find.text(l10n.runOnHostsLimit(runOnHostsFreeLimit)), findsOneWidget);
-    expect(enabled(tester, primary()), isFalse);
-    await tester.tap(find.byKey(ValueKey('run-host-${hosts.last}')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('run-limit')), findsNothing);
-    expect(enabled(tester, primary()), isTrue);
-  });
-
-  testWidgets('Squeezed runs on any number of hosts', (tester) async {
-    final hosts = [for (var i = 1; i <= runOnHostsFreeLimit + 3; i++) 'web$i'];
-    final run = await open(tester, hosts: hosts);
+  testWidgets('every plan runs on any number of hosts', (tester) async {
+    final hosts = [for (var i = 1; i <= 9; i++) 'web$i'];
+    final run = await open(tester, hosts: hosts, pro: false);
     await tester.enterText(find.byKey(const ValueKey('run-command')), 'uptime');
     await tester.tap(find.byKey(const ValueKey('run-group-none')));
     await tester.pump();

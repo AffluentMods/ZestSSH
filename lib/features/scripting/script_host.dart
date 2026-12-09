@@ -96,7 +96,7 @@ class TreeScriptHosts implements ScriptHostDirectory {
           address: h.connection.host,
           port: h.connection.port,
           protocol: h.connection.protocol,
-          user: h.identity?.username,
+          user: h.signInUser,
           group: h.group?.name,
           groupId: h.connection.groupId,
           tags: tags[h.connection.id] ?? const [],

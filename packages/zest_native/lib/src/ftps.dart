@@ -4,6 +4,7 @@
 // authority signed it), and any other is asked about, like an SSH host key.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -47,15 +48,23 @@ class RustFtpsNative implements FtpsNative {
   }
 
   static String _callBlocking(int handle, String request) {
-    final req = request.toNativeUtf8();
+    final text = utf8.encode(request);
+    final req = malloc<Uint8>(text.length + 1);
     try {
-      final out = zestFtpsCallC(handle, req);
+      req.asTypedList(text.length + 1)
+        ..setAll(0, text)
+        ..[text.length] = 0;
+      final out = zestFtpsCallC(handle, req.cast<Utf8>());
       try {
         return out.toDartString();
       } finally {
         zestStringFreeC(out);
       }
     } finally {
+      // The request may hold the server's password: wiped before it is freed (the Dart string
+      // cannot be).
+      req.asTypedList(text.length + 1).fillRange(0, text.length + 1, 0);
+      text.fillRange(0, text.length, 0);
       malloc.free(req);
     }
   }

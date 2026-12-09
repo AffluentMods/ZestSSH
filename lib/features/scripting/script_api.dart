@@ -989,7 +989,7 @@ String scriptingDocsReference() {
     ..writeln()
     ..writeln('## AI apps (MCP)')
     ..writeln()
-    ..writeln('With Settings > AI apps > "Let AI apps use ZestSSH" on, ZestSSH serves these tools over MCP, at '
+    ..writeln('With Settings > AI > AI apps > "Let AI apps use ZestSSH" on, ZestSSH serves these tools over MCP, at '
         '127.0.0.1 on this computer only, to an AI app that sends its own access token: each AI app has a token '
         'of its own (Add an AI app), and Remove ends that app\'s access. The session tools work on the sessions '
         'you see, by their id; run_script runs one of your scripts, its plan shown to you first. What each app is '

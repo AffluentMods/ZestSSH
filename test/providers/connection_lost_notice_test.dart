@@ -95,7 +95,7 @@ void main() {
           updatedAt: at,
         ));
     final host = (await tree.connectionsDao.getById(id))!;
-    final session = sessions().startSession(host)!;
+    final session = sessions().startSession(host);
     await until(() => stateOf(session)?.status == SessionStatus.connected, 'the session');
     return session;
   }

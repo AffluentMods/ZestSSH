@@ -4,6 +4,7 @@
 // say what to do.
 import 'dart:io';
 
+import 'package:code_assets/code_assets.dart' show OS;
 import 'package:test/test.dart';
 
 import '../hook/build.dart' as hook;
@@ -91,6 +92,38 @@ void main() {
       final channel = RegExp(r'^\s*channel\s*=\s*"([^"]+)"', multiLine: true).firstMatch(toml)!.group(1)!;
       expect(RegExp(r'^\d+\.\d+\.\d+$').hasMatch(channel), isTrue, reason: channel);
       expect(problem(channel, 'cargo $channel (abcdef012 2026-09-01)'), isNull);
+    });
+  });
+
+  group('symbols for crash reports (docs/crash-reports.md)', () {
+    test('Windows keeps a PDB: line tables, not stripped', () {
+      expect(hook.symbolsEnvironment(OS.windows, objcopy: false), {
+        'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only',
+        'CARGO_PROFILE_RELEASE_STRIP': 'none',
+      });
+    });
+
+    test('Linux keeps them only where objcopy can split them off the shipped library', () {
+      expect(hook.symbolsEnvironment(OS.linux, objcopy: true), {
+        'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only',
+        'CARGO_PROFILE_RELEASE_STRIP': 'none',
+      });
+      expect(hook.symbolsEnvironment(OS.linux, objcopy: false), isEmpty);
+    });
+
+    test('macOS gets a dSYM and stays stripped; Android and iOS are built as before', () {
+      expect(hook.symbolsEnvironment(OS.macOS, objcopy: false), {'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only'});
+      expect(hook.symbolsEnvironment(OS.android, objcopy: true), isEmpty);
+      expect(hook.symbolsEnvironment(OS.iOS, objcopy: false), isEmpty);
+    });
+
+    test('the settings are the hook\'s own: none of them comes from the caller', () {
+      final env = hook.cargoEnvironment(
+        {'CARGO_PROFILE_RELEASE_STRIP': 'symbols', 'CARGO_PROFILE_RELEASE_DEBUG': 'full'},
+        hook.symbolsEnvironment(OS.windows, objcopy: false),
+      );
+      expect(env['CARGO_PROFILE_RELEASE_STRIP'], 'none');
+      expect(env['CARGO_PROFILE_RELEASE_DEBUG'], 'line-tables-only');
     });
   });
 }

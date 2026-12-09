@@ -90,6 +90,45 @@ class ScreenRemoteCursor {
   bool get hidden => image == null;
 }
 
+/// A remote cursor's shape as the server sent it (its pixels with clear ones made black, its
+/// size and hot spot): what its image is kept by, so a shape that comes again is not made again.
+@immutable
+class _CursorShape {
+  _CursorShape(this.width, this.height, this.hotX, this.hotY, this.rgba)
+      : _hash = Object.hash(width, height, hotX, hotY, Object.hashAll(rgba));
+
+  /// [c]'s shape. The colour of a clear pixel is cleared too, so nothing of it shows however the
+  /// image is blended (VNC's alpha is 0 or 255; RDP's shapes come with their colours already
+  /// multiplied by any alpha).
+  factory _CursorShape.of(ScreenCursor c) {
+    final rgba = Uint8List.fromList(c.rgba);
+    for (var i = 0; i + 3 < rgba.length; i += 4) {
+      if (rgba[i + 3] == 0) rgba[i] = rgba[i + 1] = rgba[i + 2] = 0;
+    }
+    return _CursorShape(c.width, c.height, c.hotX, c.hotY, rgba);
+  }
+
+  final int width;
+  final int height;
+  final int hotX;
+  final int hotY;
+  final Uint8List rgba;
+  final int _hash;
+
+  @override
+  int get hashCode => _hash;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CursorShape &&
+      other._hash == _hash &&
+      other.width == width &&
+      other.height == height &&
+      other.hotX == hotX &&
+      other.hotY == hotY &&
+      listEquals(other.rgba, rgba);
+}
+
 /// What is drawn at the remote pointer over the picture.
 enum ScreenCursorDraw {
   /// Nothing: the system's own pointer shows (a mouse before the server sent
@@ -283,6 +322,22 @@ class ScreenController extends ChangeNotifier {
 
   ScreenRemoteCursor? _cursor;
   int _cursorSeq = 0;
+
+  // The remote cursor's shapes made into images, the newest last: a server sends the same shape
+  // again and again (at each move, each window it crosses), and each image made is an upload to
+  // the graphics card on the engine's IO thread while its raster thread draws. A shape is made
+  // into an image once while it is among the newest few, one at a time and at most one a frame
+  // (the newest waiting is made next; older ones waiting are never made); the one shown is never
+  // let go while it is.
+  final _cursorImages = <_CursorShape, ui.Image>{};
+  static const _cursorImagesKept = 8;
+  (_CursorShape, ScreenCursor)? _cursorWaiting;
+  bool _cursorMaking = false;
+  int? _cursorTurn;
+
+  /// The cursor images made so far (tests: a shape that comes again is not made again).
+  @visibleForTesting
+  int debugCursorsMade = 0;
 
   int get width => viewport.remoteWidth;
   int get height => viewport.remoteHeight;
@@ -619,7 +674,7 @@ class ScreenController extends ChangeNotifier {
       case ScreenDisplaysChanged(:final displays):
         _desktop(_desktopWidth, _desktopHeight, displays);
       case ScreenCursor():
-        unawaited(_takeCursor(e));
+        _takeCursor(e);
       case ScreenInfo(:final info) when info['graphics'] is Map:
         // What the server draws with, for the session's details.
         _graphics = info['graphics'];
@@ -796,39 +851,89 @@ class ScreenController extends ChangeNotifier {
     }
   }
 
-  Future<void> _takeCursor(ScreenCursor c) async {
-    final seq = ++_cursorSeq;
+  void _takeCursor(ScreenCursor c) {
+    // The newest shape wins: one still being made for an older one is not shown.
+    _cursorSeq++;
+    _cursorWaiting = null;
     // The server has no shape of its own (RDP): the system's pointer again,
     // as before any shape came.
     if (c.system) {
-      _cursor?.image?.dispose();
-      _cursor = null;
-      notifyListeners();
+      _showCursor(null);
       return;
     }
-    ui.Image? image;
-    if (!c.hidden) {
-      // The colour of a clear pixel is cleared too, so nothing of it shows
-      // however the image is blended (VNC's alpha is 0 or 255; RDP's shapes
-      // come with their colours already multiplied by any alpha).
-      final rgba = Uint8List.fromList(c.rgba);
-      for (var i = 0; i + 3 < rgba.length; i += 4) {
-        if (rgba[i + 3] == 0) rgba[i] = rgba[i + 1] = rgba[i + 2] = 0;
-      }
-      try {
-        image = await _decode(ScreenTile(0, 0, c.width, c.height, rgba));
-      } catch (_) {
-        return;
-      }
+    if (c.hidden) {
+      _showCursor(ScreenRemoteCursor(null, c.hotX, c.hotY));
+      return;
     }
-    // A newer shape came meanwhile, or the view went.
-    if (_disposed || seq != _cursorSeq) {
+    final shape = _CursorShape.of(c);
+    final made = _cursorImages.remove(shape);
+    if (made != null) {
+      // Made before: shown at once, and now the newest.
+      _cursorImages[shape] = made;
+      _showCursor(ScreenRemoteCursor(made, c.hotX, c.hotY));
+      return;
+    }
+    _cursorWaiting = (shape, c);
+    _makeCursorSoon();
+  }
+
+  void _showCursor(ScreenRemoteCursor? cursor) {
+    _cursor = cursor;
+    notifyListeners();
+  }
+
+  /// The shape waiting is made into an image on the next frame, unless one is being made.
+  void _makeCursorSoon() {
+    if (_disposed || _cursorMaking || _cursorTurn != null || _cursorWaiting == null) return;
+    _cursorTurn = SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _cursorTurn = null;
+      unawaited(_makeCursor());
+    });
+  }
+
+  Future<void> _makeCursor() async {
+    final waiting = _cursorWaiting;
+    if (_disposed || waiting == null) return;
+    _cursorWaiting = null;
+    final (shape, c) = waiting;
+    final seq = _cursorSeq;
+    _cursorMaking = true;
+    ui.Image? image;
+    try {
+      debugCursorsMade++;
+      image = await _decode(ScreenTile(0, 0, shape.width, shape.height, shape.rgba));
+    } catch (_) {
+      image = null;
+    } finally {
+      _cursorMaking = false;
+    }
+    if (_disposed) {
       image?.dispose();
       return;
     }
-    _cursor?.image?.dispose();
-    _cursor = ScreenRemoteCursor(image, c.hotX, c.hotY);
-    notifyListeners();
+    if (image != null) {
+      image = _keepCursorImage(shape, image);
+      // Shown unless a newer shape came meanwhile (it is kept for when it comes again).
+      if (seq == _cursorSeq) _showCursor(ScreenRemoteCursor(image, c.hotX, c.hotY));
+    }
+    _makeCursorSoon();
+  }
+
+  /// [image] of [shape] kept as the newest, and the oldest let go past the few kept (never the
+  /// one shown). Returns the image the shape has.
+  ui.Image _keepCursorImage(_CursorShape shape, ui.Image image) {
+    final had = _cursorImages.remove(shape);
+    if (had != null) {
+      image.dispose();
+      image = had;
+    }
+    _cursorImages[shape] = image;
+    while (_cursorImages.length > _cursorImagesKept) {
+      final shown = _cursor?.image;
+      final oldest = _cursorImages.keys.firstWhere((k) => !identical(_cursorImages[k], shown));
+      _cursorImages.remove(oldest)!.dispose();
+    }
+    return image;
   }
 
   // Pausing.
@@ -882,6 +987,11 @@ class ScreenController extends ChangeNotifier {
       touch.cancel();
       // (After the keys and buttons held were let go: their release is sent.)
       _gateInput();
+      // A size this view was settling at is not asked: where it is shown now
+      // asks for its own. Back here, this view's size is asked again (the
+      // remote may have taken the other view's meanwhile).
+      _resizeTimer?.cancel();
+      _askedSize = Size.zero;
       // Seen where it is shown now: a server this view had paused sends again.
       _views.seenBy(_elsewhere);
       _views.forget(this);
@@ -894,6 +1004,7 @@ class ScreenController extends ChangeNotifier {
       _pending = true;
       _schedule();
     }
+    if (!value && _followViewSize) _ask(viewport.viewSize, after: resizeSettle);
     notifyListeners();
   }
 
@@ -1184,7 +1295,7 @@ class ScreenController extends ChangeNotifier {
     ScreenViewSize.lastFollowedRatio = ratio;
     _resizeTimer?.cancel();
     _resizeTimer = Timer(after, () {
-      if (_disposed || !_followViewSize) return;
+      if (_disposed || !_followViewSize || _idle) return;
       final pixels = ScreenViewSize.pixelsOf(size, ratio);
       final scale = ScreenViewSize.scaleOn(textScale, ratio);
       if (displayCount > 1) {
@@ -1249,8 +1360,15 @@ class ScreenController extends ChangeNotifier {
     _clearTiles();
     _texture?.dispose();
     _texture = null;
-    _cursor?.image?.dispose();
+    final turn = _cursorTurn;
+    if (turn != null) SchedulerBinding.instance.cancelFrameCallbackWithId(turn);
+    _cursorTurn = null;
+    _cursorWaiting = null;
     _cursor = null;
+    for (final image in _cursorImages.values) {
+      image.dispose();
+    }
+    _cursorImages.clear();
     super.dispose();
   }
 }

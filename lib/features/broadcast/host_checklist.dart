@@ -97,7 +97,7 @@ class _HostChecklistState extends ConsumerState<HostChecklist> {
     final conn = c.connection;
     return conn.label.toLowerCase().contains(q) ||
         conn.host.toLowerCase().contains(q) ||
-        (c.identity?.username.toLowerCase().contains(q) ?? false) ||
+        (c.signInUser?.toLowerCase().contains(q) ?? false) ||
         (c.group?.name.toLowerCase().contains(q) ?? false);
   }
 
@@ -127,7 +127,7 @@ class _HostChecklistState extends ConsumerState<HostChecklist> {
       return HostRow(
         key: ValueKey('$prefix-host-${conn.id}'),
         host: conn,
-        user: c.identity?.username,
+        user: c.signInUser,
         group: c.group,
         open: open.contains(conn.id),
         openLabel: l10n.broadcastToHostsIsOpen,

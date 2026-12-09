@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:zestssh/services/app_quit.dart';
 import 'package:zestssh/services/tray_service.dart';
+import 'package:zestssh/services/window_bounds.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 
@@ -16,17 +19,133 @@ import 'package:zestssh/utils/platform_utils.dart';
 /// Defaults false, so normal builds are completely unchanged.
 const bool kNativeWindowFrame = bool.fromEnvironment('ZEST_NATIVE_FRAME');
 
+/// Abstraction over `window_manager` and `screen_retriever` so [WindowService]
+/// bounds restore and persistence can be verified in unit tests without a live
+/// OS window.
+abstract class WindowBoundsAdapter {
+  /// True on Windows where `window_manager` and `screen_retriever` scale
+  /// physical virtual-desktop pixels per monitor; false on macOS and Linux
+  /// where both plugins operate in unified logical coordinates.
+  bool get usePhysicalPixels;
+
+  double getDevicePixelRatio();
+  Future<void> ensureInitialized();
+  Future<void> waitUntilReadyToShow(WindowOptions options);
+  Future<Rect> getBounds();
+  Future<void> setBounds(Rect bounds);
+  Future<void> setSize(Size size);
+  Future<void> center();
+  Future<void> show();
+  Future<void> focus();
+  Future<bool> isMaximized();
+  Future<bool> isMinimized();
+  Future<bool> isFullScreen();
+  Future<bool> isVisible();
+  Future<void> maximize();
+  Future<void> unmaximize();
+  Future<void> setFullScreen(bool value);
+  Future<List<MonitorWorkArea>> getMonitors();
+  void addListener(WindowListener listener);
+  void removeListener(WindowListener listener);
+}
+
+class _PluginWindowBoundsAdapter implements WindowBoundsAdapter {
+  const _PluginWindowBoundsAdapter();
+
+  @override
+  bool get usePhysicalPixels => Platform.isWindows;
+
+  @override
+  double getDevicePixelRatio() => windowManager.getDevicePixelRatio();
+
+  @override
+  Future<void> ensureInitialized() => windowManager.ensureInitialized();
+
+  @override
+  Future<void> waitUntilReadyToShow(WindowOptions options) =>
+      windowManager.waitUntilReadyToShow(options);
+
+  @override
+  Future<Rect> getBounds() => windowManager.getBounds();
+
+  @override
+  Future<void> setBounds(Rect bounds) => windowManager.setBounds(bounds);
+
+  @override
+  Future<void> setSize(Size size) => windowManager.setSize(size);
+
+  @override
+  Future<void> center() => windowManager.center();
+
+  @override
+  Future<void> show() => windowManager.show();
+
+  @override
+  Future<void> focus() => windowManager.focus();
+
+  @override
+  Future<bool> isMaximized() => windowManager.isMaximized();
+
+  @override
+  Future<bool> isMinimized() => windowManager.isMinimized();
+
+  @override
+  Future<bool> isFullScreen() => windowManager.isFullScreen();
+
+  @override
+  Future<bool> isVisible() => windowManager.isVisible();
+
+  @override
+  Future<void> maximize() => windowManager.maximize();
+
+  @override
+  Future<void> unmaximize() => windowManager.unmaximize();
+
+  @override
+  Future<void> setFullScreen(bool value) => windowManager.setFullScreen(value);
+
+  @override
+  Future<List<MonitorWorkArea>> getMonitors() async {
+    final displays = await screenRetriever.getAllDisplays();
+    return [
+      for (final d in displays)
+        monitorWorkAreaFromDisplay(
+          visiblePosition: d.visiblePosition,
+          visibleSize: d.visibleSize,
+          size: d.size,
+          scaleFactor: d.scaleFactor,
+          usePhysicalPixels: usePhysicalPixels,
+        ),
+    ];
+  }
+
+  @override
+  void addListener(WindowListener listener) =>
+      windowManager.addListener(listener);
+
+  @override
+  void removeListener(WindowListener listener) =>
+      windowManager.removeListener(listener);
+}
+
 /// Closes the app's window for good, once whatever closing does is done:
-/// the tray icon goes first, since on Windows the process ends with the
-/// window (windows/runner/main.cpp) and the tray plugin is never told. Then
-/// every database is closed (AppQuit), before the window goes: with the window
-/// the engine shuts the Dart VM down, and a database still closing then
-/// crashed the app. (The three functions are a test's.)
+/// the window bounds are saved, the tray icon goes first (since on Windows
+/// the process ends with the window in windows/runner/main.cpp and the tray
+/// plugin is never told), then every database is closed (AppQuit), before the
+/// window goes: with the window the engine shuts the Dart VM down, and a
+/// database still closing then crashed the app. (The function parameters are
+/// for tests.)
 Future<void> destroyAppWindow({
+  Future<void> Function()? saveBounds,
   Future<void> Function()? removeTrayIcon,
   Future<void> Function()? closeDatabases,
   Future<void> Function()? destroy,
 }) async {
+  try {
+    await (saveBounds ?? _saveWindowBounds)();
+  } catch (e) {
+    AppLogger.warning('Quit: window bounds were not saved ($e)');
+  }
   try {
     await (removeTrayIcon ?? _removeTrayIcon)();
   } catch (e) {
@@ -36,19 +155,29 @@ Future<void> destroyAppWindow({
   await (destroy ?? windowManager.destroy)();
 }
 
+Future<void> _saveWindowBounds() async {
+  await WindowService.instance?.saveBoundsNow();
+}
+
 Future<void> _removeTrayIcon() async {
   await TrayService.instance?.removeIcon();
 }
 
-/// Manages the desktop window - size, fullscreen, always-on-top.
-///
-/// Always centers on launch for reliability across monitor configurations.
+/// Manages the desktop window: bounds persistence, fullscreen, always-on-top.
 class WindowService with WindowListener {
   static WindowService? _instance;
   static WindowService? get instance => _instance;
 
+  final SharedPreferences? _prefs;
+  final WindowBoundsAdapter _adapter;
+  final Duration _saveDebounce;
+
   bool _isFullscreen = false;
   bool _isAlwaysOnTop = false;
+  bool _isMaximized = false;
+  bool _fullscreenTransition = false;
+  Rect? _lastNormalBounds;
+  Timer? _saveTimer;
   VoidCallback? _onCloseRequested;
 
   /// What closes the window while nothing that set [setOnCloseRequested] is
@@ -69,22 +198,66 @@ class WindowService with WindowListener {
 
   static const _minSize = Size(800, 500);
   static const _defaultSize = Size(1200, 800);
+  static const _defaultSaveDebounce = Duration(milliseconds: 400);
 
-  WindowService._();
+  WindowService._({
+    required SharedPreferences? prefs,
+    required WindowBoundsAdapter adapter,
+    Duration saveDebounce = _defaultSaveDebounce,
+  })  : _prefs = prefs,
+        _adapter = adapter,
+        _saveDebounce = saveDebounce;
 
   /// For a test of what a close reaches.
   @visibleForTesting
-  WindowService.forTesting();
+  WindowService.forTesting({
+    SharedPreferences? prefs,
+    WindowBoundsAdapter? adapter,
+    Duration saveDebounce = _defaultSaveDebounce,
+  })  : _prefs = prefs,
+        _adapter = adapter ?? const _PluginWindowBoundsAdapter(),
+        _saveDebounce = saveDebounce;
+
+  /// Resets the singleton state between tests.
+  @visibleForTesting
+  static void resetForTesting() {
+    _instance?._saveTimer?.cancel();
+    _instance = null;
+    fullscreen.value = false;
+  }
+
+  /// Reveals the desktop window if startup failed before [init] showed it
+  /// (for example when macOS hides the XIB window at launch until bounds are
+  /// restored). Safe to call on any platform; never throws.
+  static Future<void> ensureVisibleForStartupError() async {
+    if (!isDesktopPlatform || _instance != null) return;
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.show();
+    } catch (_) {
+      // Best-effort only while reporting a startup failure.
+    }
+  }
 
   /// Initialise the window manager. Call once from main().
-  static Future<void> init(SharedPreferences prefs) async {
-    if (!isDesktopPlatform) return;
+  static Future<void> init(
+    SharedPreferences prefs, {
+    @visibleForTesting WindowBoundsAdapter? adapter,
+    @visibleForTesting Duration saveDebounce = _defaultSaveDebounce,
+  }) async {
+    if (adapter == null && !isDesktopPlatform) return;
 
-    await windowManager.ensureInitialized();
+    final effectiveAdapter = adapter ?? const _PluginWindowBoundsAdapter();
+    await effectiveAdapter.ensureInitialized();
 
-    _instance = WindowService._();
+    _instance?._saveTimer?.cancel();
+    _instance = WindowService._(
+      prefs: prefs,
+      adapter: effectiveAdapter,
+      saveDebounce: saveDebounce,
+    );
 
-    // Use minimal options - we do positioning ourselves AFTER show,
+    // Use minimal options - we do positioning ourselves before show,
     // because the waitUntilReadyToShow callback is VoidCallback
     // (fire-and-forget), so awaits inside it silently drop.
     // Frameless: hide the OS caption bar so the app's own 48px pill bar IS
@@ -107,19 +280,117 @@ class WindowService with WindowListener {
       skipTaskbar: false,
     );
 
-    await windowManager.waitUntilReadyToShow(options);
+    await effectiveAdapter.waitUntilReadyToShow(options);
 
-    // These are properly awaited (not inside a VoidCallback):
-    await windowManager.setSize(_defaultSize);
-    await windowManager.center();
-    await windowManager.show();
-    await windowManager.focus();
+    // Whatever goes wrong while the saved bounds are put back, the window is
+    // shown: at its usual size in the middle, as before bounds were kept. An
+    // app that runs with no window is the one fault this must never have.
+    var seedDefault = true;
+    try {
+      final saved = WindowBounds.tryDecode(
+        prefs.getString(kDesktopWindowBoundsKey),
+      );
+      final monitors = await _safeGetMonitors(effectiveAdapter);
+      final plan = resolveRestoredWindowBounds(
+        saved: saved,
+        monitors: monitors,
+        minSize: _minSize,
+        usePhysicalPixels: effectiveAdapter.usePhysicalPixels,
+      );
 
-    // Safety net: verify we're actually on-screen
-    await _validateWindowPosition();
+      // Apply restored (or default centered) bounds before show() so the window
+      // opens directly in its final position without a visible jump.
+      if (plan.useDefault) {
+        await effectiveAdapter.setSize(_defaultSize);
+        await effectiveAdapter.center();
+      } else {
+        final target = plan.bounds!;
+        final initialDpr = effectiveAdapter.getDevicePixelRatio();
+        await effectiveAdapter.setBounds(
+          storageRectToWindow(
+            target,
+            devicePixelRatio: initialDpr,
+            usePhysicalPixels: effectiveAdapter.usePhysicalPixels,
+          ),
+        );
+        if (effectiveAdapter.usePhysicalPixels &&
+            (plan.targetScaleFactor! - initialDpr).abs() > 0.01) {
+          // Crossing onto a monitor with a different DPI triggers WM_DPICHANGED,
+          // which rescales the window to Windows' suggested size. Re-apply the
+          // target rect now that the window sits on the destination monitor.
+          final updatedDpr = effectiveAdapter.getDevicePixelRatio();
+          await effectiveAdapter.setBounds(
+            storageRectToWindow(
+              target,
+              devicePixelRatio: updatedDpr,
+              usePhysicalPixels: true,
+            ),
+          );
+        }
+        _instance!._lastNormalBounds = target;
+        _instance!._isMaximized = plan.maximized;
+        if (plan.maximized) {
+          await effectiveAdapter.maximize();
+        }
+      }
+      seedDefault = plan.useDefault;
+    } catch (e) {
+      AppLogger.warning('Window bounds were not put back ($e): opening at the usual size');
+      try {
+        await effectiveAdapter.setSize(_defaultSize);
+        await effectiveAdapter.center();
+      } catch (_) {
+        // Shown where it is.
+      }
+    }
 
-    windowManager.addListener(_instance!);
+    try {
+      await effectiveAdapter.show();
+      await effectiveAdapter.focus();
+    } catch (e) {
+      AppLogger.warning('The window was not shown by the first call ($e): shown again');
+      await effectiveAdapter.show();
+    }
+
+    if (seedDefault) {
+      await _instance!._seedInitialNormalBounds();
+    }
+
+    effectiveAdapter.addListener(_instance!);
     AppLogger.info('Window manager initialised');
+  }
+
+  static Future<List<MonitorWorkArea>> _safeGetMonitors(
+    WindowBoundsAdapter adapter,
+  ) async {
+    try {
+      // A display query that never answers must not hold the window back.
+      return await adapter.getMonitors().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      AppLogger.warning('Failed to query connected monitors: $e');
+      return const [];
+    }
+  }
+
+  Future<void> _seedInitialNormalBounds() async {
+    try {
+      if (await _adapter.isFullScreen() ||
+          await _adapter.isMaximized() ||
+          await _adapter.isMinimized()) {
+        return;
+      }
+      final raw = await _adapter.getBounds();
+      final stored = windowRectToStorage(
+        raw,
+        devicePixelRatio: _adapter.getDevicePixelRatio(),
+        usePhysicalPixels: _adapter.usePhysicalPixels,
+      );
+      if (isPlausibleNormalWindowRect(stored)) {
+        _lastNormalBounds = stored;
+      }
+    } catch (_) {
+      // Non-fatal: move/resize events will populate normal bounds later.
+    }
   }
 
   /// Set a callback for when the user attempts to close the window.
@@ -162,6 +433,10 @@ class WindowService with WindowListener {
   Future<void> setFullscreen(bool value) async {
     _isFullscreen = value;
     fullscreen.value = value;
+    if (value) {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+    }
     await _setWindowFullScreen(value);
   }
 
@@ -176,17 +451,22 @@ class WindowService with WindowListener {
   /// restored first, made full screen from there, and maximised again on
   /// the way out.
   Future<void> _setWindowFullScreen(bool on) async {
-    if (!Platform.isWindows) return windowManager.setFullScreen(on);
-    if (on) {
-      _maximisedBeforeFullScreen = await windowManager.isMaximized();
-      if (_maximisedBeforeFullScreen) await windowManager.unmaximize();
-      await windowManager.setFullScreen(true);
-      return;
-    }
-    await windowManager.setFullScreen(false);
-    if (_maximisedBeforeFullScreen) {
-      _maximisedBeforeFullScreen = false;
-      await windowManager.maximize();
+    if (!_adapter.usePhysicalPixels) return _adapter.setFullScreen(on);
+    _fullscreenTransition = true;
+    try {
+      if (on) {
+        _maximisedBeforeFullScreen = await _adapter.isMaximized();
+        if (_maximisedBeforeFullScreen) await _adapter.unmaximize();
+        await _adapter.setFullScreen(true);
+        return;
+      }
+      await _adapter.setFullScreen(false);
+      if (_maximisedBeforeFullScreen) {
+        _maximisedBeforeFullScreen = false;
+        await _adapter.maximize();
+      }
+    } finally {
+      _fullscreenTransition = false;
     }
   }
 
@@ -201,26 +481,64 @@ class WindowService with WindowListener {
   }
 
   Future<void> minimize() => windowManager.minimize();
-  Future<void> maximize() => windowManager.maximize();
+  Future<void> maximize() => _adapter.maximize();
   Future<void> restore() => windowManager.restore();
   Future<void> close() => windowManager.close();
-  Future<bool> isMaximized() => windowManager.isMaximized();
+  Future<bool> isMaximized() => _adapter.isMaximized();
 
   Future<void> setTitle(String title) => windowManager.setTitle(title);
+
+  /// Cancels any pending debounced write and persists the current window
+  /// bounds immediately. Safe to call during shutdown; never throws.
+  Future<void> saveBoundsNow() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    await _captureAndSaveBounds(captureLiveBounds: true);
+  }
 
   // ── Window Listener ─────────────────────────────────────────────
 
   @override
-  void onWindowResize() {}
+  void onWindowResize() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _scheduleBoundsSave();
+  }
 
   @override
-  void onWindowMove() {}
+  void onWindowResized() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _scheduleBoundsSave();
+  }
 
   @override
-  void onWindowMaximize() {}
+  void onWindowMove() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _scheduleBoundsSave();
+  }
 
   @override
-  void onWindowUnmaximize() {}
+  void onWindowMoved() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _scheduleBoundsSave();
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _isMaximized = true;
+    // Keep _lastNormalBounds untouched so unmaximising next launch returns to
+    // the pre-maximise normal bounds.
+    unawaited(_persistSavedBounds());
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (_isFullscreen || _fullscreenTransition) return;
+    _isMaximized = false;
+    _scheduleBoundsSave();
+  }
 
   @override
   void onWindowMinimize() => _onForegroundLost?.call();
@@ -238,6 +556,8 @@ class WindowService with WindowListener {
   void onWindowEnterFullScreen() {
     _isFullscreen = true;
     fullscreen.value = true;
+    _saveTimer?.cancel();
+    _saveTimer = null;
   }
 
   @override
@@ -258,32 +578,77 @@ class WindowService with WindowListener {
 
   /// Clean up listener on app exit.
   void dispose() {
-    windowManager.removeListener(this);
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _adapter.removeListener(this);
   }
 
-  // ── Position validation ────────────────────────────────────────
+  // ── Bounds persistence ─────────────────────────────────────────
 
-  /// Check if the window center point is within reasonable screen bounds.
-  /// If not (e.g. saved position on a disconnected monitor), center it.
-  static Future<void> _validateWindowPosition() async {
+  void _scheduleBoundsSave() {
+    if (_prefs == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(_saveDebounce, () {
+      _saveTimer = null;
+      unawaited(_captureAndSaveBounds(captureLiveBounds: true));
+    });
+  }
+
+  Future<void> _captureAndSaveBounds({required bool captureLiveBounds}) async {
+    if (_prefs == null) return;
     try {
-      final position = await windowManager.getPosition();
-      final size = await windowManager.getSize();
-      final centerX = position.dx + size.width / 2;
-      final centerY = position.dy + size.height / 2;
-
-      final isVisible = centerX > -100 && centerX < 10000 &&
-          centerY > -100 && centerY < 5000;
-
-      if (!isVisible) {
-        AppLogger.info(
-          'Window center ($centerX, $centerY) off-screen - centering',
-        );
-        await windowManager.center();
+      if (_isFullscreen ||
+          _fullscreenTransition ||
+          await _adapter.isFullScreen()) {
+        // Never overwrite normal bounds or maximised state with full-screen
+        // geometry. Persist the last known normal bounds as-is.
+        await _persistSavedBounds();
+        return;
       }
+
+      final minimized = await _adapter.isMinimized();
+      final visible = await _adapter.isVisible();
+      if (minimized || !visible) {
+        // Minimised (e.g. (-32000, -32000) on Windows) or hidden in the tray:
+        // preserve the last known normal bounds and maximised state.
+        await _persistSavedBounds();
+        return;
+      }
+
+      final maximized = await _adapter.isMaximized();
+      _isMaximized = maximized;
+
+      if (!maximized && captureLiveBounds) {
+        final raw = await _adapter.getBounds();
+        final stored = windowRectToStorage(
+          raw,
+          devicePixelRatio: _adapter.getDevicePixelRatio(),
+          usePhysicalPixels: _adapter.usePhysicalPixels,
+        );
+        if (isPlausibleNormalWindowRect(stored)) {
+          _lastNormalBounds = stored;
+        }
+      }
+
+      await _persistSavedBounds();
     } catch (e) {
-      await windowManager.center();
+      AppLogger.debug('Window bounds save skipped: $e');
     }
+  }
+
+  Future<void> _persistSavedBounds() async {
+    final prefs = _prefs;
+    final normal = _lastNormalBounds;
+    if (prefs == null || normal == null) return;
+    final bounds = WindowBounds(
+      x: normal.left,
+      y: normal.top,
+      width: normal.width,
+      height: normal.height,
+      maximized: _isMaximized,
+      physical: _adapter.usePhysicalPixels,
+    );
+    await prefs.setString(kDesktopWindowBoundsKey, bounds.encode());
   }
 
   // ── Secondary window helpers ───────────────────────────────────

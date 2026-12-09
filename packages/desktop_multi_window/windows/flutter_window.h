@@ -35,6 +35,10 @@ class FlutterWindow : public BaseFlutterWindow {
     return window_channel_.get();
   }
 
+  // ZestSSH patch: false where the window, its engine or its view could not
+  // be made (nothing of it is left open then).
+  bool IsValid() const { return valid_; }
+
  protected:
 
   HWND GetWindowHandle() override { return window_handle_; }
@@ -56,13 +60,19 @@ class FlutterWindow : public BaseFlutterWindow {
 
   bool destroyed_ = false;
 
+  bool valid_ = false;
+
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
   static FlutterWindow *GetThisFromHandle(HWND window) noexcept;
 
   LRESULT MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
+  // The engine and its view let go (the window's WM_DESTROY).
   void Destroy();
+
+  // The window's last message: the manager is told, and may delete this.
+  void OnNcDestroy();
 };
 
 #endif //DESKTOP_MULTI_WINDOW_WINDOWS_FLUTTER_WINDOW_H_

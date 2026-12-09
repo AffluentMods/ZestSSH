@@ -3,14 +3,18 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 
 /// The pages a phone's Settings opens, for its search (3.0 UI), and what a
-/// result opens: a page, or (Backups, General's language, Reset all settings)
-/// a row of one that opens its own sheet or question.
+/// result opens: a page, or (Backups, General's language, a tablet's layout,
+/// Reset all settings) a row of one that opens its own sheet or question.
 enum PhoneSettingsPage {
   account,
   plan,
   security,
   backups,
   language,
+
+  /// Layout on a large screen (General's row on a tablet, 4.1.1): its choice. Found only where the
+  /// screen can be a large one, as the row is shown ([searchPhoneSettings]'s largeScreen).
+  largeLayout,
   appearance,
   terminal,
   keyboardRow,
@@ -34,6 +38,7 @@ enum PhoneSettingsPage {
         security => l10n.settingsPageSecurityPrivacy,
         backups => l10n.settingsPageBackupsData,
         language => l10n.settingsInlineSectionGeneral,
+        largeLayout => l10n.settingsInlineSectionGeneral,
         appearance => l10n.settingsMobAppearance,
         terminal => l10n.settingsPageTerminalSsh,
         keyboardRow => l10n.settingsPageKeyboardMouse,
@@ -55,6 +60,7 @@ enum PhoneSettingsPage {
         security => LucideIcons.shieldCheck,
         backups => LucideIcons.archive,
         language => LucideIcons.languages,
+        largeLayout => LucideIcons.layoutDashboard,
         appearance => LucideIcons.palette,
         terminal => LucideIcons.terminal,
         keyboardRow => LucideIcons.keyboard,
@@ -106,7 +112,7 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
 
   PhoneSetting(_P.backups, (l) => l.settingsCatBackups, (l) => l.settingsMobAutoBackupSheetDesc),
   PhoneSetting(_P.language, (l) => l.settingsLanguage, (l) => l.settingsLanguageSubtitle),
-  PhoneSetting(_P.language, (l) => l.largeLayoutLabel, (l) => l.largeLayoutDesc),
+  PhoneSetting(_P.largeLayout, (l) => l.largeLayoutLabel, (l) => l.largeLayoutDesc),
 
   PhoneSetting(_P.appearance, (l) => l.settingsMobAppearance, (l) => l.settingsMobAppearanceDesc),
   PhoneSetting(_P.appearance, (l) => l.appearanceApplyThemeToEntireApp, (l) => l.appearanceApplyThemeToEntireAppSubtitle),
@@ -214,17 +220,21 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
 
   PhoneSetting(_P.about, (l) => l.settingsAbout),
   PhoneSetting(_P.setupDetails, (l) => l.setupDetailsCopy, (l) => l.setupDetailsDesc),
+  PhoneSetting(_P.about, (l) => l.crashReportsTitle, (l) => l.crashReportsDesc),
   PhoneSetting(_P.reset, (l) => l.settingsInlineResetAllSettings, (l) => l.settingsResetAllHelp),
 ];
 
 /// The settings whose name, page or words hold every word of [query], in the
-/// language on screen; names that hold the words come first.
-List<PhoneSetting> searchPhoneSettings(String query, AppLocalizations l10n) {
+/// language on screen; names that hold the words come first. [largeScreen]: the
+/// screen can be a large one (canBeLargeScreen), where Settings shows Layout on a
+/// large screen; elsewhere that setting is not found.
+List<PhoneSetting> searchPhoneSettings(String query, AppLocalizations l10n, {required bool largeScreen}) {
   final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   if (words.isEmpty) return const [];
   final named = <PhoneSetting>[];
   final described = <PhoneSetting>[];
   for (final s in kPhoneSettingsIndex) {
+    if (s.page == PhoneSettingsPage.largeLayout && !largeScreen) continue;
     final name = '${s.name(l10n)} ${s.page.nameIn(l10n)}'.toLowerCase();
     final all = '$name ${s.about?.call(l10n) ?? ''}'.toLowerCase();
     if (words.every(name.contains)) {

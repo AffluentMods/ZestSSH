@@ -58,7 +58,7 @@ class SettingsService {
     'agentless_monitor_enabled', 'app_locale', 'app_theme_id', 'ask_before_trusting_keys', 'auto_backup_interval',
     'auto_execute_snippets', 'auto_reconnect', 'auto_restore_workspace', 'automation_enabled', 'bell_enabled',
     'close_confirmation', 'command_history_enabled', 'command_history_include_sensitive',
-    'command_history_suggestions', 'compact_keyboard', 'connection_timeout', 'copy_on_select',
+    'command_history_suggestions', 'compact_keyboard', 'compact_session_bar', 'connection_timeout', 'copy_on_select',
     // The command window's wait between the lines it sends (5.0).
     'command_window_line_delay',
     // Whether a computer shows the button bar under a session's header (5.0), and the keys that send.
@@ -69,14 +69,14 @@ class SettingsService {
     // and for the in-app AI (5.0), which are none again after a reset.
     'mcp_enabled', 'mcp_port', 'mcp_host_scopes',
     // The in-app AI (5.0): its provider and a compatible service's address (the models: 'ai_model_').
-    // Its key is in the keychain, not here.
-    'ai_provider', 'ai_base_url',
+    // Its key is in the keychain, not here. The address last used with each compatible card (5.2).
+    'ai_provider', 'ai_base_url', 'ai_base_url_local', 'ai_base_url_custom',
     'cursor_blink', 'cursor_style', 'cursor_visibility', 'custom_accent_color', 'dangerous_command_protection',
     'default_auth_method', 'default_identity_id', 'default_port', 'default_snippet_category', 'default_username',
     'desktop_confirm_close_sessions', 'desktop_host_panel_collapsed_groups', 'desktop_host_panel_visible',
     'desktop_host_panel_width', 'desktop_middle_click_paste', 'desktop_minimize_to_tray',
     'desktop_restore_sessions', 'desktop_right_click_paste', 'desktop_sidebar_collapsed', 'desktop_sidebar_width',
-    'desktop_system_notifications', 'large_screen_layout',
+    'desktop_system_notifications', 'dim_inactive_panes', 'large_screen_layout',
     'editor_minimap', 'editor_nano_keys', 'editor_terminal_look', 'editor_text_size', 'extra_keyboard_position',
     'follow_system_theme',
     'haptic_feedback', 'health_check_interval',
@@ -107,9 +107,13 @@ class SettingsService {
     // The folder this device chose for a host's or a group's session logs (5.0), by host or group.
     'session_log_folders',
     'session_log_timestamps', 'sftp_delete_hold_seconds', 'sftp_dock_follow_terminal', 'sftp_dock_height',
-    'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width',
+    'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width', 'ai_dock_width',
+    // What ZestSSH AI may do without asking (5.4): back to asking before everything.
+    'ai_permission_mode',
     // Where each kind of terminal window of its own was last: a layout.
     'terminal_window_frames',
+    // Where the desktop main window was last (position, size, maximised state).
+    'desktop_window_bounds',
     // What this device agreed to run for its local hosts (4.2): reset, each asks again.
     'local_program_agreed',
     'sftp_hidden_level', 'sftp_rail_split', 'sftp_time_format', 'shortcut_overrides', 'show_extra_keyboard',
@@ -140,6 +144,9 @@ class SettingsService {
     'lock2_app_lock', 'lock2_encrypting',
     // Recording mode must not turn itself off, and its salt keeps every stand-in stable.
     'recording_mask_salt', 'recording_mode_enabled', 'recording_redact_level',
+    // The AI profiles (5.2) and the one in use: kept as the keys they hold are (a reset that dropped
+    // the list would leave keys in the keychain that no profile names).
+    'ai_profiles', 'ai_profile_active',
     // What sync knows of the last state it shared: without it the next sync does not know what changed.
     'last_sync_time', 'sync_content_hash', 'sync_dirty', 'sync_dirty_since', 'sync_mode', 'sync_paused_until',
     'sync_recovery_key_set',
@@ -236,11 +243,13 @@ class SettingsService {
     // Recording mode.
     'recording_mask_salt', 'recording_mode_enabled', 'recording_redact_level',
     // The window and its layout.
-    'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_minimize_to_tray',
-    'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes',
-    'sftp_dock_width', 'sftp_dock_whole', 'sftp_rail_split',
+    'compact_session_bar', 'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_minimize_to_tray',
+    'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'dim_inactive_panes', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes',
+    'sftp_dock_width', 'ai_dock_width', 'sftp_dock_whole', 'sftp_rail_split',
     // Where each kind of terminal window of its own was last (its size, its place on this computer's screens).
     'terminal_window_frames',
+    // Where the desktop main window was last on this computer's screens (position, size, maximised state).
+    'desktop_window_bounds',
     // Whether the SFTP dock follows its terminal's folder (4.0): with the dock's other choices.
     'sftp_dock_follow_terminal', 'settings_last_section', 'workflow_run_panel_fraction',
     // Whether this computer shows the app's notices as its own notifications too (4.0): a phone's
@@ -356,7 +365,9 @@ class SettingsService {
     // FTPS uploads to this person's hosts that broke off: another profile never goes on with them.
     'ftps_partial_uploads',
     // The in-app AI's provider and address: the person's, as its key in the profile's keychain is.
-    'ai_provider', 'ai_base_url',
+    'ai_provider', 'ai_base_url', 'ai_base_url_local', 'ai_base_url_custom', 'ai_profiles', 'ai_profile_active',
+    // What ZestSSH AI may do without asking (5.4): the person's choice, like the AI's hosts.
+    'ai_permission_mode',
     // Their keys that send (5.0): as the shortcuts' keys are, theirs; never synced (a text can hold anything).
     'key_mappings',
     // What they sent from the command window (5.0): it can hold what was typed at a prompt, so it is kept
@@ -620,6 +631,16 @@ class SettingsService {
       _prefs.getBool('keep_screen_awake') ?? true;
   Future<void> setKeepScreenAwake(bool enabled) =>
       _prefs.setBool('keep_screen_awake', enabled);
+
+  /// Whether the desktop session bar shows icon-only buttons with tooltips.
+  bool get compactSessionBar => _prefs.getBool('compact_session_bar') ?? false;
+  Future<void> setCompactSessionBar(bool enabled) =>
+      _prefs.setBool('compact_session_bar', enabled);
+
+  /// Whether unfocused panes in a split layout are dimmed.
+  bool get dimInactivePanes => _prefs.getBool('dim_inactive_panes') ?? false;
+  Future<void> setDimInactivePanes(bool enabled) =>
+      _prefs.setBool('dim_inactive_panes', enabled);
 
   // ── Cursor settings ─────────────────────────────────────────────
 

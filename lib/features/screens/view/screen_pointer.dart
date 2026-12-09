@@ -179,7 +179,8 @@ class ScreenMouse {
   }
 
   void _edgePan(Offset at, Offset delta) {
-    final view = viewport.viewSize, rect = viewport.pictureRect;
+    // The edges of what can be seen: above a soft keyboard where one is up.
+    final view = viewport.visibleRect.size, rect = viewport.pictureRect;
     var dx = 0.0, dy = 0.0;
     if (at.dx < edge && delta.dx < 0 && rect.left < 0) dx = -delta.dx * 2;
     if (at.dx > view.width - edge && delta.dx > 0 && rect.right > view.width) dx = -delta.dx * 2;

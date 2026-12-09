@@ -95,6 +95,40 @@ void main() {
       expect(find.text('192.168.10.21'), findsOneWidget);
     });
 
+    drawn("on a 360 wide phone the in-app AI's button sits in the bar beside the gear, all of it fitting (5.2)",
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 120);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var asked = 0;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('de'),
+        home: Scaffold(
+          body: TerminalToolbar(
+            sessionId: 's1',
+            status: SessionStatus.connected,
+            connectionLabel: 'a-rather-long-host-name-01',
+            host: '192.168.10.21',
+            port: 22,
+            onDisconnect: () {},
+            onBack: () {},
+            onSettings: () {},
+            onSearch: () {},
+            onAi: () => asked++,
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final ai = find.byKey(const ValueKey('terminal-toolbar-ai'));
+      expect(ai, findsOneWidget);
+      expect(tester.getRect(ai).right, lessThanOrEqualTo(360));
+      await tester.tap(ai);
+      expect(asked, 1);
+    });
+
     drawn("a computer's bar keeps what the shell calls the terminal", (tester) async {
       await pumpBar(tester, label: 'web-01', title: 'deploy@web-01:~');
       expect(find.text('deploy@web-01:~'), findsOneWidget);

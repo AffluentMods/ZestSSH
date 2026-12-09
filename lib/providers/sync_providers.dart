@@ -102,18 +102,40 @@ class SyncProviderConfigNotifier extends Notifier<SyncProviderConfig> {
   /// bring-your-own user against the hosted default.
   Future<void>? _loadFuture;
 
-  /// Whether this notifier is gone (its container disposed): a read that
-  /// ends after that says nothing.
+  /// Whether this notifier is gone (its container disposed, or built again
+  /// and not yet asked for): a read that ends after that says nothing.
   bool _gone = false;
+
+  /// Which build of this notifier stands now. A change of profile on a
+  /// computer builds every provider again (refreshPersonState), and Riverpod
+  /// keeps this object through it: what it read was the choice of the person
+  /// before, and it is read again for the profile open now. It was not: the
+  /// load counted as done, so the hosted default stood for the rest of the
+  /// run for whoever signed in, switched or signed out, with their own
+  /// store's keys still in place (a reported problem, 5.3.0: after a
+  /// sign-out and a sign-in a person who synced with Google Drive was on
+  /// ZestSSH Cloud, and the storage screen opened on it).
+  int _built = 0;
 
   @override
   SyncProviderConfig build() {
-    ref.onDispose(() => _gone = true);
+    final mine = ++_built;
+    _gone = false;
+    _loadFuture = null;
+    _loading = false;
+    _unread = null;
+    ref.onDispose(() {
+      if (_built == mine) _gone = true;
+    });
     // Kick off the async load; state updates in place when it completes.
     // ensureLoaded() gives startup a way to await it deterministically.
     unawaited(ensureLoaded());
     return const SyncProviderConfig.zestServer();
   }
+
+  /// Whether a read begun for the build [built] is no longer the one that
+  /// counts: it says nothing, and does nothing to the profile open now.
+  bool _stale(int built) => _gone || built != _built;
 
   /// Whether [_loadFuture] is still running.
   bool _loading = false;
@@ -148,11 +170,12 @@ class SyncProviderConfigNotifier extends Notifier<SyncProviderConfig> {
   Future<void> readAgain() => ensureLoaded();
 
   Future<void> _load() async {
+    final built = _built;
     _loading = true;
     try {
-      await _doLoad();
+      await _doLoad(built);
     } finally {
-      _loading = false;
+      if (built == _built) _loading = false;
     }
   }
 
@@ -161,10 +184,11 @@ class SyncProviderConfigNotifier extends Notifier<SyncProviderConfig> {
     if (!_gone) ref.read(syncStoreUnreadProvider.notifier).state = why;
   }
 
-  Future<void> _doLoad() async {
+  Future<void> _doLoad(int built) async {
     // (Never inside build, which starts this: what it says goes to another
     // provider.)
     await Future<void>.value();
+    if (_stale(built)) return;
     try {
       // Sealed while the encrypting lock is on (AccountSecret): where the
       // app is locked now, read at the unlock, and the load (which startup
@@ -177,14 +201,18 @@ class SyncProviderConfigNotifier extends Notifier<SyncProviderConfig> {
         final map = jsonDecode(raw) as Map<String, dynamic>;
         config = SyncProviderConfig.fromJson(map);
       }
+      // A read that waited through a change of profile is of nobody now:
+      // what it owes is not taken out on the next person's sync.
+      if (_stale(built)) return;
       // What a sign-out made while it was not known owes, before anything
       // can sync with it.
       await _settleOwedDisconnect(config);
-      if (_gone) return;
+      if (_stale(built)) return;
       state = config;
       _setUnread(null);
       AppLogger.info('Sync provider loaded: ${config.kind.name}');
     } catch (e) {
+      if (_stale(built)) return;
       // Not known, and not taken for ZestSSH Cloud: read again at the next
       // ask ([ensureLoaded]).
       AppLogger.warning('The store sync uses could not be read: ${errorKind(e)}'

@@ -29,6 +29,21 @@ class MainFlutterWindow: NSWindow {
   /// the tiles' images.
   private var screenTextures: ScreenTextureChannel?
 
+  /// Active network addresses and VPN state (5.4), on zestssh/network_state
+  /// (NetworkStateChannel.swift): filters stale disconnected tunnel IPs and
+  /// catches split-tunnel/third-party VPNs via SCDynamicStore.
+  private var networkState: NetworkStateChannel?
+
+  /// Window drag channel (5.4), on zestssh/window_drag: starts a native drag
+  /// from the stored left-mouse-down NSEvent instead of window_manager's async
+  /// window.currentEvent, which can already be a later moved event after
+  /// Flutter's drag slop and channel round trip.
+  private var windowDragChannel: FlutterMethodChannel?
+
+  /// Most recent left-mouse-down event delivered to this window, cleared on
+  /// mouse-up or once handed to performDrag(with:).
+  private var lastLeftMouseDown: NSEvent?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -59,6 +74,55 @@ class MainFlutterWindow: NSWindow {
 
     // The Secure Enclave, for the vault's hardware layer.
     SecureEnclaveChannel.register(with: flutterViewController.engine.binaryMessenger)
+    // Device-bound SSH keys (5.3): made and used in the Secure Enclave (DeviceKeysChannel.swift).
+    DeviceKeysChannel.register(with: flutterViewController.engine.binaryMessenger)
+
+    // Active network interfaces, VPN state, and SCDynamicStore change notifications (5.4).
+    networkState = NetworkStateChannel(messenger: flutterViewController.engine.binaryMessenger)
+
+    // Window drag from stored left-mouse-down event (5.4): avoids window_manager's
+    // async performDrag(with: window.currentEvent!) reading a later mouse-moved event.
+    let dragChannel = FlutterMethodChannel(
+      name: "zestssh/window_drag",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    dragChannel.setMethodCallHandler { [weak self] (call, result) in
+      guard call.method == "startDragging" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let self = self else {
+        result(false)
+        return
+      }
+      if self.styleMask.contains(.fullScreen) {
+        result(true)
+        return
+      }
+      guard (NSEvent.pressedMouseButtons & 1) != 0,
+            let downEvent = self.lastLeftMouseDown,
+            downEvent.type == .leftMouseDown,
+            downEvent.window === self else {
+        result(false)
+        return
+      }
+      let age = ProcessInfo.processInfo.systemUptime - downEvent.timestamp
+      guard age >= -0.5 && age <= 2.0 else {
+        self.lastLeftMouseDown = nil
+        result(false)
+        return
+      }
+      self.lastLeftMouseDown = nil
+      result(true)
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self,
+              !self.styleMask.contains(.fullScreen),
+              (NSEvent.pressedMouseButtons & 1) != 0 else {
+          return
+        }
+        self.performDrag(with: downEvent)
+      }
+    }
+    windowDragChannel = dragChannel
 
     let links = FlutterMethodChannel(
       name: "com.affluentlabs.zestssh/deeplink",
@@ -113,6 +177,26 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+  }
+
+  // The window is NOT hidden at launch (5.4.1). 5.4.0 hid it until Dart had put
+  // its saved bounds back and shown it, so that it did not show at the layout
+  // file's place first. But everything the start says before that point (a
+  // database that does not open, a key macOS does not hand over, data being
+  // moved) is said in this window, and anything that keeps the start from
+  // reaching that point left an app that ran with no window at all. A window
+  // that moves once as it opens is the smaller fault.
+
+  /// Remember the last left-mouse-down event delivered to this window so the
+  /// frameless title bar can pass the originating mouse-down event to
+  /// NSWindow.performDrag(with:).
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      lastLeftMouseDown = event
+    } else if event.type == .leftMouseUp {
+      lastLeftMouseDown = nil
+    }
+    super.sendEvent(event)
   }
 
   /// A zestssh:// link opened (a browser, another app): to the app, which

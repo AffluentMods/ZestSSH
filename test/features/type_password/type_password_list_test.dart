@@ -182,7 +182,7 @@ void main() {
 
   Future<String> open(AppDatabase db, String host, {String? asAccount, Space? space}) async {
     final connection = (await db.connectionsDao.getById(host))!;
-    final id = notifier().startSession(connection, asAccount: asAccount, space: space)!;
+    final id = notifier().startSession(connection, asAccount: asAccount, space: space);
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected,
         what: 'the session to $host');
     return id;

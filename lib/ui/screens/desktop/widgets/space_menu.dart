@@ -414,8 +414,8 @@ class _SpaceRowState extends State<_SpaceRow> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      RedactedText(
-                        Redactable.account(widget.title),
+                      SpaceNameText(
+                        widget.title,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
                       ),

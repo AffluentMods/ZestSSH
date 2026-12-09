@@ -53,7 +53,6 @@ Future<void> joinIncomingShare(BuildContext context, IncomingShare share) async 
       context,
       switch (problem) {
         ShareTmuxJoinProblem.hostMissing => l10n.shareTmuxHostMissing,
-        ShareTmuxJoinProblem.noSession => l10n.shareTmuxNoSession,
         ShareTmuxJoinProblem.orchardClosed || null => l10n.shareFailedNotReady,
       },
       isError: true,

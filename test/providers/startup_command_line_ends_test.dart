@@ -126,7 +126,7 @@ void main() {
         ));
     final connection = (await db.connectionsDao.getById('h1'))!;
     final id =
-        container.read(activeSessionsProvider.notifier).startSession(connection)!;
+        container.read(activeSessionsProvider.notifier).startSession(connection);
     await until(
         () =>
             container.read(activeSessionsProvider)[id]?.status ==

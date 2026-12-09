@@ -114,6 +114,16 @@ external int zestScreenNowUsC();
 @Native<Void Function(Uint64)>(symbol: 'zest_screen_close')
 external void zestScreenCloseC(int handle);
 
+/// Nothing calls the session's callback from now on: returns once no call to it is under way
+/// (rust/src/callback.rs), so the callable may then be closed.
+@Native<Void Function(Uint64)>(symbol: 'zest_screen_release')
+external void zestScreenReleaseC(int handle);
+
+/// A NativeFinalizer's: the isolate that made the session's callback is gone ([token] is its
+/// handle). Nothing calls the callback again, and the session ends.
+@Native<Void Function(Pointer<Void>)>(symbol: 'zest_screen_forget')
+external void zestScreenForgetC(Pointer<Void> token);
+
 /// A texture a Flutter engine draws a picture from, updated in place (4.3, rust/src/screen/texture.rs):
 /// its number, or 0.
 @Native<Uint64 Function()>(symbol: 'zest_texture_open', isLeaf: true)

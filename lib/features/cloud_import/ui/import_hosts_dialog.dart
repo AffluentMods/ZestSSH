@@ -137,6 +137,7 @@ enum _FileSource {
   remmina,
   rdpFile,
   termius,
+  ansible,
   csv,
   zest,
   shareLink,
@@ -317,6 +318,7 @@ class _ImportHostsDialogState extends ConsumerState<ImportHostsDialog> {
         if (_file == _FileSource.zest) return Navigator.of(context).pop(const ImportFromZest());
         if (_file == _FileSource.shareLink) return Navigator.of(context).pop(const ImportFromShareLink());
         if (_file == _FileSource.termius) return Navigator.of(context).pop(const ImportTermiusGuide());
+        if (_file == _FileSource.ansible) return Navigator.of(context).pop(const ImportFromCsv(kind: HostFileKind.ansible));
         if (_file == _FileSource.paste) return Navigator.of(context).pop(const ImportFromCsv(kind: HostFileKind.paste));
         final provider = _provider;
         if (provider == null) return;
@@ -766,6 +768,13 @@ class _ImportHostsDialogState extends ConsumerState<ImportHostsDialog> {
         title: 'Termius',
         subtitle: l10n.importTermiusDesc,
         onTap: () => file(_FileSource.termius),
+      ),
+      ImportSourceCard(
+        key: const ValueKey('file-source-ansible'),
+        mark: 'AN',
+        title: 'Ansible',
+        subtitle: l10n.ansibleImpDesc,
+        onTap: () => file(_FileSource.ansible),
       ),
       ImportSourceCard(
         key: const ValueKey('file-source-csv'),
@@ -1349,7 +1358,7 @@ Color? importMarkHue(String mark) => switch (mark) {
       'FZ' => AppColors.labelPalette[6],
       'WS' => AppColors.labelPalette[3],
       'TM' || 'AWS' => AppColors.labelPalette[1],
-      'HZ' => AppColors.labelPalette[0],
+      'HZ' || 'AN' => AppColors.labelPalette[0],
       _ => null,
     };
 

@@ -19,6 +19,8 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/providers/profile_providers.dart';
 import 'package:zestssh/ui/widgets/ink_layer.dart';
+import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/ui/widgets/redacted_text.dart';
 
 /// Manage Tree page - covers the broad "what is this tree, who's in
 /// it, how do I switch / leave" surface area.
@@ -54,8 +56,13 @@ class ManageTreeScreen extends ConsumerWidget {
             : l10n.manageTreeSyncedGeneric;
 
     // A name given with "Rename tree" wins over the account-derived one.
-    final treeName =
-        ref.watch(treeNameOverrideProvider) ?? _treeName(user, l10n);
+    // Both can name the person, so recording mode masks them: the whole name
+    // given, the person's name inside the derived one; plain "Personal" is
+    // shown as it is.
+    final override = ref.watch(treeNameOverrideProvider);
+    final treeName = override != null
+        ? Redactable.account(override).displayIn(ref)
+        : _treeName(user, l10n, ref);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -103,16 +110,17 @@ class ManageTreeScreen extends ConsumerWidget {
     );
   }
 
-  String _treeName(dynamic user, AppLocalizations l10n) {
+  String _treeName(dynamic user, AppLocalizations l10n, WidgetRef ref) {
     if (user == null) return l10n.manageTreeDefaultName;
     final displayName = user.displayName as String?;
     final email = user.email as String?;
+    String person(String name) => Redactable.account(name).displayIn(ref);
     if (displayName != null && displayName.trim().isNotEmpty) {
       final first = displayName.trim().split(RegExp(r'\s+')).first;
-      return l10n.manageTreePossessiveName(first);
+      return l10n.manageTreePossessiveName(person(first));
     }
     if (email != null && email.contains('@')) {
-      return l10n.manageTreePossessiveName(email.split('@').first);
+      return l10n.manageTreePossessiveName(person(email.split('@').first));
     }
     return l10n.manageTreeDefaultName;
   }
@@ -218,16 +226,23 @@ class _SectionHeader extends StatelessWidget {
 // Members
 // ══════════════════════════════════════════════════════════════════
 
-class _MembersCard extends StatelessWidget {
+class _MembersCard extends ConsumerWidget {
   const _MembersCard({required this.user, required this.isCloudSync});
   final dynamic user;
   final bool isCloudSync;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final displayName = user?.displayName ?? l10n.manageTreeYou;
-    final email = user?.email ?? 'guest@local';
+    // The account's own name and address are masked while recording.
+    final realName = user?.displayName as String?;
+    final displayName = realName == null
+        ? l10n.manageTreeYou
+        : Redactable.account(realName).displayIn(ref);
+    final realEmail = user?.email as String?;
+    final email = realEmail == null
+        ? 'guest@local'
+        : Redactable.account(realEmail).displayIn(ref);
 
     return Container(
       decoration: BoxDecoration(
@@ -242,7 +257,7 @@ class _MembersCard extends StatelessWidget {
             leading: CircleAvatar(
               backgroundColor: AppColors.brandOrange.withValues(alpha: 0.18),
               child: Text(
-                (displayName as String).isNotEmpty
+                displayName.isNotEmpty
                     ? displayName[0].toUpperCase()
                     : '?',
                 style: TextStyle(
@@ -413,7 +428,7 @@ class _TreeSettingsCard extends ConsumerWidget {
     // The Tree menu and this screen watch the provider, so both update.
     ref.read(treeNameOverrideProvider.notifier).state = newName;
     if (!context.mounted) return;
-    showTopSnackBar(context, l10n.manageTreeRenamedTo(newName));
+    showTopSnackBar(context, l10n.manageTreeRenamedTo(Redactable.account(newName).display));
   }
 }
 

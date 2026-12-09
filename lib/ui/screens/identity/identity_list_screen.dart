@@ -369,10 +369,13 @@ class _IdentityCard extends ConsumerWidget {
 
   void _showContextMenu(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final isKey = identity.authMethod == 'publicKey';
+    final isKey = identity.authMethod == 'publicKey' || identity.authMethod == 'deviceKey';
     // Move to... and Copy to...: Personal, or a team's vault (3.4); never the
-    // key a vault signs certificates with, which belongs to its vault.
-    final offer = identity.authMethod == 'teamCertificate' || authorityOfKey(ref, identity) != null
+    // key a vault signs certificates with, which belongs to its vault, nor a
+    // key in this device's secure chip (5.3), which stays on this device.
+    final offer = identity.authMethod == 'teamCertificate' ||
+            identity.authMethod == 'deviceKey' ||
+            authorityOfKey(ref, identity) != null
         ? (move: false, copy: false)
         : transferOffer(ref, TransferKinds.key, [identity.id]);
 
@@ -467,7 +470,10 @@ class _IdentityCard extends ConsumerWidget {
                     title: l10n.identityListDeleteConfirmTitle(
                           Redactable.keyName(identity.label).display),
                     body: l10n.identityListDeleteUsageMessage(count),
-                    bullets: users,
+                    bullets: [
+                      ...users,
+                      if (identity.authMethod == 'deviceKey') l10n.deviceKeyDeleteErased,
+                    ],
                     confirmLabel: l10n.delete,
                   );
                   if (confirmed == true) {

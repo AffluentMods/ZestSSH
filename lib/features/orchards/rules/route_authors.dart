@@ -39,8 +39,9 @@ import 'package:zestssh/utils/logger.dart';
 // that route, and again after a change.
 
 /// The ways a key signs in by itself, with no password sent: a private key,
-/// a certificate, a team certificate and a key in an agent or security key.
-const kKeySignIns = {'publicKey', 'certificate', kTeamCertificateAuth, 'hardwareToken'};
+/// a certificate, a team certificate, a key in an agent or security key, and
+/// a key in this device's secure chip (5.3).
+const kKeySignIns = {'publicKey', 'certificate', kTeamCertificateAuth, 'hardwareToken', 'deviceKey'};
 
 /// A host on the way to where a team key's password goes, last written by a
 /// member who may not see that password.

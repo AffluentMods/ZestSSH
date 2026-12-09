@@ -246,6 +246,8 @@ class CsvHostFile {
     this.problem,
     this.notes = const [],
     this.gateway,
+    this.secretsSkipped = 0,
+    this.rangeCapped = false,
   });
 
   final List<CsvHostRow> rows;
@@ -259,6 +261,13 @@ class CsvHostFile {
 
   /// The RD Gateway of [HostFileNote.rdpGateway], as the file has it.
   final String? gateway;
+
+  /// Passwords or other secrets in the file (such as Ansible passwords or
+  /// vault-encrypted values) that were skipped and never imported.
+  final int secretsSkipped;
+
+  /// Whether a host range pattern (such as `web[01:500]`) was cut at its cap.
+  final bool rangeCapped;
 }
 
 /// The text of a file's [bytes]: UTF-16 where they start with its byte order

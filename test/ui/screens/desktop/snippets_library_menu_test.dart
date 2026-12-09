@@ -73,7 +73,7 @@ class _Sessions extends FakeSessions {
   final opened = <String>[];
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false,
       String? usernameOverride,
       String? initialCommand,

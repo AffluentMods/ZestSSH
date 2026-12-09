@@ -18,6 +18,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/phone_list.dart';
 import 'package:zestssh/ui/screens/settings/licenses_screen.dart';
+import 'package:zestssh/ui/widgets/crash_reports_view.dart' show openCrashReports;
 
 /// Dedicated About screen for ZestSSH.
 ///
@@ -64,6 +65,9 @@ class AboutScreen extends ConsumerWidget {
                       const SizedBox(height: 12),
                       const _RateRow(),
                     ],
+                    // The local crash reports, kept on this device only.
+                    const SizedBox(height: 12),
+                    const _CrashReportsRow(),
                     const SizedBox(height: 28),
                     _SectionHeader(label: l10n.aboutScreenLegal),
                     const SizedBox(height: 12),
@@ -576,6 +580,31 @@ class _RateRow extends StatelessWidget {
             }
           }
         },
+      ),
+    );
+  }
+}
+
+/// "Crash reports": the reports of the times ZestSSH closed unexpectedly,
+/// kept on this device until the person shares one (crash_reports_view.dart).
+class _CrashReportsRow extends ConsumerWidget {
+  const _CrashReportsRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.divider, width: 0.5),
+      ),
+      child: _LegalRowItem(
+        key: const ValueKey('about-crash-reports'),
+        icon: LucideIcons.fileWarning,
+        label: l10n.crashReportsTitle,
+        sublabel: l10n.crashReportsDesc,
+        onTap: () => openCrashReports(context, ref),
       ),
     );
   }

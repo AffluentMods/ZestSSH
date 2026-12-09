@@ -114,6 +114,9 @@ dependencies {
 
     // WorkManager: background task scheduling for SSH automation
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+    // Device-bound SSH keys (devicekeys/DeviceKeysChannel.kt): BiometricPrompt with a
+    // CryptoObject per signature. The version local_auth already brings in.
+    implementation("androidx.biometric:biometric:1.1.0")
     // Coroutines (required by CoroutineWorker)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 

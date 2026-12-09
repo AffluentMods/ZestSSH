@@ -12,9 +12,11 @@
 // buffer texture whose callback is the Rust library's
 // (zest_texture_pixel_buffer, given by Dart as an address with the texture's
 // number): the engine copies the picture into its one texture when Dart says
-// a frame is ready, and Dart says so straight through the texture registrar's
-// C function (its address and the registrar's are handed back), not through a
-// channel each frame.
+// a frame is ready, and Dart says so straight through a C function of the
+// runner's (screen_texture_marks.h: "mark", its address, with "registrar" a
+// token for the engine's plugin, not the engine's registrar), not through a
+// channel each frame. The token goes before the engine stops, so a frame
+// marked after that reaches nothing.
 //
 // Channel "zestssh/screen_texture", one per engine (the main window's and
 // each window of its own):

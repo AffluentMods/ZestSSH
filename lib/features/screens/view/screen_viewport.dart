@@ -92,8 +92,9 @@ class ScreenViewport {
   Offset _clamp(Offset o) {
     final s = scale, inner = _inner;
     // [slack]: how far up the picture may go past its bounds (the keyboard).
-    // [lift]: how much of the view's bottom a sheet covers, which a picture
-    // that fits moves up out from under ([liftedBottom]).
+    // [lift]: how much of the view's bottom a sheet or the keyboard covers,
+    // which a picture that fits moves up out from under ([liftedBottom],
+    // [obscuredBottom]).
     double axis(double v, double content, double view, double innerStart, double innerExtent, double slack,
         {double lift = 0}) {
       // Smaller than the safe area: centred in it, on a whole logical pixel.
@@ -110,7 +111,8 @@ class ScreenViewport {
 
     return Offset(
       axis(o.dx, remoteWidth * s, _view.width, inner.left, inner.width, 0),
-      axis(o.dy, remoteHeight * s, _view.height, inner.top, inner.height, _obscuredBottom, lift: _liftedBottom),
+      axis(o.dy, remoteHeight * s, _view.height, inner.top, inner.height, _obscuredBottom,
+          lift: math.max(_liftedBottom, _obscuredBottom)),
     );
   }
 
@@ -168,9 +170,10 @@ class ScreenViewport {
   }
 
   /// The bottom of the view a soft keyboard covers, in logical pixels. The
-  /// picture keeps its size (it never shrinks to a strip above the keyboard)
-  /// and may slide up by this much, so what is under the keyboard can be
-  /// brought above it ([reveal]).
+  /// picture keeps its size and zoom (it never shrinks to a strip above the
+  /// keyboard): one that fits moves up out from under it, and a larger one
+  /// may slide up by this much, so what is under the keyboard can be brought
+  /// above it ([reveal]). What can be seen is [visibleRect].
   double get obscuredBottom => _obscuredBottom;
   double _obscuredBottom = 0;
   set obscuredBottom(double value) {
@@ -179,13 +182,18 @@ class ScreenViewport {
     _origin = o;
   }
 
+  /// The part of the view that can be seen: all of it but the bottom the
+  /// soft keyboard covers ([obscuredBottom]). A pointer kept in view is kept
+  /// in this.
+  Rect get visibleRect => Rect.fromLTWH(0, 0, _view.width, math.max(0, _view.height - _obscuredBottom));
+
   /// Pans so the remote point ([x], [y]) is at least [margin] logical pixels
-  /// inside the part of the view the keyboard leaves ([obscuredBottom]).
+  /// inside the part of the view the keyboard leaves ([visibleRect]).
   /// Nothing moves for a point already there, or along an axis where the
   /// picture cannot move.
   void reveal(double x, double y, {double margin = 24}) {
     final p = toLocal(x, y);
-    final visible = Rect.fromLTWH(0, 0, _view.width, math.max(0, _view.height - _obscuredBottom));
+    final visible = visibleRect;
     final m = math.min(margin, visible.shortestSide / 4);
     final r = visible.deflate(m);
     if (r.isEmpty) return;

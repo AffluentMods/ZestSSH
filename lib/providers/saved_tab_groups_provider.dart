@@ -603,7 +603,6 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
 
     var launched = 0;
     final unresolved = <String>[]; // display names, in encounter order
-    final refused = <String>[];
     final notAsSaved = <String>[];
     final opened = <String>{};
 
@@ -646,11 +645,10 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
           if (launch?.files ?? false) return sessionsNotifier.startFilesOnly(conn, asAccount: launch?.account);
           return sessionsNotifier.startSession(conn, allowDuplicate: true, asAccount: launch?.account);
         });
+        // (Only a console whose host names no guest opens none, and that is
+        // left out above.)
         if (sid == null) {
-          if (missing.add(cid)) {
-            unresolved.add(name());
-            refused.add(name());
-          }
+          if (!notAsSaved.contains(name())) notAsSaved.add(name());
           return null;
         }
         any = true;
@@ -734,7 +732,6 @@ class SavedTabGroupsNotifier extends StateNotifier<List<SavedTabGroup>> {
       workspaceFound: true,
       launchedTabCount: launched,
       unresolvedHostNames: unresolved,
-      refusedHostNames: refused,
       notAsSavedHostNames: notAsSaved,
     );
   }

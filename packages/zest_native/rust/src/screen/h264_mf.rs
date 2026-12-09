@@ -257,13 +257,21 @@ impl MfH264Decoder {
     }
 
     fn input_sample(&mut self, data: &[u8]) -> windows::core::Result<IMFSample> {
-        let buffer = memory_buffer(self.plat, data.len() as u32)?;
+        // A buffer's length is 32 bits: a longer access unit is refused, never cut to fit (the
+        // copy below would then write past the buffer).
+        let len = u32::try_from(data.len()).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+        let buffer = memory_buffer(self.plat, len)?;
         unsafe {
             let mut at = std::ptr::null_mut();
-            buffer.Lock(&mut at, None, None)?;
+            let mut max = 0u32;
+            buffer.Lock(&mut at, Some(&mut max), None)?;
+            if at.is_null() || max < len {
+                let _ = buffer.Unlock();
+                return Err(windows::core::Error::from(windows::Win32::Foundation::E_POINTER));
+            }
             std::ptr::copy_nonoverlapping(data.as_ptr(), at, data.len());
             buffer.Unlock()?;
-            buffer.SetCurrentLength(data.len() as u32)?;
+            buffer.SetCurrentLength(len)?;
             let sample = sample(self.plat)?;
             sample.AddBuffer(&buffer)?;
             // 100 ns units; one frame a 60th of a second (the decoder needs times, not real ones).
@@ -335,12 +343,16 @@ impl MfH264Decoder {
         let unlock = || unsafe {
             let _ = buffer.Unlock();
         };
-        let pitch = f.stride as i32;
-        if pitch <= 0 {
+        if base.is_null() {
             unlock();
-            return Err(DecoderError::msg("bottom-up picture"));
+            return Err(DecoderError::msg("the picture buffer has no memory"));
         }
-        let stride = pitch as usize;
+        // The stride is the type's, its sign already taken off (choose_output).
+        let stride = f.stride as usize;
+        if stride == 0 {
+            unlock();
+            return Err(DecoderError::msg("a picture with no stride"));
+        }
         let need = match planes_len(f.planar, width, height, stride) {
             Ok(need) if (len as usize) >= need => need,
             Ok(_) => {

@@ -179,6 +179,23 @@ TextStyle planWordsFit(BuildContext context, String text, TextStyle style, doubl
   return style.copyWith(fontSize: style.fontSize! * room / widest * 0.95);
 }
 
+/// [style], or a smaller size of it where [text] would not fit on one line in
+/// [room]: keeps a plan's full name on a single line without cutting it short.
+TextStyle planLineFit(BuildContext context, String text, TextStyle style, double room) {
+  if (!room.isFinite || room <= 0) return style;
+  final full = DefaultTextStyle.of(context).style.merge(style);
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: full),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  if (width <= room) return style;
+  return style.copyWith(fontSize: style.fontSize! * room / width * 0.95);
+}
+
 /// [showPlanPopover] beside the widget [context] draws, or beside what
 /// [anchorOf] makes of its rectangle.
 Future<void> openPlanPopover(BuildContext context, {Rect Function(Rect own)? anchorOf}) {

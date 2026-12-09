@@ -32,7 +32,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestDialogShell, ZestD
 import 'package:zestssh/ui/widgets/zest_modal.dart' show ZestModalSize, showZestModal;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/utils/error_report.dart';
-import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse, isTouchLayout;
+import 'package:zestssh/utils/platform_utils.dart' show canBeLargeScreen, desktopShellInUse, isTouchLayout;
 import 'package:zestssh/utils/report_scrub.dart';
 
 /// Ask Astryx (4.0, a named preview): a question to Astryx, ZestSSH's help
@@ -450,7 +450,7 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
   (String name, String label)? _settingFor(AppLocalizations l10n, String label) {
     if (!desktopShellInUse) {
       // A phone's Settings: the name its search finds it by, or no button.
-      final name = phoneSettingSearchFor(label, l10n);
+      final name = phoneSettingSearchFor(label, l10n, largeScreen: canBeLargeScreen(MediaQuery.sizeOf(context)));
       return name == null ? null : (name, label);
     }
     // A computer's: a row it shows here.

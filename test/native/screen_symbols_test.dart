@@ -97,6 +97,9 @@ void main() {
       'zest_screen_free_bytes',
       'zest_screen_now_us',
       'zest_screen_close',
+      // A session's callback released, or forgotten for an isolate that is gone (5.1.0).
+      'zest_screen_release',
+      'zest_screen_forget',
       // The remote's sound (4.0; cargo_features: sound).
       'zest_screen_sound',
       // The picture as one texture updated in place (4.3 on Windows and Linux; 5.0 posted to
@@ -114,6 +117,8 @@ void main() {
       'zest_mosh_resize',
       'zest_mosh_close',
       'zest_mosh_free_bytes',
+      'zest_mosh_release',
+      'zest_mosh_forget',
     ]) {
       expect(has(bytes, symbol), isTrue, reason: symbol);
     }

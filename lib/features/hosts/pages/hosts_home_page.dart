@@ -630,11 +630,10 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
 
         final hostCards = filteredConnections.map((c) {
           final conn = c.connection;
-          final identity = c.identity;
           final group = c.group;
 
           // No key chosen: the default user in Settings, as a session signs in.
-          final user = identity?.username ?? defaultUser;
+          final user = c.signInUser ?? defaultUser;
           // Lean subtitle: just `user@host`, in mono. The protocol suffix is
           // appended ONLY for non-SSH transports (Mosh / Telnet / Serial /
           // Local) \u2014 "SSH" is the default and never shown. Tags no longer ride
@@ -1440,10 +1439,6 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
   /// A terminal on this computer, in a tab of its own.
   void _openLocalTerminal() {
     final sessionId = openLocalTerminal(ref, AppLocalizations.of(context)!);
-    if (sessionId == null) {
-      showTopSnackBar(context, AppLocalizations.of(context)!.hostsHomeFreeTierLimit, isError: true);
-      return;
-    }
     ref.read(workTabsProvider.notifier).onSessionCreated(sessionId);
     ref.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
   }
@@ -1901,9 +1896,9 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     final connId = entry.data.id;
     // The host's other accounts: each may be connected as, open or not.
     final connectAs = widget.onConnectAs == null
-        ? const <({String id, String text})>[]
+        ? const <ConnectAsItem>[]
         : connectAsItems(l10n, ref, await hostAccountChoicesNow(ref, connId),
-            defaultUsername: entry.connectionWithDetails.identity?.username);
+            defaultUsername: entry.connectionWithDetails.signInUser);
     if (!mounted) return;
     final select = ref.read(hostMultiSelectProvider);
     final many = select.active && select.selected.length > 1 && select.selected.contains(connId);
@@ -1925,17 +1920,28 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     VoidCallback onPick, {
     MenuSerializableShortcut? shortcut,
     String? keys,
+    String? detail,
+    bool detailInline = false,
     bool danger = false,
     Key? key,
   }) {
     final color = danger ? ZestColors.statusError : ZestColors.textPrimary;
+    // [detail]: a few quieter words that go with the label (a sign-in's
+    // key, whom Connect signs in as), at the item's end, or straight after
+    // the label where the end holds a shortcut ([detailInline]).
+    final quiet = TextStyle(fontSize: 12, color: ZestColors.textTertiary);
     return MenuItemButton(
       key: key ?? ValueKey('host-menu-$value'),
       leadingIcon: Icon(icon, size: 15, color: color),
       shortcut: shortcut,
-      trailingIcon: keys == null
-          ? null
-          : Text(keys, style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11, color: ZestColors.textTertiary)),
+      trailingIcon: keys != null
+          ? Text(keys, style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11, color: ZestColors.textTertiary))
+          : detail != null && !detailInline
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Text(detail, style: quiet, maxLines: 1, overflow: TextOverflow.ellipsis),
+                )
+              : null,
       style: MenuItemButton.styleFrom(
         foregroundColor: color,
         // The app's own type (a style of its own here would leave the
@@ -1945,7 +1951,9 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         padding: const EdgeInsets.symmetric(horizontal: 12),
       ),
       onPressed: onPick,
-      child: Text(label),
+      child: detail != null && detailInline
+          ? Text.rich(TextSpan(text: label, children: [TextSpan(text: '  $detail', style: quiet)]))
+          : Text(label),
     );
   }
 
@@ -1998,7 +2006,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
   List<Widget> _hostMenuOf(
     AppLocalizations l10n,
     ({HostCardData data, ConnectionWithDetails connectionWithDetails}) entry,
-    List<({String id, String text})> connectAs,
+    List<ConnectAsItem> connectAs,
   ) {
     final connId = entry.data.id;
     final conn = entry.connectionWithDetails.connection;
@@ -2021,10 +2029,16 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         _menuItem('disconnect', LucideIcons.power, l10n.hostsHomeMenuDisconnect, () => pick('disconnect'), danger: true),
       ] else
         _menuItem('connect', LucideIcons.play, l10n.commonConnect, () => pick('connect'),
-            shortcut: const SingleActivator(LogicalKeyboardKey.enter)),
+            shortcut: const SingleActivator(LogicalKeyboardKey.enter),
+            // Beside other sign-ins, Connect says whom it signs in as (5.4).
+            detail: connectAs.isEmpty || entry.connectionWithDetails.signInUser == null
+                ? null
+                : l10n.hostConnectDefaultAs(
+                    Redactable.username(entry.connectionWithDetails.signInUser!).displayIn(ref)),
+            detailInline: true),
       for (final account in connectAs)
         _menuItem('as:${account.id}', LucideIcons.user, account.text, () => pick('as:${account.id}'),
-            key: ValueKey('connect-as-${account.id}')),
+            detail: account.detail, key: ValueKey('connect-as-${account.id}')),
       _menuItem('new_tab', LucideIcons.plusSquare, l10n.hmenuOpenNewTab, () => pick('new_tab'),
           shortcut: SingleActivator(LogicalKeyboardKey.enter, control: !mac, meta: mac)),
       _submenu('split', LucideIcons.columns, l10n.hpanelOpenInSplit, [
@@ -2470,16 +2484,6 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     final sessionId = ref
         .read(activeSessionsProvider.notifier)
         .startSession(conn, usernameOverride: userPart);
-    if (sessionId == null) {
-      // Free-tier session limit hit. Surface a snack so users know why
-      // nothing happened - silent failure looks like a bug.
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!.hostsHomeFreeTierLimit,
-        isError: true,
-      );
-      return;
-    }
     ref.read(workTabsProvider.notifier).onSessionCreated(sessionId);
     ref.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
 

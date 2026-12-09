@@ -159,6 +159,28 @@ void main() {
   SecureStorageIdentitySecrets secretsOf(AppDatabase db, FlutterSecureStorage keychain) =>
       SecureStorageIdentitySecrets(keychain, sealedBy: db);
 
+  test("a key in this device's chip comes into the account as that key: the same device, so its chip key is here",
+      () async {
+    final manager = world.launch();
+    await manager.start();
+    final guest = await manager.openCurrent();
+    SecretSeal.openTree = guest;
+    await guest.into(guest.identities).insert(IdentitiesCompanion.insert(
+          id: 'chip-key',
+          label: 'Phone key',
+          username: 'deploy',
+          authMethod: 'deviceKey',
+          keyType: const Value('ecdsa-sha2-nistp256'),
+          publicKeyData: const Value('ecdsa-sha2-nistp256 AAAAE2VjZHNh Phone key'),
+          createdAt: DateTime.utc(2026, 12, 5),
+        ));
+    final db = await signIn(manager, guest);
+    await manager.bringGuestInto(serviceOf(db, Profiles.current!), db: db, keychain: world.keychainOf(Profiles.current!, db));
+    final came = await db.identitiesDao.getById('chip-key');
+    expect((came?.authMethod, came?.publicKeyData), ('deviceKey', 'ecdsa-sha2-nistp256 AAAAE2VjZHNh Phone key'));
+    await db.close();
+  });
+
   group('two copies of one thing', () {
     /// One id in guest data and in the account, each with its own password.
     Future<(ProfileManager, AppDatabase, FlutterSecureStorage)> bothHold({required DateTime guestAt, required DateTime accountAt}) async {

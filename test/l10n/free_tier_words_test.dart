@@ -1,55 +1,99 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimitDesktop, freeSessionLimitMobile;
 
-/// The free tier's numbers (4.0: 5 sessions on a computer, 3 on a phone) are
-/// placeholders in every language, taken from the app's limit, so the next
-/// change is one line in purchase_providers.dart and no string says an old
-/// number.
+/// Sessions open at once are unlimited on every plan. The help's plan list and
+/// the pricing cards say so for Free, no string names a number of sessions,
+/// and nothing sold with Squeezed offers unlimited sessions as its own.
 void main() {
   final locales = AppLocalizations.supportedLocales;
-  String tiers(AppLocalizations t, [int d = freeSessionLimitDesktop, int m = freeSessionLimitMobile]) =>
-      t.helpFaqTiersBody(d, m);
-  String pricing(AppLocalizations t, [int d = freeSessionLimitDesktop, int m = freeSessionLimitMobile]) =>
-      t.pricingFeatureSessionLimit(d, m);
 
-  test('every language says the limits the app checks, and nothing of 4 and 2', () {
+  /// What sells Squeezed (or Squeezed and Juiced) to a free account.
+  List<String> selling(AppLocalizations t) => [
+        t.terminalProGateMsg('X'),
+        t.homeUnlockFullExperienceDesc,
+        t.homeUnlimitedConnectionsThemes,
+        t.settingsUpgradeSqueezedOrJuicedDesc,
+        t.settingsUnlockConnectionsThemes,
+        t.paletteDescUpgrade,
+        t.planSqueezedLine,
+      ];
+
+  test("every language: Free's part of the plan list names no number, and no placeholder is left", () {
     expect(locales, hasLength(12));
     for (final locale in locales) {
       final t = lookupAppLocalizations(locale);
-      for (final s in [tiers(t), pricing(t)]) {
-        expect(s, contains('$freeSessionLimitDesktop'), reason: '$locale: $s');
-        expect(s, contains('$freeSessionLimitMobile'), reason: '$locale: $s');
-        expect(s, isNot(contains('{')), reason: '$locale: $s');
-      }
-      // The old numbers are not written into the text: other numbers show through.
-      expect(pricing(t, 4, 2), isNot(pricing(t)), reason: '$locale');
-      expect(tiers(t, 4, 2), isNot(tiers(t)), reason: '$locale');
+      final tiers = t.helpFaqTiersBody;
+      expect(tiers, isNot(contains('{')), reason: '$locale: $tiers');
+      final squeezed = tiers.indexOf('Squeezed');
+      expect(squeezed, greaterThan(0), reason: '$locale: $tiers');
+      expect(tiers.substring(0, squeezed), isNot(contains(RegExp(r'[0-9]'))), reason: '$locale: $tiers');
     }
   });
 
-  test('English, and the plural forms of the languages that need them', () {
+  test('English: Free has unlimited sessions, in the help and on its pricing card; Squeezed sells jump hosts', () {
     final en = lookupAppLocalizations(const Locale('en'));
-    expect(pricing(en, 5, 3), '5 sessions on desktop, 3 on mobile');
-    expect(pricing(en, 1, 1), '1 session on desktop, 1 on mobile');
-    expect(tiers(en, 5, 3), startsWith('Free: 5 sessions on desktop and 3 on mobile, unlimited hosts'));
+    expect(en.helpFaqTiersBody, startsWith('Free: unlimited sessions and hosts'));
+    expect(en.pricingFeatureUnlimitedSessions, 'Unlimited sessions');
+    for (final s in selling(en)) {
+      expect(s.toLowerCase(), isNot(contains('session')), reason: s);
+    }
+    expect(en.homeUnlimitedConnectionsThemes, 'Jump hosts & custom themes');
+    expect(en.settingsUnlockConnectionsThemes, 'Unlock jump hosts & custom themes');
+    expect(en.terminalProGateMsg('X'), contains('jump hosts'));
+  });
 
-    final ru = lookupAppLocalizations(const Locale('ru'));
-    expect(pricing(ru, 5, 3), '5 сеансов на компьютере, 3 на мобильном');
-    expect(pricing(ru, 4, 2), '4 сеанса на компьютере, 2 на мобильном');
-    expect(pricing(ru, 21, 3), startsWith('21 сеанс '));
-    expect(tiers(ru, 5, 3), startsWith('Free: 5 сессий на компьютере и 3 на мобильном,'));
+  test('the pricing dialog lists unlimited sessions once, on the Free card', () {
+    final modal = File('lib/ui/screens/purchase/pricing_modal.dart').readAsStringSync();
+    expect('l10n.pricingFeatureUnlimitedSessions,'.allMatches(modal), hasLength(1));
+    expect(modal.indexOf('l10n.pricingFeatureUnlimitedSessions,'), lessThan(modal.indexOf('l10n.pricingTierSqueezed')),
+        reason: 'on the Free card, before the Squeezed one');
+  });
 
-    final ar = lookupAppLocalizations(const Locale('ar'));
-    expect(pricing(ar, 5, 3), startsWith('5 جلسات على سطح المكتب'));
-    expect(pricing(ar, 11, 3), startsWith('11 جلسة '));
-
-    final fr = lookupAppLocalizations(const Locale('fr'));
-    expect(pricing(fr, 5, 3), '5 sessions sur ordinateur, 3 sur mobile');
-    final de = lookupAppLocalizations(const Locale('de'));
-    expect(tiers(de, 5, 3), startsWith('Free: 5 Sitzungen am Desktop und 3 auf dem Mobilgerät,'));
-    final zh = lookupAppLocalizations(const Locale('zh'));
-    expect(pricing(zh, 5, 3), '桌面端 5 个会话，移动端 3 个');
+  test('every ARB: no session limit left, and unlimited sessions is not sold as a paid plan\'s', () {
+    const removed = [
+      'desktopShellFreeTierLimit',
+      'homeFreeSessionLimit',
+      'homeFreeSessionLimitSnack',
+      'hostsSelNotOpenedPlan',
+      'runOnHostsLimit',
+      'broadcastToHostsLimit',
+      'pfSessionLimitBody',
+      'desktopTerminalAreaFreeTierLimit',
+      'hostsHomeFreeTierLimit',
+      'sftpFreeTierLimit',
+      'sftpSessionLimit',
+      'shareTmuxNoSession',
+      'deskLayoutMoreWithSqueezed',
+      'pricingFeatureSessionLimit',
+      'deskUpgSqueezedFeatureSessions',
+      'upgradeFeatureUnlimitedConnections',
+      'desktopShellSomeSessionsNotRestored',
+    ];
+    final arbs = Directory('lib/l10n').listSync().whereType<File>().where((f) => f.path.endsWith('.arb')).toList();
+    expect(arbs, hasLength(12));
+    for (final arb in arbs) {
+      final entries = (jsonDecode(arb.readAsStringSync()) as Map<String, dynamic>);
+      for (final key in removed) {
+        expect(entries.containsKey(key), isFalse, reason: '${arb.path}: $key');
+        expect(entries.containsKey('@$key'), isFalse, reason: '${arb.path}: @$key');
+      }
+      final unlimited = (entries['pricingFeatureUnlimitedSessions'] as String).toLowerCase();
+      for (final e in entries.entries) {
+        if (e.key.startsWith('@') || e.value is! String) continue;
+        if (e.key == 'pricingFeatureUnlimitedSessions' || e.key == 'helpFaqTiersBody') continue;
+        expect((e.value as String).toLowerCase(), isNot(contains(unlimited)), reason: '${arb.path}: ${e.key}');
+      }
+    }
+    for (final locale in locales) {
+      final t = lookupAppLocalizations(locale);
+      final unlimited = t.pricingFeatureUnlimitedSessions.toLowerCase();
+      for (final s in selling(t)) {
+        expect(s.toLowerCase(), isNot(contains(unlimited)), reason: '$locale: $s');
+      }
+    }
   });
 }

@@ -50,6 +50,7 @@ const _serverGlyph = <String, (int, String)>{
   'lib/ui/screens/settings/settings_screen.dart': (1, 'a backup destination'),
   'lib/ui/screens/settings/sync_backend_screen.dart': (1, 'a kind of storage'),
   'lib/ui/screens/sftp/sftp_dual_pane_screen.dart': (1, "a pane's source, which may be no saved host"),
+  'lib/ui/screens/sftp/sftp_dual_pane_phone.dart': (1, "a phone's place whose session is of no saved host (a saved one shows HostGlyph)"),
   'lib/ui/screens/sftp/widgets/sftp_source_picker.dart': (1, 'the fallback of a row, behind a host\'s own icon'),
   'lib/ui/screens/sync/stale_reconcile_dialog.dart': (1, 'a kind of data'),
   'lib/ui/screens/terminal/widgets/session_info_dialog.dart': (1, 'the Hostname line of a session\'s details'),

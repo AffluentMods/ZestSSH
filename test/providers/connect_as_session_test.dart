@@ -87,7 +87,7 @@ void main() {
   }
 
   Future<String> open({String? asAccount}) async {
-    final id = sessions().startSession(await host(), asAccount: asAccount)!;
+    final id = sessions().startSession(await host(), asAccount: asAccount);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'the session');
     return id;
   }
@@ -111,7 +111,10 @@ void main() {
     expect(shells, hasLength(2), reason: 'nothing opened a third');
   });
 
-  test('dropped, it connects again with the same account; one taken off the host since, with the default', () async {
+  // (Until 5.4 it came back signed in as the host's default where its account had been taken off: a session
+  // opened as one user came back as another by itself.)
+  test('dropped, it connects again with the same account; one taken off the host since is not connected again as '
+      'the default: the session says its account is gone, keeps it, and no further try is made', () async {
     final as = await open(asAccount: 'i-deploy');
     shells.last.drop();
     await until(() => shells.length == 2 && stateOf(as)?.status == SessionStatus.connected, 'connected again');
@@ -119,9 +122,16 @@ void main() {
 
     await tree.hostAccountsDao.setOtherAccounts('h-web1', const []);
     shells.last.drop();
-    await until(() => shells.length == 3 && stateOf(as)?.status == SessionStatus.connected, 'connected again');
-    expect(shells.last.identityId, 'i-root');
-    expect(sessions().accountOf(as), isNull);
+    await until(() => stateOf(as)?.status != SessionStatus.connected, 'the drop');
+    await until(
+        () =>
+            stateOf(as)?.isReconnecting == false &&
+            '${stateOf(as)?.errorMessage} ${stateOf(as)?.connectionLog.join(' ')}'.contains('other accounts'),
+        'the try that says the account is gone');
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(shells, hasLength(2), reason: 'nothing was opened as the default in its place');
+    expect(stateOf(as)?.status, isNot(SessionStatus.connected));
+    expect(sessions().accountOf(as), 'i-deploy', reason: 'the session keeps its account');
   });
 
   test('Duplicate, a split and Reconnect sign in as the session did', () async {
@@ -133,7 +143,7 @@ void main() {
     expect(shells.last.identityId, 'i-deploy');
     expect(sessions().accountOf(copy), 'i-deploy');
 
-    final split = sessions().startLike(as, await host())!;
+    final split = sessions().startLike(as, await host());
     await until(() => stateOf(split)?.status == SessionStatus.connected, 'the split');
     expect(shells.last.identityId, 'i-deploy');
 
@@ -178,7 +188,7 @@ void main() {
   test('opened as an account the host no longer has (a saved workspace): refused with its code, never the default',
       () async {
     await tree.hostAccountsDao.setOtherAccounts('h-web1', const []);
-    final id = sessions().startSession(await host(), allowDuplicate: true, asAccount: 'i-deploy')!;
+    final id = sessions().startSession(await host(), allowDuplicate: true, asAccount: 'i-deploy');
     await until(() => stateOf(id)?.status == SessionStatus.error, 'the refusal');
     expect(shells, isEmpty, reason: 'nothing was dialled, not as the host\'s own account either');
     expect(stateOf(id)?.errorMessage, contains('ZS-1032'));

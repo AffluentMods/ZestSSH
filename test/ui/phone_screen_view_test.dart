@@ -1230,4 +1230,114 @@ void main() {
     expect(tester.takeException(), isNull);
     await settle(tester);
   });
+
+  // The soft keyboard up: what can be seen is the part of the view above it
+  // and the key bar. The picture keeps its size and zoom; one that fits there
+  // is shown whole there, and a zoomed one pans within it.
+  group('the soft keyboard up: the picture is seen above it', () {
+    /// Two fingers spread apart over the picture: zoomed in until the picture
+    /// covers the whole phone.
+    Future<void> pinchOut(WidgetTester tester) async {
+      final a = await tester.startGesture(const Offset(150, 420), pointer: 11);
+      final b = await tester.startGesture(const Offset(240, 420), pointer: 12);
+      for (var k = 1; k <= 20; k++) {
+        await a.moveTo(Offset(150 - k * 7.0, 420 - k * 12.0));
+        await b.moveTo(Offset(240 + k * 7.0, 420 + k * 12.0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await a.up();
+      await b.up();
+      await settle(tester);
+    }
+
+    /// The keyboard (300 high) and the key bar over it; the key bar's top.
+    Future<double> keyboardUp(WidgetTester tester) async {
+      await tapBar(tester, 'screen-phone-keyboard');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      await tester.pump();
+      return tester.getTopLeft(find.byKey(const ValueKey('screen-key-bar'))).dy;
+    }
+
+    testWidgets('a fitted picture moves up out from under the keys, its size kept, and back as they go',
+        (tester) async {
+      final s = await _connect(tester);
+      await pumpPhone(tester, session: s.session);
+      s.frame([tile(0, 0, 800, 500, const Color(0xFF2266CC))]);
+      await settleFrames(tester);
+      final c = controllerOf(tester);
+      final before = c.viewport.pictureRect;
+
+      final barTop = await keyboardUp(tester);
+      expect(before.bottom, greaterThan(barTop), reason: 'the keys come up over the fitted picture');
+      final after = c.viewport.pictureRect;
+      expect(after.size, before.size, reason: 'never shrunk to a strip');
+      expect(after.top, greaterThanOrEqualTo(0));
+      expect(after.bottom, lessThanOrEqualTo(barTop + 0.5), reason: 'the whole picture above the keys');
+
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(c.viewport.pictureRect.top, closeTo(before.top, 0.01));
+      await settle(tester);
+    });
+
+    testWidgets('zoomed in: the zoom is kept, the picture pans to its bottom above the keys, and Show the whole '
+        'screen shows it whole above them', (tester) async {
+      final s = await _connect(tester);
+      await pumpPhone(tester, session: s.session);
+      s.frame([tile(0, 0, 800, 500, const Color(0xFF2266CC))]);
+      await settleFrames(tester);
+      final c = controllerOf(tester);
+      final fitted = c.viewport.pictureRect;
+      await pinchOut(tester);
+      expect(c.viewport.pictureRect.height, greaterThan(_phone.height), reason: 'zoomed over the whole phone');
+      final zoom = c.viewport.zoom;
+
+      final barTop = await keyboardUp(tester);
+      expect(c.viewport.zoom, zoom, reason: 'the keyboard keeps the zoom');
+      // As far up as two fingers take it: the picture's bottom at the keys, not under them.
+      c.viewport.panBy(const Offset(0, -5000));
+      expect(c.viewport.pictureRect.bottom, closeTo(barTop, 0.5));
+      c.viewport.panBy(const Offset(0, 5000));
+      expect(c.viewport.pictureRect.top, closeTo(0, 0.5));
+
+      await tester.tap(find.byKey(const ValueKey('screen-phone-whole')));
+      await tester.pump();
+      await tester.pump();
+      final whole = c.viewport.pictureRect;
+      expect(whole.size, fitted.size);
+      expect(whole.top, greaterThanOrEqualTo(0), reason: 'none of it above the phone');
+      expect(whole.bottom, lessThanOrEqualTo(barTop + 0.5), reason: 'none of it under the keys');
+      await settle(tester);
+    });
+
+    testWidgets('Mouse pointer: the pointer moved down stops above the keys and the picture pans under it',
+        (tester) async {
+      await prefs.setString(screenTouchPrefKey('c1'), 'mouse');
+      final s = await _connect(tester);
+      await pumpPhone(tester, session: s.session);
+      s.frame([tile(0, 0, 800, 500, const Color(0xFF2266CC))]);
+      await settleFrames(tester);
+      final c = controllerOf(tester);
+      expect(c.touchMode, ScreenTouchMode.mousePointer);
+      await pinchOut(tester);
+      final barTop = await keyboardUp(tester);
+      final top = c.viewport.pictureRect.top;
+
+      // One finger down the picture, in steps, well past the keys' top.
+      final g = await tester.startGesture(const Offset(100, 380), pointer: 21);
+      for (var k = 1; k <= 30; k++) {
+        await g.moveTo(Offset(100, 380 + k * 10.0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      await settle(tester);
+      final (x, y) = c.touch.pointerPosition;
+      final at = c.viewport.toLocal(x + 0.5, y + 0.5);
+      expect(at.dy, lessThanOrEqualTo(barTop - 24 + c.viewport.scale), reason: 'the pointer stays where it can be seen');
+      expect(c.viewport.pictureRect.top, lessThan(top), reason: 'the picture panned up under it');
+    });
+  });
 }

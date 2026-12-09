@@ -40,6 +40,9 @@ enum SettingsJumpTarget {
 
   /// Settings > AI (5.0: the AI panel's "Open AI settings").
   ai,
+
+  /// Settings > AI apps (5.2: the AI room's AI apps tab).
+  aiApps,
 }
 
 /// A one-shot request to open a particular settings section: the Help menu's

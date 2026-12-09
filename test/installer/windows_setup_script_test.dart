@@ -230,7 +230,7 @@ void main() {
     });
     // A build folder of placeholders: the script is compiled, never run.
     final build = Directory(p.join(t.path, 'build'))..createSync();
-    for (final f in ['zestssh.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) {
+    for (final f in ['zestssh.exe', 'zestssh_updating.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) {
       File(p.join(build.path, f)).writeAsStringSync('placeholder');
     }
     Directory(p.join(build.path, 'data')).createSync();

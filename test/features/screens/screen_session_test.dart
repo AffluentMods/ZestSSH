@@ -153,7 +153,7 @@ void main() {
         keyId: screenKey ? await key('desk vnc', username: 'alex', password: 'vnc-pass') : null);
   }
 
-  Future<String> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!)!;
+  Future<String> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!);
 
   /// The channel the session asks the carrier for: its open message, and
   /// the played channel once given.
@@ -200,8 +200,14 @@ void main() {
 
     // No terminal and no shell was asked for on the carrier: no request on any channel.
     expect(await server.sent(SSH_Message_Channel_Request.messageId), isFalse);
-    // Counted as a session (the free tier), passed over by a broadcast, and nothing typed goes in.
-    expect(sessions().occupiedSessionSlots, 1);
+    // Live as a session, passed over by a broadcast, and nothing typed goes in.
+    expect(
+        container
+            .read(activeSessionsProvider)
+            .values
+            .where((s) => s.status == SessionStatus.connected || s.status == SessionStatus.connecting)
+            .length,
+        1);
     expect(container.read(broadcastAwayProvider), contains(id));
     expect(container.read(screenSessionsProvider), {id});
     expect(sessions().sendInput(id, Uint8List.fromList(utf8.encode('ls\n'))), isFalse);
@@ -872,7 +878,7 @@ void main() {
   test('an RDP host with NLA and no key, opened with nobody there, is stopped before anything is dialled', () async {
     await start();
     await carrierAndRdp(withKey: false);
-    final id = sessions().startSession((await tree.connectionsDao.getById('r-pc'))!, unattended: true)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('r-pc'))!, unattended: true);
     await until(() => stateOf(id)?.status == SessionStatus.error, 'the RDP host to be stopped');
     expect(stateOf(id)!.errorMessage, contains('no key with a user name'));
     expect(dialled, isEmpty, reason: 'not even its carrier');

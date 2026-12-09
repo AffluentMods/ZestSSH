@@ -107,7 +107,7 @@ void main() {
   const given = Duration(seconds: 42);
 
   test("a session's connection is given the time Settings gives", () async {
-    final id = sessions().startSession(await host('h-web'))!;
+    final id = sessions().startSession(await host('h-web'));
     await until(() => opened.isNotEmpty, 'the connection');
     expect(opened.single, ('192.0.2.21', 22, given), reason: 'it was 15 seconds');
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.error, 'the failure');
@@ -115,7 +115,7 @@ void main() {
   });
 
   test("a jump host's, the first of the way", () async {
-    final id = sessions().startSession(await host('h-db'))!;
+    final id = sessions().startSession(await host('h-db'));
     await until(() => opened.isNotEmpty, 'the connection');
     expect(opened.single, ('192.0.2.10', 22, given));
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.error, 'the failure');
@@ -123,7 +123,7 @@ void main() {
   });
 
   test("a console server's", () async {
-    final id = sessions().startSession(await host('h-console'))!;
+    final id = sessions().startSession(await host('h-console'));
     await until(() => opened.isNotEmpty, 'the connection');
     expect(opened.single, ('192.0.2.40', 3001, given));
     await until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.error, 'the failure');

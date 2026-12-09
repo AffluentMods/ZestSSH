@@ -81,7 +81,7 @@ void main() {
   tearDown(() => db.close());
 
   Future<void> open(WidgetTester tester, {bool recording = false}) async {
-    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.physicalSize = const Size(1400, 1250);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues(const {});
@@ -305,7 +305,10 @@ void main() {
 
   testWidgets('while the screen is recorded it asks first; declining stays on Source', (tester) async {
     await open(tester, recording: true);
-    await tester.tap(find.byKey(const ValueKey('cloud-source-aws')));
+    final aws = find.byKey(const ValueKey('cloud-source-aws'));
+    await tester.ensureVisible(aws);
+    await tester.pumpAndSettle();
+    await tester.tap(aws);
     await tester.pumpAndSettle();
     expect(find.text(l10n.recModeRevealTitle), findsOneWidget);
     await tester.tap(find.text(l10n.recModeRevealCancel).last);

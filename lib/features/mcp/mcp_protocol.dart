@@ -231,8 +231,10 @@ class McpProtocol {
     required this.serverVersion,
     required this.instructions,
     required List<McpTool> Function() tools,
+    List<McpTool> Function(McpCaller caller)? toolsFor,
     this.apiVersion,
-  }) : _tools = tools;
+  })  : _tools = tools,
+        _toolsFor = toolsFor;
 
   final String serverName;
   final String serverVersion;
@@ -244,6 +246,13 @@ class McpProtocol {
       {'name': serverName, 'version': serverVersion, if (apiVersion != null) 'zestsshApiVersion': apiVersion};
   final String instructions;
   final List<McpTool> Function() _tools;
+
+  /// The tools a caller is listed (an app that is read only is offered fewer); null: all of them. A
+  /// call is still looked up among all ([_tools]), so a tool left off the list is refused by the tool
+  /// itself, saying why, rather than answered as unknown.
+  final List<McpTool> Function(McpCaller caller)? _toolsFor;
+
+  List<McpTool> _listed(McpCaller caller) => _toolsFor?.call(caller) ?? _tools();
 
   /// Callers that came through `initialize` (2025 revisions), by the session
   /// id given them, so a later tool call can say what the app called itself.
@@ -433,7 +442,7 @@ class McpProtocol {
       case 'tools/list':
         return _result(id, {
           'resultType': 'complete',
-          'tools': [for (final t in _tools()) t.toJson()],
+          'tools': [for (final t in _listed(caller)) t.toJson()],
           'ttlMs': 60000,
           'cacheScope': 'private',
         });
@@ -511,7 +520,7 @@ class McpProtocol {
         return _result(id, const <String, Object?>{});
       case 'tools/list':
         return _result(id, {
-          'tools': [for (final t in _tools()) t.toJson()],
+          'tools': [for (final t in _listed(caller)) t.toJson()],
         });
       case 'tools/call':
         return _call(id, params, caller, headers['mcp-session-id'], arrived, stateless: false);

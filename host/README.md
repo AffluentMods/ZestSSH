@@ -2,7 +2,7 @@
 
 What makes a computer's screen reachable from ZestSSH through SSH only (5.0, step 6).
 
-- For IT: `docs/host/zestssh-host-windows.md`.
+- Design: `docs/host/zestssh-host-design.md`. For IT: `docs/host/zestssh-host-windows.md`.
 - Windows, version A: `windows/ZestSSHHost.ps1` (install, uninstall, status), `windows/ZestSSHHost.wxs`
   (the MSI), `windows/build.ps1` (fetches TightVNC Server's MSI, pinned by SHA-256 and signer, and
   builds the Host's MSI with WiX 5; unsigned).

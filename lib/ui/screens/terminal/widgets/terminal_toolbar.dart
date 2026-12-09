@@ -1,6 +1,7 @@
 
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/utils/foreground_ticker.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart';
@@ -91,6 +92,9 @@ class TerminalToolbar extends StatefulWidget {
   /// Callback to show session info dialog.
   final VoidCallback? onSessionInfo;
 
+  /// Opens the in-app AI (5.2: a phone's bar shows it, beside the gear).
+  final VoidCallback? onAi;
+
   /// Callback to open the connection editor for the active session.
   /// Used by the "Save connection..." menu item to let the user
   /// promote a quick-connect session into a fully configured saved
@@ -140,6 +144,7 @@ class TerminalToolbar extends StatefulWidget {
     this.isReceivingData = false,
     this.onSessionInfo,
     this.onEditConnection,
+    this.onAi,
     this.detectedOs,
     this.port,
     this.username,
@@ -434,6 +439,22 @@ class _TerminalToolbarState extends State<TerminalToolbar>
                   ),
                 ),
             ] else ...[
+              // ── Mobile: the in-app AI (5.2), in sight rather than in a menu ──
+              if (widget.onAi != null)
+                Semantics(
+                  label: kInAppAiName,
+                  button: true,
+                  excludeSemantics: true,
+                  onTap: widget.onAi,
+                  child: IconButton(
+                    key: const ValueKey('terminal-toolbar-ai'),
+                    icon: const Icon(LucideIcons.sparkles, size: 20),
+                    onPressed: widget.onAi,
+                    tooltip: kInAppAiName,
+                    visualDensity: _barDensity,
+                  ),
+                ),
+
               // ── Mobile: settings icon stays visible ──
               if (widget.onSettings != null)
                 Semantics(

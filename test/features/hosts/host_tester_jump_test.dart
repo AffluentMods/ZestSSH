@@ -14,10 +14,13 @@ import 'package:zestssh/features/hosts/widgets/host_network_overrides_section.da
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' show TestTunnel;
+import 'package:zestssh/services/device_keys/device_key_sign_in.dart';
+import 'package:zestssh/services/device_keys/device_keys.dart';
 import 'package:zestssh/services/known_hosts_service.dart';
 import 'package:zestssh/services/ssh_service.dart';
 
 import '../../../packages/zest_ssh_core/test/src/played_server.dart';
+import '../../helpers/soft_device_keys.dart';
 
 /// Test connection goes the way a session goes: through the host's Connect
 /// via (a report: "the test buttons when you're editing and creating a new
@@ -207,6 +210,61 @@ void main() {
     final offered = [for (final r in requests) if (r.methodName == 'publickey') r.publicKey];
     expect(offered, isNotEmpty, reason: 'no key was offered: ${[for (final r in requests) r.methodName]}');
     expect(offered.first, agentKey.blob, reason: "the agent's key, named by its public key");
+  });
+
+  testWidgets("a key in this device's secure chip (5.3) is offered and signs after the person approves, as a "
+      'session signs with it', (tester) async {
+    final (at, ref, db) = await screen(tester);
+    final key = PlayedHostKey.ed25519();
+    final chip = SoftDeviceKeys();
+    debugDeviceKeyPlatform = chip;
+    addTearDown(() => debugDeviceKeyPlatform = null);
+    late String line;
+    await tester.runAsync(() async {
+      line = deviceKeyPublicLine((await chip.create('id-phone')).publicPoint, 'Phone key');
+      await KnownHostsService(db.knownHostsDao)
+          .trustHost('10.50.0.20', 22, SSHHostKey(type: key.algorithm, bytes: key.blob));
+      await db.into(db.identities).insert(IdentitiesCompanion.insert(
+            id: 'id-phone',
+            label: 'Phone key',
+            username: 'deploy',
+            authMethod: 'deviceKey',
+            publicKeyData: Value(line),
+            createdAt: DateTime(2026, 12, 5),
+          ));
+    });
+    final server = PlayedServer(hostKey: key);
+    SshService.debugOpenSocket = (host, port, timeout) async => server.socket;
+    addTearDown(() => SshService.debugOpenSocket = null);
+
+    final requests = <SSH_Message_Userauth_Request>[];
+    final result = await tester.runAsync(() async {
+      final testing = testerOf(at, ref, (c) async => null).fullConnection(
+          const EffectiveTestConfig(host: '10.50.0.20', port: 22, identityKeyId: 'id-phone'));
+      unawaited(() async {
+        try {
+          await server.greet();
+          while (true) {
+            final r = SSH_Message_Userauth_Request.decode(await server.next(SSH_Message_Userauth_Request.messageId));
+            requests.add(r);
+            if (r.methodName == 'publickey' && r.signature == null) {
+              server.takesKey(r);
+            } else if (r.methodName == 'publickey') {
+              server.send([SSH_Message_Userauth_Success().encode()]);
+            } else {
+              server.send([SSH_Message_Userauth_Failure(methodsLeft: ['publickey'], partialSuccess: false).encode()]);
+            }
+          }
+        } catch (_) {/* the test hung up */}
+      }());
+      return testing.timeout(const Duration(seconds: 20));
+    });
+
+    final signed = [for (final r in requests) if (r.methodName == 'publickey' && r.signature != null) r];
+    expect(signed, hasLength(1), reason: '${[for (final r in requests) r.methodName]}');
+    expect(base64.encode(signed.single.publicKey!), line.split(' ')[1]);
+    expect(chip.reasons, ['Sign in to 10.50.0.20 with Phone key']);
+    expect(result!.success, isTrue, reason: result.message);
   });
 
   testWidgets("with no key chosen the test signs in as Settings' default user, as a session does (it said root "

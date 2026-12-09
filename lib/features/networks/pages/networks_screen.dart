@@ -191,6 +191,9 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
         draft.existingId = saved.id;
       }
     }
+    // Every host's rules may have changed: what reads them through the
+    // provider (a host's form, its preview) fetches them again.
+    ref.invalidate(hostNetworkOverridesProvider);
   }
 
   Future<void> _delete() async {

@@ -283,7 +283,7 @@ ConnectionWithDetails? puttySessionHere(PuttySession session, List<ConnectionWit
   for (final s in saved) {
     final c = s.connection;
     if (c.host.toLowerCase() != host || c.port != session.port) continue;
-    final user = s.identity?.username ?? '';
+    final user = s.signInUser ?? '';
     if (user.isEmpty || session.user.isEmpty || user == session.user) return s;
   }
   return null;

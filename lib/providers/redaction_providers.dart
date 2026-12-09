@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
@@ -48,6 +50,16 @@ final redactionFleetRegistrar = Provider<void>((ref) {
       // What a report and a public report's words are scrubbed of
       // (ReportScrub): a host by its label or its address is `<host>`.
       ReportScrub.registerHosts([for (final c in list) ...[c.connection.label, c.connection.host], ...proxies]);
+      // And of the user names hosts sign in as by themselves (5.4), as of
+      // the keys' below: `<user>`.
+      // (and the users their other sign-ins name).
+      ReportScrub.registerUsernames([
+        for (final c in list) ...[
+          ?hostUsernameOf(c.connection),
+          for (final s in decodeHostSignIns(c.connection.signIns) ?? const <HostSignIn>[])
+            if (s.username.isNotEmpty) s.username,
+        ],
+      ]);
     },
     fireImmediately: true,
   );

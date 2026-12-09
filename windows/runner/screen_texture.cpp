@@ -13,6 +13,8 @@
 #include <string>
 #include <variant>
 
+#include "screen_texture_marks.h"
+
 namespace {
 
 constexpr char kChannel[] = "zestssh/screen_texture";
@@ -29,13 +31,20 @@ std::optional<int64_t> IntArg(const EncodableMap& map, const char* key) {
   return std::nullopt;
 }
 
+// The engine's own mark, as screen_texture_marks.h calls it.
+bool MarkWithEngine(void* textures, int64_t texture) {
+  return FlutterDesktopTextureRegistrarMarkExternalTextureFrameAvailable(
+      static_cast<FlutterDesktopTextureRegistrarRef>(textures), texture);
+}
+
 // One per engine, deleted when the engine's registrar is (the engine going):
 // the textures it registered go with the engine.
 class ScreenTexturePlugin {
  public:
   ScreenTexturePlugin(flutter::BinaryMessenger* messenger,
                       FlutterDesktopPluginRegistrarRef raw)
-      : textures_(FlutterDesktopRegistrarGetTextureRegistrar(raw)) {
+      : textures_(FlutterDesktopRegistrarGetTextureRegistrar(raw)),
+        token_(screen_texture_marks::Open(textures_, &MarkWithEngine)) {
     channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
         messenger, kChannel, &flutter::StandardMethodCodec::GetInstance());
     channel_->SetMethodCallHandler(
@@ -44,6 +53,11 @@ class ScreenTexturePlugin {
           OnCall(call, std::move(result));
         });
   }
+
+  // The engine is going (its registrar's destruction handler, run before the
+  // engine stops): no frame is marked through this plugin's token from now
+  // on, and a mark under way finishes first, under the lock.
+  ~ScreenTexturePlugin() { screen_texture_marks::Close(token_); }
 
 
  private:
@@ -73,20 +87,23 @@ class ScreenTexturePlugin {
         return;
       }
       registered_.insert(id);
+      screen_texture_marks::Allow(token_, id, true);
+      // Not the engine's registrar and its function: this plugin's token and
+      // ours, which check that the engine and the texture are still there.
       result->Success(EncodableValue(EncodableMap{
           {EncodableValue("texture"), EncodableValue(id)},
-          {EncodableValue("registrar"),
-           EncodableValue(static_cast<int64_t>(
-               reinterpret_cast<intptr_t>(textures_)))},
+          {EncodableValue("registrar"), EncodableValue(token_)},
           {EncodableValue("mark"),
-           EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(
-               &FlutterDesktopTextureRegistrarMarkExternalTextureFrameAvailable)))},
+           EncodableValue(static_cast<int64_t>(
+               reinterpret_cast<intptr_t>(&screen_texture_marks::Mark)))},
       }));
     } else if (call.method_name() == "unregister") {
       std::optional<int64_t> id = args ? IntArg(*args, "texture") : std::nullopt;
       if (id && registered_.erase(*id) > 0) {
-        // The engine stops drawing it; what it reads meanwhile is kept by
-        // the Rust library until it is done.
+        // No frame of it is marked from now on (not while a mark of it is
+        // under way); then the engine stops drawing it, and what it reads
+        // meanwhile is kept by the Rust library until it is done.
+        screen_texture_marks::Allow(token_, *id, false);
         FlutterDesktopTextureRegistrarUnregisterExternalTexture(
             textures_, *id, nullptr, nullptr);
       }
@@ -97,6 +114,7 @@ class ScreenTexturePlugin {
   }
 
   FlutterDesktopTextureRegistrarRef textures_;
+  const int64_t token_;
   std::unique_ptr<flutter::MethodChannel<EncodableValue>> channel_;
   std::set<int64_t> registered_;
 };

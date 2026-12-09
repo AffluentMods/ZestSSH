@@ -2012,12 +2012,14 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
         cursorColor: look.cursor,
         cursorLineColor: look.currentLine,
         chunkIndicatorColor: look.gutterText,
-        codeTheme: CodeHighlightTheme(
-          languages: {
-            if (mode != null && EditorLanguages.modes[mode] != null) mode: CodeHighlightThemeMode(mode: EditorLanguages.modes[mode]!),
-          },
-          theme: look.syntax,
-        ),
+        // No theme for a file of no known language (.txt, .env): re_editor's
+        // highlighter throws on an empty language map, on every edit.
+        codeTheme: mode != null && EditorLanguages.modes[mode] != null
+            ? CodeHighlightTheme(
+                languages: {mode: CodeHighlightThemeMode(mode: EditorLanguages.modes[mode]!)},
+                theme: look.syntax,
+              )
+            : null,
       ),
       indicatorBuilder: (context, editing, chunks, notifier) => Row(
         children: [

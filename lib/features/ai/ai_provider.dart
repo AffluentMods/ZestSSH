@@ -101,16 +101,25 @@ bool aiHostIsLocal(String host) {
   return false;
 }
 
-/// [raw] as the base the client adds `/v1/...` to: no trailing slash, and no `/v1` the person typed
-/// (both forms are common in a service's own instructions).
+/// [raw] as the API's root, which the client adds `/messages`, `/chat/completions` or `/models` to:
+/// no trailing slash, and no `/chat/completions` where the person typed the whole endpoint. An address
+/// whose path names no version gets `/v1` (`https://api.openai.com`, `http://localhost:11434`,
+/// `https://gateway.example/openai`, as before 5.2); a path that names one is used as typed
+/// (`.../v1`, `https://openrouter.ai/api/v1`, and from 5.2 a service whose API is elsewhere, such as
+/// `.../v1beta/openai`).
 String aiBaseOf(String raw) {
   var b = raw.trim();
   while (b.endsWith('/')) {
     b = b.substring(0, b.length - 1);
   }
-  if (b.endsWith('/v1')) b = b.substring(0, b.length - 3);
-  return b;
+  if (b.endsWith('/chat/completions')) b = b.substring(0, b.length - '/chat/completions'.length);
+  final path = Uri.tryParse(b)?.pathSegments ?? const <String>[];
+  if (path.any(_versionSegment.hasMatch)) return b;
+  return '$b/v1';
 }
+
+/// A path segment that names an API version: v1, v2, v1beta, v1alpha2.
+final _versionSegment = RegExp(r'^v\d+[a-z0-9]*$');
 
 // ── The conversation, as every provider gets it ──────────────────────
 

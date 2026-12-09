@@ -67,3 +67,17 @@ final supportHubTabProvider = StateProvider<HubTab>((_) => HubTab.myTickets);
 /// A question typed in Help's Ask Astryx card, for the Ask Astryx level to
 /// ask as it opens; taken (and cleared) by that level.
 final helpDockAstryxQuestionProvider = StateProvider<String?>((_) => null);
+
+/// A local crash report the hub's New report has attached (Report it, from the
+/// crash notice or Settings' crash reports), until it is sent or the report is
+/// discarded. It goes only with the report, shown first in what is sent.
+final supportHubCrashReportProvider = StateProvider<CrashAttachment?>((_) => null);
+
+/// A crash report attached to a new report: its file's name and its text as
+/// it was written (docs/crash-reports.md: nothing of the person's in it).
+class CrashAttachment {
+  const CrashAttachment({required this.name, required this.text});
+
+  final String name;
+  final String text;
+}

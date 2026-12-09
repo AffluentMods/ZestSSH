@@ -126,4 +126,22 @@ void main() {
     expect(pixels.put(ScreenFrame(seq: 3, width: 2, height: 2, updates: 1, tiles: [ScreenTile(0, 0, 2, 2, solid(2, 2, 1))])), isFalse);
     expect(lent(pixels), isNull);
   });
+
+  test('a frame that was freed is not read: nothing of it goes into the picture', () {
+    final pixels = ScreenTexturePixels.open()!;
+    addTearDown(pixels.dispose);
+    var freed = 0;
+    // Its pixels are the library's until it is freed; after that they are memory read by no one.
+    final frame = ScreenFrame(
+      seq: 1,
+      width: 2,
+      height: 2,
+      updates: 1,
+      tiles: [ScreenTile(0, 0, 2, 2, solid(2, 2, 7))],
+      onFree: () => freed++,
+    )..free();
+    expect(freed, 1);
+    expect(pixels.put(frame), isFalse);
+    expect(lent(pixels), isNull, reason: 'a freed frame made a picture');
+  });
 }

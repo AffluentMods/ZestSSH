@@ -1522,7 +1522,6 @@ void main() {
       await openInvitations(tester, [tmuxShare]);
       for (final (problem, message) in [
         (ShareTmuxJoinProblem.hostMissing, l10n.shareTmuxHostMissing),
-        (ShareTmuxJoinProblem.noSession, l10n.shareTmuxNoSession),
         (ShareTmuxJoinProblem.orchardClosed, l10n.shareFailedNotReady),
       ]) {
         tmuxJoins.answer = (null, problem);
@@ -1532,7 +1531,7 @@ void main() {
       }
       tmuxJoins.answer = ('s9', null);
       await tapKey(tester, 'share-join-$_tmux');
-      expect(tmuxJoins.asked, hasLength(4));
+      expect(tmuxJoins.asked, hasLength(3));
       expect(find.byType(ShareInvitationsDialog), findsNothing);
       expect(joining().asked, isEmpty, reason: 'a shared tmux session is not watched');
       await finish(tester);

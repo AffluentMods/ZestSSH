@@ -287,8 +287,31 @@ class SyncService {
     SecretKey key,
     Uint8List salt,
   ) async {
-    final json = jsonEncode(data);
-    final compressed = zlib.encode(utf8.encode(json));
+    final plain = utf8.encode(jsonEncode(data));
+    // As [decrypt]: a large payload is compressed and encrypted in a worker
+    // isolate, so that the deflate and the encryption do not hold the screen
+    // still; a small one stays here, where a worker would cost more than it
+    // saves. Only bytes cross to the worker.
+    if (plain.length >= encryptOffIsolateFrom) {
+      final keyBytes = await key.extractBytes();
+      debugEncryptsOffIsolate++;
+      return Isolate.run(() => _seal(plain, SecretKey(keyBytes), salt));
+    }
+    return _seal(plain, key, salt);
+  }
+
+  /// From this size of the payload's UTF-8 JSON on, [encrypt] seals it in a
+  /// worker isolate.
+  @visibleForTesting
+  static int encryptOffIsolateFrom = 256 * 1024;
+
+  /// How many payloads [encrypt] sealed in a worker isolate (for tests).
+  @visibleForTesting
+  static int debugEncryptsOffIsolate = 0;
+
+  /// Compresses and encrypts [plain]; on whichever isolate calls it.
+  static Future<Uint8List> _seal(Uint8List plain, SecretKey key, Uint8List salt) async {
+    final compressed = zlib.encode(plain);
     final aesGcm = AesGcm.with256bits();
     final secretBox = await aesGcm.encrypt(
       compressed,

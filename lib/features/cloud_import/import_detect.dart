@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:zestssh/features/cloud_import/csv/ansible_inventory.dart' show isAnsibleInventory;
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/rdp_file.dart' show isRdpFile;
@@ -68,6 +69,9 @@ enum ImportKind {
   /// A host's share link.
   shareLink,
 
+  /// An Ansible inventory file (INI or YAML; 5.3).
+  ansibleInventory,
+
   /// A CSV file with a column of hosts.
   csv,
 
@@ -84,6 +88,7 @@ enum ImportKind {
       this == mRemoteNg ||
       this == remmina ||
       this == rdpFile ||
+      this == ansibleInventory ||
       this == csv;
 
   /// The kind of host file this is, where it is one.
@@ -96,6 +101,7 @@ enum ImportKind {
         mRemoteNg => HostFileKind.mremoteng,
         remmina => HostFileKind.remmina,
         rdpFile => HostFileKind.rdpfile,
+        ansibleInventory => HostFileKind.ansible,
         csv => HostFileKind.csv,
         _ => null,
       };
@@ -144,6 +150,7 @@ ImportKind importKindOf(List<int> bytes) => importLookAt(bytes).kind;
   final hostKeys = lines.where((l) => _keyLineFits(l) && _knownHostLine.hasMatch(l)).length;
   if (hostKeys > 0 && hostKeys * 5 >= lines.length * 4) return only(ImportKind.knownHosts);
   if (_looksLikeSshConfig(lines)) return only(ImportKind.sshConfig);
+  if (isAnsibleInventory(text)) return only(ImportKind.ansibleInventory);
   if (_looksLikeCsv(text)) return only(ImportKind.csv);
   return only(ImportKind.unknown);
 }

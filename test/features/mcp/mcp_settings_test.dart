@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zestssh/features/ai/widgets/ai_room_apps.dart';
+import 'package:zestssh/providers/settings_jump_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
@@ -160,6 +162,45 @@ void main() {
     expect(find.text(en.mcpStatusListening('http://127.0.0.1:47390/mcp')), findsOneWidget);
     if (shotsEnabled) await saveShot(tester, shot, 'mcp_settings');
     await takeDown(tester);
+  });
+
+  testWidgets('one AI page (5.2): AI apps is its second tab, not a page of the list; each tab is kept for next time, '
+      'and a jump from elsewhere lands on its tab', (tester) async {
+    final container = await pump(tester, const SettingsInlineView());
+    final prefs = container.read(sharedPreferencesProvider);
+    expect(find.byKey(const ValueKey('settings-nav-ai')), findsNothing, reason: 'no AI apps page in the list');
+    expect(find.byKey(const ValueKey('settings-nav-assistant')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-ai-tab-assistant')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-ai-tab-ai')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-switch')), findsOneWidget, reason: 'opened on AI apps, kept from before');
+
+    await tester.tap(find.byKey(const ValueKey('settings-ai-tab-assistant')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('mcp-switch')), findsNothing);
+    expect(find.text(en.aiKeyLabel), findsOneWidget, reason: "ZestSSH AI's own rows");
+    expect(prefs.getString(kSettingsLastSectionKey), 'assistant');
+
+    await tester.tap(find.byKey(const ValueKey('settings-ai-tab-ai')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('mcp-switch')), findsOneWidget);
+    expect(prefs.getString(kSettingsLastSectionKey), 'ai');
+
+    container.read(settingsJumpProvider.notifier).state = SettingsJumpTarget.ai;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(en.aiKeyLabel), findsOneWidget, reason: 'Open AI settings lands on its tab');
+    container.read(settingsJumpProvider.notifier).state = SettingsJumpTarget.aiApps;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('mcp-switch')), findsOneWidget, reason: "the room's Settings button lands on AI apps");
+    await takeDown(tester);
+  });
+
+  test("the settings catalogue names AI apps' rows by the AI page and its tab", () {
+    final labels = settingsCatalogueRows().map((r) => r.label).toList();
+    expect(labels, contains('AI > AI apps > ${en.mcpPortLabel}'));
+    expect(labels.where((l) => l.startsWith('AI apps >')), isEmpty);
+    expect(settingRowNameFor('AI > AI apps > ${en.mcpPortLabel}', en), en.mcpPortLabel);
   });
 
   testWidgets('a keychain that refuses the AI apps\' tokens: the list says so with its kind and Retry reads them '
@@ -409,6 +450,71 @@ void main() {
       expect(container.read(mcpScopesProvider), isEmpty, reason: 'the hosts chosen for it are forgotten');
       expect(find.byKey(const ValueKey('mcp-app-$kTokenA')), findsNothing);
       expect(find.byKey(const ValueKey('mcp-app-$kTokenB')), findsOneWidget);
+      await takeDown(tester);
+    });
+
+    testWidgets('each AI app sits in its own card and activity sits inside a card', (tester) async {
+      await pump(tester, const SettingsInlineView(), keychain: {
+        kMcpTokensKey: keptTokens([appToken(kTokenA, 'zmcp_a'), appToken(kTokenB, 'zmcp_b', label: 'Cursor')]),
+      });
+      await settle(tester);
+
+      final cardA = find.byKey(const ValueKey('mcp-app-card-$kTokenA'));
+      final cardB = find.byKey(const ValueKey('mcp-app-card-$kTokenB'));
+      expect(cardA, findsOneWidget);
+      expect(cardB, findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-$kTokenA'))), findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-read-only-$kTokenA'))),
+          findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-scope-words-$kTokenA'))),
+          findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-scope-choose-$kTokenA'))),
+          findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-remove-$kTokenA'))),
+          findsOneWidget);
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-$kTokenB'))), findsNothing);
+      expect(find.descendant(of: cardB, matching: find.byKey(const ValueKey('mcp-app-$kTokenB'))), findsOneWidget);
+      expect(find.descendant(of: cardB, matching: find.byKey(const ValueKey('mcp-app-read-only-$kTokenB'))),
+          findsOneWidget);
+
+      final activityCard = find.byKey(const ValueKey('mcp-activity-card'));
+      expect(activityCard, findsOneWidget);
+      expect(find.descendant(of: activityCard, matching: find.byKey(const ValueKey('mcp-activity'))), findsOneWidget);
+      expect(
+          find.descendant(of: activityCard, matching: find.byKey(const ValueKey('mcp-activity-all'))), findsOneWidget);
+
+      // The top server settings stay in one row card; no orphaned single-row cards wrap the section headings.
+      expect(find.byKey(const ValueKey('settings-row-card')), findsOneWidget);
+      await takeDown(tester);
+    });
+
+    testWidgets('the AI room\'s AI apps tab (5.2): the same cards in a 340 wide dock, the hosts and buttons under the '
+        'name, nothing cut; its Settings button opens Settings > AI apps', (tester) async {
+      final container = await pump(
+          tester,
+          const Scaffold(
+              body: Align(alignment: Alignment.topLeft, child: SizedBox(width: 340, height: 1400, child: AiRoomApps()))),
+          keychain: {
+            kMcpTokensKey: keptTokens([
+              appToken(kTokenA, 'zmcp_a', label: 'A rather long name for the deploy assistant on the build box'),
+              appToken(kTokenB, 'zmcp_b', label: 'Cursor'),
+            ]),
+          });
+      await settle(tester);
+      expect(tester.takeException(), isNull, reason: 'no overflow at the dock\'s narrowest');
+      final name = tester.getRect(find.byKey(const ValueKey('mcp-app-$kTokenA')));
+      final choose = tester.getRect(find.byKey(const ValueKey('mcp-scope-choose-$kTokenA')));
+      final remove = tester.getRect(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
+      expect(choose.top, greaterThan(name.bottom), reason: 'under the name where the card is narrow');
+      expect(tester.getRect(find.byKey(const ValueKey('mcp-scope-words-$kTokenA'))).left, closeTo(name.left, 1),
+          reason: 'the hosts start the line under the name');
+      expect(remove.right, lessThanOrEqualTo(340));
+      expect(find.byKey(const ValueKey('mcp-activity')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ai-room-apps-settings')));
+      await tester.pump();
+      expect(container.read(settingsJumpProvider), SettingsJumpTarget.aiApps);
+      expect(container.read(settingsPopupOpenProvider), isTrue);
       await takeDown(tester);
     });
 

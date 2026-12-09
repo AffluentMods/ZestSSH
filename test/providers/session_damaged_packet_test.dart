@@ -102,7 +102,7 @@ void main() {
           tunnelSocket: server.socket,
           onLog: log.add,
         );
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await server.letIn();
     final channel = await server.confirmChannel();
     expect((await channel.nextRequest()).requestType, 'pty-req');

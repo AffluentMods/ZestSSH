@@ -70,7 +70,7 @@ Future<SshImportOutcome> importSshEntries(
         label: item.connection.label,
         host: item.connection.host,
         port: item.connection.port,
-        user: item.identity?.username,
+        user: item.signInUser,
       ),
   ];
   final notes = <String, String?>{};

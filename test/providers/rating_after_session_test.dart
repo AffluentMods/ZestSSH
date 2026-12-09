@@ -64,7 +64,7 @@ void main() {
 
   Future<String> open() async {
     final host = (await tree.connectionsDao.getById('h-web1'))!;
-    final id = sessions().startSession(host, allowDuplicate: true)!;
+    final id = sessions().startSession(host, allowDuplicate: true);
     final clock = Stopwatch()..start();
     while (container.read(activeSessionsProvider)[id]?.status != SessionStatus.connected) {
       if (clock.elapsed > const Duration(seconds: 15)) fail('waited for the session');

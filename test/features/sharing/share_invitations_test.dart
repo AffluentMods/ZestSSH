@@ -794,26 +794,6 @@ void main() {
       expect(tmuxLog, isEmpty);
     });
 
-    test('the plan\'s session limit: no session, no line, nothing attached later', () async {
-      final (_, tmux) = await danaShares(mode: ShareMode.tmux);
-      final joins = container.read(shareTmuxJoinsProvider);
-      pro.set(false);
-      await container.read(spaceControllerProvider).switchTo(OrchardSpace(orchardId));
-      final db = container.read(orchardDatabasesProvider)[orchardId]!;
-      final connection = (await db.connectionsDao.getById(hostId))!;
-      final sessions = container.read(activeSessionsProvider.notifier);
-      while (sessions.startSession(connection, allowDuplicate: true) != null) {}
-      final open = container.read(activeSessionsProvider).length;
-      expect(open, greaterThan(0));
-
-      expect(await joins.join(await incoming(tmux)), (null, ShareTmuxJoinProblem.noSession));
-      expect(container.read(activeSessionsProvider).length, open);
-      expect(joins.sessionOf(tmux.shareId), isNull);
-      expect(viewerLinks, isEmpty);
-      await pastTheAttach();
-      expect(tmuxLog, isEmpty);
-    });
-
     test('an Orchard that is closed on this device and cannot be opened: nothing is joined', () async {
       final (_, tmux) = await danaShares(mode: ShareMode.tmux);
       final joins = container.read(shareTmuxJoinsProvider);

@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:zestssh/features/triggers/trigger_pattern_check.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/host_cas/host_cas.dart' show hostCertificateTrustIn;
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -647,7 +648,8 @@ class AutomationService {
     return _execute(
       host: connection.host,
       port: connection.port,
-      username: credentials.username,
+      // The host's own user name (5.4) stands above its key's.
+      username: signInUsername(host: connection.username, key: credentials.username),
       password: credentials.password,
       keyPairs: credentials.keyPairs,
       passphrase: credentials.passphrase,

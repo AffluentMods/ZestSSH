@@ -1,0 +1,36 @@
+ZestSSH crash report 1
+app: 9.8.7+654
+os: Windows 10.0.26300
+arch: x86_64
+source: windows-runner
+time: 2026-12-07T14:39:46Z
+uptime-ms: 29
+thread: 85364
+thread-start: harness.exe+0x2fe0
+kind: EXCEPTION_ACCESS_VIOLATION
+code: 0xc0000005
+access: read 0x0000000000000010
+address: harness.exe+0x2fe5
+frames:
+  0 harness.exe+0x2fe5
+  1 KERNEL32.DLL+0x2dda7
+  2 ntdll.dll+0xc9c6c
+threads:
+  65932 start harness.exe+0x692c
+  65932 0 ntdll.dll+0x166464
+  65932 1 KERNELBASE.dll+0x1427f
+  65932 2 harness.exe+0x100e
+  65932 3 harness.exe+0x68bc
+  65932 4 KERNEL32.DLL+0x2dda7
+  65932 5 ntdll.dll+0xc9c6c
+  57720 start ntdll.dll+0x24990
+  57720 0 ntdll.dll+0x16a0b4
+  57720 1 ntdll.dll+0x24d0e
+  57720 2 KERNEL32.DLL+0x2dda7
+  57720 3 ntdll.dll+0xc9c6c
+modules:
+  harness.exe pdb=harness.pdb:C60CA946EB924B09B726BB0D30566415:1 time=0x6b16c531 size=0x45000
+  KERNEL32.DLL pdb=kernel32.pdb:32220F3E2F2527526588EE4FA3488BB7:1 time=0xe1bf79d9 size=0xcb000
+  ntdll.dll pdb=ntdll.pdb:AAA781080E26D1896D5DAC94F17241D0:1 time=0x69b50efb size=0x26d000
+  KERNELBASE.dll pdb=kernelbase.pdb:8C09831A1DD8FBE7BEEA34DE4D108026:1 time=0x288ce921 size=0x407000
+end

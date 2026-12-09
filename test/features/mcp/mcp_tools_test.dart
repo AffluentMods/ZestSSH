@@ -78,6 +78,16 @@ class _Shell extends ShellService {
   bool get isEncryptedSsh => true;
 }
 
+/// A shell that never connects: the host refuses it.
+class _RefusedShell extends _Shell {
+  _RefusedShell() : super(Terminal());
+
+  @override
+  Future<void> connect() async => throw StateError('no host is reached here');
+  @override
+  bool get isConnected => false;
+}
+
 final _toolsProvider = Provider<McpTools>(McpTools.new);
 
 class _Pro extends StateNotifier<bool> implements ProStatusNotifier {
@@ -109,6 +119,12 @@ void main() {
   const caller = McpCaller(label: 'Claude Code', tokenId: kTokenA);
   const cursor = McpCaller(label: 'Cursor', tokenId: kTokenB);
 
+  /// A session an app was allowed to open fails at once, without reaching a
+  /// host: its shell refuses to connect.
+  void refuseDials() {
+    container.read(activeSessionsProvider.notifier).debugShellFor = (_) => _RefusedShell();
+  }
+
   setUp(() async {
     asked.clear();
     answer = true;
@@ -124,7 +140,7 @@ void main() {
     container = ProviderContainer(overrides: [
       currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
       sharedPreferencesProvider.overrideWithValue(prefs),
-      // The free plan, whose session limit some tests stop at; a script's run signing in to nothing
+      // The free plan; a script's run signing in to nothing
       // and showing no panel (run_script's own tests: mcp_run_script_test.dart).
       isProProvider.overrideWith((ref) => pro = _Pro(false)),
       scriptConnectorProvider.overrideWithValue(TestConnector((_) => throw StateError('nothing is opened here'))),
@@ -240,6 +256,17 @@ void main() {
     final all = jsonEncode(r.structured) + r.text;
     expect(all, isNot(contains('s3cret')));
     expect(all, isNot(contains('hunter2')));
+
+    // The user is the one the host signs in as: its own user name (5.4) where it has one.
+    final keyUser = web['user'];
+    await (tree.update(tree.connections)..where((c) => c.id.equals('h1')))
+        .write(const ConnectionsCompanion(username: Value('ops')));
+    final named = ((await tool('list_hosts').run(const {}, caller)).structured! as Map)['hosts'] as List;
+    expect(named.cast<Map>().singleWhere((h) => h['id'] == 'h1')['user'], 'ops');
+    await (tree.update(tree.connections)..where((c) => c.id.equals('h1')))
+        .write(const ConnectionsCompanion(username: Value(null)));
+    final plain = ((await tool('list_hosts').run(const {}, caller)).structured! as Map)['hosts'] as List;
+    expect(plain.cast<Map>().singleWhere((h) => h['id'] == 'h1')['user'], keyUser, reason: 'none named: as before');
 
     final filtered = await tool('list_hosts').run(const {'query': 'NGINX'}, caller);
     expect(((filtered.structured! as Map)['hosts'] as List).single, containsPair('id', 'h1'));
@@ -640,18 +667,12 @@ void main() {
 
   test('opening a host is allowed once, until ZestSSH locks or the tools are put away (AI apps off)',
       () async {
-    // Every free slot taken, so an allowed open stops at the plan's limit
-    // instead of connecting anywhere.
-    final sessions = container.read(activeSessionsProvider.notifier);
-    sessions.state = {
-      ...sessions.state,
-      for (var i = 0; i < 10; i++)
-        'filler$i': const SessionState(status: SessionStatus.connected, connectionId: 'filler', connectionLabel: 'x'),
-    };
+    // An allowed open dials nothing: it fails at once instead of connecting anywhere.
+    refuseDials();
     Future<McpToolResult> open() => tool('open_session').run(const {'host_id': 'h2'}, caller);
     final first = await open();
     expect(asked.single, isA<McpOpenRequest>());
-    expect(first.text, contains('plan allows'), reason: 'allowed, then stopped by the limit: nothing connects');
+    expect(first.isError, isTrue, reason: 'allowed, then refused by the host: nothing connects');
     await open();
     expect(asked, hasLength(1), reason: 'allowed once for this host and app');
 
@@ -742,12 +763,7 @@ void main() {
   // another app can give too.
   test('what was allowed is the token\'s: another app that gives the same name is asked; the same app under '
       'another name is not', () async {
-    final sessions = container.read(activeSessionsProvider.notifier);
-    sessions.state = {
-      ...sessions.state,
-      for (var i = 0; i < 10; i++)
-        'filler$i': const SessionState(status: SessionStatus.connected, connectionId: 'filler', connectionLabel: 'x'),
-    };
+    refuseDials();
     const sameName = McpCaller(name: 'Claude Code', label: 'Cursor', tokenId: kTokenB);
     const renamed = McpCaller(name: 'Something else', label: 'Claude Code', tokenId: kTokenA);
     await tool('read_output').run(const {'session_id': 's1'}, caller);
@@ -800,16 +816,10 @@ void main() {
     await container.read(mcpTokensProvider.future);
     await keepScript(tree);
     container.read(isProProvider);
-    final sessions = container.read(activeSessionsProvider.notifier);
-    sessions.state = {
-      ...sessions.state,
-      for (var i = 0; i < 10; i++)
-        'filler$i': const SessionState(status: SessionStatus.connected, connectionId: 'filler', connectionLabel: 'x'),
-    };
+    refuseDials();
     // Reading a session, opening a host and reading a script.
     Future<void> each(McpCaller who) async {
       await tool('read_output').run(const {'session_id': 's1'}, who);
-      pro.state = false; // (the free plan's session limit stops an allowed open before it connects)
       await tool('open_session').run(const {'host_id': 'h2'}, who);
       pro.state = true; // (scripts are Squeezed's)
       await tool('read_script').run(const {'script_id': 'sc1'}, who);

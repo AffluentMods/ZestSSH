@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/orchards/guardrails.dart' show hostAllowsIn, keyVaultsOnRouteIn;
 import 'package:zestssh/features/orchards/move/item_transfer.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
@@ -580,6 +581,25 @@ void main() {
           from: const OrchardSpace(_acme), kind: 'key', keys: ['c1'], to: const SavePlace.vault(_globex, _gx), mode: TransferMode.copy);
       expect(plan.problems.single.reason, TransferRefusal.keyBelongsToVault);
     });
+
+    test("a key in this device's secure chip stays on this device: not moved or copied to a team, and a host "
+        'that goes takes it only by leaving it', () async {
+      await tree.into(tree.identities).insert(IdentitiesCompanion.insert(
+          id: 'dk', label: 'Phone key', username: 'u', authMethod: 'deviceKey', createdAt: DateTime(2026)));
+      for (final mode in TransferMode.values) {
+        final plan = await transfer.plan(
+            from: const TreeSpace(), kind: 'key', keys: ['dk'], to: const SavePlace.vault(_acme, _prod), mode: mode);
+        expect(plan.problems.single.reason, TransferRefusal.keyStaysOnDevice, reason: mode.name);
+        expect(plan.readyCount, 0, reason: mode.name);
+      }
+      await _host(tree, 'h1', identity: 'dk');
+      final plan = await transfer.plan(
+          from: const TreeSpace(), kind: 'host', keys: ['h1'], to: const SavePlace.vault(_acme, _prod), mode: TransferMode.copy);
+      final link = plan.links.single;
+      expect(link.ref, const LinkRef(LinkKind.key, 'dk'));
+      expect(link.choices, {LinkChoice.leave});
+      expect(link.refusal, TransferRefusal.keyStaysOnDevice);
+    });
   });
 
   group('linked items', () {
@@ -758,5 +778,51 @@ void main() {
       expect(host.identityId, 'k1');
       expect(await CratePlacement(acme).crateOf('host', 'nh'), _staging);
     });
+  });
+
+  // 5.4: a host's other sign-ins with the users they name go with it.
+  test("a host's sign-ins go with it into a team, each with its key as it is named there and the user it named; "
+      'a key left behind takes its sign-ins with it', () async {
+    await _key(tree, 'k1');
+    await _key(tree, 'k2');
+    await _host(tree, 'h1', identity: 'k1');
+    await (tree.update(tree.connections)..where((c) => c.id.equals('h1')))
+        .write(const ConnectionsCompanion(username: Value('ops')));
+    await tree.hostAccountsDao.setOtherSignIns('h1', const [
+      HostSignIn('k1', 'postgres'),
+      HostSignIn('k2'),
+      HostSignIn('k2', 'release'),
+    ]);
+
+    var plan = await transfer.plan(
+        from: const TreeSpace(), kind: 'host', keys: ['h1'], to: const SavePlace.vault(_acme, _prod), mode: TransferMode.copy);
+    expect({for (final l in plan.links) l.ref}, {const LinkRef(LinkKind.key, 'k1'), const LinkRef(LinkKind.key, 'k2')});
+    var result = await transfer.run(plan, choices: {
+      const LinkRef(LinkKind.key, 'k1'): LinkChoice.copy,
+      const LinkRef(LinkKind.key, 'k2'): LinkChoice.copy,
+    });
+    expect(result.failed, isEmpty);
+    var copy = await (acme.select(acme.connections)..where((c) => c.id.equals(result.newKeys['h1']!))).getSingle();
+    final k1 = copy.identityId!;
+    final k2 = (await _ids(acme, 'identities')).singleWhere((id) => id != k1);
+    expect(copy.username, 'ops');
+    expect(await acme.hostAccountsDao.otherSignInsOf(copy.id),
+        [HostSignIn(k1, 'postgres'), HostSignIn(k2), HostSignIn(k2, 'release')]);
+    expect(await acme.hostAccountsDao.otherAccountsOf(copy.id), [k2]);
+    // The one in Personal is as it was.
+    expect(await tree.hostAccountsDao.otherSignInsOf('h1'),
+        const [HostSignIn('k1', 'postgres'), HostSignIn('k2'), HostSignIn('k2', 'release')]);
+
+    // Into another team with the second key left behind: its sign-ins stay behind with it.
+    plan = await transfer.plan(
+        from: const TreeSpace(), kind: 'host', keys: ['h1'], to: const SavePlace.vault(_globex, _gx), mode: TransferMode.copy);
+    result = await transfer.run(plan, choices: {
+      const LinkRef(LinkKind.key, 'k1'): LinkChoice.copy,
+      const LinkRef(LinkKind.key, 'k2'): LinkChoice.leave,
+    });
+    expect(result.failed, isEmpty);
+    copy = await (globex.select(globex.connections)..where((c) => c.id.equals(result.newKeys['h1']!))).getSingle();
+    expect(await globex.hostAccountsDao.otherSignInsOf(copy.id), [HostSignIn(copy.identityId!, 'postgres')]);
+    expect(await globex.hostAccountsDao.otherAccountsOf(copy.id), isEmpty);
   });
 }

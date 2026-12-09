@@ -18,6 +18,12 @@
 //  * iOS and macOS: pixel buffers the runner keeps, which the library writes on the engine's
 //    raster thread, BGRA (ios/Runner and macos/Runner ScreenTextureChannel.swift).
 //
+// Telling the engine a frame is ready makes a pixel buffer texture (Windows, Linux) copy the whole
+// picture to the graphics card on its next frame, however little changed (Windows' engine uploads
+// it with glTexImage2D: external_texture_pixelbuffer.cc). So the engine is told at most once a
+// frame of its own, and only when something new went into the picture since it was last told:
+// what is put meanwhile is told once, on the next frame; a screen that stands still tells nothing.
+//
 // Which one is [ScreenTextureKind.of], the one place the platform decides it. Where the runner
 // has no such channel (an older one, a test), or the texture could not be made, there is none,
 // and the picture is the tiles' images as before.
@@ -37,6 +43,7 @@ import 'dart:async';
 import 'dart:ffi';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:zest_native/screen.dart';
 import 'package:zestssh/utils/logger.dart';
@@ -52,7 +59,8 @@ abstract interface class ScreenTextureTarget {
   /// No picture until the next frame.
   void clear();
 
-  /// Tells the engine a frame is ready to draw.
+  /// Tells the engine a frame is ready to draw: at most once a frame of the engine's, and only
+  /// where something new was put since (what comes meanwhile is told on the next frame).
   void frameReady();
 
   /// What to do when the texture shows nothing of the picture it is given, with why in a few
@@ -236,7 +244,8 @@ class EngineScreenTexture implements ScreenTextureTarget {
         texture,
         kind,
         Pointer<Void>.fromAddress(registrar),
-        Pointer<NativeFunction<_MarkC>>.fromAddress(mark).asFunction<_Mark>(isLeaf: true),
+        // Not a leaf call: the function is the runner's, which may take a lock of its own.
+        Pointer<NativeFunction<_MarkC>>.fromAddress(mark).asFunction<_Mark>(),
       );
     } on MissingPluginException {
       _unavailable = true;
@@ -277,6 +286,12 @@ class EngineScreenTexture implements ScreenTextureTarget {
   int _owedLooks = 0;
   bool _markRefused = false;
 
+  // Telling the engine (pixel buffers, written buffers): whether something new went into the
+  // picture since it was last told, and the frame callback that lets it be told again (set from
+  // a mark until the engine's next frame begins).
+  bool _fresh = false;
+  int? _nextMark;
+
   // Why it was given up (null: it was not), and who is told.
   String? _failure;
   void Function(String reason)? _onFailed;
@@ -310,6 +325,7 @@ class EngineScreenTexture implements ScreenTextureTarget {
     }
     _width = frame.width;
     _height = frame.height;
+    if (frame.tiles.isNotEmpty) _fresh = true;
     // The surface's buffers are made this size; until then the library posts at the picture's
     // own size to the surface it has.
     if (kind == ScreenTextureKind.surface) _tellSize();
@@ -374,11 +390,25 @@ class EngineScreenTexture implements ScreenTextureTarget {
   void frameReady() {
     if (_disposed || _failure != null) return;
     if (kind == ScreenTextureKind.surface) {
+      // The library's poster takes what changed since its last post, one post at a time.
       _pixels.post();
-    } else {
-      _markRefused = !(_mark?.call(_registrar, textureId) ?? false);
+      _looking ??= Timer.periodic(lookEvery, (_) => _look());
+      return;
     }
+    _markIfDue();
+  }
+
+  /// Tells the engine a frame is ready where something new was put since it was last told and it
+  /// was not told yet in this frame of its own; else what is new waits for the next frame.
+  void _markIfDue() {
+    if (_disposed || _failure != null || !_fresh || _nextMark != null) return;
+    _fresh = false;
+    _markRefused = !(_mark?.call(_registrar, textureId) ?? false);
     _looking ??= Timer.periodic(lookEvery, (_) => _look());
+    _nextMark = SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _nextMark = null;
+      _markIfDue();
+    });
   }
 
   /// Whether the frames given reached what the engine draws. Something owed with nothing new
@@ -419,11 +449,18 @@ class EngineScreenTexture implements ScreenTextureTarget {
     if (!ofThePicture) _failedHere = true;
     AppLogger.warning('screen: drawing fell back to images: $reason');
     _stopLooking();
+    _cancelNextMark();
     _sizeAgain?.cancel();
     _sizeAgain = null;
     scheduleMicrotask(() {
       if (!_disposed) _onFailed?.call(reason);
     });
+  }
+
+  void _cancelNextMark() {
+    final next = _nextMark;
+    _nextMark = null;
+    if (next != null) SchedulerBinding.instance.cancelFrameCallbackWithId(next);
   }
 
   @override
@@ -432,6 +469,7 @@ class EngineScreenTexture implements ScreenTextureTarget {
     _disposed = true;
     if (identical(_surfaces[textureId], this)) _surfaces.remove(textureId);
     _stopLooking();
+    _cancelNextMark();
     _sizeAgain?.cancel();
     _sizeAgain = null;
     // The engine stops drawing it; what it reads meanwhile the library keeps until it is done.

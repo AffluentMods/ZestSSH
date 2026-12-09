@@ -1136,7 +1136,7 @@ where
                 let mut f = session.frame.held();
                 for u in &updates {
                     let r = &u.region;
-                    let (rw, rh) = (u32::from(r.right - r.left), u32::from(r.bottom - r.top));
+                    let (rw, rh) = exclusive_size(r.left, r.top, r.right, r.bottom);
                     f.put(r.left.into(), r.top.into(), rw, rh, &u.data, at);
                 }
                 gfx_changed = true;
@@ -1174,7 +1174,7 @@ where
                 let iw = u32::from(image.width());
                 for r in &regions {
                     let (x, y) = (u32::from(r.left), u32::from(r.top));
-                    let (rw, rh) = (u32::from(r.right) + 1 - x, u32::from(r.bottom) + 1 - y);
+                    let (rw, rh) = inclusive_size(r.left, r.top, r.right, r.bottom);
                     f.put_from_image(data, iw, x, y, rw, rh, at);
                 }
                 if regions.is_empty() {
@@ -1278,9 +1278,34 @@ fn open_sound(asked: Option<&str>) -> Result<(SoundParts, serde_json::Value), Cl
     }
 }
 
+/// The width and height of a rectangle whose right and bottom edges are not in it (a graphics
+/// pipeline's output region): nothing where an edge is before the one it should follow, as the
+/// server's numbers may have it.
+fn exclusive_size(left: u16, top: u16, right: u16, bottom: u16) -> (u32, u32) {
+    (u32::from(right.saturating_sub(left)), u32::from(bottom.saturating_sub(top)))
+}
+
+/// The width and height of a rectangle whose right and bottom edges are in it (a damage region):
+/// nothing where an edge is before the one it should follow.
+fn inclusive_size(left: u16, top: u16, right: u16, bottom: u16) -> (u32, u32) {
+    ((u32::from(right) + 1).saturating_sub(u32::from(left)), (u32::from(bottom) + 1).saturating_sub(u32::from(top)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rectangle_whose_edges_are_the_wrong_way_round_has_no_size() {
+        assert_eq!(exclusive_size(10, 20, 30, 60), (20, 40));
+        assert_eq!(exclusive_size(30, 60, 10, 20), (0, 0), "a right edge before the left one");
+        assert_eq!(exclusive_size(0, 0, u16::MAX, u16::MAX), (65535, 65535));
+        assert_eq!(inclusive_size(10, 20, 10, 20), (1, 1), "one pixel");
+        assert_eq!(inclusive_size(10, 20, 29, 59), (20, 40));
+        assert_eq!(inclusive_size(30, 60, 10, 20), (0, 0), "a right edge before the left one");
+        assert_eq!(inclusive_size(u16::MAX, u16::MAX, 0, 0), (0, 0));
+        assert_eq!(inclusive_size(0, 0, u16::MAX, u16::MAX), (65536, 65536));
+    }
 
     #[test]
     fn through_a_gateway_the_sessions_own_reason_is_kept_and_a_bare_end_is_the_gateways() {
@@ -1350,7 +1375,7 @@ mod tests {
         use ironrdp_connector::sspi::credssp::NStatusCode as Status;
         use ironrdp_connector::sspi::{Error, ErrorKind};
         extern "C" fn noop(_: u64, _: u32, _: i64, _: *mut u8, _: usize) {}
-        let pipe = Pipe::new(crate::screen::Notifier { handle: 0, callback: noop });
+        let pipe = Pipe::new(crate::screen::Notifier::new(0, noop));
         let refused = |status: Status| {
             // As sspi makes it from the server's errorCode (TsRequest::check_error).
             let e = Error::new_with_nstatus(ErrorKind::InvalidToken, "CredSSP server returned an error status", status);
@@ -1789,7 +1814,7 @@ mod tests {
     #[test]
     fn connector_errors_become_close_reasons() {
         use ironrdp_connector::ConnectorError;
-        let n = crate::screen::Notifier { handle: 0, callback: noop };
+        let n = crate::screen::Notifier::new(0, noop);
         let pipe = Pipe::new(n);
         let denied = ConnectorError::new("log in", ConnectorErrorKind::AccessDenied);
         assert_eq!(connector_closed("log in", &denied, &pipe).reason, CloseReason::Auth);

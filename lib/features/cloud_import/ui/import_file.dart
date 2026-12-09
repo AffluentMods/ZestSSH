@@ -151,6 +151,7 @@ String importKindName(ImportKind kind, AppLocalizations l10n) => switch (kind) {
       ImportKind.mRemoteNg => 'mRemoteNG',
       ImportKind.remmina => 'Remmina',
       ImportKind.rdpFile => l10n.migrateRdpFileTitle,
+      ImportKind.ansibleInventory => 'Ansible',
       ImportKind.csv => l10n.cloudImpCsv,
       ImportKind.privateKey => l10n.importKindKey,
       ImportKind.publicKey => l10n.importKindPublicKey,
@@ -173,6 +174,7 @@ String importFoundWords(ImportKind kind, AppLocalizations l10n) => switch (kind)
       ImportKind.mRemoteNg => l10n.importFoundMRemoteNg,
       ImportKind.remmina => l10n.importFoundRemmina,
       ImportKind.rdpFile => l10n.importFoundRdpFile,
+      ImportKind.ansibleInventory => l10n.importFoundAnsible,
       ImportKind.csv => l10n.importFoundCsv,
       ImportKind.privateKey => l10n.importFoundKey,
       ImportKind.publicKey => l10n.importFoundPublicKey,
@@ -192,6 +194,7 @@ const kImportKindsToChoose = [
   ImportKind.winScp,
   ImportKind.mRemoteNg,
   ImportKind.remmina,
+  ImportKind.ansibleInventory,
   ImportKind.csv,
   ImportKind.zestBackup,
   ImportKind.zestHost,
@@ -245,6 +248,7 @@ Future<void> openImportFile(BuildContext context, ImportFile found, ImportKind k
           ImportKind.mRemoteNg ||
           ImportKind.remmina ||
           ImportKind.rdpFile ||
+          ImportKind.ansibleInventory ||
           ImportKind.csv:
       await openCsvImport(context, kind: kind.hostFile!, picked: file.picked);
     case ImportKind.privateKey:

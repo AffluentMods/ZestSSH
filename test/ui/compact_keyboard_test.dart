@@ -162,7 +162,7 @@ void main() {
   });
 
   test("Settings' search finds it by its name", () {
-    final found = searchPhoneSettings('compact', l10n);
+    final found = searchPhoneSettings('compact', l10n, largeScreen: false);
     expect(found.map((s) => s.name(l10n)), contains(l10n.settingsCompactKeyboard));
   });
 

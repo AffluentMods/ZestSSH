@@ -410,7 +410,7 @@ void main() {
   /// Connect is pressed for the host in the watched Crate.
   Future<String> connect({String id = 'h-web1'}) async {
     final existing = await orchardDb().connectionsDao.getById(id);
-    return sessions().startSession(existing ?? await addHost(orchardDb(), id))!;
+    return sessions().startSession(existing ?? await addHost(orchardDb(), id));
   }
 
   /// [uid]'s device joins the live view of [share].
@@ -522,7 +522,7 @@ void main() {
     final open = await dana.createCrate(orchardId, 'Staging');
     await dana.refresh();
     final connection = await addHost(orchardDb(), 'h-staging', crate: open, label: 'Staging 1');
-    final sessionId = sessions().startSession(connection)!;
+    final sessionId = sessions().startSession(connection);
     await until(() => stateOf(sessionId)?.status == SessionStatus.connected, what: 'the session');
     expect(asks, isEmpty);
     expect(SessionWatches.of(sessionId), isNull);
@@ -533,7 +533,7 @@ void main() {
     expect(context!.watched, isFalse);
     // And one in the Tree, where there is no record at all.
     await container.read(spaceControllerProvider).switchTo(const TreeSpace());
-    final mine = sessions().startSession(await addHost(tree, 'h-mine'))!;
+    final mine = sessions().startSession(await addHost(tree, 'h-mine'));
     await until(() => stateOf(mine)?.status == SessionStatus.connected, what: 'the Tree session');
     expect(asks, isEmpty);
     expect(await watchedHostIn(tree, 'h-mine'), isNull);
@@ -662,7 +662,7 @@ void main() {
         protocol: const Value('telnet'),
         createdAt: at,
         updatedAt: at));
-    final sessionId = sessions().startSession((await db.connectionsDao.getById('h-gone'))!)!;
+    final sessionId = sessions().startSession((await db.connectionsDao.getById('h-gone'))!);
     final share = await shared(sessionId);
     final viewer = await watches(share, _sam);
     await until(() => stateOf(sessionId)?.status == SessionStatus.error, what: 'the failure');
@@ -696,7 +696,7 @@ void main() {
     final open = await dana.createCrate(orchardId, 'Staging');
     await dana.refresh();
     final connection = await addHost(orchardDb(), 'h-staging', crate: open, label: 'Staging 1');
-    final other = sessions().startSession(connection)!;
+    final other = sessions().startSession(connection);
     await until(() => stateOf(other)?.status == SessionStatus.connected, what: 'the session');
     await until(() => host.sockets.length == 2, what: 'the host\'s side of it');
     terminalOf(other).textInput('tmux -CC\r');
@@ -754,7 +754,7 @@ void main() {
     // sets about connecting it again.
     final open = await dana.createCrate(orchardId, 'Staging');
     await dana.refresh();
-    final other = sessions().startSession(await addHost(orchardDb(), 'h-staging', crate: open, label: 'Staging 1'))!;
+    final other = sessions().startSession(await addHost(orchardDb(), 'h-staging', crate: open, label: 'Staging 1'));
     await until(() => stateOf(other)?.status == SessionStatus.connected, what: 'the other session');
     shells['h-staging']!.lose();
     await until(() => stateOf(other)?.isReconnecting ?? false, what: 'connecting again');
@@ -931,7 +931,7 @@ void main() {
         reason: 'the key itself is usable: for its own Crate\'s host it resolves');
     // A session to the host in the other Crate, with that key: refused
     // before anything is connected.
-    final elsewhere = sessions().startSession((await db.connectionsDao.getById('h-elsewhere'))!)!;
+    final elsewhere = sessions().startSession((await db.connectionsDao.getById('h-elsewhere'))!);
     await until(() => stateOf(elsewhere)?.status == SessionStatus.error, what: 'the refusal');
     expect(container.read(connectionErrorProvider)!.errorMessage, translator.saidByApp(l10n.watchedKeyOtherHost));
     // Nor silently, for monitoring.
@@ -952,7 +952,7 @@ void main() {
     await IdentitySecretStore.forDatabase(db, container.read(secureStorageProvider))
         .write('k-staging', IdentitySecret.password, 'made-up for this test');
     await addHost(db, 'h-behind', crate: open, key: 'k-staging', protocol: 'ssh', via: 'h-ssh', label: 'Behind');
-    final behind = sessions().startSession((await db.connectionsDao.getById('h-behind'))!)!;
+    final behind = sessions().startSession((await db.connectionsDao.getById('h-behind'))!);
     await until(() => stateOf(behind)?.status == SessionStatus.error, what: 'the hop refused');
     expect(container.read(connectionErrorProvider)!.errorMessage,
         translator.saidByApp(l10n.watchedHostNoJump('Web 2')));

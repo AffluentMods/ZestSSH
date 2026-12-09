@@ -233,6 +233,7 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
         ),
       'hardwareToken' => (l10n.keysUiPrivateKey, l10n.keysUiLivesInAgent),
       'teamCertificate' => (l10n.keysUiPrivateKey, l10n.keysUiTeamCertSigned),
+      'deviceKey' => (l10n.keysUiPrivateKey, l10n.keysUiInDeviceChip),
       _ => (l10n.keysUiPrivateKey, vault),
     };
 
@@ -458,12 +459,20 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
                     _Fact(
                       key: const ValueKey('keys-inspector-sync'),
                       label: l10n.keysUiSync,
-                      value: team ? l10n.keysUiSyncTeam : (syncOn ? l10n.keysUiSyncOn : l10n.keysUiSyncOff),
+                      value: method == 'deviceKey'
+                          ? l10n.deviceKeySyncNever
+                          : team
+                              ? l10n.keysUiSyncTeam
+                              : (syncOn ? l10n.keysUiSyncOn : l10n.keysUiSyncOff),
                     ),
                     _Fact(
                       key: const ValueKey('keys-inspector-unattended'),
                       label: l10n.keysUiUnattended,
-                      value: identity.allowUnattended ? l10n.keysUiAllowed : l10n.keysUiNotAllowed,
+                      value: method == 'deviceKey'
+                          ? l10n.deviceKeyUnattendedNever
+                          : identity.allowUnattended
+                              ? l10n.keysUiAllowed
+                              : l10n.keysUiNotAllowed,
                     ),
                   ],
                 ),

@@ -30,26 +30,23 @@ import 'package:zestssh/theme/app_theme.dart';
 
 /// The bulk bar's actions, in
 /// the bar as remade in 3.4: Open (in tabs, in
-/// split panes, within the plan's and a tab's limits; past eight, asked how
+/// split panes, within a tab's limit; past eight, asked how
 /// first), Pin or Unpin and Save as workspace (behind its ⋯), the count's
 /// menu, and the hints over the bar.
 
 /// Sessions with no host behind them: one opens as asked, a host open
-/// already is that session, and past [limit] new ones nothing opens (the free
-/// plan).
+/// already is that session.
 class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
-  int? limit;
   final opened = <String>[];
 
   @override
-  String? startSession(Connection connection,
+  String startSession(Connection connection,
       {bool allowDuplicate = false, String? usernameOverride, String? initialCommand, String? asAccount, bool unattended = false, Space? space}) {
     for (final e in state.entries) {
       if (e.value.connectionId == connection.id) return e.key;
     }
-    if (limit != null && opened.length >= limit!) return null;
     final id = 's-${connection.id}';
     opened.add(id);
     state = {
@@ -183,7 +180,6 @@ void main() {
     ));
     await settle(tester);
     final sessions = container.read(activeSessionsProvider.notifier) as _Sessions;
-    if (!pro) sessions.limit = freeSessionLimit;
     return sessions;
   }
 
@@ -259,21 +255,6 @@ void main() {
       final tabs = container.read(workTabsProvider).tabs;
       expect([for (final t in tabs) t.paneTree.allLeaves.length], [kHostsSplitMaxPanes, 2]);
       expect([for (final l in tabs.first.paneTree.allLeaves) l.sessionIds.single], [for (final id in shown.take(8)) 's-$id']);
-      await finish(tester);
-    });
-
-    testWidgets('on the free plan: as many as it opens, and it says which were not opened and why', (tester) async {
-      // Two more hosts than the plan opens, h9 left out: in the order shown
-      // h3, h1, h2, h4, h5, h6, h7. With 5 on a computer, h3 to h5 open and
-      // h6 and h7 do not.
-      final picked = [for (final id in shown) if (id != 'h9') id].take(freeSessionLimit + 2).toList();
-      final sessions = await pump(tester, selected: picked.toSet(), pro: false);
-      await open(tester, OpenSelectedAs.tabs);
-      expect(sessions.opened, hasLength(freeSessionLimit));
-      expect(container.read(workTabsProvider).tabs, hasLength(freeSessionLimit));
-      final keptBack = [for (final id in picked.skip(freeSessionLimit)) 'web-${id.substring(1)}'].join(', ');
-      if (freeSessionLimit == 5) expect(keptBack, 'web-6, web-7');
-      expect(find.text(l10n.hostsSelNotOpenedPlan(keptBack, freeSessionLimit)), findsOneWidget);
       await finish(tester);
     });
   });

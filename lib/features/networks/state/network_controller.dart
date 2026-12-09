@@ -206,6 +206,7 @@ class HostOverrideDraft {
     String address = '',
     String port = '',
     this.skip = false,
+    this.explicitAllow = false,
     List<String>? jumpChain,
     this.username,
     this.identityKeyId,
@@ -221,7 +222,8 @@ class HostOverrideDraft {
       existingId: o.id.isEmpty ? null : o.id,
       address: o.address ?? '',
       port: o.port?.toString() ?? '',
-      skip: o.skipHost ?? false,
+      skip: o.skipHost == true,
+      explicitAllow: o.skipHost == false,
       jumpChain: o.jumpHostChain ?? const [],
       // Preserved opaquely so a Networks-side save round-trips per-host
       // username / identity / single-jump overrides instead of NULLing them.
@@ -236,6 +238,7 @@ class HostOverrideDraft {
   final TextEditingController addressController;
   final TextEditingController portController;
   bool skip;
+  final bool explicitAllow;
   List<String> jumpChain;
 
   /// Per-host overrides edited on the HOST side (not in this table). Carried
@@ -253,6 +256,7 @@ class HostOverrideDraft {
       _address.isEmpty &&
       _port == null &&
       !skip &&
+      !explicitAllow &&
       jumpChain.isEmpty &&
       username == null &&
       identityKeyId == null &&
@@ -277,7 +281,7 @@ class HostOverrideDraft {
       // asserts): an edited chain wins; else preserve the stored single jump.
       jumpHostId: chain == null ? jumpHostId : null,
       jumpHostChain: chain,
-      skipHost: skip ? true : null,
+      skipHost: skip ? true : (explicitAllow ? false : null),
     );
   }
 
@@ -301,6 +305,7 @@ class HostOverrideDraft {
 String derivedMatchExpression(
   List<TriggerDraft> triggers, {
   bool isFallback = false,
+  bool matchAll = false,
   String Function(String ssid)? displaySsid,
 }) {
   if (isFallback) return 'always';
@@ -323,7 +328,7 @@ String derivedMatchExpression(
         'link == ${(t.connectivityKind ?? ConnectivityKind.wifi).name}',
     });
   }
-  return parts.join('  OR  ');
+  return parts.join(matchAll ? '  AND  ' : '  OR  ');
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -358,6 +363,7 @@ class NetworkEditController extends ChangeNotifier {
   int? colorValue;
   IconData icon = defaultNetworkIcon;
   final List<TriggerDraft> triggers = [];
+  bool matchAll = false;
   String? bringUpVpn;
   final List<HostOverrideDraft> overrides = [];
 
@@ -399,6 +405,7 @@ class NetworkEditController extends ChangeNotifier {
     triggers
       ..clear()
       ..addAll(_editableDrafts(network?.triggers ?? const []));
+    matchAll = network?.matchAll ?? false;
     bringUpVpn = network?.bringUpVpn;
     overrides
       ..clear()
@@ -510,6 +517,12 @@ class NetworkEditController extends ChangeNotifier {
 
   void setBringUpVpn(String? hostId) {
     bringUpVpn = hostId;
+    markDirty();
+  }
+
+  void setMatchAll(bool value) {
+    if (matchAll == value) return;
+    matchAll = value;
     markDirty();
   }
 
@@ -650,6 +663,7 @@ class NetworkEditController extends ChangeNotifier {
       triggers: fallback
           ? const [AlwaysTrigger()]
           : triggers.map((d) => d.toTrigger()).toList(growable: false),
+      matchAll: fallback ? false : matchAll,
       isFallback: fallback,
       bringUpVpn: bringUpVpn,
     );

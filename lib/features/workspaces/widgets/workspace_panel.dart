@@ -202,7 +202,7 @@ class _WorkspacePanelState extends ConsumerState<WorkspacePanel> {
                 key: ValueKey('workspace-panel-pane-$at'),
                 host: host.connection,
                 group: host.group,
-                user: host.identity?.username,
+                user: host.signInUser,
                 under: true,
                 hovers: false,
               ));

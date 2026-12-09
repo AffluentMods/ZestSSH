@@ -6,7 +6,6 @@ import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart' show focusedPaneProvider;
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart';
@@ -20,8 +19,8 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 const int kHostsSplitMaxPanes = 8;
 
 /// What opening a selection did: how many opened, and the names of those that
-/// did not, by why (the free plan's session limit, or the panes a tab holds).
-typedef SelectedHostsOpened = ({int opened, List<String> keptByPlan, List<String> keptByPanes});
+/// did not because a tab holds no more panes.
+typedef SelectedHostsOpened = ({int opened, List<String> keptByPanes});
 
 /// How the hosts open: a tab each, or one tab with them side by side.
 enum OpenSelectedAs { tabs, splitPanes }
@@ -29,10 +28,9 @@ enum OpenSelectedAs { tabs, splitPanes }
 String _nameOf(Connection c) => c.label.isNotEmpty ? c.label : c.host;
 
 /// Opens [hosts], in the order given. A host that is open already is shown,
-/// not opened twice (it takes no new place on the free plan). The free plan
-/// opens as many new sessions as it has room for, in order; in split panes
-/// only the first [kHostsSplitMaxPanes] get a pane. The tab of the last one
-/// opened (or the shared tab) is in front. Returns what was kept back.
+/// not opened twice. In split panes only the first [kHostsSplitMaxPanes] get
+/// a pane. The tab of the last one opened (or the shared tab) is in front.
+/// Returns what was kept back.
 SelectedHostsOpened openSelectedHosts(WidgetRef ref, List<Connection> hosts, OpenSelectedAs how) {
   final sessions = ref.read(activeSessionsProvider.notifier);
   final tabs = ref.read(workTabsProvider.notifier);
@@ -43,13 +41,8 @@ SelectedHostsOpened openSelectedHosts(WidgetRef ref, List<Connection> hosts, Ope
     keptByPanes.addAll(hosts.skip(kHostsSplitMaxPanes).map(_nameOf));
   }
   final ids = <String>[];
-  final keptByPlan = <String>[];
   for (final host in wanted) {
     final id = sessions.startSession(host);
-    if (id == null) {
-      keptByPlan.add(_nameOf(host));
-      continue;
-    }
     tabs.onSessionCreated(id);
     ids.add(id);
   }
@@ -68,7 +61,7 @@ SelectedHostsOpened openSelectedHosts(WidgetRef ref, List<Connection> hosts, Ope
     ref.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
     ref.read(v3ActiveSessionTabProvider.notifier).state = front;
   }
-  return (opened: ids.length, keptByPlan: keptByPlan, keptByPanes: keptByPanes);
+  return (opened: ids.length, keptByPanes: keptByPanes);
 }
 
 /// [openSelectedHosts] from a click: asks once before any Telnet host (what
@@ -88,20 +81,17 @@ Future<bool> openSelectedHostsFlow(BuildContext context, WidgetRef ref, List<Con
   final l10n = AppLocalizations.of(context)!;
   // Host names in a toast are painted: they go through the host rule.
   String names(List<String> n) => n.map((e) => Redactable.host(e).display).join(', ');
-  final why = [
-    if (result.keptByPanes.isNotEmpty) l10n.hostsSelNotOpenedPanes(names(result.keptByPanes), kHostsSplitMaxPanes),
-    if (result.keptByPlan.isNotEmpty) l10n.hostsSelNotOpenedPlan(names(result.keptByPlan), freeSessionLimit),
-  ];
-  if (why.isNotEmpty) {
-    showTopSnackBar(context, why.join(' '), isWarning: true);
+  if (result.keptByPanes.isNotEmpty) {
+    showTopSnackBar(context, l10n.hostsSelNotOpenedPanes(names(result.keptByPanes), kHostsSplitMaxPanes),
+        isWarning: true);
   }
   return result.opened > 0;
 }
 
 /// Opens [host] as a pane beside the panes of the tab in front (its grid
 /// takes it), or in a tab of its own where no tab is open; a host open
-/// already is moved there, not opened twice. Says why where the plan's
-/// session limit, or the panes a tab holds, keep it from opening.
+/// already is moved there, not opened twice. Says so where the tab holds no
+/// more panes.
 Future<void> openHostInSplit(BuildContext context, WidgetRef ref, Connection host) async {
   final l10n = AppLocalizations.of(context)!;
   if (host.protocol == 'telnet') {
@@ -117,11 +107,6 @@ Future<void> openHostInSplit(BuildContext context, WidgetRef ref, Connection hos
     return;
   }
   final id = ref.read(activeSessionsProvider.notifier).startSession(host);
-  if (id == null) {
-    showTopSnackBar(context, l10n.hostsSelNotOpenedPlan(Redactable.host(_nameOf(host)).display, freeSessionLimit),
-        isWarning: true);
-    return;
-  }
   tabs.onSessionCreated(id);
   if (front != null && tabs.tabContaining(id)?.id != front.id) {
     tabs.moveSessionToTab(id, front.id);
@@ -134,8 +119,8 @@ Future<void> openHostInSplit(BuildContext context, WidgetRef ref, Connection hos
 /// Opens [host] in a pane of its own beside the pane in focus of the tab in
 /// front, to its right or below it ([axis]); where no tab is open, in a tab
 /// of its own. Its pane has a session of its own (a host open already is
-/// opened again: two panes never share one session). Says why where the
-/// plan's session limit, or the panes a tab holds, keep it from opening.
+/// opened again: two panes never share one session). Says so where the tab
+/// holds no more panes.
 Future<void> openHostSplitting(BuildContext context, WidgetRef ref, Connection host, Axis axis) async {
   final l10n = AppLocalizations.of(context)!;
   final state = ref.read(workTabsProvider);
@@ -151,18 +136,11 @@ Future<void> openHostSplitting(BuildContext context, WidgetRef ref, Connection h
     return;
   }
   final sessions = ref.read(activeSessionsProvider.notifier);
-  // Asked before the session is started: one that the plan refuses must not
-  // leave the tabs waiting for a pane that never comes.
-  if (!ref.read(isProProvider) && sessions.occupiedSessionSlots >= freeSessionLimit) {
-    showTopSnackBar(context, l10n.hostsSelNotOpenedPlan(name, freeSessionLimit), isWarning: true);
-    return;
-  }
   final focused = ref.read(focusedPaneProvider);
   final leaves = withoutSftp(front.paneTree)?.allLeaves ?? front.paneTree.allLeaves;
   final target = leaves.where((l) => l.id == focused).firstOrNull ?? leaves.first;
   final tabs = ref.read(workTabsProvider.notifier);
   final id = tabs.startWithoutTab(() => sessions.startSession(host, allowDuplicate: true));
-  if (id == null) return;
   final split = PaneSplit(first: target, second: PaneLeaf.single(sessionId: id), axis: axis);
   tabs.replaceTabTree(front.id, rebalancePaneTree(replacePaneLeaf(front.paneTree, target.id, split), since: front.paneTree));
   tabs.setActiveTab(front.id);
@@ -174,14 +152,6 @@ Future<void> openHostSplitting(BuildContext context, WidgetRef ref, Connection h
 /// open already (a host's "Open in new tab").
 void openHostInNewTab(BuildContext context, WidgetRef ref, Connection host) {
   final id = ref.read(activeSessionsProvider.notifier).startSession(host, allowDuplicate: true);
-  if (id == null) {
-    showTopSnackBar(
-      context,
-      AppLocalizations.of(context)!.hostsSelNotOpenedPlan(Redactable.host(_nameOf(host)).display, freeSessionLimit),
-      isWarning: true,
-    );
-    return;
-  }
   ref.read(workTabsProvider.notifier).onSessionCreated(id);
   ref.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
   ref.read(v3ActiveSessionTabProvider.notifier).state = id;

@@ -122,7 +122,7 @@ void main() {
     }
   }
 
-  Future<String> started() async => sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+  Future<String> started() async => sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
 
   test('a new host whose key is accepted: connected, and the key is known from then on', () async {
     if (!up) return markTestSkipped('no test sshd at $host:$port');

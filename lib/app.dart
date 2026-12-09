@@ -35,6 +35,7 @@ import 'package:zestssh/ui/widgets/idle_lock_watcher.dart';
 import 'package:zestssh/ui/screens/security/lock_curtain.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/tab_focus_traversal.dart';
+import 'package:zestssh/ui/widgets/tap_away_unfocus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/theme/ui_density.dart' show PointerInputTracker;
 import 'package:drift/drift.dart' show TableUpdateQuery;
@@ -136,6 +137,9 @@ import 'package:zestssh/services/profiles/active_profile.dart';
 import 'package:zestssh/services/profiles/keychain.dart' show keychainDenials;
 import 'package:zestssh/services/profiles/profile_manager.dart' show DataElsewhere, DataElsewhereKind;
 import 'package:zestssh/ui/widgets/mac_keychain_notice.dart';
+import 'package:zestssh/services/crash_reports/crash_reports_start.dart';
+import 'package:zestssh/services/crash_reports/phone_crash_records.dart';
+import 'package:zestssh/ui/widgets/crash_reports_view.dart';
 import 'package:zestssh/ui/screens/profile/widgets/older_version_data_dialog.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/ui/screens/profile/widgets/guest_data_question.dart';
@@ -541,6 +545,42 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     }
   }
 
+  /// The crash reports not yet shown, in one notice (crash_reports_view.dart).
+  /// On a phone what the system recorded of the app's crashes is read into
+  /// reports first; on iOS, also when MetricKit hands more over while the app
+  /// runs.
+  Future<void> _tellCrashReports() async {
+    final here = CrashReportsHere.current;
+    if (here == null) return;
+    if (_isMobile) {
+      await importPhoneCrashRecords();
+      if (Platform.isIOS && !_crashRecordsHeard) {
+        _crashRecordsHeard = true;
+        PhoneCrashRecords(here.store, app: here.app, os: here.os).listen(() async {
+          await importPhoneCrashRecords();
+          if (mounted) _showCrashNotice(here);
+        });
+      }
+    }
+    if (mounted) _showCrashNotice(here);
+  }
+
+  bool _crashRecordsHeard = false;
+
+  void _showCrashNotice(CrashReportsHere here) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    tellNewCrashReports(
+      store: here.store,
+      l10n: gl10n,
+      show: (notice) => ref.read(notificationCenterProvider.notifier).show(notice),
+      context: () {
+        final navigator = ref.read(routerProvider).routerDelegate.navigatorKey.currentState;
+        return navigator?.overlay?.context ?? navigator?.context;
+      },
+      actions: CrashReportActions.of(container),
+    );
+  }
+
   /// Asks for the sync password on the account page, or, where that would
   /// open over a dialog or the welcome (a sign-in that is part of joining a
   /// team, or of the first start), says so in a notice with the same way on.
@@ -703,6 +743,9 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     // What the Store copy did about the website copy at its start (one ZestSSH
     // per Windows PC, store_handover_start.dart): said once, when the app is up.
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellStoreHandover());
+    // ZestSSH closed unexpectedly last time: said once, from the local crash
+    // reports marked new (a phone's own records of its crashes read first).
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_tellCrashReports()));
     // macOS did not let ZestSSH read one of its saved keys (3.3.2): said once, with
     // Try again, after which what waited (sync) goes on.
     final denials = keychainDenials;
@@ -1884,9 +1927,8 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     // pointer (lost up across a window drag or monitor sleep) can be cancelled
     // on the next focus-gain - passive, never absorbs input.
     return PointerRecovery.wrap(
-      child: GestureDetector(
-        // Dismiss keyboard when tapping outside text fields (non-terminal)
-        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      // Dismiss keyboard when tapping outside text fields (non-terminal)
+      child: TapAwayUnfocus(
         child: KeyedSubtree(
           key: rebuildKey,
           child: MaterialApp.router(

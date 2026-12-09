@@ -44,7 +44,6 @@ const Color _valueText = Color(0xFFDADADA);
 // ── Feature copy ────────────────────────────────────────────────────
 
 List<String> _squeezedFeatures(AppLocalizations l10n) => [
-  l10n.deskUpgSqueezedFeatureSessions,
   l10n.upgradeFeatureJumpServer,
   l10n.deskUpgSqueezedFeatureAutomation,
   l10n.deskUpgSqueezedFeatureSplit,

@@ -30,18 +30,25 @@ negotiates, where your data goes and what it never sends are all here, and the
 [security whitepaper](https://zestssh.com/whitepaper/whitepaper.pdf) ties each claim it makes to the code that
 does it.
 
-## What is new in 5.0
+## What is new in 5.4
 
-- **Scripting.** Short JavaScript scripts sign in to your saved hosts, run commands and read what they print,
-  without ever seeing your passwords or keys. Before a script runs, ZestSSH shows you what it will do.
-- **AI that asks first.** Bring your own model (Anthropic, OpenAI or a compatible service, with your own key),
-  or, on a computer, connect your own AI app through the app's MCP server. Either way the AI proposes and you decide: it reaches
-  only the hosts you allowed it, and each command waits for your yes before it runs.
-- **ZestSSH Host.** A free download that makes a Windows or Linux computer's screen reachable from ZestSSH
-  through SSH only: no screen port open to the network, unattended for admins or with the person at the machine
-  asked first.
-- **The same app everywhere.** The gaps between computers, phones and tablets are closed: certificates and
-  two-pane files on phones, the phone's keyboard tools on tablets, Google Drive backups on computers.
+- **Several sign-ins on a host.** The host form has one card per sign-in, each with a user and a key or a saved
+  password. The same key can be on a host more than once, so one key signs in to `db-primary` as `deploy` and as
+  `postgres` without being imported twice.
+- **Hosts on chosen networks only.** A host can be set to Only chosen networks: on every other network, and where
+  ZestSSH cannot read which network the device is on, nothing is dialled, not a session, a test, a monitor, a script
+  or a jump through that host. A network can also need all of its rules at once.
+- **What the AI may do, in words.** ZestSSH AI is set to Ask before everything, Read on its own and ask before
+  changes, or Only read, never change. A command it proposes can be run, pasted into the terminal without Enter for
+  you to read and run yourself, or turned down.
+- **Keys that stay on the device** (since 5.3). An SSH key made inside the Secure Enclave of an iPhone, iPad or Mac,
+  or an Android phone's secure hardware, cannot be copied or exported, and the device asks for you each time it
+  signs in.
+- **Free for more** (since 5.2). Sessions are unlimited on every plan, and ZestSSH AI is free with one AI set up:
+  Anthropic, OpenAI, a local model or another compatible service, with your own key.
+- **And since 5.0:** a new tab page on a computer that searches hosts, tabs and workspaces, Ansible inventories in and
+  out, keys in PKCS#8 form, crash reports that stay on your device unless you send them, and a window that opens
+  where you left it.
 
 ## A look
 
@@ -53,12 +60,16 @@ The hosts, addresses and desktops in these pictures are made-up demo data.
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/ai.webp" alt="The AI panel asking before it runs a command"><br><b>AI that asks first</b></td>
+    <td align="center" width="50%"><img src="docs/images/ai.webp" alt="ZestSSH AI asking before it runs a command: Run on web-01, Paste, don't run, or Not now"><br><b>AI that asks first</b></td>
     <td align="center" width="50%"><img src="docs/images/scripts.webp" alt="A script and what it will do, before it runs"><br><b>Scripts</b></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/remote-screen.webp" alt="A remote screen opened through ZestSSH Host in a ZestSSH tab"><br><b>Remote desktops</b></td>
     <td align="center"><img src="docs/images/files.webp" alt="The two-pane SFTP browser"><br><b>Files</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/sign-ins.webp" alt="A host's sign-ins in the host form: one key, signing in as two users"><br><b>Sign-ins on a host</b></td>
+    <td align="center"><img src="docs/images/networks.webp" alt="A host's Networks, set to Only chosen networks: allowed on one, denied on another, through a jump host on a third"><br><b>Chosen networks</b></td>
   </tr>
 </table>
 
@@ -71,10 +82,12 @@ The hosts, addresses and desktops in these pictures are made-up demo data.
 
 | | |
 |---|---|
-| **SSH and terminal** | Ed25519, Ed448, ECDSA and RSA keys, OpenSSH certificates, FIDO2 security keys, the system's agent, agent forwarding, jump hosts, port forwarding, Mosh (built in) and Eternal Terminal, tmux sessions, split panes. |
+| **SSH and terminal** | Ed25519, Ed448, ECDSA and RSA keys (OpenSSH, PuTTY and PKCS#8 files), keys made in the device's secure hardware, OpenSSH certificates, FIDO2 security keys, the system's agent, agent forwarding, several sign-ins on a host, jump hosts, port forwarding, Mosh (built in) and Eternal Terminal, tmux sessions, split panes. |
+| **Networks** | Rules for a host on each network (another address, port, user, key, jump hosts or proxy), and hosts that are reachable only on the networks you chose. |
 | **Files** | SFTP with two panes, FTPS, a text editor, folder sync. |
-| **Remote screens** | VNC and RDP (through an SSH host, directly over TLS, or through an RD Gateway), X programs and the Proxmox console, in the app's own engine (a fork of vnc-rs, and IronRDP). RDP with up to four displays and sound; the clipboard both ways. |
-| **Automation** | Snippets, workflows, scripts in JavaScript, links and Shortcuts, and an MCP server for your own AI apps, each asking before it acts. |
+| **Remote screens** | VNC and RDP (through an SSH host, directly over TLS, or through an RD Gateway), X programs and the Proxmox console, in the app's own engine (a fork of vnc-rs, and IronRDP). RDP with up to four displays and sound; the clipboard both ways. ZestSSH Host, a free install, makes a Windows or Linux computer's screen reachable through SSH only. |
+| **Automation** | Snippets, workflows, scripts in JavaScript and TypeScript, links and Shortcuts. A script shows what it will do before it runs. |
+| **AI** | ZestSSH AI with your own model (Anthropic, OpenAI, a local model or a compatible service), and on a computer an MCP server for your own AI apps. Both reach only the hosts you allowed and ask before they act. |
 | **Local data** | An SQLCipher database (Drift), its key in the system's keystore. |
 | **Sync** | End-to-end encrypted (Argon2id and AES-256-GCM), free through your own storage (WebDAV, S3-compatible storage, Google Drive), or hosted by ZestSSH Cloud. |
 | **Teams** | Shared vaults, roles, team certificates and session sharing, with a ZestSSH Cloud account. |
@@ -131,8 +144,8 @@ and pull request.
 ZestSSH is free to download and use, with no account. Two paid parts help pay for it, each a one-time purchase,
 not a subscription:
 
-- **Squeezed** unlocks more of the app: more sessions at once, custom themes, scripting, the AI features and
-  more.
+- **Squeezed** unlocks more of the app: custom themes, scripting, your own AI apps through the MCP server, saved
+  AI profiles and more.
 - **Juiced** is ZestSSH Cloud hosting your encrypted sync, so you do not need storage of your own.
 
 Sync itself is free: point it at your own WebDAV, S3-compatible storage or Google Drive. The checks that decide

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/services/window_service.dart';
 import 'package:zestssh/ui/widgets/window_bar.dart';
+import 'package:zestssh/ui/widgets/window_drag_area.dart';
 
 /// A computer's window has no frame of the system's, so a screen shown without the
 /// shell had no way to move the window, minimize it or close it, and a locked app
@@ -14,16 +15,29 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final en = lookupAppLocalizations(const Locale('en'));
   final calls = <String>[];
+  final macDragCalls = <String>[];
+  bool macDragResult = true;
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   setUp(() {
     calls.clear();
+    macDragCalls.clear();
+    macDragResult = true;
+    WindowService.fullscreen.value = false;
     messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), (call) async {
       calls.add(call.method);
-      return call.method == 'isMaximized' ? false : null;
+      return (call.method == 'isMaximized' || call.method == 'isFullScreen') ? false : null;
+    });
+    messenger.setMockMethodCallHandler(kMacWindowDragChannel, (call) async {
+      macDragCalls.add(call.method);
+      return macDragResult;
     });
   });
-  tearDown(() => messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), null));
+  tearDown(() {
+    WindowService.fullscreen.value = false;
+    messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), null);
+    messenger.setMockMethodCallHandler(kMacWindowDragChannel, null);
+  });
 
   Future<void> pump(WidgetTester tester, {bool? shown, VoidCallback? onTapBehind}) => tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -119,5 +133,79 @@ void main() {
       window.onWindowClose();
       expect(said, ['second']);
     });
+  });
+
+  group('window drag routing', () {
+    testWidgets('on macOS calls runner channel zestssh/window_drag and not windowManager.startDragging',
+        (tester) async {
+      await pump(tester, shown: true);
+      await tester.pump();
+      calls.clear();
+      macDragCalls.clear();
+
+      await tester.drag(find.byType(WindowDragArea), const Offset(60, 0));
+      await tester.pump();
+
+      expect(macDragCalls, ['startDragging']);
+      expect(calls, isNot(contains('startDragging')));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('on macOS falls back to windowManager.startDragging when runner declines', (tester) async {
+      macDragResult = false;
+      await pump(tester, shown: true);
+      await tester.pump();
+      calls.clear();
+      macDragCalls.clear();
+
+      await tester.drag(find.byType(WindowDragArea), const Offset(60, 0));
+      await tester.pump();
+
+      expect(macDragCalls, ['startDragging']);
+      expect(calls, contains('startDragging'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('on macOS falls back to windowManager.startDragging when runner channel is absent',
+        (tester) async {
+      messenger.setMockMethodCallHandler(
+        kMacWindowDragChannel,
+        (_) async => throw MissingPluginException(),
+      );
+      await pump(tester, shown: true);
+      await tester.pump();
+      calls.clear();
+
+      await tester.drag(find.byType(WindowDragArea), const Offset(60, 0));
+      await tester.pumpAndSettle();
+
+      expect(calls, contains('startDragging'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('on Windows and Linux calls windowManager.startDragging and not the macOS runner channel',
+        (tester) async {
+      await pump(tester, shown: true);
+      await tester.pump();
+      calls.clear();
+      macDragCalls.clear();
+
+      await tester.drag(find.byType(WindowDragArea), const Offset(60, 0));
+      await tester.pumpAndSettle();
+
+      expect(calls, contains('startDragging'));
+      expect(macDragCalls, isEmpty);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows, TargetPlatform.linux}));
+
+    testWidgets('does not start a drag while in full screen', (tester) async {
+      WindowService.fullscreen.value = true;
+      await pump(tester, shown: true);
+      await tester.pump();
+      calls.clear();
+      macDragCalls.clear();
+
+      await tester.drag(find.byType(WindowDragArea), const Offset(60, 0));
+      await tester.pump();
+
+      expect(macDragCalls, isEmpty);
+      expect(calls, isNot(contains('startDragging')));
+    }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.windows, TargetPlatform.linux}));
   });
 }

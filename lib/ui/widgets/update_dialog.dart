@@ -192,6 +192,16 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
       if (end == null) {
         throw const UpdateFailure(ErrorCodes.updateInstallFailed, 'The app has no window to quit from for the update.');
       }
+      // The window shown while it installs (Windows, Update and restart).
+      final l10n = AppLocalizations.of(context)!;
+      final window = UpdateWindowText(
+        from: current,
+        to: prepared.version,
+        checked: l10n.updateWindowChecked,
+        installing: l10n.updateWindowInstalling,
+        opening: l10n.updateWindowOpening,
+        failed: l10n.updateWindowFailed,
+      );
       await markUpdatePending(prefs, prepared, from: current);
       // This quit is the update's own: nothing more goes in as it quits.
       background.handedOver(true);
@@ -200,7 +210,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
         // may first wait for Windows to allow it, and say so); only then
         // does the app quit.
         ended = await end(() async {
-          await updater.launch(prepared, cancel: token, onWaiting: () {
+          await updater.launch(prepared, cancel: token, window: window, onWaiting: () {
             if (mounted) setState(() => _stage = UpdateStage.waitingForWindows);
           });
           if (mounted) setState(() => _stage = UpdateStage.restarting);

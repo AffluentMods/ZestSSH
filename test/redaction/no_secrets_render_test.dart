@@ -273,6 +273,8 @@ void main() {
       'identityEdit': 'form fields hold user-entered text by design',
       'identityEditId': 'form fields hold user-entered text by design',
       'keyGeneration': 'generates keys with the platform crypto plugin',
+      'deviceKeyNew':
+          "makes a key in the device's secure chip (a platform channel); device_key_create_test pumps it; its name uses Redactable and its public line Redactor while recording",
       'terminal': 'live pty; the terminal is documented as unmaskable',
       'settings': 'no fleet values are rendered',
       'securityLock': 'no fleet values are rendered',

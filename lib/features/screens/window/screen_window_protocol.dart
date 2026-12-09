@@ -11,12 +11,33 @@
 // recording mode's masking).
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:zest_native/screen.dart';
 import 'package:zestssh/features/shortcuts/shortcut_key.dart';
 
 /// The payload's `type`, as the editor's windows have "editor".
 const kScreenWindowType = 'screen';
+
+/// A window's payload may say where it will be placed ([left, top, width,
+/// height], logical pixels): where windows are views of the main engine
+/// (Windows), the window is made there and its view at that size, so placing
+/// it sizes nothing again.
+const kOpenFrameKey = 'openFrame';
+
+/// [frame] as [kOpenFrameKey] holds it.
+List<int> openFrameToJson(Rect frame) =>
+    [frame.left.round(), frame.top.round(), frame.width.round(), frame.height.round()];
+
+/// The frame a payload names under [kOpenFrameKey], or null where it names
+/// none (or not four numbers with a size).
+Rect? openFrameOf(Map<String, dynamic> payload) {
+  final f = payload[kOpenFrameKey];
+  if (f is! List || f.length != 4 || f.any((v) => v is! num)) return null;
+  final [x, y, w, h] = [for (final v in f) (v as num).toDouble()];
+  if (w <= 0 || h <= 0) return null;
+  return Rect.fromLTWH(x, y, w, h);
+}
 
 /// Main window to a screen's window: one event of the session, as
 /// [encodeScreenWindowEvent] writes it.

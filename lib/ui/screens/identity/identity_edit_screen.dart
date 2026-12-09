@@ -17,6 +17,8 @@ import 'package:zestssh/features/password_managers/widgets/password_ref_editor.d
 import 'package:zestssh/features/orchards/activity/activity_notes.dart';
 import 'package:zestssh/features/orchards/certs/crate_authorities.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
+import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind;
 import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
@@ -547,8 +549,9 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
 
               // Auth method toggle - segmented pills matching the connection
               // editor's protocol chooser. Not for a key whose secrets are
-              // hidden: nothing about them changes here (3.0).
-              if (!_secretsHidden) ...[
+              // hidden: nothing about them changes here (3.0); nor for a key
+              // in this device's secure chip (5.3), which is that for good.
+              if (!_secretsHidden && _authMethod != AuthMethod.deviceKey) ...[
                 Row(
                   children: [
                     Expanded(
@@ -605,6 +608,12 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
                       : '${l10n.identityTeamCertNote} '
                           '${l10n.identityTeamCertNames(authorityUserNames(authority).join(', '))}',
                   key: const ValueKey('team-certificate-note'),
+                  style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textTertiary),
+                ),
+              if (_authMethod == AuthMethod.deviceKey)
+                Text(
+                  l10n.deviceKeyNote,
+                  key: const ValueKey('device-key-note'),
                   style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textTertiary),
                 ),
 
@@ -718,6 +727,22 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
                       onTap: _makeOnSecurityKey,
                     ),
                   ],
+                  // A key made in this device's secure chip (5.3), where it
+                  // has one: a new key of your own (it goes in no team's
+                  // vault).
+                  if (!isEditing &&
+                      (_saveIn ?? defaultSavePlace(ref)).isPersonal &&
+                      ref.watch(activeSpaceProvider) is! OrchardSpace &&
+                      ref.watch(deviceKeyHardwareProvider).valueOrNull != null) ...[
+                    const SizedBox(height: 8),
+                    _KeyOptionCard(
+                      key: const ValueKey('key-option-device-key'),
+                      icon: LucideIcons.fingerprint,
+                      title: l10n.deviceKeyOption,
+                      subtitle: l10n.deviceKeyOptionDesc,
+                      onTap: _makeOnDevice,
+                    ),
+                  ],
                 ],
               ],
 
@@ -774,7 +799,9 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
               const SizedBox(height: 22),
 
               // ── Unattended runs (edit mode only) ──────────────
-              if (isEditing) ...[
+              // (Never for a key in this device's secure chip: it asks the
+              // person each time.)
+              if (isEditing && _authMethod != AuthMethod.deviceKey) ...[
                 ZestSectionHeader(label: l10n.zestKeysUnattendedSection),
                 _ToggleRow(
                   label: l10n.zestKeysUnattendedSwitch,
@@ -899,6 +926,14 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
   /// what kind is asked first, then the key's own sheet takes over
   /// (FidoSigner). What comes back is the key's file, with nothing secret in
   /// it, kept as any key's is.
+  /// Makes the key in this device's secure chip, with the name and user
+  /// typed here; once made, this editor closes with it (it is saved).
+  Future<void> _makeOnDevice() async {
+    final id = await DeviceKeyScreen.showAdaptive(context,
+        start: (name: _labelController.text, username: _usernameController.text));
+    if (id != null && mounted) _close(id);
+  }
+
   Future<void> _makeOnSecurityKey() async {
     final l10n = AppLocalizations.of(context)!;
     final choice = await showFidoMakeKeyDialog(context);
@@ -1919,7 +1954,7 @@ class _KeySetupDialogState extends State<KeySetupDialog>
 
   Future<void> _importPastedKey() async {
     final l10n = AppLocalizations.of(context)!;
-    final content = _pasteController.text.trim();
+    final content = _pasteController.text.replaceAll('\uFEFF', '').replaceAll('\u00A0', ' ').trim();
     if (content.isEmpty) {
       setState(() => _pasteError = l10n.identityPasteKeyFirst);
       return;

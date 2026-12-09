@@ -21,31 +21,99 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 ///
 /// The in-app AI's questions of one Allow or Deny are answered on its tool cards while its panel is
 /// on screen ([inAppQuestionsShownProvider]); one still open when the last panel goes is put here.
+///
+/// Another AI app's question waits in the AI room (5.2) while one is on screen and ZestSSH's window is
+/// the one in front ([roomQuestionsShownProvider]): the person answers it with Review, in this same
+/// dialog ([reviewMcpRequest]). With the window behind another, or once the last room goes, the
+/// dialog comes up at once, as before.
+///
+/// While the in-app AI's panel is in a window of its own (5.3, [mcpQuestionWindowProvider]), every
+/// question is that window's: one waits in its room while that window is the one in front, and a
+/// dialog comes up there, that window brought forward, never in the main window.
 void answerMcpRequests(WidgetRef ref, BuildContext? Function() navigator) {
+  Future<void> answer(McpRequest request) {
+    final away = ref.read(mcpQuestionWindowProvider);
+    if (away == null) return _answer(navigator(), request);
+    return _answer(away.context(), request, forward: away.forward);
+  }
+
   ref.listen<McpRequest?>(mcpRequestProvider, (_, request) {
     if (request == null || !request.isOpen) return;
     if (inlineQuestion(request) && ref.read(inAppQuestionsShownProvider) > 0) return;
-    unawaited(_answer(navigator(), request));
+    if (roomQuestion(request) && ref.read(roomQuestionsShownProvider) > 0) {
+      final Future<bool> Function() focused =
+          ref.read(mcpQuestionWindowProvider)?.focused ?? ref.read(mcpWindowFocusedProvider);
+      unawaited(() async {
+        if (await focused()) return;
+        if (request.isOpen) await answer(request);
+      }());
+      return;
+    }
+    unawaited(answer(request));
   });
   ref.listen<int>(inAppQuestionsShownProvider, (before, now) {
     if (now > 0 || (before ?? 0) == 0) return;
     final request = ref.read(mcpRequestProvider);
-    if (request != null && request.isOpen && inlineQuestion(request)) unawaited(_answer(navigator(), request));
+    if (request != null && request.isOpen && inlineQuestion(request)) unawaited(answer(request));
+  });
+  ref.listen<int>(roomQuestionsShownProvider, (before, now) {
+    if (now > 0 || (before ?? 0) == 0) return;
+    final request = ref.read(mcpRequestProvider);
+    if (request != null && request.isOpen && roomQuestion(request)) unawaited(answer(request));
   });
 }
 
-Future<void> _answer(BuildContext? context, McpRequest request) async {
+/// The in-app AI's panel's window of its own while it is open (5.3, set by it): where questions are
+/// answered meanwhile ([context]), whether it is the window in front ([focused]), and how it is
+/// brought forward ([forward]).
+typedef McpQuestionWindow = ({
+  BuildContext? Function() context,
+  Future<bool> Function() focused,
+  Future<void> Function() forward,
+});
+
+final mcpQuestionWindowProvider = StateProvider<McpQuestionWindow?>((ref) => null);
+
+/// Whether ZestSSH's window is the one in front (a computer). A phone or tablet, or a window that
+/// cannot say, counts as not: its questions come up as dialogs.
+final mcpWindowFocusedProvider = Provider<Future<bool> Function()>((ref) => () async {
+      if (!isDesktopPlatform) return false;
+      try {
+        return await windowManager.isFocused();
+      } catch (_) {
+        return false;
+      }
+    });
+
+/// Brings ZestSSH's window forward before a question's dialog (a computer): the person is likely in
+/// their AI app's window when it asks. Replaced in tests, where there is no window to bring.
+@visibleForTesting
+Future<void> Function() mcpBringWindowForward = () async {
+  if (!isDesktopPlatform) return;
+  try {
+    await windowManager.show();
+    await windowManager.focus();
+  } catch (_) {}
+};
+
+/// The questions on screen in a dialog now: none is put up twice (Review pressed again, or the last
+/// room closing while its question is in a dialog already).
+final _inDialog = Set<McpRequest>.identity();
+
+/// The AI room's Review: [request] in its dialog, as any question is answered.
+/// The window the room is in is the one the person pressed Review in: nothing is brought forward
+/// (the main window would be, over the AI panel's window of its own).
+Future<void> reviewMcpRequest(BuildContext context, McpRequest request) =>
+    _answer(context, request, forward: () async {});
+
+Future<void> _answer(BuildContext? context, McpRequest request, {Future<void> Function()? forward}) async {
+  if (!_inDialog.add(request)) return;
   try {
     if (context == null || !context.mounted) {
       request.reply(false);
       return;
     }
-    if (isDesktopPlatform) {
-      try {
-        await windowManager.show();
-        await windowManager.focus();
-      } catch (_) {}
-    }
+    await (forward ?? mcpBringWindowForward)();
     if (!context.mounted) {
       request.reply(false);
       return;
@@ -54,6 +122,8 @@ Future<void> _answer(BuildContext? context, McpRequest request) async {
   } catch (e) {
     AppLogger.warning('MCP: a question was not shown (${errorKind(e)})');
     request.reply(false);
+  } finally {
+    _inDialog.remove(request);
   }
 }
 

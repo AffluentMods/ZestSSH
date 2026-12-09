@@ -41,6 +41,162 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "5.4.2",
+    date: "December 2026",
+    tag: "Host form fixes",
+    sections: [
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("A host's Networks: a change made there (a rule's address, port, user, key, jump hosts or proxy, Allow or Deny, Any network or Only chosen networks) turns Save changes on. It stayed off, so the change could be saved only together with a change to another field"),
+        ChangelogNote("A host's Networks shows the rules as they are saved now. The form read a host's rules once for as long as the app ran, so rules saved since on the Networks page, by sync or by the form itself were shown as they had been (a host set to Only chosen networks could say Deny on every network), and saving the form then could write the older rules back over the newer ones. Connecting always followed the saved rules"),
+        ChangelogNote("The host form: Save changes, the unsaved dot and the question about unsaved changes go away again when you put your changes back. They stayed once anything had been touched"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "5.4.1",
+    date: "December 2026",
+    tag: "macOS start fix",
+    sections: [
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("macOS: 5.4.0 closed on its first start, before its window opened. 5.4.0 kept the window hidden until its saved place was put back, and on a first start that ended the app. The window is shown from the start again, as up to 5.3, and moves once to the place you left it. If you are on 5.4.0 on a Mac, install 5.4.1 over it from zestssh.com: your hosts, keys and settings are as they were"),
+        ChangelogNote("On a computer the window is shown whatever goes wrong while its saved size and place are put back: it then opens at its usual size in the middle. And what ZestSSH has to say before it is fully up (a database that does not open, a key macOS does not hand over) is said in a window that is there"),
+        ChangelogNote("Windows: a window you left maximised opens maximised again. 5.4.0 opened it maximised for a moment and then small in the middle"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "5.4.0",
+    date: "December 2026",
+    tag: "Sign-ins and chosen networks",
+    sections: [
+      ChangelogSection(ChangelogCategory.security, [
+        ChangelogNote("Sync with your own storage, on a computer (3.3 to 5.3): after you signed out and in again, or switched accounts, ZestSSH treated ZestSSH Cloud as your storage until it was started again, though you had chosen your own Google Drive, WebDAV or S3. In that time the storage page opened on ZestSSH Cloud and asked for sync to be set up again; for an account with Hosted Sync - Juiced and nothing on ZestSSH Cloud yet, a sync put a copy of your vault there, encrypted with your sync password as every vault is, without asking; and a second sign-out deleted this computer's sync keys for your own storage. What your own storage holds was not changed. Now the storage you chose is read again for whoever signs in, and sync stays on with it. If you sync with your own storage and want a copy on ZestSSH Cloud removed, write to us through Support. Phones and tablets were not affected"),
+        ChangelogNote("Connect as (5.3 and earlier): a session opened as another of a host's accounts, whose connection dropped and whose account was taken off the host in the meantime, was connected again by itself as the host's default user, which can be one with more rights. It is no longer connected again: the session says the sign-in is gone (ZS-1032), Reconnect says the same, and nothing is sent to the host"),
+        ChangelogNote("Networks (5.3 and earlier): a jump host set to Mark unreachable from this network was still dialled when another host went through it, and Test reachability and Test full connection in a host's panel dialled a host that was set to be skipped on the network the device was on. Both now read the host's rule for the network first and dial nothing where it says no, or where the network cannot be read and the host has a rule"),
+      ]),
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Sign-ins on a host: under Sign in, the host editor has one card per sign-in, each with User and With (the key or saved password). The same key can be on a host more than once, so one key signs in to db-primary as deploy and as postgres without being imported twice. The first card is the Default; the others have Use by default and Remove, Add another sign-in adds one, and a line under the cards says what a plain connect does"),
+        ChangelogNote("A user name per host: User on the Default card is the host's own user name. Left empty, the host signs in as its key's user, as before. Typed, the host signs in as that user with whatever key or password it uses, as User does in an ssh config. A network rule's Username still comes before it"),
+        ChangelogNote("Connect as names the user: each entry says who it signs in as, with the key's name beside it, and where a host has other sign-ins Connect says whom it signs in as"),
+        ChangelogNote("Only chosen networks: a host's Networks section has Reachable on, with Any network and Only chosen networks. With Only chosen networks the host is refused on every network you did not set to Allow or Override, a network you add later included, and where ZestSSH cannot read which network the device is on. Nothing is dialled past it: not a session, a test, a monitor, a script or a jump through that host. Every device must be on 5.4 for this to hold: an older version does not know the setting and connects on any network"),
+        ChangelogNote("A network can need all of its rules: a network with two or more rules has Any rule and All rules. With All rules, VPN is up and an IP range together name one VPN among several"),
+        ChangelogNote("What ZestSSH AI may do, in words: the top of the AI panel has Hosts, May and Model. May is one of Ask before everything (as until now), Read on its own, ask before changes (it reads the terminals of its hosts without asking; opening a session, a script's text and every command still ask) and Only read, never change (it never opens a session, runs a command or runs a script). Your AI apps are not affected"),
+        ChangelogNote("Paste, don't run: a question from ZestSSH AI says what is asked (Run this on web-01?), shows the command and the host as they are, and has Run on web-01, Paste, don't run and Not now. Paste, don't run puts the command into that session's terminal without Enter, with the check for dangerous commands of any paste, for you to read, change and run yourself"),
+        ChangelogNote("Keys in PKCS#8 form (BEGIN PRIVATE KEY, what OpenSSL and several password managers write) are read: Ed25519, RSA and ECDSA P-256, P-384 and P-521. An encrypted PKCS#8 key (BEGIN ENCRYPTED PRIVATE KEY) is still not read"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("ZestSSH AI: each thing it did is one line (what it did and how it ended, in words) with its result folded under it. An empty conversation names the host in front, says what May is set to, and shows its starters as buttons; where the terminal in front shows an error, Explain the last error on screen comes first"),
+        ChangelogNote("On a computer ZestSSH opens where you left it: the window's size, its place and whether it was maximised are remembered, on the display it was on. Where that display is gone, or the window would be mostly off screen, it opens centred at its usual size. A full screen window is not opened full screen again"),
+        ChangelogNote("A key pasted with spaces around or inside its lines, non-breaking spaces, a byte order mark, or all on one line is read, and is stored cleaned so an export stays readable by other tools. The same for the lines of a PuTTY key"),
+        ChangelogNote("macOS: a VPN that is down but left its address behind is no longer counted, a split-tunnel or third-party VPN counts as up for VPN is up, and a VPN coming up or going down is noticed when it happens"),
+        ChangelogNote("Import hosts: the file button names the file it reads: Choose an inventory file for Ansible, Choose a file for another app's file, and Choose a CSV file only for a CSV import"),
+        ChangelogNote("Windows crash reports: a crash that jumped to address 0 (a call through an empty function pointer) now lists its caller and the rest of the stack, where such a report had no frames at all, and a report says where the crashing thread was started"),
+        ChangelogNote("Windows crash reports list every other thread's stack as well, as addresses only: a crash on a thread ZestSSH does not own, such as a graphics driver's, is often caused by what another thread did. Like the rest of a report it stays on your device unless you choose Report it"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Windows, AMD graphics cards: ZestSSH could close unexpectedly with a remote screen open or while its window was resized. The crash was inside the graphics driver, on a worker thread the driver starts for itself; ZestSSH now asks the driver to work without those threads. Other graphics cards are not changed. If it still happens on yours, choose Report it so we see the report"),
+        ChangelogNote("macOS: the window could jump while it was dragged by its bar, most on large displays when the pointer moved fast. The drag now starts from the place the mouse went down. This is aimed at that jump and could not be tried on such displays by us: tell us if you still see it"),
+        ChangelogNote("A key that could not be read was taken for one with a passphrase, so ZestSSH asked for a passphrase the key never had. It now says what is wrong: \"This key file is damaged or was changed, so it was not imported.\" or \"This kind of key is not supported.\""),
+        ChangelogNote("A host with a saved key that is damaged now says when it connects that the key cannot be read, where it asked for a passphrase before"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "5.3.0",
+    date: "December 2026",
+    tag: "Keys on this device",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Keys on this device: make an SSH key inside your iPhone's, iPad's or Mac's Secure Enclave, or your Android phone's secure hardware. It never leaves the device and cannot be copied or exported, and the device asks for Face ID, Touch ID, a fingerprint or the passcode every time it signs you in, naming the host. Every OpenSSH server takes it as it is. In Keys, choose On this device's secure chip"),
+        ChangelogNote("A new tab page on a computer: the + after your session tabs opens a search that finds saved hosts, open tabs and workspaces as you type, with your recent hosts, your workspaces and quick actions (new host, local terminal, files, quick connect to user@host:port)"),
+        ChangelogNote("ZestSSH AI in a window of its own on Windows: Pop out in the AI panel's header moves it into a window you can put on another monitor, with the conversation as it was; Dock it back brings it back. The window opens where you left it"),
+        ChangelogNote("Ansible inventories: import hosts and groups from an Ansible inventory (INI or YAML), and export your hosts as one from Settings > Backups and data. No passwords or keys go in or out"),
+        ChangelogNote("On a phone, the More tab has ZestSSH AI, so you can ask it something without opening a terminal first"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("The files screen has an Editor button while files are open in the editor, to go straight back to them"),
+        ChangelogNote("The files dock beside a terminal: the button that gives the files the whole pane stays in one place and only changes its icon, and Move stays where it is"),
+        ChangelogNote("Files dropped into a folder on this computer that tells upper and lower case apart (a case-sensitive folder on Windows, or a Mac disk formatted that way) keep both Makefile and makefile, instead of renaming the second"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Files open in the editor from a host stayed Disconnected and could not be saved or reconnected after you closed the files screen they came from. They reconnect and save again"),
+        ChangelogNote("Editing a file with no known language (a .txt or .env file, for example) no longer runs into an error on every change"),
+        ChangelogNote("On an Android tablet or an iPad, Save transcript, Stop recording and the Save of Copy redacted screenshot now work: they could not save before"),
+        ChangelogNote("Messages to AI apps name the right place for their settings: Settings > AI > AI apps"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "5.2.0",
+    date: "December 2026",
+    tag: "The AI room",
+    sections: [
+      ChangelogSection(ChangelogCategory.security, [
+        ChangelogNote("Files on a phone (5.0 and 5.1): with a host in each of the two panes, Upload pressed in the top pane sent the files you picked to the host in the bottom pane, or to this phone, not to the top pane's host. Upload now always goes into the host whose files you pressed it in"),
+        ChangelogNote("An AI app's question no longer jumps over your work while you are in ZestSSH with the AI panel open: it waits at the top of the panel with who asks, what, on which host and the time left, and Review opens the same question as before, the only place it is answered. With ZestSSH behind another window, or the panel closed, the question comes up at once as before", ChangelogTier.pro),
+        ChangelogNote("ZestSSH AI: code from an answer reaches a terminal only when you press Paste on it, and goes in without the Enter that would run it. A block of more than one line is shown to you first, and the check for dangerous commands applies as to any paste"),
+      ]),
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("ZestSSH AI is free on every plan: set up one AI (Anthropic, OpenAI, a local model or another compatible service, with your own key) and chat with it about your hosts. Saved AI profiles, for keeping more than one AI set up, come with Personal Pro - Squeezed"),
+        ChangelogNote("Sessions are unlimited on every plan: the free plan no longer caps how many sessions, screens and panes are open at once, and Run on hosts, Install key on hosts, Broadcast to hosts and every layout take as many hosts as you like"),
+        ChangelogNote("The AI room: an AI button in the bar at the top (beside Help) and in a phone's terminal bar opens ZestSSH AI. On a computer its panel can be made wider or narrower by its edge, and it takes turns with the Help panel and the setup guide so your terminal keeps its room"),
+        ChangelogNote("The top of the AI panel shows which model answers and which hosts it may use, each one press from its setting. On a computer a second tab, AI apps, shows your AI apps, whether ZestSSH is listening for them and what they did"),
+        ChangelogNote("Answers name the model that wrote them, keep its thinking behind a toggle, and have Copy. While the AI writes a long tool call, the panel says which. A code block has Paste into the host in front"),
+        ChangelogNote("With a host in front, the empty AI panel offers a few questions to start from. Choosing one fills the box and attaches that host, and nothing is sent until you send it"),
+        ChangelogNote("When ZestSSH AI is refused a host you have not let it use, its card offers Let ZestSSH AI use that host: one press adds that host alone"),
+        ChangelogNote("Saved AI profiles: keep up to eight AI set up and switch between them from the AI panel", ChangelogTier.pro),
+        ChangelogNote("Settings > AI is one page on a computer, with AI apps as its second tab. Choose your provider from cards: Anthropic, OpenAI, a local model (Ollama or LM Studio, with their addresses filled in and no key needed) or another compatible service such as OpenRouter. Save key checks the key and loads the models in one go"),
+        ChangelogNote("Focus mode on a computer: Shift+F11 (Ctrl+Cmd+Shift+F on a Mac), the View menu or the palette hides the side panels and docks so the terminal fills the window, and brings back what was open the same way. A file transfer in the files dock keeps going while it is hidden"),
+        ChangelogNote("Session tabs on a computer show the icon of what runs in them when the terminal's title says it clearly: vim, htop, less, tmux, docker, Python, Node, ssh or git. Not in recording mode"),
+        ChangelogNote("Files on a phone are one list the height of the screen, opening on the host you came from. Switch at the top between it, this phone and your other open hosts, each keeping its folder. A tap opens, a long press selects, and the bar at the bottom saves to this phone, shares, copies to another host, changes permissions or deletes; each row's ... has the rest. A tablet in split view gets it too"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("The AI message box is one card: Enter sends on a computer and Shift+Enter starts a new line; on a phone Enter is a new line. A small pill says how much of the conversation's room is used"),
+        ChangelogNote("A compatible AI service's address can be typed with its own API path (for example /v1beta/openai) and is used as typed"),
+        ChangelogNote("Settings > Appearance on a computer: Compact session bar shows the session buttons as icons with tooltips, and Dim inactive panes dims the panes of a split you are not in. Both off until you turn them on"),
+        ChangelogNote("Settings > AI apps: each AI app and the list of what AI apps did are in cards of their own"),
+        ChangelogNote("What AI apps did names the command, host or script an AI app made read only asked for, and says read only refused it", ChangelogTier.pro),
+        ChangelogNote("Settings > AI: the four provider cards sit in one row, or in two rows of two"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Settings: your plan's full name stays on one line beside Plan, and the settings window at its narrowest no longer cuts words in Spanish, Italian and Russian or runs past its edge in French and Portuguese"),
+        ChangelogNote("Settings search on a phone no longer lists Layout on a large screen, a tablet's setting, which opened the language list"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "5.1.0",
+    date: "December 2026",
+    sections: [
+      ChangelogSection(ChangelogCategory.security, [
+        ChangelogNote("AI apps can be made read only: a Read only switch beside each AI app in Settings > AI apps. A read-only app can list your hosts, sessions and scripts and read output and scripts, and is refused anything that types, runs or changes something. Off for every app until you turn it on", ChangelogTier.pro),
+        ChangelogNote("Recording mode hides the name you gave your Personal space, and the name and email on its page. The built-in name Personal is shown as it is"),
+      ]),
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Crash reports that stay on your device: if ZestSSH closes unexpectedly, it says so once at the next start, with View, Copy details, Save file and Report it. A report holds where in the code it happened, never your hosts, sessions or memory, and nothing is sent unless you choose Report it. Settings lists them, with a switch to keep a full crash dump on a computer"),
+        ChangelogNote("Windows: a small window shows what ZestSSH is doing while it starts, only when the start takes more than a moment, and stays up while an update installs after Update and restart, with the installer's progress"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("The update notice has a Details button that opens what changed in the new version"),
+        ChangelogNote("ZestSSH AI: answers are shown as formatted text, with headings, lists and code blocks you can copy. A picture in an answer is never loaded, and a link asks before it opens", ChangelogTier.pro),
+        ChangelogNote("ZestSSH AI: the session you attach stays attached for your next messages, until you untick it or another session comes to the front. A tool's result can be hidden again after you open it", ChangelogTier.pro),
+        ChangelogNote("Remote screens draw a new frame only when something changed, at most once a refresh, and a cursor shape seen before is not made again: less work for the computer while a screen is open"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Windows: a remote screen in a tab took no keyboard input after a click in it (keys reached it only once it was in a window of its own)"),
+        ChangelogNote("Windows: moving a remote screen to a window of its own could crash ZestSSH. The tab now lets the picture go before the window opens, the window is made once at its size, and closing it with its X gives the screen back to its tab at once"),
+        ChangelogNote("Remote Desktop: a Windows Server 2012 PC no longer shows a black screen after signing in"),
+        ChangelogNote("Files: saving a large file over SFTP sends a few parts at a time, where it sent every part at once"),
+        ChangelogNote("Phones: the pricing dialog no longer breaks words in the middle on a narrow screen"),
+        ChangelogNote("Phones: the AI key field and its buttons fit on a narrow screen"),
+        ChangelogNote("ZestSSH AI: no spinning mark under a request that is waiting for your answer"),
+        ChangelogNote("Scripts: the editor no longer lets the system turn quotes and dashes into typographic ones or correct words, which could break a script on a Mac, iPhone or iPad"),
+        ChangelogNote("Phones: with the on-screen keyboard up, a remote screen that fits moves up above the keys, and the mouse pointer stays above them while the picture pans"),
+        ChangelogNote("Windows: the installer and the Store package no longer carry files left over from the build"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.0.0",
     date: "December 2026",
     tag: "Scripts and AI",

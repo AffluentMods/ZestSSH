@@ -147,6 +147,7 @@ String transferWhy(AppLocalizations l10n, TransferRefusal reason, {String? link}
       TransferRefusal.teamKeepsItems => l10n.transferWhyTeamKeeps,
       TransferRefusal.keySecretsHidden => l10n.transferWhySecretsHidden,
       TransferRefusal.keyBelongsToVault => l10n.transferWhyBelongsToVault,
+      TransferRefusal.keyStaysOnDevice => l10n.transferWhyStaysOnDevice,
       TransferRefusal.localShellNotInTeam => l10n.transferWhyLocalShell,
       TransferRefusal.needsItsHost => l10n.transferWhyNeedsHost,
       TransferRefusal.linkFailed => l10n.transferWhyLinkFailed(Redactable.freeText(link ?? '?').display),

@@ -66,15 +66,15 @@ void tellNothingToPaste(BuildContext context) {
 /// ([pasteClipboardIntoTerminal]): also what a phone's keyboard commits from
 /// its clipboard ([TerminalView.onKeyboardPaste]), which is a paste whichever
 /// way it comes.
-Future<void> pasteTextIntoTerminal(
+Future<bool> pasteTextIntoTerminal(
   BuildContext context,
   WidgetRef ref,
   Terminal terminal,
   String raw,
 ) async {
   final text = Terminal.pasteable(raw);
-  if (text.isEmpty) return;
-  if (!context.mounted || !await askBeforeLinesRun(context, terminal, text)) return;
+  if (text.isEmpty) return false;
+  if (!context.mounted || !await askBeforeLinesRun(context, terminal, text)) return false;
 
   // The guard fires only when the protection toggle is on (Settings ->
   // Security). The dialog exposes a "don't ask again" checkbox that flips
@@ -93,11 +93,12 @@ Future<void> pasteTextIntoTerminal(
             .read(settingsUpdaterProvider)
             .setDangerousCommandProtection(false);
       }
-      if (!result.proceed) return;
+      if (!result.proceed) return false;
     }
   }
 
   terminal.paste(text);
+  return true;
 }
 
 /// The keys a terminal keeps for itself, on every terminal one types into (a

@@ -37,6 +37,12 @@ class Networks extends Table {
   /// JSON-encoded list of triggers.
   TextColumn get triggersJson => text().withDefault(const Constant('[]'))();
 
+  /// Whether every trigger must match (AND) rather than any trigger (OR).
+  /// NULL on networks created before schema v67 (reads as false / OR) and left
+  /// out of sync/team records while null. Set to false when switched back from
+  /// AND to OR so the change travels in personal sync. Nullable and additive.
+  BoolColumn get matchAll => boolean().nullable()();
+
   /// True only for the single system Default network.
   BoolColumn get isFallback => boolean().withDefault(const Constant(false))();
 

@@ -12,6 +12,8 @@ abstract final class Routes {
   static const identityEdit = '/identity/edit';
   static const identityEditId = '/identity/edit/:id';
   static const keyGeneration = '/identity/keygen';
+  // A key made in this device's secure chip (5.3).
+  static const deviceKeyNew = '/identity/device-key';
   static const terminal = '/terminal/:sessionId';
   static const settings = '/settings';
   static const securityLock = '/lock';

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart' show Terminal, TerminalView;
 import 'package:zestssh/features/ai/widgets/ai_panel.dart' show AiDock, aiPanelOpenProvider, aiPendingSelectionProvider;
+import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiWindowProvider, aiWindowTakesOpen;
 import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -32,6 +33,9 @@ import 'package:zestssh/features/terminal_windows/move_to_window.dart';
 import 'package:zestssh/features/terminal_windows/terminal_windows.dart' show TerminalWindows, tabMovableToWindow;
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
 import 'package:zestssh/features/shortcuts/shortcut_key.dart';
+import 'package:zestssh/ui/screens/desktop/focus_mode.dart';
+import 'package:zestssh/ui/screens/desktop/new_tab_page.dart';
+import 'package:zestssh/features/hosts/local_terminal.dart' show openLocalTerminal;
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/providers/connection_providers.dart';
@@ -55,9 +59,9 @@ import 'package:zestssh/features/workspaces/widgets/workspace_open_dialog.dart';
 import 'package:zestssh/features/workspaces/workspaces_kept_aside_notice.dart';
 import 'package:zestssh/providers/saved_tab_groups_provider.dart'
     show SavedWorkspacesKeptAside, savedTabGroupsProvider, savedWorkspacesKeptAsideProvider;
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/router/link_pages.dart' show openAutomationTab, openShellSection;
 import 'package:zestssh/features/automation/automation_tab.dart' show AutomationTab;
+import 'package:zestssh/ui/screens/desktop/right_docks.dart';
 import 'package:zestssh/ui/screens/desktop/maximized_panes.dart';
 import 'package:zestssh/ui/screens/editor/editor_workspace.dart';
 import 'package:zestssh/ui/screens/editor/text_editor_screen.dart';
@@ -82,6 +86,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/utils/save_picked_bytes.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/narrow_sidebar.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/host_slide_out_panel.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/connection_editor_dock.dart';
@@ -528,6 +533,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _toggleCommandWindow();
         return true;
       }
+      if (!isTouchLayout &&
+          ref.read(shortcutBindingsProvider).matches(event, ShortcutAction.toggleFocusMode)) {
+        _toggleFocusMode();
+        return true;
+      }
       // A new window, from the terminal too: its default (Cmd+N on a Mac)
       // reaches no shell. (A Mac's menu bar has the key itself.)
       if (!isTouchLayout &&
@@ -593,6 +603,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
     if (bindings.matches(event, ShortcutAction.toggleSidebar)) {
       ref.read(desktopSettingsUpdaterProvider).toggleSidebarCollapsed();
+      return true;
+    }
+    if (!isTouchLayout && bindings.matches(event, ShortcutAction.toggleFocusMode)) {
+      _toggleFocusMode();
       return true;
     }
     if (bindings.matches(event, ShortcutAction.toggleRecordingMode)) {
@@ -877,8 +891,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
     // Each tab with a session for every host in it, opened as it was (signed
     // in as another of its accounts, its files only). A tab whose hosts are
-    // all gone is left out and the tabs after it still open; only the plan's
-    // session limit stops them.
+    // all gone is left out and the tabs after it still open.
     final opened = await openKeptTabs(
       snapshots,
       hostOf: dao.getById,
@@ -887,8 +900,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       seedPaths: ref.read(sftpPanePathsProvider.notifier).seed,
     );
     if (!mounted) return;
-    final freeCapHit = opened.limitReached;
-    for (final (:index, tree: liveTree) in opened.tabs) {
+    for (final (:index, tree: liveTree) in opened) {
       final snap = snapshots[index];
       final firstSid = liveTree.allLeaves.firstWhere((l) => !l.isPlaceholder).sessionIds.first;
       final tabId = workTabsNotifier.createTab(firstSid);
@@ -938,12 +950,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       }
     }
 
-    if (freeCapHit && mounted) {
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!.desktopShellSomeSessionsNotRestored,
-      );
-    }
   }
 
   /// Legacy flat-list restore (no group structure). Kept as a fallback for
@@ -964,10 +970,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final sid = ref
             .read(activeSessionsProvider.notifier)
             .startRestoredSession(match.connection);
-        if (sid == null) {
-          // Free-tier cap hit - stop trying to restore more.
-          break;
-        }
         ref.read(workTabsProvider.notifier).onSessionCreated(sid);
         firstSid ??= sid;
       }
@@ -1068,6 +1070,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // with nothing on screen and looked like a freeze (19 October 2026).
     await runClosingSteps(_closingStep, [
       ClosingStep(l10n.desktopClosingSaving, () async {
+        await WindowService.instance?.saveBoundsNow();
         if (activeCount > 0) await saveOpenTabs(ref, sessions);
         await autoSaveLastSession(ref);
       }, limit: kClosingSaveLimit),
@@ -1448,10 +1451,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       if (next != null) _closeSupportHub();
     });
 
+    // The AI dock and the Help panel or setup guide take turns on the right (5.2).
+    listenRightDocksTakeTurns(ref);
+
     // Speech to text stops when its session leaves the screen (another tab in
     // front, its tab closed, its pane showing another session): its words
     // would go where they are not seen.
-    ref.listen<WorkTabsState>(workTabsProvider, (_, tabs) {
+    ref.listen<WorkTabsState>(workTabsProvider, (prev, tabs) {
+      if (prev?.activeTab != null && tabs.activeTab == null) {
+        exitFocusMode(ref);
+      }
       final dictation = ref.read(dictationProvider);
       final id = dictation.sessionId;
       if (dictation.listening &&
@@ -1789,6 +1798,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // so PillBar's existing API continues to work without modification -
     // it just receives "tabs" instead of "sessions".
     final workTabs = ref.watch(workTabsProvider);
+    final focusMode = ref.watch(focusModeProvider);
     final activeWorkTabId = workTabs.activeTabId;
     final activeSessionId = activeWorkTabId; // alias for legacy code below
     // The Hosts drawer and the icon-only rail answer to this one check, so the
@@ -1827,10 +1837,22 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _editorWorkspace = editorWorkspace;
     final (editorFront, editorFiles, editorUnsaved) =
         ref.watch(editorWorkspaceProvider.select((w) => (w.front, w.length, w.unsaved.length)));
+    // The New tab page (5.3, a computer): a tab of its own after the session tabs while it is open,
+    // in front until another tab, a page or the editor is chosen. Behind the editor when that is.
+    final newTabOpen = ref.watch(newTabOpenProvider);
+    final newTabFront = newTabOpen && ref.watch(newTabFrontProvider) && !editorFront;
+    final coverFront = editorFront || newTabFront;
     ref.listen(workTabsProvider.select((s) => s.activeTabId), (before, now) {
-      if (now != null && now != before) editorWorkspace.front = false;
+      if (now != null && now != before) {
+        editorWorkspace.front = false;
+        ref.read(newTabFrontProvider.notifier).state = false;
+      }
     });
-    ref.listen(activeSidebarNavProvider, (_, __) => editorWorkspace.front = false);
+    ref.listen(activeSidebarNavProvider, (_, _) {
+      editorWorkspace.front = false;
+      ref.read(newTabFrontProvider.notifier).state = false;
+      exitFocusMode(ref);
+    });
 
     // On a phone's or a tablet's large screen (4.0): an app bar
     // with the page's name in place of a computer's title bar; held upright,
@@ -1851,11 +1873,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             // bar has the Hosts pill there, as a computer's.
             pageTitle: _onTouch && !terminalInFront && activeNav == NavSection.hosts ? l10n.narrowSidebarHosts : null,
             activeNav: activeNav,
-            activeSessionId: editorFront ? null : activeWorkTabId,
+            activeSessionId: coverFront ? null : activeWorkTabId,
             terminalShown: activeSessionId != null && terminalShown,
             sessions: tabEntries,
             editorTab: editorFiles == 0 ? null : (files: editorFiles, unsaved: editorUnsaved, front: editorFront),
-            onEditorTab: () => editorWorkspace.front = true,
+            onEditorTab: () {
+              ref.read(newTabFrontProvider.notifier).state = false;
+              editorWorkspace.front = true;
+            },
+            newTab: newTabOpen ? (front: newTabFront) : null,
+            onNewTab: _onTouch ? null : _openNewTab,
+            onNewTabTab: _openNewTab,
+            onNewTabClose: _closeNewTab,
             onEditorClose: () {
               // Its own close, which asks about unsaved changes: in front first.
               editorWorkspace.front = true;
@@ -1866,6 +1895,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             pinnedTabIds: pinnedTabIds,
             onNavChanged: (section) {
               if (section == NavSection.settings) return _openSettingsSection();
+              exitFocusMode(ref);
               _closeSupportHub();
               editorWorkspace.front = false;
               ref.read(activeSidebarNavProvider.notifier).state = section;
@@ -1896,6 +1926,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             onNewSession: () => _showQuickConnect(),
             onCommandPalette: _showCommandPalette,
             onHelp: _openHelp,
+            onAi: _toggleAiPanel,
             onOpenTmux: (id) {
               _closeSupportHub();
               _openTmuxForSession(id);
@@ -2103,7 +2134,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             children: [
               // Layer 2: Narrow sidebar (200px, or a 56px icon-only rail when
               // the user pushes it in or the Hosts drawer is on screen - see
-              // A1).
+              // A1). Unmounted while focus mode is active.
+              if (!focusMode)
               FocusTraversalGroup(
                 child: chrome(MediaQuery.withClampedTextScaling(
                   maxScaleFactor: kDesktopFrameTextScale,
@@ -2122,13 +2154,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     // While Settings is open its gear is the item that is lit.
                     activeSection: ref.watch(settingsPopupOpenProvider)
                         ? NavSection.settings
-                        : (editorFront || (activeSessionId != null && terminalShown))
+                        : (coverFront || (activeSessionId != null && terminalShown))
                             ? null
                             : activeNav,
                     onSectionChanged: (section) {
                       if (section == NavSection.settings) {
                         return _openSettingsSection();
                       }
+                      exitFocusMode(ref);
                       editorWorkspace.front = false;
                       ref.read(activeSidebarNavProvider.notifier).state =
                           section;
@@ -2149,7 +2182,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               // tree on the left, page grid on the right). The drawer's whole
               // purpose is reaching hosts WITHOUT leaving a session, so hiding
               // it on the Hosts page loses nothing.
-              if (hostsDrawerIsShown)
+              if (!focusMode && hostsDrawerIsShown)
                 FocusTraversalGroup(
                   child: HostSlideOutPanel(
                     onConnectTo: _connectTo,
@@ -2200,11 +2233,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       // terminal clicked into before the editor came in front went on
                       // taking every key typed, out of sight.
                       Offstage(
-                        offstage: editorFront,
+                        offstage: coverFront,
                         child: ExcludeFocus(
-                          excluding: editorFront,
+                          excluding: coverFront,
                           child: TickerMode(
-                          enabled: !editorFront,
+                          enabled: !coverFront,
                           child: activeSessionId != null && terminalShown
                       // Session tab selected → terminal area
                       ? DesktopTerminalArea(
@@ -2258,6 +2291,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       ),
                       if (editorFront)
                         const TextEditorScreen.tabs(key: ValueKey('editor-in-shell'), hosted: true),
+                      if (newTabFront)
+                        NewTabPage(
+                          onConnectHost: (host) => _fromNewTab(() => _connectTo(host)),
+                          onSwitchTab: (id) => _fromNewTab(() => _selectTab(id)),
+                          onOpenWorkspace: (id) => _fromNewTab(() => launchWorkspaceFromSurface(context, ref, id)),
+                          onNewHost: () => ConnectionEditScreen.showAdaptive(context),
+                          onLocalTerminal: () => _fromNewTab(_openLocalTerminalTab),
+                          onOpenSftp: () => _fromNewTab(_showSftpServerPicker),
+                          onQuickConnect: (typed) => _fromNewTab(() => _quickConnectUri(typed)),
+                          onClose: _closeNewTab,
+                        ),
                     ],
                   ),
                   ),
@@ -2266,17 +2310,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 ),
               ),
 
-              // The docked Help panel (help/feedback/support spec, section
-              // 2). Unlike the editor it is not tied to a section: it stays
-              // beside whatever the user is looking at, so a bug can be
-              // reproduced on screen while the form is open.
-              _helpDockIfOpen(),
-              // The in-app AI's panel (5.0), beside whatever is on screen as the Help panel is.
-              _aiDockIfOpen(),
-              // The setup guide docks on the right while you work. It was only
-              // ever mounted in the retired Modern layout, so the "Setup guide"
-              // buttons on Automation, Server Monitor and Snippets did nothing.
-              const SetupGuideDock(),
+              // Right docks are unmounted (never Offstage) in focus mode so
+              // mounted counters like inAppQuestionsShownProvider drop to 0 and
+              // incoming MCP/AI questions show their dialog instead of waiting unseen.
+              if (!focusMode) _helpDockIfOpen(),
+              if (!focusMode) _aiDockIfOpen(),
+              if (!focusMode) const SetupGuideDock(),
             ],
           ),
                 ),
@@ -2528,6 +2567,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 shortcut: const SingleActivator(LogicalKeyboardKey.keyF,
                     control: true, meta: true),
                 onSelected: _toggleFullscreen,
+              ),
+              PlatformMenuItem(
+                label: ref.watch(focusModeProvider) ? l10n.focusModeExit : l10n.focusModeEnter,
+                shortcut: const SingleActivator(LogicalKeyboardKey.keyF,
+                    control: true, meta: true, shift: true),
+                onSelected: _outOfHub(_toggleFocusMode),
               ),
               PlatformMenuItem(
                 label: l10n.desktopMenuToggleAlwaysOnTop,
@@ -2889,6 +2934,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _openSettingsSection();
       case ShortcutAction.toggleFullscreen:
         _toggleFullscreen();
+      case ShortcutAction.toggleFocusMode:
+        _toggleFocusMode();
       case ShortcutAction.supportHub:
         _toggleSupportHub();
       case ShortcutAction.lockApp:
@@ -3109,7 +3156,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       await _leaveSupportHub();
       if (!mounted) return;
     }
-    final l10n = AppLocalizations.of(context)!;
     // Warn before cleartext Telnet connections.
     if (item.connection.protocol == 'telnet') {
       if (!await confirmUnencryptedConnection(context)) return;
@@ -3124,14 +3170,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         : console
             ? sessions.startConsole(item.connection)
             : sessions.startSession(item.connection, asAccount: asAccount, usernameOverride: usernameOverride);
-    if (sessionId == null) {
-      if (context.mounted) {
-        showTopSnackBar(context,
-            l10n.desktopShellFreeTierLimit(freeSessionLimit),
-            isError: true);
-      }
-      return;
-    }
+    // (Only a console whose host names no guest opens none.)
+    if (sessionId == null) return;
     ref.read(workTabsProvider.notifier).onSessionCreated(sessionId);
 
     // Switch to sessions view
@@ -3333,6 +3373,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     add(l10n.desktopConnections, l10n.desktopQuickConnect, LucideIcons.zap,
         _showQuickConnect,
         shortcut: accel(ShortcutAction.quickConnect), desc: l10n.paletteDescQuickConnect);
+    // The New tab page (5.3): a computer's, in a tab of its own.
+    if (!_onTouch) {
+      add(l10n.desktopConnections, l10n.newTabTitle, LucideIcons.search, _openNewTab, desc: l10n.newTabPaletteDesc);
+    }
     add(l10n.desktopConnections, l10n.hostsNewHost, LucideIcons.plus,
         () => ConnectionEditScreen.showAdaptive(context),
         shortcut: accel(ShortcutAction.newConnection), desc: l10n.paletteDescNewHost);
@@ -3498,6 +3542,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       add(l10n.desktopCmdCategoryWindow, l10n.desktopShortcutToggleFullscreen,
           LucideIcons.maximize2, _toggleFullscreen,
           shortcut: accel(ShortcutAction.toggleFullscreen), desc: l10n.paletteDescFullscreen);
+      add(
+        l10n.desktopCmdCategoryWindow,
+        ref.read(focusModeProvider) ? l10n.focusModeExit : l10n.focusModeEnter,
+        LucideIcons.maximize2,
+        _toggleFocusMode,
+        shortcut: accel(ShortcutAction.toggleFocusMode),
+        desc: l10n.paletteDescFocusMode,
+      );
       add(l10n.desktopCmdCategoryWindow, l10n.desktopMenuToggleAlwaysOnTop,
           LucideIcons.pin, _toggleAlwaysOnTop, desc: l10n.paletteDescAlwaysOnTop);
       // Another window with tabs of its own, and the tab in front to a
@@ -3983,14 +4035,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final sid = ref
         .read(activeSessionsProvider.notifier)
         .startSession(item.connection);
-    if (sid == null) {
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!.desktopShellFreeTierLimit(freeSessionLimit),
-        isError: true,
-      );
-      return;
-    }
     ref.read(workTabsProvider.notifier).onSessionCreated(sid);
     _pendingSftpAutoOpen = sid;
     // Switch to the new session tab so the user sees the connection progress.
@@ -4010,6 +4054,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final debug = DesktopShell.debugToggleFullscreen;
     if (debug != null) return debug();
     WindowService.instance?.toggleFullscreen();
+  }
+
+  void _toggleFocusMode() {
+    toggleFocusMode(ref);
   }
 
   void _toggleAlwaysOnTop() {
@@ -4167,12 +4215,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       final newSessionId = ref
           .read(workTabsProvider.notifier)
           .startWithoutTab(() => ref.read(activeSessionsProvider.notifier).startLike(sourceSessionId, conn));
-      if (newSessionId == null) {
-        showTopSnackBar(context,
-            l10n.desktopShellFreeTierLimit(freeSessionLimit),
-            isError: true);
-        return;
-      }
       // splitPane returns false if the leaf disappeared between the
       // re-validation above and the actual mutation (extremely tight
       // race, but possible). End the orphan session immediately so
@@ -4520,11 +4562,47 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ref.read(settingsServiceProvider).setTerminalFontSize(newSize);
   }
 
+  // ── The New tab page (5.3) ────────────────────────────────────────
+
+  /// The + after the tabs, and the New tab page's own tab: the page in a tab of its own, in front,
+  /// its search box taking the keyboard.
+  void _openNewTab() {
+    _closeSupportHub();
+    ref.read(editorWorkspaceProvider).front = false;
+    ref.read(newTabOpenProvider.notifier).state = true;
+    ref.read(newTabFrontProvider.notifier).state = true;
+    ref.read(newTabFocusAskProvider.notifier).state++;
+  }
+
+  /// The New tab page closed (Esc, its tab's close): the tab that was in front before shows again,
+  /// its terminal taking the keyboard.
+  void _closeNewTab() {
+    final wasFront = ref.read(newTabFrontProvider);
+    ref.read(newTabOpenProvider.notifier).state = false;
+    ref.read(newTabFrontProvider.notifier).state = false;
+    if (wasFront) ref.read(terminalKeyboardAskProvider.notifier).state++;
+  }
+
+  /// What the New tab page opened takes its place: the page closes, then [open] runs.
+  void _fromNewTab(VoidCallback open) {
+    ref.read(newTabOpenProvider.notifier).state = false;
+    ref.read(newTabFrontProvider.notifier).state = false;
+    open();
+  }
+
+  /// A terminal on this computer in a tab of its own, as the Hosts page's Terminal opens it.
+  void _openLocalTerminalTab() {
+    final sessionId = openLocalTerminal(ref, AppLocalizations.of(context)!);
+    ref.read(workTabsProvider.notifier).onSessionCreated(sessionId);
+    _selectSessionTab(sessionId);
+  }
+
   /// Shows the tab [tabId], as a click on its pill does.
   void _selectTab(String tabId) {
     _closeSupportHub();
-    // The file editor goes behind; its tab in the strip brings it back.
+    // The file editor goes behind; its tab in the strip brings it back. The New tab page too.
     ref.read(editorWorkspaceProvider).front = false;
+    ref.read(newTabFrontProvider.notifier).state = false;
     // Switch the active WorkTab - paneTreeProvider is automatically
     // swapped to that tab's tree by WorkTabsNotifier, which points the
     // terminal area at the tab's first session as well.
@@ -4847,14 +4925,27 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// The AI panel's shortcut and palette entry: opens it, offering what is selected in the terminal
   /// the keyboard is in as an attachment (nothing goes unless the person attaches it), or closes it.
   void _toggleAiPanel() {
-    final open = ref.read(aiPanelOpenProvider);
-    if (!open) {
+    String? selected() {
       final view = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TerminalView>();
       final selection = view?.controller?.selection;
-      if (view != null && selection != null) {
-        final text = view.terminal.buffer.getText(selection);
-        if (text.trim().isNotEmpty) ref.read(aiPendingSelectionProvider.notifier).state = text;
-      }
+      if (view == null || selection == null) return null;
+      final text = view.terminal.buffer.getText(selection);
+      return text.trim().isEmpty ? null : text;
+    }
+
+    // The panel in its window of its own (5.3): that window comes forward, with what is selected
+    // offered there, rather than the dock opening (or closing) to say where it is.
+    if (aiWindowTakesOpen(ref, selection: ref.read(aiWindowProvider) ? selected() : null)) return;
+    // In focus mode an open AI dock is off screen: the button shows it (focus mode ends) rather than
+    // closing what was not seen.
+    if (ref.read(focusModeProvider) && ref.read(aiPanelOpenProvider)) {
+      exitFocusMode(ref);
+      return;
+    }
+    final open = ref.read(aiPanelOpenProvider);
+    if (!open) {
+      final text = selected();
+      if (text != null) ref.read(aiPendingSelectionProvider.notifier).state = text;
     }
     ref.read(aiPanelOpenProvider.notifier).state = !open;
   }
@@ -4998,7 +5089,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         // No Downloads folder known: the dialog opens where the OS chooses.
       }
       if (!mounted) return;
-      final path = await FilePicker.platform.saveFile(
+      // An Android tablet's or an iPad's picker is given the PNG and writes
+      // it itself (5.3: it was given none and refused to open).
+      final path = await savePickedBytes(
+        png,
         dialogTitle: l10n.recModeSaveScreenshotTitle,
         initialDirectory: downloads,
         fileName: 'zestssh-redacted-${stamp.substring(0, 19)}.png',
@@ -5006,7 +5100,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         allowedExtensions: ['png'],
       );
       if (path == null) return; // cancelled
-      await File(path).writeAsBytes(png, flush: true);
       if (!mounted) return;
       // The file name only: a full path carries the OS user name, which
       // recording mode does not mask.

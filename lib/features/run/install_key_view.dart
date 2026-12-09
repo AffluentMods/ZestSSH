@@ -16,7 +16,6 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
@@ -90,9 +89,7 @@ class _InstallKeyDialogState extends ConsumerState<InstallKeyDialog> {
   Widget _setup(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final all = ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[];
-    final isPro = ref.watch(isProProvider);
     final hosts = [for (final c in all) if (_picked.contains(c.connection.id)) c.connection];
-    final overLimit = !isPro && hosts.length > runOnHostsFreeLimit;
     final line = _line;
     final running = ref.watch(installKeyRunProvider)?.running ?? false;
 
@@ -128,13 +125,6 @@ class _InstallKeyDialogState extends ConsumerState<InstallKeyDialog> {
               color: ZestColors.statusWarning,
               text: l10n.zestKeysNoPublicKey,
             )
-          else if (overLimit)
-            _Note(
-              key: const ValueKey('install-limit'),
-              icon: LucideIcons.info,
-              color: ZestColors.statusWarning,
-              text: l10n.runOnHostsLimit(runOnHostsFreeLimit),
-            )
           else if (hosts.isEmpty)
             _Note(
               key: const ValueKey('install-pick'),
@@ -149,7 +139,7 @@ class _InstallKeyDialogState extends ConsumerState<InstallKeyDialog> {
       primaryAction: (
         label: l10n.installKeyRun(hosts.length),
         icon: LucideIcons.upload,
-        onPressed: line != null && hosts.isNotEmpty && !overLimit && !running ? () => _start(hosts, line) : null,
+        onPressed: line != null && hosts.isNotEmpty && !running ? () => _start(hosts, line) : null,
       ),
       secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
     );

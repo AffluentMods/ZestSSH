@@ -396,7 +396,7 @@ WorkspaceMemberHost workspaceMemberForConnection(ConnectionWithDetails cwd) {
     inheritedGroupColor: inheritedGroupColor,
   );
 
-  final user = cwd.identity?.username;
+  final user = cwd.signInUser;
   final address = conn.port == 22 ? conn.host : hostWithPort(conn.host, conn.port);
   final userAt =
       (user != null && user.isNotEmpty) ? '$user@$address' : address;

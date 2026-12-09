@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,7 @@ Connection _conn({
   int port = 22,
   String? identityId,
   String? connectViaId,
+  bool? networksAllowOnly,
 }) {
   // Connection is a Drift-generated DataClass - we can construct it
   // directly without going through a database.
@@ -35,6 +37,7 @@ Connection _conn({
     port: port,
     identityId: identityId,
     connectViaId: connectViaId,
+    networksAllowOnly: networksAllowOnly,
     colorIndex: 0,
     protocol: 'ssh',
     zlibCompression: false,
@@ -116,6 +119,51 @@ HostNetworkOverride _override({
 void main() {
   _teamReachVia();
   group('ConnectionResolver.mergeFromInputs (pure)', () {
+    // A host's own user name (5.4): above its key's, below the rule's.
+    test("a host's own user name stands above its key's, and a rule's above both", () {
+      final network = _net(id: 'work', name: 'Work');
+      final identity = _identity(id: 'id1', username: 'alice');
+      final own = _conn(id: 'h1', identityId: 'id1').copyWith(username: const Value('deploy'));
+
+      final plain = ConnectionResolver.mergeFromInputs(host: own, identity: identity, override: null, network: network);
+      expect(plain.username, 'deploy');
+      expect(plain.ruleUsername, isNull, reason: 'no rule names one');
+
+      final ruled = ConnectionResolver.mergeFromInputs(
+        host: own,
+        identity: identity,
+        override: _override(hostId: 'h1', networkId: 'work', username: 'vpn-user'),
+        network: network,
+      );
+      expect(ruled.username, 'vpn-user');
+      expect(ruled.ruleUsername, 'vpn-user');
+
+      // A rule that names no user leaves the host's own.
+      final portOnly = ConnectionResolver.mergeFromInputs(
+        host: own,
+        identity: identity,
+        override: _override(hostId: 'h1', networkId: 'work', port: 2200),
+        network: network,
+      );
+      expect(portOnly.username, 'deploy');
+      expect(portOnly.ruleUsername, isNull);
+    });
+
+    test("a host with no user name of its own, or one taken away, resolves to its key's as before", () {
+      final network = _net(id: 'work', name: 'Work');
+      final identity = _identity(id: 'id1', username: 'alice');
+      for (final none in [null, '']) {
+        final host = _conn(id: 'h1', identityId: 'id1').copyWith(username: Value(none));
+        final resolved =
+            ConnectionResolver.mergeFromInputs(host: host, identity: identity, override: null, network: network);
+        expect(resolved.username, 'alice');
+        expect(resolved.ruleUsername, isNull);
+      }
+      final keyless =
+          ConnectionResolver.mergeFromInputs(host: _conn(id: 'h1'), identity: null, override: null, network: network);
+      expect(keyless.username, '');
+    });
+
     test('no override → uses base host config', () {
       final host = _conn(
         id: 'h1',
@@ -225,7 +273,9 @@ void main() {
         throwsA(
           isA<HostUnreachableException>()
               .having((e) => e.hostName, 'hostName', 'Production DB')
-              .having((e) => e.networkName, 'networkName', 'Cellular'),
+              .having((e) => e.networkName, 'networkName', 'Cellular')
+              // Set to skip: said as that, not as a network that was not chosen.
+              .having((e) => e.notChosen, 'notChosen', isFalse),
         ),
       );
     });
@@ -618,6 +668,147 @@ void main() {
 
       final resolved = await resolver.resolve('h1');
       expect(resolved.username, 'alice');
+    });
+
+    test(
+        'networksAllowOnly denies unlisted networks and allows only explicit-allow or override rows',
+        () async {
+      final host = _conn(
+        id: 'h1',
+        host: '10.0.0.10',
+        networksAllowOnly: true,
+      );
+      final netAllowed = _net(id: 'vpn-a', name: 'VPN A');
+      final netOverridden = _net(id: 'vpn-b', name: 'VPN B');
+      final netUnlisted = _net(id: 'home', name: 'Home');
+      final netSkipped = _net(id: 'coffee', name: 'Coffee');
+
+      final allowRow = const HostNetworkOverride(
+        id: 'ov1',
+        hostId: 'h1',
+        networkId: 'vpn-a',
+        skipHost: false,
+      );
+      final overrideRow = const HostNetworkOverride(
+        id: 'ov2',
+        hostId: 'h1',
+        networkId: 'vpn-b',
+        address: '10.40.0.10',
+        skipHost: false,
+      );
+      final skipRow = const HostNetworkOverride(
+        id: 'ov3',
+        hostId: 'h1',
+        networkId: 'coffee',
+        skipHost: true,
+      );
+
+      // statusFor reflects reachability across all four cases.
+      expect(
+        ConnectionResolver.statusFor(host: host, override: allowRow),
+        HostNetworkStatus.inherits,
+      );
+      expect(
+        ConnectionResolver.statusFor(host: host, override: overrideRow),
+        HostNetworkStatus.overrides,
+      );
+      expect(
+        ConnectionResolver.statusFor(host: host, override: null),
+        HostNetworkStatus.unreachable,
+      );
+      expect(
+        ConnectionResolver.statusFor(host: host, override: skipRow),
+        HostNetworkStatus.unreachable,
+      );
+
+      ConnectionResolver resolverOn(Network current) => ConnectionResolver(
+            connections: _FakeConnections({'h1': host}),
+            identities: _FakeIdentities(const {}),
+            overrides: _FakeOverridesRepo([allowRow, overrideRow, skipRow]),
+            networks: _FakeNetworkRepo(
+                [netAllowed, netOverridden, netUnlisted, netSkipped]),
+            detector: _FakeDetector(current),
+            manualOverride: ValueNotifier(null),
+          );
+
+      // Allowed with base settings.
+      final rAllowed = await resolverOn(netAllowed).resolve('h1');
+      expect(rAllowed.address, '10.0.0.10');
+
+      // Allowed with override.
+      final rOverridden = await resolverOn(netOverridden).resolve('h1');
+      expect(rOverridden.address, '10.40.0.10');
+
+      // Unlisted network (including future new networks) is denied, and said
+      // as a network that was not chosen.
+      await expectLater(
+        resolverOn(netUnlisted).resolve('h1'),
+        throwsA(isA<HostUnreachableException>().having((e) => e.notChosen, 'notChosen', isTrue)),
+      );
+
+      // Explicit skip is denied, and said as set to skip.
+      await expectLater(
+        resolverOn(netSkipped).resolve('h1'),
+        throwsA(isA<HostUnreachableException>().having((e) => e.notChosen, 'notChosen', isFalse)),
+      );
+    });
+
+    test(
+        'networksAllowOnly host with username and key override on an allowed network resolves identically to today',
+        () async {
+      final host = _conn(
+        id: 'h1',
+        host: '10.0.0.10',
+        identityId: 'k-base',
+        networksAllowOnly: true,
+      ).copyWith(username: const Value('hostuser'));
+      final netVpn = _net(id: 'vpn-a', name: 'VPN A');
+      final overrideRow = const HostNetworkOverride(
+        id: 'ov1',
+        hostId: 'h1',
+        networkId: 'vpn-a',
+        username: 'vpnadmin',
+        identityKeyId: 'k-vpn',
+        skipHost: false,
+      );
+      final resolver = ConnectionResolver(
+        connections: _FakeConnections({'h1': host}),
+        identities: _FakeIdentities({
+          'k-base': _identity(id: 'k-base', username: 'basekey'),
+          'k-vpn': _identity(id: 'k-vpn', username: 'vpnkey'),
+        }),
+        overrides: _FakeOverridesRepo([overrideRow]),
+        networks: _FakeNetworkRepo([netVpn]),
+        detector: _FakeDetector(netVpn),
+        manualOverride: ValueNotifier(null),
+      );
+
+      final resolved = await resolver.resolve('h1');
+      expect(resolved.identityKeyId, 'k-vpn');
+      expect(resolved.ruleUsername, 'vpnadmin');
+      expect(resolved.username, 'vpnadmin');
+
+      // Override with key only (no rule username) still follows host username > key username.
+      final keyOnlyRow = const HostNetworkOverride(
+        id: 'ov2',
+        hostId: 'h1',
+        networkId: 'vpn-a',
+        identityKeyId: 'k-vpn',
+      );
+      final resolverKeyOnly = ConnectionResolver(
+        connections: _FakeConnections({'h1': host}),
+        identities: _FakeIdentities({
+          'k-vpn': _identity(id: 'k-vpn', username: 'vpnkey'),
+        }),
+        overrides: _FakeOverridesRepo([keyOnlyRow]),
+        networks: _FakeNetworkRepo([netVpn]),
+        detector: _FakeDetector(netVpn),
+        manualOverride: ValueNotifier(null),
+      );
+      final resolvedKeyOnly = await resolverKeyOnly.resolve('h1');
+      expect(resolvedKeyOnly.identityKeyId, 'k-vpn');
+      expect(resolvedKeyOnly.ruleUsername, isNull);
+      expect(resolvedKeyOnly.username, 'hostuser');
     });
   });
 }

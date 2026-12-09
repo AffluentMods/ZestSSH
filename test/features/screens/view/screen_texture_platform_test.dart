@@ -508,4 +508,47 @@ void main() {
     }
     debugDefaultTargetPlatformOverride = null;
   });
+
+  // Each time the engine is told, a pixel buffer texture copies the whole picture to the graphics
+  // card (Windows: glTexImage2D of all of it), however little changed.
+  testWidgets('the engine is told of a frame at most once a frame of its own, and never while nothing is new',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    var marks = 0;
+    final texture = EngineScreenTexture.debugOver(ScreenTextureKind.pixelBuffer, textureId: 9, mark: () {
+      marks++;
+      return true;
+    })!;
+    ScreenFrame small(int i) =>
+        ScreenFrame(seq: i + 1, width: 64, height: 32, updates: 1, tiles: [tile(i % 16 * 4, i ~/ 16 % 8 * 4, 4, 4, Colors.red)]);
+
+    // 200 small changes within one frame's time, each put and said to be ready as it comes.
+    for (var i = 0; i < 200; i++) {
+      texture
+        ..put(small(i))
+        ..frameReady();
+    }
+    expect(marks, 1, reason: 'the engine is told once in this frame');
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(marks, 2, reason: 'what came after it is told once, on the next frame');
+
+    // Nothing new: frames go by, a frame is said to be ready, and the engine is told nothing.
+    for (var i = 0; i < 5; i++) {
+      texture.frameReady();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(marks, 2);
+
+    // One change a frame: told once a frame.
+    for (var i = 0; i < 3; i++) {
+      texture
+        ..put(small(i))
+        ..frameReady();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(marks, 5);
+    texture.dispose();
+    await tester.pump();
+    debugDefaultTargetPlatformOverride = null;
+  });
 }

@@ -13,10 +13,8 @@ import 'package:zestssh/features/orchards/widgets/orchard_roles.dart';
 import 'package:zestssh/features/orchards/widgets/orchard_sso_view.dart';
 import 'package:zestssh/features/orchards/widgets/orchard_rules_view.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
-import 'package:zestssh/ui/widgets/redacted_text.dart';
 
 /// The phone's space switcher (3.0): the Home tab's title shows the
 /// space on screen, and tapping it opens [showSpaceSwitcherSheet].
@@ -55,8 +53,8 @@ class MobileSpaceTitle extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  RedactedText(
-                    Redactable.account(name),
+                  SpaceNameText(
+                    name,
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -254,7 +252,7 @@ class _SpaceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
         leading: Icon(icon),
-        title: RedactedText(Redactable.account(title)),
+        title: SpaceNameText(title),
         subtitle: Text(subtitle),
         trailing: selected ? Icon(LucideIcons.check, color: AppColors.accentInk) : null,
         onTap: onTap,

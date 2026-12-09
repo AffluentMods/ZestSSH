@@ -6,6 +6,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenS
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart' show moshSystemClientOffered;
+import 'package:zestssh/ui/widgets/crash_reports_view.dart' show KeepDumpsSwitch, openCrashReports;
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/zest_a11y.dart';
@@ -21,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/theme/ui_density.dart' show UiDensity, setUiDensity, uiDensityProvider;
 import 'package:zestssh/utils/platform_utils.dart' show LargeScreenLayout, isDesktopPlatform, isTouchLayout;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/features/mcp/mcp_service.dart';
 import 'package:zestssh/features/screens/this_pc/this_pc_remote_access_dialog.dart' show showThisPcRemoteAccess;
 import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart';
@@ -146,6 +148,15 @@ enum _SettingsSection {
   final _SettingsGroup group;
 }
 
+/// Whether the AI page has its two tabs (5.2): the in-app AI's and AI apps',
+/// on a computer (the MCP server runs on computers only). [_SettingsSection.ai]
+/// is that second tab, not a page of the list.
+bool get _aiPageHasTabs => _sectionShown(_SettingsSection.ai);
+
+/// Whether [section] is one of the AI page's tabs.
+bool _isAiPage(_SettingsSection section) =>
+    section == _SettingsSection.assistant || section == _SettingsSection.ai;
+
 /// Whether this device's Settings has [section]: Plan where there are plans
 /// to buy, AI apps on a computer (the MCP server runs on computers only).
 bool _sectionShown(_SettingsSection section) => switch (section) {
@@ -168,8 +179,10 @@ List<({String label, String about})> settingsCatalogueRows() {
   ];
 }
 
-String _catalogueLabel(_SettingSearchSpec spec, AppLocalizations en) =>
-    '${_sectionLabel(en, spec.section)} > ${spec.title(en)}';
+String _catalogueLabel(_SettingSearchSpec spec, AppLocalizations en) => spec.section == _SettingsSection.ai
+    // AI apps is the AI page's second tab (5.2).
+    ? '${en.settingsPageAi} > ${en.settingsPageMcp} > ${spec.title(en)}'
+    : '${_sectionLabel(en, spec.section)} > ${spec.title(en)}';
 
 /// The row of Settings whose English "Page > Name" is [label] (any case,
 /// any space around the ">"), or null where Settings has none.
@@ -257,6 +270,8 @@ final _lastSettingsSectionProvider = StateProvider<_SettingsSection>((ref) {
           .where((s) => s.name == kept && _sectionShown(s))
           .firstOrNull ??
       _kMovedSections[kept] ??
+      // AI apps kept where there is no such tab: the AI page.
+      (kept == _SettingsSection.ai.name ? _SettingsSection.assistant : null) ??
       _SettingsSection.general;
 });
 
@@ -267,8 +282,12 @@ final _lastSettingsSectionProvider = StateProvider<_SettingsSection>((ref) {
 const double _kSettingsPopupWidth = 1274;
 const double _kSettingsPopupHeight = 910;
 
-/// The width of the pop-up's list of sections.
-const double _kSettingsNavWidth = 232;
+/// The width of the pop-up's list of sections: 264 where the pop-up has room
+/// (so the full plan name sits on one line beside Plan at normal size), and
+/// 232 in a narrow window (800 wide) so the content pane keeps its room.
+const double _kSettingsNavWidth = 264;
+const double _kSettingsNavNarrowWidth = 232;
+const double _kSettingsWideThreshold = 900;
 
 /// Shows Settings over whatever the app shows. Closing it (the cross, Escape,
 /// a click beside it) asks first where a sub-editor has unsaved changes.
@@ -450,6 +469,7 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
       SettingsJumpTarget.files => _SettingsSection.files,
       SettingsJumpTarget.data => _SettingsSection.data,
       SettingsJumpTarget.ai => _SettingsSection.assistant,
+      SettingsJumpTarget.aiApps => _SettingsSection.ai,
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -763,6 +783,7 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
           ? _dockedEditorFor(dock)
           : _ContentArea(
               section: _section,
+              onSelectSection: _goToSection,
               searchQuery: _searchQuery,
               onSelectSetting: _scrollToSetting,
               scrollController: _scrollController,
@@ -815,13 +836,20 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
         },
         child: Stack(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(width: _kSettingsNavWidth, child: nav),
-                  VerticalDivider(width: 1, thickness: 1, color: AppColors.v3BorderSubtle),
-                  Expanded(child: pane),
-                ],
+              LayoutBuilder(
+                builder: (context, box) {
+                  final navWidth = box.maxWidth >= _kSettingsWideThreshold
+                      ? _kSettingsNavWidth
+                      : _kSettingsNavNarrowWidth;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(width: navWidth, child: nav),
+                      VerticalDivider(width: 1, thickness: 1, color: AppColors.v3BorderSubtle),
+                      Expanded(child: pane),
+                    ],
+                  );
+                },
               ),
               Positioned(
                 top: 8,
@@ -881,6 +909,8 @@ class _SettingsNav extends ConsumerWidget {
       // (No Plan page in a build with no plans to buy, no AI apps page on a
       // phone or tablet.)
       if (!_sectionShown(s)) continue;
+      // AI apps is a tab of the AI page (5.2), not a page of the list.
+      if (s == _SettingsSection.ai) continue;
       if (s.group != group) {
         group = s.group;
         final name = _groupLabel(l10n, s.group);
@@ -897,7 +927,7 @@ class _SettingsNav extends ConsumerWidget {
         icon: s.icon,
         label: _sectionLabel(l10n, s),
         trailing: s == _SettingsSection.plan ? planTag : null,
-        selected: !searching && s == selected,
+        selected: !searching && (s == selected || (_isAiPage(s) && _isAiPage(selected))),
         onTap: () => onSelect(s),
       ));
     }
@@ -1029,12 +1059,14 @@ class _SettingsNavItem extends StatelessWidget {
   /// Quiet words at the right end (Plan's plan).
   final String? trailing;
 
-  /// The most the plan beside Plan takes: the rest is the page's name.
-  static const double _planTagWidth = 112;
-
   @override
   Widget build(BuildContext context) {
     final colour = selected ? AppColors.v3AccentInk : AppColors.v3TextPrimary;
+    final labelStyle = TextStyle(
+      color: colour,
+      fontSize: 13.5,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Semantics(
@@ -1055,35 +1087,48 @@ class _SettingsNavItem extends StatelessWidget {
                   children: [
                     Icon(icon, size: 16, color: selected ? AppColors.v3AccentInk : AppColors.v3TextTertiary),
                     const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: colour,
-                          fontSize: 13.5,
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    if (trailing == null)
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: labelStyle,
+                        ),
+                      )
+                    else ...[
+                      Flexible(
+                        flex: 0,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: labelStyle,
                         ),
                       ),
-                    ),
-                    if (trailing != null) ...[
                       const SizedBox(width: 8),
-                      // A plan's full name: on two lines where the list is
-                      // narrow, never cut (a word longer than the room is
-                      // drawn a little smaller).
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: _planTagWidth),
-                        child: Text(
-                          trailing!,
-                          key: const ValueKey('settings-nav-plan-tag'),
-                          textAlign: TextAlign.end,
-                          style: planWordsFit(
-                            context,
-                            trailing!,
-                            TextStyle(color: AppColors.v3TextSecondary, fontSize: 12),
-                            _planTagWidth,
-                          ),
+                      // A plan's full name on one line beside Plan: uses all remaining
+                      // row width and shrinks cleanly where a translation is longer.
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            final base = TextStyle(color: AppColors.v3TextSecondary, fontSize: 11.5);
+                            return Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Text(
+                                  trailing!,
+                                  key: const ValueKey('settings-nav-plan-tag'),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  textAlign: TextAlign.end,
+                                  style: planLineFit(context, trailing!, base, box.maxWidth),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1332,6 +1377,8 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineCustomTheme, (l) => l.settingsInlineCustomAppThemesDescPro),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineMatchTerminalToApp, (l) => l.settingsInlineMatchTerminalToAppDesc),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsControlSize, (l) => l.settingsControlSizeDesc),
+  _SettingSearchSpec.computerOnly(_SettingsSection.appearance, (l) => l.settingsCompactSessionBar, (l) => l.settingsCompactSessionBarDesc),
+  _SettingSearchSpec.computerOnly(_SettingsSection.appearance, (l) => l.settingsDimInactivePanes, (l) => l.settingsDimInactivePanesDesc),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineDensity, (l) => l.settingsInlineDensityDesc),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineColumns, (l) => l.settingsInlineColumnsDesc),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineAccentRail, (l) => l.settingsInlineAccentRailDesc),
@@ -1402,11 +1449,12 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenGpuDrawing, (l) => l.settingsScreenGpuDrawingDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.screenSystemKeys, (l) => l.screenSystemKeysDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.thisPcLabel, (l) => l.thisPcDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiProfileLabel, (l) => l.aiProfileDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiProviderLabel, (l) => l.aiProviderDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiAddressLabel, (l) => l.aiAddressDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiKeyLabel, (l) => l.aiKeyDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiModelLabel, (l) => l.aiModelDesc),
-  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiTestLabel, (l) => l.aiTestDesc),
+  _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiConnectionLabel, (l) => l.aiConnectionDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiHostsLabel, (l) => l.aiHostsDesc),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpSwitch, (l) => l.mcpSwitchDesc),
   _SettingSearchSpec(_SettingsSection.ai, (l) => l.mcpStatusLabel),
@@ -1433,6 +1481,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.accountExport, (l) => l.accountExportDescAll),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.accountImport, (l) => l.accountImportDesc),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.settingsMobConnectionsAsSshConfig, (l) => l.settingsMobConnectionsAsSshConfigDesc),
+  _SettingSearchSpec.page(_SettingsSection.data, (l) => l.ansibleExportTitle, (l) => l.ansibleExportDesc),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.accountAutoBackups),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.accountClearCache, (l) => l.accountClearCacheHelp),
   _SettingSearchSpec.page(_SettingsSection.data, (l) => l.cloudAccTitle),
@@ -1441,6 +1490,9 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   // About: Copy setup details, for support; the switch of the check for
   // updates, where its row is (a computer that updates from the website).
   _SettingSearchSpec(_SettingsSection.about, (l) => l.setupDetailsTitle, (l) => l.setupDetailsDesc),
+  // The local crash reports (5.1.0), and on Windows the switch for a full dump.
+  _SettingSearchSpec(_SettingsSection.about, (l) => l.crashReportsTitle, (l) => l.crashReportsDesc),
+  _SettingSearchSpec.windowsOnly(_SettingsSection.about, (l) => l.crashReportsKeepDumps, (l) => l.crashReportsKeepDumpsDesc),
   if (UpdateCheckService.manualCheckSupported) ...[
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateCheckAutomatic, (l) => l.updateCheckAutomaticDesc),
     _SettingSearchSpec(_SettingsSection.about, (l) => l.updateAutoInstall, (l) => l.updateAutoInstallDesc),
@@ -1638,9 +1690,61 @@ class _SettingsSearchScope extends InheritedWidget {
       old.section != section; // rowKey + highlighted are stable identities
 }
 
+/// The AI page's two tabs (5.2): ZestSSH's own AI, and the AI apps that use
+/// ZestSSH. Each is a page of its own underneath (search, a jump from
+/// elsewhere and the page kept for next time name the tab).
+class _AiPageTabs extends StatelessWidget {
+  const _AiPageTabs({required this.selected, required this.onSelect});
+
+  final _SettingsSection selected;
+  final ValueChanged<_SettingsSection> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Widget tab(_SettingsSection s, String label) {
+      final on = s == selected;
+      return Semantics(
+        button: true,
+        selected: on,
+        child: InkWell(
+          key: ValueKey('settings-ai-tab-${s.name}'),
+          borderRadius: BorderRadius.circular(6),
+          onTap: on ? null : () => onSelect(s),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+            margin: const EdgeInsets.only(right: 18),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: on ? AppColors.brandOrange : Colors.transparent, width: 2),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                color: on ? AppColors.v3TextPrimary : AppColors.v3TextSecondary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        tab(_SettingsSection.assistant, kInAppAiName),
+        tab(_SettingsSection.ai, l10n.settingsPageMcp),
+      ],
+    );
+  }
+}
+
 class _ContentArea extends ConsumerWidget {
   const _ContentArea({
     required this.section,
+    required this.onSelectSection,
     required this.searchQuery,
     required this.onSelectSetting,
     required this.scrollController,
@@ -1652,6 +1756,10 @@ class _ContentArea extends ConsumerWidget {
 
   /// The section whose rows are shown.
   final _SettingsSection section;
+
+  /// Shows another page (the AI page's tabs go through it, so a tab is kept
+  /// as the page Settings opens on next time).
+  final ValueChanged<_SettingsSection> onSelectSection;
   final String searchQuery;
   final void Function(_SettingSearchEntry) onSelectSetting;
   final ScrollController scrollController;
@@ -1728,7 +1836,10 @@ class _ContentArea extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _SectionHeader(
-              label: _sectionLabel(l10n, section),
+              // (AI apps is the AI page's second tab: the page is AI.)
+              label: section == _SettingsSection.ai && _aiPageHasTabs
+                  ? l10n.settingsPageAi
+                  : _sectionLabel(l10n, section),
               // Sync is the Account page's, backups the Backups and data
               // page's; the themes Appearance's: their guides' "?" by the
               // header.
@@ -1739,6 +1850,12 @@ class _ContentArea extends ConsumerWidget {
                 _ => null,
               },
             ),
+            // The AI page's tabs (5.2): ZestSSH's own AI and AI apps.
+            if (_isAiPage(section) && _aiPageHasTabs)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: _AiPageTabs(selected: section, onSelect: onSelectSection),
+              ),
             if (help.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1962,9 +2079,14 @@ class _ContentArea extends ConsumerWidget {
   /// free plan sees the page with made-up examples and the upgrade.
   List<Widget> _buildAssistant(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    if (!ref.watch(isProProvider)) return const [SizedBox(height: 560, child: AiLockedView())];
     final kind = ref.watch(aiSettingsProvider).kind;
     return [
+      _SettingRow(
+        label: l10n.aiProfileLabel,
+        subtitle: l10n.aiProfileDesc,
+        alwaysShowSubtitle: true,
+        child: const AiProfileBar(),
+      ),
       _SettingRow(
         label: l10n.aiProviderLabel,
         subtitle: l10n.aiProviderDesc,
@@ -1990,9 +2112,9 @@ class _ContentArea extends ConsumerWidget {
         child: const AiModelChooser(),
       ),
       _SettingRow(
-        label: l10n.aiTestLabel,
-        subtitle: l10n.aiTestDesc,
-        child: const AiTestButton(),
+        label: l10n.aiConnectionLabel,
+        subtitle: l10n.aiConnectionDesc,
+        child: const AiConnectionRow(),
       ),
       _SettingRow(
         label: l10n.aiHostsLabel,
@@ -2048,17 +2170,24 @@ class _ContentArea extends ConsumerWidget {
       ),
       // The person's AI apps (5.0, a token per app): each one's token is made here, and the hosts it
       // may reach chosen (5.0, step 5.4): none for a new one until then.
-      _SettingRow(
-        label: l10n.mcpAppsLabel,
-        subtitle: l10n.mcpAppsDesc,
-        alwaysShowSubtitle: true,
-        child: const SizedBox.shrink(),
+      const _SettingDivider(),
+      _SubSectionLabel(label: l10n.mcpAppsLabel, searchAnchor: true),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(
+          l10n.mcpAppsDesc,
+          style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12.5, height: 1.45),
+        ),
       ),
       const McpAppsList(),
-      _SettingRow(
-        label: l10n.mcpActivityLabel,
-        subtitle: l10n.mcpActivityDesc,
-        child: const SizedBox.shrink(),
+      const _SettingDivider(),
+      _SubSectionLabel(label: l10n.mcpActivityLabel, searchAnchor: true),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(
+          l10n.mcpActivityDesc,
+          style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12.5, height: 1.45),
+        ),
       ),
       const McpActivityList(),
     ];
@@ -2133,7 +2262,9 @@ class _ContentArea extends ConsumerWidget {
         label: l10n.settingsPlanYours,
         subtitle: inTeam ? l10n.settingsPlanTeamSeat : null,
         alwaysShowSubtitle: true,
-        child: inTeam ? const SizedBox.shrink() : const PlanChip(key: ValueKey('settings-plan-chip')),
+        child: inTeam
+            ? const SizedBox.shrink()
+            : const PlanChip(key: ValueKey('settings-plan-chip'), fitWords: true),
       ),
       if (!inTeam)
         _SettingRow(
@@ -2993,6 +3124,26 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (d) => setUiDensity(ref, d),
         ),
       ),
+      if (!isTouchLayout) ...[
+        _SettingRow(
+          key: const ValueKey('settings-compact-session-bar'),
+          label: l10n.settingsCompactSessionBar,
+          subtitle: l10n.settingsCompactSessionBarDesc,
+          child: _Toggle(
+            value: ref.watch(compactSessionBarProvider),
+            onChanged: (v) => ref.read(settingsUpdaterProvider).setCompactSessionBar(v),
+          ),
+        ),
+        _SettingRow(
+          key: const ValueKey('settings-dim-inactive-panes'),
+          label: l10n.settingsDimInactivePanes,
+          subtitle: l10n.settingsDimInactivePanesDesc,
+          child: _Toggle(
+            value: ref.watch(dimInactivePanesProvider),
+            onChanged: (v) => ref.read(settingsUpdaterProvider).setDimInactivePanes(v),
+          ),
+        ),
+      ],
       const _SettingDivider(),
       _SubSectionLabel(label: l10n.settingsInlineHostCardsSection),
       ..._buildHostCardSection(context, ref),
@@ -3587,8 +3738,11 @@ class _ContentArea extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 6,
               children: [
                 asyncVersion.when(
                   data: (version) => Text(
@@ -3614,16 +3768,13 @@ class _ContentArea extends ConsumerWidget {
                   ),
                 ),
                 // Which build this is, where it is not the release.
-                if (!zestOfficial) ...[
-                  const SizedBox(width: 8),
+                if (!zestOfficial)
                   Text(
                     zestBuildNameShown != '' ? zestBuildNameShown : l10n.communityBuild,
                     key: const ValueKey('settings-about-build-kind'),
                     style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 13),
                   ),
-                ],
-                const SizedBox(width: 10),
-                const PlanChip(key: ValueKey('about-plan-chip')),
+                const PlanChip(key: ValueKey('about-plan-chip'), fitWords: true),
               ],
             ),
             const SizedBox(height: 10),
@@ -3688,6 +3839,34 @@ class _ContentArea extends ConsumerWidget {
           onPressed: () => copySetupDetails(context, ref),
         ),
       ),
+      // The local crash reports: kept on this device, sent nowhere, shared
+      // only by the person (docs/crash-reports.md).
+      const SizedBox(height: 12),
+      _SettingRow(
+        label: l10n.crashReportsTitle,
+        subtitle: l10n.crashReportsDesc,
+        alwaysShowSubtitle: true,
+        child: _ActionButton(
+          key: const ValueKey('settings-crash-reports'),
+          label: l10n.crashReportsOpen,
+          icon: LucideIcons.fileWarning,
+          onPressed: () => openCrashReports(context, ref),
+        ),
+      ),
+      // A Windows crash can keep a minidump beside its report (off by
+      // default): the threads' stacks, so its words say what that holds.
+      if (defaultTargetPlatform == TargetPlatform.windows) ...[
+        const SizedBox(height: 12),
+        _SettingRow(
+          label: l10n.crashReportsKeepDumps,
+          subtitle: l10n.crashReportsKeepDumpsDesc,
+          alwaysShowSubtitle: true,
+          child: KeepDumpsSwitch(
+            key: const ValueKey('settings-crash-keep-dumps'),
+            builder: (value, onChanged) => _Toggle(value: value, onChanged: onChanged),
+          ),
+        ),
+      ],
       // Whether ZestSSH asks the website for a newer version by itself
       // (3.0, 17 October 2026: the check could be turned off, and no screen
       // had the switch). Only where updates come from the website.
@@ -3861,16 +4040,38 @@ class _SectionHeader extends StatelessWidget {
 /// The one section header on the page: a 2px brand tick, an 11px uppercase
 /// label, a hairline filling the width, and an optional right-aligned action.
 class _SubSectionLabel extends StatelessWidget {
-  const _SubSectionLabel({required this.label});
+  const _SubSectionLabel({required this.label, this.searchAnchor = false});
 
   final String label;
+  final bool searchAnchor;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final header = Padding(
       // The app's section header (it was a look-alike of its own here).
       padding: const EdgeInsets.only(top: 16),
       child: ZestSectionHeader(label: label),
+    );
+    if (!searchAnchor) return header;
+    final scope = _SettingsSearchScope.maybeOf(context);
+    if (scope == null) return header;
+    final id = '${scope.section.name}/$label';
+    return KeyedSubtree(
+      key: scope.rowKey(id),
+      child: ValueListenableBuilder<String?>(
+        valueListenable: scope.highlighted,
+        builder: (context, highlighted, child) => AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          decoration: BoxDecoration(
+            color: highlighted == id
+                ? AppColors.v3AccentPrimary.withValues(alpha: 0.10)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: child,
+        ),
+        child: header,
+      ),
     );
   }
 }

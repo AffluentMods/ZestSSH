@@ -95,10 +95,9 @@ void main() {
     });
     tearDownAll(() => db.close());
 
-    Future<({List<({int index, PaneNode tree})> tabs, bool limitReached})> open(
+    Future<List<({int index, PaneNode tree})>> open(
       List<TabSnapshot> snaps, {
       Set<String> gone = const {},
-      int limit = 100,
       List<(String, String?)>? started,
     }) {
       var n = 0;
@@ -106,7 +105,6 @@ void main() {
         snaps,
         hostOf: (id) async => gone.contains(id) ? null : hosts[id],
         start: (conn, launch) {
-          if (n >= limit) return null;
           started?.add((conn.id, launch?.account));
           return 's-${++n}';
         },
@@ -118,8 +116,7 @@ void main() {
         TabSnapshot(paneTreeOfConnIds: PaneLeaf.single(sessionId: 'c-gone')),
         TabSnapshot(paneTreeOfConnIds: PaneLeaf.single(sessionId: 'c-web')),
       ], gone: {'c-gone'});
-      expect(result.limitReached, isFalse);
-      expect([for (final t in result.tabs) t.index], [1]);
+      expect([for (final t in result) t.index], [1]);
     });
 
     test('a gone host leaves its pane, its split giving the room to the other side', () async {
@@ -132,8 +129,8 @@ void main() {
           ),
         ),
       ], gone: {'c-gone'});
-      expect(result.tabs.single.tree, isA<PaneLeaf>());
-      expect((result.tabs.single.tree as PaneLeaf).sessionIds, ['s-1']);
+      expect(result.single.tree, isA<PaneLeaf>());
+      expect((result.single.tree as PaneLeaf).sessionIds, ['s-1']);
     });
 
     test('an empty place stays, and the tabs after it open', () async {
@@ -148,8 +145,8 @@ void main() {
         TabSnapshot(paneTreeOfConnIds: PaneLeaf.placeholder()),
         TabSnapshot(paneTreeOfConnIds: PaneLeaf.single(sessionId: 'c-db')),
       ]);
-      expect([for (final t in result.tabs) t.index], [0, 2], reason: 'a tab of empty places alone is not opened');
-      expect([for (final l in result.tabs.first.tree.allLeaves) l.isPlaceholder], [true, false]);
+      expect([for (final t in result) t.index], [0, 2], reason: 'a tab of empty places alone is not opened');
+      expect([for (final l in result.first.tree.allLeaves) l.isPlaceholder], [true, false]);
     });
 
     test('each session opens with the account it was kept with', () async {
@@ -163,16 +160,6 @@ void main() {
         ),
       ], started: started);
       expect(started, [('c-db', null), ('c-db', 'read-only')]);
-    });
-
-    test('at the plan\'s session limit nothing more starts, and what opened stays', () async {
-      final result = await open([
-        TabSnapshot(paneTreeOfConnIds: PaneLeaf(sessionIds: ['c-a', 'c-b', 'c-c'])),
-        TabSnapshot(paneTreeOfConnIds: PaneLeaf.single(sessionId: 'c-d')),
-      ], limit: 2);
-      expect(result.limitReached, isTrue);
-      expect(result.tabs, hasLength(1));
-      expect(result.tabs.single.tree.allLeaves.single.sessionIds, ['s-1', 's-2']);
     });
   });
 }

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/orchards/sync/item_store.dart';
 import '../../helpers/orchard_db_fixture.dart';
 
@@ -43,6 +44,10 @@ Future<void> _insertFull(AppDatabase db, String table, String key, int variant) 
       // Logon actions (5.0): a team's wait, type a text or press Enter, never
       // a saved password (OrchardItemStore.write).
       values.add('{"v":1,"steps":[{"kind":"wait","text":"login $variant:","timeout":30}]}');
+    } else if (table == 'connections' && name == 'sign_ins') {
+      // A host's other sign-ins with their users (5.4): a list a record
+      // carries only as one that can be read (OrchardItemStore.write).
+      values.add('[{"key":"key-$variant","user":"user-$variant"}]');
     } else if (table == 'connections' && name == 'shared_pins') {
       // A team's shared SFTP bookmarks (4.0): a list a record carries only
       // as one within its bounds (OrchardItemStore.write).
@@ -191,6 +196,92 @@ void main() {
     host.remove('logon_actions');
     await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600002));
     expect(await kept(), isNull);
+  });
+
+  // 5.4: a team host's own user name is in its record only while it is set,
+  // so a host that never had one is the record a version before it wrote.
+  test("a host record carries the host's user name only while it is set; it arrives, and one that is no user name "
+      'arrives as none', () async {
+    await _insertFull(a, 'connections', 'k-1', 1);
+    Future<String?> kept() async =>
+        (await b.customSelect('SELECT username FROM connections').getSingle()).read<String?>('username');
+    Future<Map> record() async => ((await OrchardItemStore(a).read('host', 'k-1'))!['connections']! as List).single as Map;
+
+    await _applying(a, () => a.customStatement("UPDATE connections SET username = 'deploy'"));
+    var data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    expect(((data['connections']! as List).single as Map)['username'], 'deploy');
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
+    expect(await kept(), 'deploy');
+
+    // Never set: the record has no such key, as one from before the column.
+    await _applying(a, () => a.customStatement('UPDATE connections SET username = NULL'));
+    expect((await record()).containsKey('username'), isFalse);
+    // And a record without it (an older version's too) takes the name away.
+    data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600001));
+    expect(await kept(), isNull);
+
+    // One that is no user name (a line end, too long): dropped, the host kept.
+    final host = (data['connections']! as List).single as Map;
+    for (final (i, bad) in ['deploy\nroot', 'a' * 256].indexed) {
+      host['username'] = 'ops';
+      await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600010 + i * 2));
+      expect(await kept(), 'ops');
+      host['username'] = bad;
+      await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600011 + i * 2));
+      expect(await kept(), isNull, reason: 'refused: ${bad.length} characters');
+    }
+  });
+
+  // 5.4: a team host's other sign-ins with the users they name are in its
+  // record only while it has any, so a host that never had one is the record
+  // a version before them wrote; its other keys travel as they always did.
+  test('a host record carries its sign-ins with their users only while it has any; they arrive with its other '
+      'keys; a list that cannot be read arrives as none, and a key it names that the host has not is no sign-in',
+      () async {
+    await _insertFull(a, 'connections', 'k-1', 1);
+    const three = [HostSignIn('ops', 'postgres'), HostSignIn('build'), HostSignIn('build', 'release')];
+    await _applying(a, () async {
+      await a.customStatement("UPDATE connections SET identity_id = 'ops', username = 'deploy', sign_ins = NULL");
+      await a.customStatement(
+          "INSERT INTO host_accounts (connection_id, identity_id, position) VALUES ('k-1', 'build', 0)");
+    });
+    Future<Map> record() async => ((await OrchardItemStore(a).read('host', 'k-1'))!['connections']! as List).single as Map;
+
+    // Never had one: the record has no such key, and its other keys are the rows they were.
+    final plain = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    expect((await record()).containsKey('sign_ins'), isFalse);
+    expect(plain['host_accounts'], [
+      {'connection_id': 'k-1', 'identity_id': 'build', 'position': 0},
+    ]);
+
+    await _applying(a, () => a.hostAccountsDao.setOtherSignIns('k-1', three));
+    var data = (await OrchardItemStore(a).read('host', 'k-1'))!;
+    expect(((data['connections']! as List).single as Map)['sign_ins'], encodeHostSignIns(three));
+    expect(data['host_accounts'], plain['host_accounts'], reason: 'the other keys are what they were: each once');
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600000));
+    expect(await b.hostAccountsDao.otherSignInsOf('k-1'), three);
+    expect(await b.hostAccountsDao.otherAccountsOf('k-1'), ['build']);
+    expect(await OrchardItemStore(b).read('host', 'k-1'), data, reason: 'and it goes on as it came');
+
+    // A record without the list (an older version's too) leaves the host its other keys, each as its own user.
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: plain, editedAt: 1758585600001));
+    expect(await b.hostAccountsDao.otherSignInsOf('k-1'), const [HostSignIn('build')]);
+
+    // A list that cannot be read: dropped, the host kept.
+    final host = (data['connections']! as List).single as Map;
+    for (final (i, bad) in ['nope', '[{"user":"x"}]', '{"key":"build"}'].indexed) {
+      host['sign_ins'] = bad;
+      await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600010 + i));
+      expect((await b.connectionsDao.getById('k-1'))!.signIns, isNull, reason: bad);
+      expect(await b.hostAccountsDao.otherSignInsOf('k-1'), const [HostSignIn('build')]);
+    }
+
+    // A list that names a key the host's rows do not show gives the host no such key: which keys sign in to
+    // a host is what its rows say (and what a team's rules are checked against).
+    host['sign_ins'] = encodeHostSignIns(const [HostSignIn('other', 'root'), HostSignIn('build', 'release')]);
+    await _applying(b, () => OrchardItemStore(b).write('host', 'k-1', data: data, editedAt: 1758585600020));
+    expect(await b.hostAccountsDao.otherSignInsOf('k-1'), const [HostSignIn('build', 'release')]);
   });
 
   test('a team\'s forward listens on each device as that device says: its address, gateway ports and flags stay there',

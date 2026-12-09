@@ -46,7 +46,7 @@ void main() {
 
   Future<void> open(
     WidgetTester tester, {
-    Size size = const Size(1400, 1100),
+    Size size = const Size(1400, 1250),
     Locale locale = const Locale('en'),
     List<Override> more = const [],
   }) async {
@@ -97,7 +97,7 @@ void main() {
   Finder k(String key) => find.byKey(ValueKey(key));
   const apps = [
     'ssh-config', 'putty', 'mobaxterm', 'securecrt', 'filezilla', 'winscp', 'mremoteng', 'remmina', 'termius', //
-    'csv', 'zest',
+    'ansible', 'csv', 'zest',
   ];
 
   /// The tile of an app ([apps]; PuTTY's as this platform has it).
@@ -185,6 +185,7 @@ void main() {
       ('file-source-filezilla', 'FileZilla', l10n.migrateFileZillaDesc),
       ('file-source-winscp', 'WinSCP', l10n.migrateWinScpDesc),
       ('file-source-termius', 'Termius', l10n.importTermiusDesc),
+      ('file-source-ansible', 'Ansible', l10n.ansibleImpDesc),
       ('file-source-csv', l10n.cloudImpCsv, l10n.cloudImpCsvDesc),
       ('file-source-zest', l10n.cloudImpZest, l10n.cloudImpZestDesc),
       ('file-source-paste', l10n.importPasteTitle, l10n.importPasteDesc),

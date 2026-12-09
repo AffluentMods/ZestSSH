@@ -194,7 +194,7 @@ class CurrentNetworkBanner extends ConsumerWidget {
             value: net.id,
             // Painted: the profile name in its display form.
             label: Redactable.network(net.name).displayIn(ref),
-            detail: summariseTriggers(context, net.triggers, ref: ref),
+            detail: summariseTriggers(context, net.triggers, matchAll: net.matchAll, ref: ref),
             icon: net.icon,
             key: ValueKey('network-override-${net.id}'),
           ),

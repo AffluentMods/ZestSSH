@@ -206,7 +206,7 @@ class _ConnectionPickerDialogState
     Widget rowFor(ConnectionWithDetails c) => HostRow(
           key: ValueKey('host-picker-${c.connection.id}'),
           host: c.connection,
-          user: c.identity?.username,
+          user: c.signInUser,
           group: c.group,
           open: connectedConnectionIds.contains(c.connection.id),
           openLabel: l10n.connectionPickerAlreadyOpen,

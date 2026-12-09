@@ -18,6 +18,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/sync_health_provider.dart';
+import 'package:zestssh/services/crash_reports/crash_reports_start.dart' show CrashReportsHere;
 import 'package:zestssh/services/cloud/cloud_failure.dart';
 import 'package:zestssh/services/sync/sync_failure.dart';
 import 'package:zestssh/services/sync/unread_sync_store.dart';
@@ -83,6 +84,7 @@ import 'package:zestssh/ui/widgets/zest_a11y.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/menu_dots_button.dart' show menuPositionAt;
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
+import 'package:zestssh/ui/screens/settings/ansible_inventory_export.dart' show exportAnsibleInventory;
 import 'package:zestssh/ui/screens/settings/ssh_config_export.dart' show exportSshConfig;
 import 'package:zestssh/ui/screens/profile/master_password_dialog.dart';
 import 'package:zestssh/ui/widgets/profile_avatar.dart';
@@ -809,7 +811,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         // Flexible, with two shares to the name's one: a
                         // plan's full name wraps beside a long account name
                         // instead of running over, its longest word whole.
-                        const Flexible(flex: 2, child: PlanChip(key: ValueKey('account-plan-chip'))),
+                        const Flexible(flex: 2, child: PlanChip(key: ValueKey('account-plan-chip'), fitWords: true)),
                       ],
                     ],
                   ),
@@ -1741,6 +1743,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         _PanelRow(
+          title: l10n.ansibleExportTitle,
+          desc: l10n.ansibleExportDesc,
+          trailing: _NeutralButton(
+            key: const ValueKey('account-export-ansible'),
+            label: l10n.accountExportAction,
+            onTap: () => exportAnsibleInventory(context, ref),
+          ),
+        ),
+        _PanelRow(
           title: l10n.accountAutoBackups,
           desc: lastBackupDesc,
           // Its state as a pill, as Sync's is: green while it runs, grey
@@ -2002,6 +2013,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
     if (confirmed != true) return;
     if (await ref.read(settingsServiceProvider).resetAllToDefaults()) nudgeSyncAfterReset(ref);
+    // Windows' "Keep a full dump with each crash report" is a setting too, kept
+    // as a file the crash handler reads: back to its default, off.
+    CrashReportsHere.current?.store.setKeepDumps(false);
     if (mounted) showTopSnackBar(context, l10n.settingsInlineSettingsResetRestart, width: 360);
   }
 

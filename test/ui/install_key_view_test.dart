@@ -252,14 +252,10 @@ void main() {
     expect(enabled(tester, primary()), isFalse);
   });
 
-  testWidgets('the free plan installs on as many hosts at once as it opens sessions', (tester) async {
-    final hosts = [for (var i = 1; i <= runOnHostsFreeLimit + 1; i++) 'web$i'];
+  testWidgets('the free plan installs on any number of hosts at once', (tester) async {
+    final hosts = [for (var i = 1; i <= 9; i++) 'web$i'];
     await open(tester, hosts: hosts, pro: false);
     await tester.tap(find.byKey(const ValueKey('install-group-none')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('install-limit')), findsOneWidget);
-    expect(enabled(tester, primary()), isFalse);
-    await tester.tap(find.byKey(ValueKey('install-host-${hosts.last}')));
     await tester.pump();
     expect(find.byKey(const ValueKey('install-limit')), findsNothing);
     expect(enabled(tester, primary()), isTrue);

@@ -14,7 +14,6 @@ import 'package:zestssh/features/feedback/feedback_report.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/help_dock_provider.dart' show HubTab;
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimitDesktop, freeSessionLimitMobile;
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/theme/app_colors.dart';
@@ -679,7 +678,7 @@ class _FaqCard extends StatelessWidget {
         _FaqTile(
           icon: LucideIcons.award,
           title: l10n.helpFaqTiersTitle,
-          body: l10n.helpFaqTiersBody(freeSessionLimitDesktop, freeSessionLimitMobile),
+          body: l10n.helpFaqTiersBody,
         ),
       ],
     );

@@ -157,6 +157,9 @@ void main() {
     final files = tester.state(browser());
 
     expect(find.byTooltip(en.sftpDockWhole), findsOneWidget);
+    final wholeAt = tester.getTopLeft(find.byKey(whole));
+    final moveAt = tester.getTopLeft(find.byKey(const ValueKey('sftp-dock-move')));
+    final side = c.read(sftpDockPrefsProvider).side;
     await tester.tap(find.byKey(whole));
     await tester.pump();
     await tester.pump();
@@ -166,14 +169,24 @@ void main() {
     expect(identical(tester.state(terminal(onScreen: false)), pane), isTrue, reason: 'the same terminal, not a new one');
     expect(identical(tester.state(browser()), files), isTrue, reason: 'the same browser');
     expect(find.byKey(const ValueKey('sftp-dock-grip')), findsNothing, reason: 'no edge to drag');
-    expect(find.byKey(const ValueKey('sftp-dock-move')), findsNothing, reason: 'no side to move to');
+    // 5.2.1: nothing jumps. The toggle stays one icon where it was,
+    // and Move stays in its place, greyed, as there is no side to move to.
+    // (The header goes up with the dock as it fills the pane: across, nothing moves.)
+    expect(tester.getTopLeft(find.byKey(whole)).dx, wholeAt.dx, reason: 'the toggle stays where it was');
+    expect(tester.getTopLeft(find.byKey(const ValueKey('sftp-dock-move'))).dx, moveAt.dx, reason: 'Move stays in its place');
+    expect(find.byTooltip(en.sftpDockShowTerminal), findsOneWidget, reason: 'an icon with a tooltip, no label taking room');
+    expect(find.text(en.sftpDockShowTerminal), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sftp-dock-move')));
+    await tester.pump();
+    expect(c.read(sftpDockPrefsProvider).side, side, reason: 'greyed: it moves nothing while the files fill the pane');
+    expect(c.read(sftpDockPrefsProvider).whole, isTrue);
     expect(c.read(sftpDockCoversTerminalsProvider), isTrue, reason: 'the shell is told: no paste by keys behind the dock');
     final dock = tester.getSize(find.byType(SftpDockFrame));
     final area = tester.getSize(find.byType(DesktopTerminalArea));
     expect(dock.width, area.width);
     expect(dock.height, greaterThan(area.height - 120), reason: 'all of the pane under the session bar');
 
-    await tester.tap(find.text(en.sftpDockShowTerminal));
+    await tester.tap(find.byKey(whole));
     await tester.pump();
     await tester.pump();
     expect(c.read(sftpDockPrefsProvider).whole, isFalse);
@@ -207,7 +220,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(
-      tester.getSemantics(find.byKey(whole)),
+      tester.getSemantics(find.bySemanticsLabel(en.sftpDockShowTerminal)),
       matchesSemantics(
         label: en.sftpDockShowTerminal,
         isButton: true,
@@ -279,7 +292,7 @@ void main() {
     expect(terminal(), findsNothing);
     expect(terminal(onScreen: false), findsOneWidget);
     expect(find.byTooltip(en.sftpDockNoRoomBoth), findsOneWidget);
-    await tester.tap(find.text(en.sftpDockShowTerminal));
+    await tester.tap(find.byKey(whole));
     await tester.pump();
     expect(terminal(), findsNothing, reason: 'there is no room to show it in');
     expect(tester.takeException(), isNull);
@@ -307,7 +320,7 @@ void main() {
     expect(terminal(onScreen: false), findsOneWidget);
     final dock = tester.getSize(find.byType(SftpDockFrame));
     expect(dock.height, greaterThan(600));
-    await tester.tap(find.text(en.sftpDockShowTerminal));
+    await tester.tap(find.byKey(whole));
     await tester.pump();
     await tester.pump();
     expect(terminal(), findsOneWidget);

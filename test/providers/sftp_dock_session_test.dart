@@ -81,7 +81,7 @@ void main() {
       shells.add(shell);
       return shell;
     };
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web1'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web1'))!);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'the session');
     return id;
   }

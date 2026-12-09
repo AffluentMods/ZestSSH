@@ -190,6 +190,10 @@ void main() {
       expect(updater.downloads, 1);
       expect(updater.launches, 1);
       expect(ended, [true]);
+      // The window shown while it installs, in the person's language.
+      expect(updater.lastWindow?.installing, en.updateWindowInstalling);
+      expect(updater.lastWindow?.opening, en.updateWindowOpening);
+      expect(updater.lastWindow?.failed, en.updateWindowFailed);
     });
 
     testWidgets('with no session open: no question; download, ready, the installer started, then the app quits',
@@ -577,6 +581,9 @@ class _FakeUpdater extends AppUpdater {
   /// Whether the last update asked for was to open ZestSSH again.
   bool? reopened;
   int launches = 0;
+
+  /// The words for the window shown while the update installs, as last given.
+  UpdateWindowText? lastWindow;
   void Function()? onLaunch;
 
   @override
@@ -615,7 +622,11 @@ class _FakeUpdater extends AppUpdater {
 
   @override
   Future<void> launch(PreparedUpdate prepared,
-      {UpdateCancelToken? cancel, void Function()? onWaiting, Future<void> Function()? beforeStart}) async {
+      {UpdateCancelToken? cancel,
+      void Function()? onWaiting,
+      Future<void> Function()? beforeStart,
+      UpdateWindowText? window}) async {
+    lastWindow = window;
     if (launchFails) throw const UpdateFailure(ErrorCodes.updateInstallFailed, 'The installer could not be started.');
     if (launchWith != null) await launchWith!(cancel, onWaiting);
     launches++;

@@ -26,3 +26,13 @@ external void zestMoshCloseC(int handle);
 
 @Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'zest_mosh_free_bytes', isLeaf: true)
 external void zestMoshFreeBytesC(Pointer<Uint8> data, int len);
+
+/// Nothing calls the session's callback from now on: returns once no call to it is under way
+/// (rust/src/callback.rs), so the callable may then be closed.
+@Native<Void Function(Uint64)>(symbol: 'zest_mosh_release')
+external void zestMoshReleaseC(int handle);
+
+/// A NativeFinalizer's: the isolate that made the session's callback is gone ([token] is its
+/// handle). Nothing calls the callback again, and the session ends.
+@Native<Void Function(Pointer<Void>)>(symbol: 'zest_mosh_forget')
+external void zestMoshForgetC(Pointer<Void> token);

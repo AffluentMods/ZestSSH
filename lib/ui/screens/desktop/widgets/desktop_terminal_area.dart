@@ -22,7 +22,6 @@ import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart';
 import 'package:zestssh/providers/settings_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/sftp_sessions_provider.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -49,13 +48,13 @@ import 'package:zestssh/features/zmodem/zmodem_strip.dart';
 import 'package:zestssh/ui/widgets/connection_lost_view.dart';
 import 'package:zestssh/ui/widgets/desktop_drop_target.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
+import 'package:zestssh/ui/screens/desktop/focus_mode.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/session_chrome.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart' show confirmUnencryptedConnection;
 import 'package:zestssh/ui/screens/desktop/widgets/sftp_dock.dart';
 import 'package:zestssh/ui/widgets/layout_preset_picker.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/inspector_panel.dart';
 import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/ui/widgets/pane_tree_view.dart';
 import 'package:zestssh/ui/widgets/terminal_tab_bar.dart';
@@ -177,6 +176,8 @@ class DesktopTerminalArea extends ConsumerWidget {
     // Where a tab is split, the pane the keyboard goes to: the one in focus,
     // else (a tab just picked) its first that holds a terminal.
     final focusedLeafId = ref.watch(focusedPaneProvider);
+    final dimInactivePanes = ref.watch(dimInactivePanesProvider);
+    final focusMode = ref.watch(focusModeProvider);
     final keyboardLeafId = !isSplitLayout
         ? null
         : focusedLeafId != null && paneTree.findLeaf(focusedLeafId) != null
@@ -468,9 +469,23 @@ class DesktopTerminalArea extends ConsumerWidget {
           // focus used to re-create the subtree and eat the first click on an
           // unfocused pane's controls. The hairline is IgnorePointer, so it
           // never intercepts clicks and never shifts layout.
+          // Non-layout overlay: `child` stays at a fixed Positioned.fill so its
+          // elements and gesture recognizers survive focus changes untouched.
+          // Dimming uses IgnorePointer so the first click both focuses the pane
+          // and reaches the terminal or remote screen inside it.
+          final paneFocused = isFocused || leaf.id == keyboardLeafId;
           return Stack(
             children: [
               Positioned.fill(child: child),
+              if (dimInactivePanes && !paneFocused)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      key: ValueKey('pane-dim-overlay-${leaf.id}'),
+                      color: AppColors.v3Background.withValues(alpha: 0.35),
+                    ),
+                  ),
+                ),
               if (isFocused)
                 Positioned(
                   left: 0,
@@ -673,13 +688,13 @@ class DesktopTerminalArea extends ConsumerWidget {
         Expanded(
           child: sftpLeaf == null
               ? content
-              : _withSftpDock(ref, content, sftpLeaf, activeSessions, sessions),
+              : _withSftpDock(ref, content, sftpLeaf, activeSessions, sessions, focusMode: focusMode),
         ),
         // The command window (5.0), docked under the terminals of the tab in
         // front: what is written there goes to the session in focus, to
         // every terminal of the tab, or further, as it picks. Its choice is
         // the tab's.
-        if (focused != null && ref.watch(commandWindowOpenProvider))
+        if (!focusMode && focused != null && ref.watch(commandWindowOpenProvider))
           CommandWindowPanel(
             key: const ValueKey('command-window'),
             sessionId: focused.key,
@@ -699,7 +714,8 @@ class DesktopTerminalArea extends ConsumerWidget {
     // (Previously each pane rendered its own copy, so a split showed two
     // ~⅓-width panels; this is the F4 de-duplication.)
     // (A remote screen has none of its tools: no snippets, history or look.)
-    if (focused == null ||
+    if (focusMode ||
+        focused == null ||
         !ref.watch(sessionSlidePanelVisibleProvider) ||
         ref.read(activeSessionsProvider.notifier).isScreen(focused.key)) {
       return body;
@@ -738,8 +754,9 @@ class DesktopTerminalArea extends ConsumerWidget {
     Widget terminals,
     PaneLeaf sftpLeaf,
     List<MapEntry<String, SessionState>> activeSessions,
-    Map<String, SessionState> sessions,
-  ) {
+    Map<String, SessionState> sessions, {
+    bool focusMode = false,
+  }) {
     // The side only: a drag of the grip resizes the dock's own box below,
     // not this whole area at every step.
     final chosenSide = ref.watch(sftpDockPrefsProvider.select((p) => p.side));
@@ -800,6 +817,14 @@ class DesktopTerminalArea extends ConsumerWidget {
           onShowSession: (id) => _showSession(ref, id),
         ),
       );
+      if (focusMode) {
+        // Keep the SFTP leaf mounted offstage (no focus, no tickers) so the
+        // live SFTP session and current directory survive focus mode intact.
+        return Stack(fit: StackFit.expand, children: [
+          beside,
+          Offstage(child: ExcludeFocus(child: TickerMode(enabled: false, child: dock))),
+        ]);
+      }
       if (whole) {
         // The terminals stay as they are behind the dock (their sessions
         // run on, their size is the pane's), without the keyboard: nothing
@@ -968,15 +993,6 @@ class _PlaceholderPaneState extends ConsumerState<_PlaceholderPane> {
     final sid = ref
         .read(workTabsProvider.notifier)
         .startWithoutTab(() => ref.read(activeSessionsProvider.notifier).startSession(item.connection));
-    if (sid == null) {
-      showTopSnackBar(
-        context,
-        AppLocalizations.of(context)!
-            .desktopTerminalAreaFreeTierLimit(freeSessionLimit),
-        isError: true,
-      );
-      return;
-    }
     ref
         .read(paneTreeProvider.notifier)
         .fillPlaceholderLeaf(widget.leafId, sid);

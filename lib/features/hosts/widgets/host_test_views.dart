@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/features/hosts/host_tester.dart';
+import 'package:zestssh/features/hosts/sign_in_username.dart';
 import 'package:zestssh/features/hosts/widgets/host_network_overrides_section.dart' show EffectiveTestConfig;
+import 'package:zestssh/features/networks/engine/connection_resolver.dart';
+import 'package:zestssh/features/networks/engine/route_depends_on_network.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/enums.dart';
 import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/network_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -122,14 +128,34 @@ class _HostPanelTestsState extends ConsumerState<HostPanelTests> {
   _Test? _running;
   HostTestResult? _result;
 
-  EffectiveTestConfig get _config {
+  EffectiveTestConfig _baseConfig() {
     final conn = widget.item.connection;
     final via = conn.connectViaId;
     return EffectiveTestConfig(
       host: conn.host,
       port: conn.port,
+      username: hostUsernameOf(conn),
       identityKeyId: conn.identityId,
       jumpChain: via == null ? const <String>[] : <String>[via],
+      proxy: ConnectionResolver.effectiveProxy(conn.proxy, null),
+    );
+  }
+
+  EffectiveTestConfig _configFromResolved(ResolvedConnection resolved) {
+    final conn = widget.item.connection;
+    final baseVia = conn.connectViaId;
+    final sameJump = (baseVia == null && resolved.jumpChain.isEmpty) ||
+        (baseVia != null &&
+            resolved.jumpChain.length == 1 &&
+            resolved.jumpChain.first == baseVia);
+    return EffectiveTestConfig(
+      host: resolved.address,
+      port: resolved.port,
+      username: resolved.ruleUsername ?? hostUsernameOf(conn),
+      identityKeyId: resolved.identityKeyId,
+      jumpChain: resolved.jumpChain,
+      network: sameJump ? null : resolved.network.name,
+      proxy: resolved.proxy,
     );
   }
 
@@ -149,14 +175,59 @@ class _HostPanelTestsState extends ConsumerState<HostPanelTests> {
   }
 
   Future<void> _run(_Test test) async {
+    final conn = widget.item.connection;
+    final label = conn.label.isNotEmpty ? conn.label : conn.host;
+    final l10n = AppLocalizations.of(context)!;
+
+    // Resolve the host's route on the current network first so a host denied
+    // here (skipHost or allow-list mode) never falls through to a direct dial.
+    EffectiveTestConfig cfg;
+    try {
+      final resolved = await ref
+          .read(connectionResolverProvider)
+          .resolve(conn.id)
+          .timeout(const Duration(seconds: 5));
+      cfg = _configFromResolved(resolved);
+    } on HostUnreachableException catch (e) {
+      if (mounted) {
+        setState(() {
+          _result = HostTestResult(
+            success: false,
+            message: e.notChosen
+                ? l10n.connectHostNotOnChosenNetwork(label, e.networkName)
+                : l10n.connectHostSkippedOnNetwork(label, e.networkName),
+          );
+        });
+      }
+      return;
+    } catch (_) {
+      final db = ref.read(databaseProvider);
+      if (await routeDependsOnNetwork(db, conn) == true) {
+        if (mounted) {
+          setState(() {
+            _result = HostTestResult(
+              success: false,
+              message: ErrorCodes.withCode(
+                l10n.connectRouteNotRead(label),
+                ErrorCodes.networkRulesNotRead,
+              ),
+            );
+          });
+        }
+        return;
+      }
+      cfg = _baseConfig();
+    }
+
+    if (!mounted) return;
     void started() => setState(() {
           _running = test;
           _result = null;
         });
     try {
       final result = await switch (test) {
-        _Test.reachability => _tester.reachability(_config, onStarted: started),
-        _Test.full => _tester.fullConnection(_config, onStarted: started),
+        _Test.reachability => _tester.reachability(cfg, onStarted: started),
+        _Test.full => _tester.fullConnection(cfg, onStarted: started),
       };
       if (mounted && result != null) setState(() => _result = result);
     } finally {

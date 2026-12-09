@@ -22,12 +22,10 @@ import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimit;
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestChoice, showZestChoice;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
@@ -209,12 +207,6 @@ Future<void> addScreenForHost(BuildContext context, WidgetRef ref, Connection ho
 /// asked works in.
 void openHostScreenInTab(BuildContext context, WidgetRef ref, ConnectionWithDetails screen, {Space? space}) {
   final id = ref.read(activeSessionsProvider.notifier).startSession(screen.connection, space: space);
-  if (id == null) {
-    final l10n = AppLocalizations.of(context)!;
-    showTopSnackBar(context, l10n.hostsSelNotOpenedPlan(Redactable.host(hostScreenName(screen)).display, freeSessionLimit),
-        isWarning: true);
-    return;
-  }
   ref.read(workTabsProvider.notifier).onSessionCreated(id);
   ref.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
   ref.read(v3ActiveSessionTabProvider.notifier).state = id;

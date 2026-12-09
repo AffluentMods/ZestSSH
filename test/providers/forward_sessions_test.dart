@@ -125,7 +125,7 @@ void main() {
   /// shell open.
   Future<String> connected({String? account, bool beside = false}) async {
     final host = (await tree.connectionsDao.getById('h-web'))!;
-    final id = sessions().startSession(host, allowDuplicate: beside, asAccount: account)!;
+    final id = sessions().startSession(host, allowDuplicate: beside, asAccount: account);
     final server = PlayedServer(line: await place.line(), hostKey: shows);
     await server.greet();
     expect(await PlayedSignIn(ways: ['publickey'], takesKey: true).play(server, over: () => over(id)), isTrue,

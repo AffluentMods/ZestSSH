@@ -132,14 +132,17 @@ String itemNameShown(WidgetRef ref, String kind, String id) {
 }
 
 /// The keys of [ids] that belong to their vault and never leave it (a team
-/// certificate, the key a vault signs certificates with), with why: Move
-/// to... and Copy to... name them and take the rest.
+/// certificate, the key a vault signs certificates with), or to this device
+/// (a key in its secure chip, 5.3), with why: Move to... and Copy to... name
+/// them and take the rest.
 Map<String, TransferRefusal> keysKeptInVault(WidgetRef ref, List<String> ids) {
   final identities = {for (final i in ref.read(identitiesProvider).valueOrNull ?? const <Identity>[]) i.id: i};
   return {
     for (final id in ids)
       if (identities[id] case final identity?)
-        if (identity.authMethod == AuthMethod.teamCertificate.name || authorityOfKey(ref, identity) != null)
+        if (identity.authMethod == AuthMethod.deviceKey.name)
+          id: TransferRefusal.keyStaysOnDevice
+        else if (identity.authMethod == AuthMethod.teamCertificate.name || authorityOfKey(ref, identity) != null)
           id: TransferRefusal.keyBelongsToVault,
   };
 }

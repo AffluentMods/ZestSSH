@@ -327,7 +327,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   // ── Pool builders ───────────────────────────────────────────────
 
   String _userHost(ConnectionWithDetails c) {
-    final u = c.identity?.username;
+    final u = c.signInUser;
     final h = c.connection.host;
     return (u != null && u.isNotEmpty) ? '$u@$h' : h;
   }
@@ -343,7 +343,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       host: c,
       open: open[conn.id] ?? 0,
       title: hostRowName(conn, ref),
-      subtitle: hostRowEndpoint(conn, c.identity?.username, ref),
+      subtitle: hostRowEndpoint(conn, c.signInUser, ref),
       subtitleMono: true,
       time: conn.lastConnected == null ? null : timeAgoShort(l10n, conn.lastConnected!),
       fuzzy: [conn.label, conn.host, _userHost(c)],
@@ -1266,7 +1266,7 @@ class _PaletteResultTile extends StatelessWidget {
         ];
         content = HostRow(
           host: host.connection,
-          user: host.identity?.username,
+          user: host.signInUser,
           group: host.group,
           open: row.open > 0,
           openLabel: _openWords(l10n, row.open),

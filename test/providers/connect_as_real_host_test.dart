@@ -139,7 +139,7 @@ void main() {
       return;
     }
     await start(_OnTheOfficeNetwork(sshHost, sshPort), defaultIdentity: 'id-default');
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!, asAccount: 'id-deploy')!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!, asAccount: 'id-deploy');
     await until(
         () => stateOf(id)?.status == SessionStatus.connected || stateOf(id)?.status == SessionStatus.error, 'the session');
     expect(stateOf(id)?.status, SessionStatus.connected, reason: '${stateOf(id)?.connectionLog}');
@@ -153,7 +153,7 @@ void main() {
       return;
     }
     await start(_AsSaved(), defaultIdentity: 'id-deploy');
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'connected');
     expect(stateOf(id)?.username, user);
     await sessions().endSession(id);

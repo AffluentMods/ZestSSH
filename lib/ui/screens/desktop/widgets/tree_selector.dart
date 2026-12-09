@@ -20,8 +20,6 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/space_menu.dart';
 import 'package:zestssh/ui/screens/profile/account_switch.dart' show confirmAndSignOut;
 import 'package:zestssh/ui/screens/tree/manage_tree_screen.dart';
-import 'package:zestssh/models/redactable.dart';
-import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/providers/profile_providers.dart';
 
 /// Tree selector pill for the pill bar's left zone.
@@ -202,8 +200,8 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  RedactedText(
-                    Redactable.account(widget.spaceName),
+                  SpaceNameText(
+                    widget.spaceName,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -304,8 +302,8 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              RedactedText(
-                Redactable.account(widget.spaceName),
+              SpaceNameText(
+                widget.spaceName,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -461,8 +459,8 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    RedactedText(
-                      Redactable.account(title),
+                    SpaceNameText(
+                      title,
                       style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
                     ),
                     const SizedBox(height: 2),

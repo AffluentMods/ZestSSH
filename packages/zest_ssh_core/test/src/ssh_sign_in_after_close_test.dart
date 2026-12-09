@@ -8,6 +8,7 @@ import 'package:zest_ssh_core/dartssh2.dart';
 import 'package:zest_ssh_core/src/message/msg_service.dart';
 import 'package:zest_ssh_core/src/message/msg_userauth.dart';
 import 'package:zest_ssh_core/src/ssh_hostkey.dart';
+import 'package:zest_ssh_core/src/ssh_userauth.dart';
 
 import 'played_server.dart';
 
@@ -116,6 +117,67 @@ void main() {
         reason: 'a sign-in request went out on a connection that is signed in');
     expect(asked, lessThanOrEqualTo(1), reason: 'the password was asked for again after the sign-in');
     expect(server.client.isClosed, isFalse);
+  });
+
+  test('a password typed after the server moved on to the next sign-in method is not sent', () async {
+    final passwordGate = Completer<String?>();
+    final kbdAsked = Completer<void>();
+    final server = PlayedServer();
+    final client = SSHClient(
+      server.socket,
+      username: 'deploy',
+      algorithms: server.speaks,
+      keepAliveInterval: null,
+      onPasswordRequest: () => passwordGate.future,
+      onUserInfoRequest: (request) async {
+        if (!kbdAsked.isCompleted) kbdAsked.complete();
+        return ['one-time-code'];
+      },
+    );
+    addTearDown(client.close);
+
+    await server.greet();
+    final first = SSH_Message_Userauth_Request.decode(await server.next(SSH_Message_Userauth_Request.messageId));
+    expect(first.methodName, 'none');
+
+    // Server invites password and keyboard-interactive; client starts password prompt and awaits it.
+    server.send([
+      SSH_Message_Userauth_Failure(methodsLeft: const ['password', 'keyboard-interactive']).encode(),
+    ]);
+    await server.settle();
+
+    // While the user is still typing the password, the server moves on to keyboard-interactive.
+    server.send([
+      SSH_Message_Userauth_Failure(methodsLeft: const ['keyboard-interactive']).encode(),
+    ]);
+    final kbdStart = SSH_Message_Userauth_Request.decode(await server.next(SSH_Message_Userauth_Request.messageId));
+    expect(kbdStart.methodName, 'keyboard-interactive');
+
+    // Now the stale password prompt resolves: it must NOT be sent to the server.
+    server.takeSent();
+    passwordGate.complete('stale-password-secret');
+    await server.settle();
+    await server.settle();
+
+    expect(
+      await server.sent(SSH_Message_Userauth_Request.messageId),
+      isFalse,
+      reason: 'a late password must not be sent once auth moved to another method',
+    );
+
+    // Keyboard-interactive still finishes cleanly.
+    server.send([
+      SSH_Message_Userauth_InfoRequest(
+        name: '',
+        instruction: '',
+        lang: '',
+        prompts: [SSHUserInfoPrompt('Code: ', true)],
+      ).encode(),
+    ]);
+    await kbdAsked.future.timeout(PlayedServer.patience);
+    await server.next(SSH_Message_Userauth_InfoResponse.messageId);
+    server.send([SSH_Message_Userauth_Success().encode()]);
+    await client.authenticated.timeout(PlayedServer.patience);
   });
 }
 

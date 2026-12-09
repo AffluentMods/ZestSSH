@@ -36,6 +36,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::callback::Family;
+
 /// What Rust tells Dart, through the callback's `kind`.
 pub mod event {
     /// Terminal output for the session's terminal: `data` (free with `zest_mosh_free_bytes`).
@@ -60,12 +62,13 @@ pub mod event {
 
 /// The callback into Dart: (session, kind, a, data, len). `data` (when not null) is the
 /// library's, freed by Dart with `zest_mosh_free_bytes(data, len)` once read.
-pub type Callback = extern "C" fn(u64, u32, i64, *mut u8, usize);
+pub type Callback = crate::callback::Callback;
 
+/// Calls Dart from the session's thread, through the session's guarded callback
+/// (crate::callback): nothing once it was released.
 #[derive(Clone, Copy)]
 pub struct Notifier {
     pub handle: u64,
-    pub callback: Callback,
 }
 
 /// The most of a session's host output handed to Dart and not freed yet. Each instruction is
@@ -94,6 +97,13 @@ pub fn outstanding(handle: u64) -> usize {
 }
 
 impl Notifier {
+    /// Session [handle]'s, calling [callback] until it is released.
+    pub fn new(handle: u64, callback: Callback) -> Self {
+        crate::callback::set(Family::Mosh, handle, callback);
+        Self { handle }
+    }
+
+    /// Hands [bytes] to Dart, which frees them (freed here where the callback was released).
     pub fn bytes(&self, kind: u32, a: i64, bytes: Vec<u8>) {
         let len = bytes.len();
         let ptr = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
@@ -102,7 +112,10 @@ impl Notifier {
             map.buffers.insert(ptr as usize, (self.handle, len));
             *map.by_session.entry(self.handle).or_insert(0) += len;
         }
-        (self.callback)(self.handle, kind, a, ptr, len);
+        if !crate::callback::call(Family::Mosh, self.handle, kind, a, ptr, len) {
+            // SAFETY: made just above, and handed to no one; its count goes with it.
+            unsafe { free_bytes(ptr, len) };
+        }
     }
 
     pub fn json(&self, kind: u32, value: serde_json::Value) {
@@ -184,12 +197,19 @@ pub fn open(request_json: &str, callback: Callback) -> Result<u64, String> {
     // The parse error never repeats the text (it holds the key).
     let request: OpenRequest = serde_json::from_str(request_json).map_err(|e| format!("request: line {} column {}", e.line(), e.column()))?;
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-    let notifier = Notifier { handle, callback };
+    let notifier = Notifier::new(handle, callback);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name(format!("zest-mosh-{handle}"))
-        .spawn(move || client::run(request, rx, notifier))
-        .map_err(|e| format!("thread: {e}"))?;
+        .spawn(move || {
+            client::run(request, rx, notifier);
+            // CLOSED was the session's last callback: nothing of it calls Dart again.
+            release(handle);
+        })
+        .map_err(|e| {
+            release(handle);
+            format!("thread: {e}")
+        })?;
     held(sessions()).insert(handle, Arc::new(Handle { tx }));
     Ok(handle)
 }
@@ -207,9 +227,22 @@ pub fn resize(h: u64, cols: u16, rows: u16) {
 }
 
 /// Ends a session: returns at once; its thread tells the server and closes within about two
-/// seconds, CLOSED last (keep the callback until then).
+/// seconds, CLOSED last (keep the callback until then, or [release] it).
 pub fn close(h: u64) {
     if let Some(s) = held(sessions()).remove(&h) {
         let _ = s.tx.send(Command::Close);
     }
+}
+
+/// Dart is done with session [h]'s callback: nothing calls it from now on. Returns once no call
+/// to it is under way. Twice is once.
+pub fn release(h: u64) {
+    crate::callback::clear(Family::Mosh, h);
+}
+
+/// The isolate that made session [h]'s callback is gone: nothing calls it again, and the session
+/// ends.
+pub fn forget(h: u64) {
+    release(h);
+    close(h);
 }

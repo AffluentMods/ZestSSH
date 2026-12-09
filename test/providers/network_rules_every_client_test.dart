@@ -178,7 +178,7 @@ void main() {
       ));
 
   Future<String> opened(String hostId) async =>
-      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: true)!;
+      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: true);
 
   Future<void> quiet() => Future<void>.delayed(const Duration(milliseconds: 200));
 

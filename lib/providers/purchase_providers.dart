@@ -428,21 +428,8 @@ class CloudSyncStatusNotifier extends StateNotifier<bool> {
 
 // ── Free tier limits ─────────────────────────────────────────────
 
-/// The free tier's sessions open at once on a computer (Windows, macOS,
-/// Linux). Every string that names the limit takes it as a placeholder, so
-/// a change is made here and nowhere else.
-const freeSessionLimitDesktop = 5;
-
-/// The free tier's sessions open at once on a phone; tablets and Chromebooks
-/// count as phones.
-const freeSessionLimitMobile = 3;
-
-/// Maximum number of concurrent active sessions on the free tier.
-///
-/// Free users can save unlimited connections but only have a limited
-/// number of sessions open at the same time: terminals, files-only
-/// sessions and remote screen tabs (4.0) each take one.
-final int freeSessionLimit = isDesktopPlatform ? freeSessionLimitDesktop : freeSessionLimitMobile;
+// Sessions open at once are unlimited on every plan (5.2): there is no
+// session limit to check, here or anywhere.
 
 /// Maximum number of free terminal themes.
 const freeThemeLimit = 3;

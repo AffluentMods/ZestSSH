@@ -36,10 +36,12 @@ void main(List<String> args) async {
     final crateDir = Directory.fromUri(crate).path;
     // The caller's environment without what would move the build off the pinned toolchain, then
     // the build's own (found in a review before 4.0).
+    final objcopy = code.targetOS == OS.linux ? _findObjcopy() : null;
     final environment = cargoEnvironment(Platform.environment, {
       ..._androidEnvironment(code, triple),
       ..._appleEnvironment(code),
       ..._pathRemaps(crateDir),
+      ...symbolsEnvironment(code.targetOS, objcopy: objcopy != null),
     });
     _checkPinnedToolchain(cargo, crate, crateDir, environment);
     final result = await Process.run(
@@ -66,9 +68,12 @@ void main(List<String> args) async {
         '${result.stdout}\n${result.stderr}',
       );
     }
-    final library = targetDir.resolve('$triple/release/${code.targetOS.libraryFileName(_crate, linkMode)}');
+    var library = targetDir.resolve('$triple/release/${code.targetOS.libraryFileName(_crate, linkMode)}');
     if (!File.fromUri(library).existsSync()) {
       throw StateError('cargo built $_crate for $triple, but ${library.toFilePath()} is not there');
+    }
+    if (objcopy != null && linkMode is DynamicLoadingBundled) {
+      library = await _splitLinuxDebug(objcopy, library);
     }
     output.assets.code.add(CodeAsset(package: input.packageName, name: _assetName, linkMode: linkMode, file: library));
     // Built again when the crate, its lock file, its toolchain or any of its sources change, the
@@ -126,6 +131,51 @@ String _rustTarget(CodeConfig code) => switch ((code.targetOS, code.targetArchit
     'and to hook/build.dart',
   ),
 };
+
+/// Symbols for crash reports (docs/crash-reports.md at the top of the repository), kept with a
+/// release and never shipped: line tables for the release build (function names and lines; the
+/// code is the same), and where they go. Windows: not stripped, so the linker writes
+/// zest_native.pdb beside the library in cargo's folder (the library names only the file:
+/// rustc passes /PDBALTPATH:%_PDB%), and only the .dll is handed to the build. Linux, where
+/// objcopy is there ([objcopy]): built with the symbols, then split by [_splitLinuxDebug] into
+/// libzest_native.so.debug, kept in cargo's folder, and a stripped copy, which ships. macOS: rustc
+/// writes libzest_native.dylib.dSYM beside the library before stripping it. Elsewhere (Android,
+/// iOS, Linux without objcopy): as before, stripped, no symbols.
+Map<String, String> symbolsEnvironment(OS os, {required bool objcopy}) => switch (os) {
+  OS.windows => const {'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only', 'CARGO_PROFILE_RELEASE_STRIP': 'none'},
+  OS.linux when objcopy => const {
+    'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only',
+    'CARGO_PROFILE_RELEASE_STRIP': 'none',
+  },
+  OS.macOS => const {'CARGO_PROFILE_RELEASE_DEBUG': 'line-tables-only'},
+  _ => const {},
+};
+
+/// objcopy (binutils' or LLVM's) on PATH; null where there is none.
+String? _findObjcopy() {
+  for (final dir in (Platform.environment['PATH'] ?? '').split(':')) {
+    for (final name in ['objcopy', 'llvm-objcopy']) {
+      if (dir.isNotEmpty && File('$dir/$name').existsSync()) return '$dir/$name';
+    }
+  }
+  return null;
+}
+
+/// Splits [library] (built with its symbols) into `<library>.debug`, its symbols, beside it in
+/// cargo's folder, and a stripped copy in `shipped/`, which is returned: the one the build takes.
+/// The copy is stripped as cargo's release profile strips (all symbols but the dynamic ones) and
+/// names its debug file (a .gnu_debuglink of the file's name and checksum, no folder).
+Future<Uri> _splitLinuxDebug(String objcopy, Uri library) async {
+  final path = File.fromUri(library).path;
+  final debug = '$path.debug';
+  final shippedDir = Directory.fromUri(library.resolve('shipped/'))..createSync(recursive: true);
+  final shipped = '${shippedDir.path}${library.pathSegments.last}';
+  final keep = await Process.run(objcopy, ['--only-keep-debug', path, debug]);
+  if (keep.exitCode != 0) throw StateError('$objcopy --only-keep-debug $path failed:\n${keep.stderr}');
+  final strip = await Process.run(objcopy, ['--strip-all', '--add-gnu-debuglink=$debug', path, shipped]);
+  if (strip.exitCode != 0) throw StateError('$objcopy --strip-all $path failed:\n${strip.stderr}');
+  return File(shipped).uri;
+}
 
 /// The build machine's own folders never go into the library: the paths of the
 /// crates (cargo's registry under the person's home, rustup's toolchain, this

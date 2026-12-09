@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -39,6 +40,7 @@ import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/desktop_terminal_area.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/session_chrome.dart';
 import 'package:zestssh/ui/widgets/hit_area.dart';
+import 'package:zestssh/ui/widgets/tap_away_unfocus.dart';
 
 import '../../a11y/a11y_checks.dart';
 import '../../features/screens/view/screen_view_fixture.dart';
@@ -122,6 +124,18 @@ bool _inside(String failure, Rect area) {
   return area.inflate(8).overlaps(r);
 }
 
+/// Windows drawn from the app's root, as view_windows.dart draws them: a close changes what the
+/// root draws at once.
+class _RootDrawnBackend extends FakeWindowBackend {
+  final drawn = ValueNotifier<int>(0);
+
+  @override
+  Future<void> close(int id) {
+    drawn.value++;
+    return super.close(id);
+  }
+}
+
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
   late FakeScreenNative native;
@@ -183,6 +197,8 @@ void main() {
     String front = 's1',
     bool recording = false,
     Map<String, Object> prefsValues = const {},
+    bool appRoot = false,
+    Widget Function(Widget app)? around,
   }) async {
     SharedPreferences.setMockInitialValues(prefsValues);
     final prefs = await SharedPreferences.getInstance();
@@ -202,16 +218,18 @@ void main() {
     notifier.set(sessions);
     tabs.setActiveTab(tabs.tabContaining(front)!.id);
     c.read(v3ActiveSessionTabProvider.notifier).state = front;
+    final app = MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: Scaffold(
+        body: DesktopTerminalArea(onConnectTo: (_) {}, onToggleSftp: (_) {}, onApplyLayout: (_) {}),
+      ),
+    );
     await tester.pumpWidget(UncontrolledProviderScope(
       container: c,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
-        home: Scaffold(
-          body: DesktopTerminalArea(onConnectTo: (_) {}, onToggleSftp: (_) {}, onApplyLayout: (_) {}),
-        ),
-      ),
+      // [appRoot]: under the app's own root, as the main window has it.
+      child: (around ?? (app) => app)(appRoot ? TapAwayUnfocus(child: app) : app),
     ));
     await tester.pump();
     await tester.pump();
@@ -488,6 +506,136 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await finish(tester);
   });
+
+  // The main window's root takes the keyboard away on a tap nothing under it claims
+  // (TapAwayUnfocus). The picture took the keyboard on the press and handled the pointer
+  // with a raw Listener only: the root's tap won on the release and took the keyboard back,
+  // so a tab's screen took clicks but no keys (its own window has no such root).
+  testWidgets('under the main window\'s root: a click on the picture leaves it the keyboard, keys reach the remote, '
+      'and clicks, a double click, a right click, a drag and the wheel still reach it', (tester) async {
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)}, appRoot: true);
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    final view = tester.widget<ScreenView>(find.byType(ScreenView));
+    // The keyboard elsewhere first, as after a click on the app's own parts.
+    view.focusNode!.unfocus();
+    await tester.pump();
+    final picture = find.byType(ScreenView);
+    final centre = tester.getCenter(picture);
+    await tester.tapAt(centre, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen', reason: 'the click keeps it the keyboard');
+    takeKeys(engine);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(takeKeys(engine).map((k) => (k.$1, k.$3)), [(0x61, true), (0x61, false)]);
+    // Clicked again while it has the keyboard: it keeps it.
+    await tester.tapAt(centre, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen');
+
+    // The pointer still goes as it is: a click, a double click, a right click, a drag, the wheel.
+    int presses(int button) {
+      var n = 0, was = 0;
+      for (final p in engine.pointers) {
+        if (p.$3 & button != 0 && was & button == 0) n++;
+        was = p.$3;
+      }
+      return n;
+    }
+
+    engine.pointers.clear();
+    await tester.tapAt(centre, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(presses(1), 1);
+    engine.pointers.clear();
+    await tester.tapAt(centre, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(centre, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(presses(1), 2, reason: 'a double click is two presses');
+    engine.pointers.clear();
+    await tester.tapAt(centre, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(presses(4), 1, reason: 'a right click');
+    engine.pointers.clear();
+    final drag = await tester.startGesture(centre, kind: PointerDeviceKind.mouse);
+    await drag.moveBy(const Offset(60, 30));
+    await tester.pump(const Duration(milliseconds: 50));
+    await drag.moveBy(const Offset(60, 30));
+    await tester.pump(const Duration(milliseconds: 50));
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(engine.pointers.where((p) => p.$3 & 1 != 0).map((p) => (p.$1, p.$2)).toSet().length, greaterThan(1),
+        reason: 'the drag moves with the button held');
+    engine.pointers.clear();
+    final mouse = TestPointer(9, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(mouse.hover(centre));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(presses(16), greaterThan(0), reason: 'the wheel down');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen');
+    await finish(tester);
+  });
+
+  // Windows: the window let go of (another program in front, minimised) parks the keyboard at the
+  // root and says the app is inactive or hidden; in front again, its view is focused again and the
+  // app resumed. The picture that had the keyboard has it back, and keys reach the remote.
+  testWidgets('the window minimised and restored, or another window in front and back: the picture has the keyboard '
+      'again, keys reach the remote, and so does text from the hidden text input', (tester) async {
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)}, appRoot: true);
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    final binding = tester.binding;
+    final viewId = tester.view.viewId;
+    void viewFocus(ViewFocusState state) => binding.handleViewFocusChanged(
+        ViewFocusEvent(viewId: viewId, state: state, direction: ViewFocusDirection.undefined));
+    Future<void> away(List<AppLifecycleState> states) async {
+      viewFocus(ViewFocusState.unfocused);
+      for (final s in states) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('remote screen'), reason: 'parked while away');
+      expect(tester.testTextInput.hasAnyClients, isFalse, reason: 'the hidden text input let go of meanwhile');
+    }
+
+    Future<void> back(List<AppLifecycleState> states) async {
+      for (final s in states) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      viewFocus(ViewFocusState.focused);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen');
+      takeKeys(engine);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      expect(takeKeys(engine).map((k) => (k.$1, k.$3)), [(0x61, true), (0x61, false)]);
+      // The hidden text input is held again: what an input method commits reaches the remote too.
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.updateEditingValue(
+          const TextEditingValue(text: '  é', selection: TextSelection.collapsed(offset: 3)));
+      await tester.pump();
+      expect(takeKeys(engine).where((k) => k.$3).map((k) => k.$1), [0xe9]);
+    }
+
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen');
+    // Another window in front, and back.
+    await away([AppLifecycleState.inactive]);
+    await back([]);
+    // Minimised, and restored.
+    await away([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+    await back([AppLifecycleState.inactive]);
+    // Clicked once back: still the picture's.
+    await tester.tapAt(tester.getCenter(find.byType(ScreenView)), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'remote screen');
+    await finish(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   // Joining a tab with another (as splitting one, or parting them again) makes the screen's pane anew
   // within one frame: the new pane is there before the old one goes. The old pane's going paused the
@@ -1303,6 +1451,163 @@ void main() {
     expect(tester.widget<ScreenView>(find.byType(ScreenView)).controller.idle, isFalse);
     expect(shell.session!.isClosed, isFalse);
     expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('Open in its own window: the tab lets the picture go and draws a frame without it before the window is '
+      'made; a window that cannot be made gives the picture, its frames and the keyboard back to the tab',
+      (tester) async {
+    final backend = FakeWindowBackend();
+    final before = ScreenWindows.instance.backend;
+    ScreenWindows.instance.backend = backend;
+    addTearDown(() async {
+      await ScreenWindows.instance.closeAll();
+      ScreenWindows.instance.backend = before;
+    });
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)});
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    final controller = tester.widget<ScreenView>(find.byType(ScreenView)).controller;
+
+    // What the tab was when the window was asked for.
+    bool? idleAtCreate;
+    int? picturesAtCreate;
+    backend.onCreate = () {
+      idleAtCreate = controller.idle;
+      picturesAtCreate = find.byType(ScreenView).evaluate().length;
+    };
+    await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'ownWindow');
+    await tester.pumpAndSettle();
+    expect(idleAtCreate, isTrue, reason: 'no frame taken or marked in the tab while the window is made');
+    expect(picturesAtCreate, 0, reason: 'a frame without the tab\'s picture was drawn first');
+    expect(find.byKey(const ValueKey('screen-in-own-window')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('screen-own-window-back')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScreenView), findsOneWidget);
+
+    // A window that cannot be made: the picture is back, takes frames, and has the keyboard.
+    backend.onCreate = null;
+    backend.failCreate = StateError('no window');
+    await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'ownWindow');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('screen-in-own-window')), findsNothing);
+    expect(find.byKey(const ValueKey('screen-handing-over-s1')), findsNothing);
+    final view = tester.widget<ScreenView>(find.byType(ScreenView));
+    expect(view.controller.idle, isFalse);
+    expect(view.focusNode?.hasFocus, isTrue, reason: 'the keyboard is the picture\'s again');
+    final keys = engine.keys.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(engine.keys.length, greaterThan(keys), reason: 'keys reach the remote again');
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('in its own window the tab\'s placeholder takes no keyboard (in the main window\'s view that would pull '
+      'the main window over the new one); brought back, the picture has the keyboard and keys reach the remote',
+      (tester) async {
+    final backend = FakeWindowBackend();
+    final before = ScreenWindows.instance.backend;
+    ScreenWindows.instance.backend = backend;
+    addTearDown(() async {
+      await ScreenWindows.instance.closeAll();
+      ScreenWindows.instance.backend = before;
+    });
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)});
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'ownWindow');
+    await tester.pumpAndSettle();
+    final back = find.byKey(const ValueKey('screen-own-window-back'));
+    expect(back, findsOneWidget);
+    final focused = FocusManager.instance.primaryFocus?.context;
+    expect(focused != null && find.descendant(of: back, matching: find.byWidget(focused.widget)).evaluate().isNotEmpty,
+        isFalse,
+        reason: 'the placeholder does not take the keyboard from the window just opened');
+
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    final view = tester.widget<ScreenView>(find.byType(ScreenView));
+    expect(view.controller.idle, isFalse);
+    expect(view.focusNode?.hasFocus, isTrue);
+    final keys = engine.keys.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(engine.keys.length, greaterThan(keys));
+    await finish(tester);
+  });
+
+  testWidgets('the picture asks for the keyboard while the session panel is open: it has it once the panel closes',
+      (tester) async {
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)});
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(ScreenView)));
+    final view = tester.widget<ScreenView>(find.byType(ScreenView));
+    // The keyboard elsewhere, then the panel opened from its pull tab.
+    view.focusNode!.unfocus();
+    await tester.pump();
+    expect(view.focusNode!.hasFocus, isFalse);
+    await tester.tap(find.byKey(const ValueKey('screen-pull-tab')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('screen-panel')), findsOneWidget);
+    // Asked for while the panel is open (as the Support Hub going, or a password typed, asks).
+    container.read(terminalKeyboardAskProvider.notifier).state++;
+    await tester.pumpAndSettle();
+    expect(view.focusNode!.hasFocus, isFalse, reason: 'not under the panel');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('screen-panel')), findsNothing);
+    expect(view.focusNode!.hasFocus, isTrue, reason: 'owed, and given when the panel closed');
+    final keys = engine.keys.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(engine.keys.length, greaterThan(keys));
+    await finish(tester);
+  });
+
+  // On Windows the windows of their own are views drawn from the app's root (view_windows.dart):
+  // closing one changes what the root draws. Brought back from the pane's build when recording
+  // mode covered the picture, that change came in the middle of the build.
+  testWidgets('recording mode covers a screen shown in its own window: the window is closed after the build, not '
+      'in it', (tester) async {
+    final backend = _RootDrawnBackend();
+    final (before, every) = (ScreenWindows.instance.backend, ScreenWindows.instance.watchEvery);
+    ScreenWindows.instance
+      ..backend = backend
+      ..watchEvery = const Duration(hours: 1);
+    addTearDown(() async {
+      await ScreenWindows.instance.closeAll();
+      ScreenWindows.instance
+        ..backend = before
+        ..watchEvery = every;
+    });
+    final (shell, engine) = await connectScreen(tester);
+    await pumpArea(tester, {'s1': _state('s1', 'demo-desktop', shell)},
+        around: (app) => ValueListenableBuilder<int>(valueListenable: backend.drawn, builder: (_, _, _) => app));
+    frame(engine, const Color(0xFF202020));
+    await settle(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(ScreenView)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+    await tester.pumpAndSettle();
+    await tapInPanel(tester, 'ownWindow');
+    await tester.pumpAndSettle();
+    expect(ScreenWindows.instance.isShown('s1'), isTrue);
+
+    container.read(recordingModeProvider.notifier).state = true;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'nothing the root draws changes in the middle of a build');
+    expect(backend.closed, [backend.payloads.keys.single]);
+    expect(ScreenWindows.instance.isShown('s1'), isFalse);
     await finish(tester);
   });
 

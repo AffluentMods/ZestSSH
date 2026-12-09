@@ -315,7 +315,7 @@ void main() {
     }
 
     Future<String> openDesk() async {
-      final id = sessions().startSession((await tree.connectionsDao.getById('s-desk'))!)!;
+      final id = sessions().startSession((await tree.connectionsDao.getById('s-desk'))!);
       await until(() => stateOf(id)?.status == SessionStatus.connected, 'the screen to connect');
       return id;
     }

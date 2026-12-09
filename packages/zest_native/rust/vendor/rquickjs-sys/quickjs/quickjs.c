@@ -77,6 +77,22 @@
 #define CONFIG_ATOMICS
 #endif
 
+/* ZestSSH: the poll flags (JS_SetZestPollFlags) are written by other threads (Rust AtomicBool
+   stores), so they are read with a relaxed atomic load: C11 atomics where quickjs-c-atomics.h gives
+   them (MSVC through /experimental:c11atomics, clang, GCC 4.9 and later), the __atomic builtin on
+   an older GCC, and a volatile read only where neither exists. A relaxed load costs a plain load
+   on every target; the handler it leads to does its own ordering. */
+#if defined(CONFIG_ATOMICS) && !defined(GCC_BUILTIN_ATOMICS)
+typedef const _Atomic uint8_t zest_poll_flag_t;
+#define zest_poll_flag_load(p) atomic_load_explicit((p), memory_order_relaxed)
+#elif defined(__GNUC__)
+typedef const uint8_t zest_poll_flag_t;
+#define zest_poll_flag_load(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#else
+typedef const volatile uint8_t zest_poll_flag_t;
+#define zest_poll_flag_load(p) (*(p))
+#endif
+
 #ifndef __GNUC__
 #define __extension__
 #endif
@@ -383,9 +399,9 @@ struct JSRuntime {
     void *interrupt_opaque;
     /* ZestSSH: two bytes other threads set once the run is to end (one at Stop, one when its
        time is up): while either is not zero, every poll asks the interrupt handler, whatever
-       the counter (JS_SetZestPollFlags). Never NULL. */
-    const volatile uint8_t *zest_stop_now;
-    const volatile uint8_t *zest_time_up;
+       the counter (JS_SetZestPollFlags). Never NULL. Read with zest_poll_flag_load. */
+    zest_poll_flag_t *zest_stop_now;
+    zest_poll_flag_t *zest_time_up;
 
     JSPromiseHook *promise_hook;
     void *promise_hook_opaque;
@@ -2344,8 +2360,8 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     ms.malloc_size += rt->mf.js_malloc_usable_size(rt) + MALLOC_OVERHEAD;
     rt->malloc_state = ms;
     /* ZestSSH: no flags until they are set */
-    rt->zest_stop_now = &zest_poll_never;
-    rt->zest_time_up = &zest_poll_never;
+    rt->zest_stop_now = (zest_poll_flag_t *)&zest_poll_never;
+    rt->zest_time_up = (zest_poll_flag_t *)&zest_poll_never;
     js_arena_init(rt);
     rt->malloc_gc_threshold = 256 * 1024;
 
@@ -2497,8 +2513,9 @@ void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, void *opaque)
    up to that many later. NULL: none. */
 void JS_SetZestPollFlags(JSRuntime *rt, const uint8_t *stop, const uint8_t *time_up)
 {
-    rt->zest_stop_now = stop ? stop : &zest_poll_never;
-    rt->zest_time_up = time_up ? time_up : &zest_poll_never;
+    /* A byte and its atomic type have the same size and representation on every target built. */
+    rt->zest_stop_now = (zest_poll_flag_t *)(stop ? stop : &zest_poll_never);
+    rt->zest_time_up = (zest_poll_flag_t *)(time_up ? time_up : &zest_poll_never);
 }
 
 void JS_SetCanBlock(JSRuntime *rt, bool can_block)
@@ -8699,7 +8716,8 @@ static inline __exception int js_poll_interrupts(JSContext *ctx)
 {
     /* ZestSSH: or at once, where the run is to end (JS_SetZestPollFlags) */
     if (unlikely(--ctx->interrupt_counter <= 0) ||
-        unlikely(*ctx->rt->zest_stop_now | *ctx->rt->zest_time_up)) {
+        unlikely(zest_poll_flag_load(ctx->rt->zest_stop_now) |
+                 zest_poll_flag_load(ctx->rt->zest_time_up))) {
         return __js_poll_interrupts(ctx);
     } else {
         return 0;

@@ -208,7 +208,7 @@ void main() {
           createdAt: at,
           updatedAt: at,
         ));
-    return sessions().startSession((await tree.connectionsDao.getById('h-db'))!)!;
+    return sessions().startSession((await tree.connectionsDao.getById('h-db'))!);
   }
 
   /// What the session says of how it failed, as its screen shows it.

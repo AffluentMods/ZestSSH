@@ -14,7 +14,6 @@ import 'package:zestssh/features/snippets/run_snippet.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart' hide ConnectionError;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
@@ -38,9 +37,6 @@ Future<void> showRunOnHosts(BuildContext context, {Snippet? snippet, Set<String>
       size: ZestModalSize.large,
       child: RunOnHostsDialog(snippet: snippet, preselected: preselected),
     );
-
-/// The hosts a free plan runs on at once: as many as it opens sessions.
-int get runOnHostsFreeLimit => freeSessionLimit;
 
 class RunOnHostsDialog extends ConsumerStatefulWidget {
   const RunOnHostsDialog({super.key, this.snippet, this.preselected});
@@ -115,14 +111,12 @@ class _RunOnHostsDialogState extends ConsumerState<RunOnHostsDialog> {
   Widget _setup(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final all = ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[];
-    final isPro = ref.watch(isProProvider);
     final snippets = ref.watch(snippetsProvider).valueOrNull ?? const <Snippet>[];
     // (Not a host that cannot be ticked, whatever handed it over.)
     final hosts = [
       for (final c in all)
         if (_picked.contains(c.connection.id) && noRunOnHostsReason(c.connection, l10n) == null) c.connection,
     ];
-    final overLimit = !isPro && hosts.length > runOnHostsFreeLimit;
     final ready = hosts.isNotEmpty && _command.text.trim().isNotEmpty;
     final running = ref.watch(runOnHostsProvider)?.running ?? false;
     // A phone's sheet scrolls as one: with the keyboard up there is no height
@@ -199,14 +193,7 @@ class _RunOnHostsDialogState extends ConsumerState<RunOnHostsDialog> {
           const SizedBox(height: 14),
           if (sheet) checklist else Flexible(child: checklist),
           const SizedBox(height: 8),
-          if (overLimit)
-            _Note(
-              key: const ValueKey('run-limit'),
-              icon: LucideIcons.info,
-              color: ZestColors.statusWarning,
-              text: l10n.runOnHostsLimit(runOnHostsFreeLimit),
-            )
-          else if (!ready)
+          if (!ready)
             _Note(
               key: const ValueKey('run-pick'),
               icon: LucideIcons.info,
@@ -218,7 +205,7 @@ class _RunOnHostsDialogState extends ConsumerState<RunOnHostsDialog> {
       primaryAction: (
         label: l10n.runOnHostsRun(hosts.length),
         icon: LucideIcons.play,
-        onPressed: ready && !overLimit && !running ? () => _start(hosts) : null,
+        onPressed: ready && !running ? () => _start(hosts) : null,
       ),
       secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
     );

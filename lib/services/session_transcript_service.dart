@@ -270,6 +270,25 @@ class SessionTranscriptService {
     }
   }
 
+  /// The bytes of a saved transcript file holding [plainText]: encrypted at
+  /// rest when [encrypt] (see [saveToPath]), else plain UTF-8. What a
+  /// phone's or a tablet's save picker writes, as it takes the bytes and
+  /// not a path to write to afterwards.
+  static Future<Uint8List> fileBytes(String plainText, {required bool encrypt}) async {
+    if (!encrypt) return Uint8List.fromList(utf8.encode(plainText));
+    final key = await _getOrCreateTranscriptKey();
+    return _encrypt(utf8.encode(plainText), key);
+  }
+
+  /// What [saveToPath] would write for [sessionId]'s recording, as text,
+  /// or null when it is not being recorded.
+  static String? recordingText(String sessionId, {required bool encrypt}) =>
+      _recorders[sessionId]?.toPlainText(withFrames: encrypt);
+
+  /// [sessionId]'s recording was saved somewhere other than through
+  /// [saveToPath] (a phone's or a tablet's save picker).
+  static void markSaved(String sessionId) => _recorders[sessionId]?.savedSinceOutput = true;
+
   /// Writes [plainText] to [filePath] whole, encrypted when [encrypt]: beside
   /// the name first, then in its place. Throws when it could not.
   static Future<void> _writeText(String plainText, String filePath, {required bool encrypt}) async {
@@ -285,12 +304,7 @@ class SessionTranscriptService {
       // file there (an encrypted one whose check then failed, read as
       // damaged), over the one before (found in a code audit).
       final part = File('${file.path}.part');
-      if (!encrypt) {
-        await part.writeAsString(plainText, flush: true);
-      } else {
-        final key = await _getOrCreateTranscriptKey();
-        await part.writeAsBytes(_encrypt(utf8.encode(plainText), key), flush: true);
-      }
+      await part.writeAsBytes(await fileBytes(plainText, encrypt: encrypt), flush: true);
       await part.rename(file.path);
     } catch (_) {
       try {

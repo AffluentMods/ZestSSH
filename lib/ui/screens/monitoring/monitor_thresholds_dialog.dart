@@ -233,7 +233,7 @@ class _HostsPaneState extends ConsumerState<_HostsPane> {
       return HostRow(
         key: ValueKey('thresholds-host-${c.connection.id}'),
         host: c.connection,
-        user: c.identity?.username,
+        user: c.signInUser,
         group: c.group,
         under: true,
         iconSize: 20,
@@ -478,7 +478,7 @@ class _ThresholdsPane extends ConsumerWidget {
 
     final name = HostRow(
       host: h.connection,
-      user: h.identity?.username,
+      user: h.signInUser,
       group: h.group,
       under: true,
       padding: EdgeInsets.zero,

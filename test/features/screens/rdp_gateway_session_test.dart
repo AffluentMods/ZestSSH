@@ -111,7 +111,7 @@ void main() {
             updatedAt: at,
           ));
 
-  Future<String> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!)!;
+  Future<String> open(String id) async => sessions().startSession((await tree.connectionsDao.getById(id))!);
 
   const through = ScreenOptions(gateway: ScreenGateway(host: 'rdg.example.test'));
 

@@ -118,7 +118,7 @@ void main() {
 
   /// Opens the host and waits until its session is connected; its FTPS shell.
   Future<(String, FtpsShellService)> open() async {
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-files'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-files'))!);
     await until(
         () =>
             stateOf(id)?.status == SessionStatus.connected ||
@@ -225,7 +225,7 @@ void main() {
     await start(byAuthority: true, setUpFails: true);
     final made = <ShellService>[];
     ActiveSessionsNotifier.debugShellMade = made.add;
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-files'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-files'))!);
     await until(() => stateOf(id) == null || stateOf(id)?.status == SessionStatus.error, 'the failure');
     expect(made, hasLength(1));
     // Closed, so it connects nowhere when asked (it stayed open, with nothing left to close it).

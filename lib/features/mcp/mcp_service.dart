@@ -53,6 +53,7 @@ import 'package:xterm/xterm.dart' show BufferLine, Terminal;
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart';
+import 'package:zestssh/features/mcp/mcp_in_app_mode.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
 import 'package:zestssh/features/mcp/mcp_scopes.dart';
 import 'package:zestssh/features/scripting/host_scope.dart';
@@ -81,6 +82,9 @@ import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 
 // ── Settings ─────────────────────────────────────────────────────────
+
+/// Why an AI app's call was not done, kept with its activity entry: the person made the app read only.
+const kMcpReadOnlyRefused = 'read_only';
 
 /// Whether AI apps may use ZestSSH on this computer. Off until turned on.
 final mcpEnabledProvider = NotifierProvider<McpEnabledNotifier, bool>(McpEnabledNotifier.new);
@@ -185,6 +189,7 @@ class McpServerController extends Notifier<McpStatus> {
         serverVersion: ref.read(appVersionProvider).valueOrNull ?? '4.1',
         instructions: kMcpInstructions,
         tools: tools.all,
+        toolsFor: tools.forCaller,
         apiVersion: kScriptApiVersion,
       ),
       tokens: () => ref.read(mcpTokensProvider).valueOrNull ?? const [],
@@ -419,7 +424,17 @@ class McpTools {
   /// The tools, as the API's table has them (kMcpTools, script_api.dart: 5.0, step 4): their names,
   /// titles, descriptions, arguments and hints; each answered here, with the questions its row says
   /// it asks.
-  List<McpTool> all() => [for (final t in kMcpTools) mcpToolOf(t, _runs[t.name]!)];
+  /// A tool that changes something refuses an app that is read only ([_refusedReadOnly]) at the
+  /// call itself, whatever list the app was given.
+  List<McpTool> all() => [
+        for (final t in kMcpTools)
+          mcpToolOf(
+              t,
+              t.readsOnly
+                  ? _runs[t.name]!
+                  : (args, caller) async =>
+                      _readOnly(caller) ? _refusedReadOnly(t.name, args, caller) : _runs[t.name]!(args, caller)),
+      ];
 
   // ── Shared ──
 
@@ -439,7 +454,10 @@ class McpTools {
   /// ZestSSH did not lock (not even to be unlocked again) and is not locked.
   /// A question a lock or a stop took back closes by itself, but the person
   /// could have clicked in the same moment.
-  Future<McpToolResult?> _ask(McpRequest request, McpCaller caller, String refused) async {
+  ///
+  /// [reads]: the question is for a read an app that is read only may still make; any other is
+  /// refused where the person made the app read only while it was up.
+  Future<McpToolResult?> _ask(McpRequest request, McpCaller caller, String refused, {bool reads = false}) async {
     final epoch = _epoch;
     final halted = _untilHalt();
     final bool allowed;
@@ -464,9 +482,74 @@ class McpTools {
       return const McpToolResult.error('This AI app was removed in ZestSSH while the person was being asked. Nothing '
           'was done.');
     }
+    if (!reads && _readOnly(caller)) {
+      return const McpToolResult.error('read_only: the person made this AI app read only in ZestSSH while they were '
+          'being asked. Nothing was done.');
+    }
     final why = _blocked();
     if (why != null) return McpToolResult.error(why);
     return null;
+  }
+
+  // ── Read only (5.1.0) ──
+
+  /// Whether [caller] is ZestSSH AI let read its hosts' terminals without asking (5.4,
+  /// [AiPermissionMode.readsOnItsOwn]). Never another AI app.
+  bool _readsOnItsOwn(McpCaller caller) =>
+      caller.inApp && _ref.read(aiPermissionModeProvider) == AiPermissionMode.readsOnItsOwn;
+
+  /// Whether the person made [caller]'s app read only (McpAppToken.readOnly), read at every call and
+  /// again after every question, as its hosts are. ZestSSH AI has no token: its own choice decides (5.4).
+  bool _readOnly(McpCaller caller) {
+    // ZestSSH AI has no token: it is read only where the person chose "Only read, never change" (5.4).
+    if (caller.inApp) return _ref.read(aiPermissionModeProvider) == AiPermissionMode.readOnly;
+    final id = caller.tokenId;
+    if (id == null || !_ref.exists(mcpTokensProvider)) return false;
+    final tokens = _ref.read(mcpTokensProvider).valueOrNull;
+    return tokens?.any((t) => t.id == id && t.readOnly) ?? false;
+  }
+
+  /// The tools [caller] is offered: every one, or for an app that is read only those that change
+  /// nothing.
+  List<McpTool> forCaller(McpCaller caller) {
+    final tools = all();
+    return _readOnly(caller) ? [for (final t in tools) if (t.readOnly) t] : tools;
+  }
+
+  /// A tool that changes something, called by an app that is read only: refused before anything is
+  /// asked or done, and kept in the activity log as the tools' other refusals are, with what it was
+  /// for (the command and its session's host, the host, the script) and why ([kMcpReadOnlyRefused]),
+  /// so What AI apps did names it (5.2).
+  Future<McpToolResult> _refusedReadOnly(String tool, Map<String, Object?> args, McpCaller caller) async {
+    var connectionId = '';
+    var detail = '';
+    try {
+      switch (tool) {
+        case 'open_session':
+          connectionId = args['host_id'] as String? ?? '';
+        case 'run_command':
+          detail = args['command'] as String? ?? '';
+          final id = args['session_id'];
+          if (id is String) connectionId = (await _ownSession(id))?.connectionId ?? '';
+        case 'run_script':
+          final id = args['script_id'];
+          if (id is String) detail = (await _tree.scriptsDao.getById(id))?.name ?? '';
+        case 'propose_script':
+          detail = (args['name'] as String? ?? '').trim();
+      }
+    } catch (_) {
+      // (Arguments of the wrong kind, or ZestSSH locked meanwhile: kept without what it was for.)
+    }
+    _log('mcp_$tool', caller, connectionId: connectionId, command: detail, success: false, reason: kMcpReadOnlyRefused);
+    if (caller.inApp) {
+      return const McpToolResult.error('read_only: the person chose "Only read, never change" for ZestSSH AI (at the top '
+          'of its panel): you may list hosts, sessions and scripts and read what the person allows, and never open a '
+          'session, type a command, run a script or leave a draft. Nothing was asked or done. If a change is needed, '
+          'say what you would run and why, and let the person run it or change that choice.');
+    }
+    return McpToolResult.error('read_only: the person made ${caller.shownName ?? 'this AI app'} read only in '
+        'ZestSSH (Settings > AI > AI apps): it may list hosts, sessions and scripts and read what the person allows, '
+        'and never opens a session, types a command, runs a script or leaves a draft. Nothing was asked or done.');
   }
 
   AppDatabase get _tree => _ref.read(treeDatabaseProvider);
@@ -535,12 +618,18 @@ class McpTools {
   McpToolResult _outOfScope(McpCaller caller, String hostName,
       {required String action, required String connectionId, String command = ''}) {
     _log(action, caller, connectionId: connectionId, command: command, success: false);
-    return McpToolResult.error(
-        'out_of_scope: $hostName is not among the hosts the person lets ${caller.shownName ?? 'this app'} use. They '
-        'choose them in ZestSSH, Settings > AI apps. Nothing was asked or done.');
+    return McpToolResult(
+      'out_of_scope: $hostName is not among the hosts the person lets ${caller.shownName ?? 'this app'} use. They '
+      'choose them in ZestSSH, Settings > AI > AI apps. Nothing was asked or done.',
+      // The in-app AI's card offers to let it use the host, one press of the person's (5.2); for it
+      // alone: this never leaves the app (another app widens its hosts in the hosts choice).
+      structured: caller.inApp ? {'out_of_scope_host': connectionId, 'out_of_scope_name': hostName} : null,
+      isError: true,
+    );
   }
 
-  void _log(String action, McpCaller caller, {String connectionId = '', String command = '', required bool success}) {
+  void _log(String action, McpCaller caller,
+      {String connectionId = '', String command = '', required bool success, String reason = ''}) {
     try {
       final dao = _tree.automationHistoryDao;
       unawaited(dao.insert(AutomationHistoryCompanion(
@@ -553,6 +642,9 @@ class McpTools {
         command: Value(activityDetail(command) ?? ''),
         snippetName: Value(caller.shownName ?? 'AI app'),
         success: Value(success),
+        // Why it was not done, where that is worth saying ([kMcpReadOnlyRefused]); what a host printed
+        // is never kept, so this column holds nothing else for an AI app.
+        stderr: Value(reason),
         elapsedMs: const Value(0),
       )).then((_) => dao.trim(500)).catchError((Object e) {
         // (A database closed meanwhile, as ZestSSH locks.)
@@ -599,7 +691,7 @@ class McpTools {
         'name': c.label,
         'address': c.host,
         'port': c.port,
-        'user': h.identity?.username,
+        'user': h.signInUser,
         'protocol': c.protocol,
         'group': h.group?.name,
         'tags': hostTags,
@@ -614,7 +706,7 @@ class McpTools {
     _log('mcp_list_hosts', caller, success: true);
     final text = scope.kind == HostScopeKind.none
         ? 'The person has not chosen any hosts for ${caller.shownName ?? 'this app'} yet. They choose them in ZestSSH, '
-            'Settings > AI apps.'
+            'Settings > AI > AI apps.'
         : out.isEmpty
         ? 'No hosts${query == null || query.isEmpty ? '' : ' match "$query"'}.'
         : out.map((h) {
@@ -691,11 +783,6 @@ class McpTools {
       }
     }
     final id = _sessions.startSession(c, space: const TreeSpace());
-    if (id == null) {
-      _log('mcp_open_session', caller, connectionId: c.id, success: false);
-      return const McpToolResult.error('ZestSSH has as many sessions open as the person\'s plan allows. '
-          'Ask them to close one, or use a session already open (list_sessions).');
-    }
     final status = await _settled(id, const Duration(seconds: 30));
     final ok = status == SessionStatus.connected;
     _log('mcp_open_session', caller, connectionId: c.id, success: ok);
@@ -747,9 +834,11 @@ class McpTools {
       return _outOfScope(caller, own.state.connectionLabel, action: 'mcp_read_output', connectionId: own.connectionId);
     }
     final who = _who(caller);
-    if (!(_readable[id]?.contains(who) ?? false)) {
+    // (ZestSSH AI let read on its own, 5.4: a session of a host in its scope is read without asking.)
+    if (!(_readable[id]?.contains(who) ?? false) && !_readsOnItsOwn(caller)) {
       final refusal = await _ask(McpReadRequest(caller: caller, hostName: own.state.connectionLabel), caller,
-          'The person did not allow reading this session.');
+          'The person did not allow reading this session.',
+          reads: true);
       if (refusal != null) {
         _log('mcp_read_output', caller, connectionId: own.connectionId, success: false);
         return refusal;
@@ -1141,7 +1230,12 @@ class McpTools {
     } on McpQuestionsWaiting {
       return false;
     }
-    return yes && !_closed && identical(epoch, _epoch) && _blocked() == null && !_removed(caller);
+    return yes &&
+        !_closed &&
+        identical(epoch, _epoch) &&
+        _blocked() == null &&
+        !_removed(caller) &&
+        !_readOnly(caller);
   }
 
   // ── read_script ──
@@ -1161,7 +1255,8 @@ class McpTools {
     final key = '$id\n$mark\n$who';
     if (!_scriptsReadable.contains(key)) {
       final refusal = await _ask(McpReadScriptRequest(caller: caller, scriptName: script.name), caller,
-          'The person did not allow reading this script.');
+          'The person did not allow reading this script.',
+          reads: true);
       if (refusal != null) {
         _log('mcp_read_script', caller, command: script.name, success: false);
         return refusal;

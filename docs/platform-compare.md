@@ -20,7 +20,7 @@ and iPhone.
   vault to that agent, and read keys from 1Password, Bitwarden and KeePassXC. A phone has no system SSH
   agent, and those apps' command-line tools do not run there.
 - **AI apps (MCP).** Claude Code, Cursor, VS Code and other AI apps on your computer can use ZestSSH
-  through Settings > AI apps, each step asked of you. This is a small server on your computer for apps
+  through Settings > AI > AI apps, each step asked of you. This is a small server on your computer for apps
   on the same computer; a phone has no such apps to serve.
 - **Workflows on a schedule while you work elsewhere.** A computer runs scheduled tasks while ZestSSH is
   open or in the tray (see "Scheduled tasks" below for phones).

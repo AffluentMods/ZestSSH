@@ -38,6 +38,13 @@ enum AuthMethod {
   /// KeePassXC on a desktop; typed, or filled by the phone's password
   /// manager, on a phone) and never kept.
   passwordManager,
+
+  /// A key made in this device's secure hardware (5.3): the Secure Enclave
+  /// or the Android Keystore. The identity keeps its public key; the private
+  /// key never leaves the chip, signs only after the person approves, and the
+  /// identity is never synced, backed up or exported
+  /// (lib/services/device_keys/).
+  deviceKey,
 }
 
 extension AuthMethodX on AuthMethod {
@@ -53,7 +60,7 @@ extension AuthMethodX on AuthMethod {
 /// password, tried after the key where a server does not take it (3.0,
 /// accounts per host), by the names identities keep them by. Not a team
 /// certificate: its Crate's authority decides how its keys sign in.
-const kKeysWithPasswordAfter = {'publicKey', 'certificate', 'hardwareToken'};
+const kKeysWithPasswordAfter = {'publicKey', 'certificate', 'hardwareToken', 'deviceKey'};
 
 /// SSH key type for key generation and display.
 enum KeyType {

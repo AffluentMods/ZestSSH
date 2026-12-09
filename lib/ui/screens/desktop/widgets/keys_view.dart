@@ -566,7 +566,11 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
       // The dialog names the key: masked while recording.
       title: l10n.zestKeysDeleteTitle(Redactable.keyName(identity.label).display),
       body: l10n.zestKeysDeleteBody,
-      bullets: [l10n.zestKeysDeleteFallsBack, l10n.zestKeysDeleteFileUntouched],
+      // (A key in this device's secure chip has no file: it is erased.)
+      bullets: [
+        l10n.zestKeysDeleteFallsBack,
+        identity.authMethod == AuthMethod.deviceKey.name ? l10n.deviceKeyDeleteErased : l10n.zestKeysDeleteFileUntouched,
+      ],
       confirmLabel: l10n.zestKeysDeleteConfirm,
     );
     if (confirmed != true || !mounted) return;
@@ -639,7 +643,9 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
   /// What Move to... and Copy to... offer for [identity] (3.4): never for
   /// the key a vault signs certificates with, which belongs to its vault.
   ({bool move, bool copy}) _transferOffer(Identity identity) {
-    if (identity.authMethod == AuthMethod.teamCertificate.name || authorityOfKey(ref, identity) != null) {
+    if (identity.authMethod == AuthMethod.teamCertificate.name ||
+        identity.authMethod == AuthMethod.deviceKey.name ||
+        authorityOfKey(ref, identity) != null) {
       return (move: false, copy: false);
     }
     return transferOffer(ref, TransferKinds.key, [identity.id]);

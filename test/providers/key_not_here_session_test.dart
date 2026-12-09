@@ -63,7 +63,7 @@ void main() {
           updatedAt: at,
         ));
     final sessions = container.read(activeSessionsProvider.notifier);
-    final id = sessions.startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions.startSession((await tree.connectionsDao.getById('h-web'))!);
     SessionState? state() => container.read(activeSessionsProvider)[id];
     final clock = Stopwatch()..start();
     while (state()?.status != SessionStatus.error && state()?.status != SessionStatus.disconnected) {

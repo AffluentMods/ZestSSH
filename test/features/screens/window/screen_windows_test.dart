@@ -3,6 +3,7 @@
 // nothing that names the host, the session's events are passed on, and the
 // screen comes back to its tab when asked, when the window is closed, and
 // when the session ends.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -347,6 +348,55 @@ void main() {
     expect(await r.windows.open(r.session, r.payload()), isFalse);
     expect(r.windows.isShown('s1'), isFalse);
     expect(r.windows.shown.value, isEmpty);
+    r.session.close();
+  });
+
+  test('a window made but not placed is closed again: nothing of it is left open, and the screen stays in its tab',
+      () async {
+    final r = _Rig();
+    r.backend.failPlace = StateError('not placed');
+    expect(await r.windows.open(r.session, r.payload()), isFalse);
+    final id = r.backend.payloads.keys.single;
+    expect(r.backend.closed, [id]);
+    expect(r.backend.open, isEmpty);
+    expect(r.windows.isShown('s1'), isFalse);
+    r.session.close();
+  });
+
+  test('the window is made where it is placed: its payload names the frame it is placed at', () async {
+    final r = _Rig();
+    await r.windows.open(r.session, r.payload(), at: const Offset(300, 200));
+    final id = r.backend.payloads.keys.single;
+    final (frame, _) = r.backend.placed[id]!;
+    expect(openFrameOf(r.backend.payloads[id]!), frame);
+    expect(frame, const Offset(300, 200) & ScreenWindows.openSize);
+    await r.windows.closeAll();
+    r.session.close();
+  });
+
+  test('brought back: the tab is told only once the window has closed (its view gone), never while both are drawn',
+      () async {
+    final r = _Rig();
+    await r.windows.open(r.session, r.payload());
+    final changes = <Set<String>>[];
+    r.windows.shown.addListener(() => changes.add(r.windows.shown.value));
+    final hold = r.backend.holdClose = Completer<void>();
+    final back = r.windows.bringBack('s1');
+    await pumpEventQueue();
+    expect(r.backend.closed, hasLength(1), reason: 'the window is closing');
+    expect(changes, isEmpty, reason: 'the tab does not take the picture while the window still draws it');
+    expect(r.windows.isShown('s1'), isTrue);
+    // Opened again meanwhile: once the closing window has gone, a new one.
+    final again = r.windows.open(r.session, r.payload());
+    await pumpEventQueue();
+    expect(r.backend.payloads, hasLength(1), reason: 'not while the first is closing');
+    hold.complete();
+    await back;
+    expect(changes.first, isEmpty);
+    expect(await again, isTrue);
+    expect(r.backend.payloads, hasLength(2));
+    r.backend.holdClose = null;
+    await r.windows.closeAll();
     r.session.close();
   });
 

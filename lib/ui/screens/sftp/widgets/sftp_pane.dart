@@ -24,6 +24,7 @@ import 'package:zestssh/services/sftp_transfer_safety.dart' show safeChildName;
 import 'package:zestssh/ui/screens/editor/editor_open_files.dart' show kMaxFilesOpenedAtOnce;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
+import 'package:zestssh/ui/widgets/haptics.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/this_computer.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_search_results_dialog.dart';
@@ -41,6 +42,9 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/utils/byte_size.dart';
+import 'package:zestssh/ui/widgets/zest_sheet.dart';
+
+part 'sftp_pane_phone.dart';
 
 /// What direction `_sortBy` orders by.
 enum _SortColumn { name, size, permissions, modified }
@@ -180,6 +184,31 @@ class SftpPane extends ConsumerStatefulWidget {
   final bool? twoPanes;
   final ValueChanged<bool>? onTwoPanes;
 
+  /// The phone's one pane (5.2, where the file screen is narrower than 600 and
+  /// is no computer's): its header is the place switcher [phoneSourceSwitcher],
+  /// the folder and the search; rows are a finger's.
+  final bool phone;
+
+  /// The phone's switcher of places (this device, the open hosts), drawn by
+  /// the screen, which knows them.
+  final Widget? phoneSourceSwitcher;
+
+  /// The phone's bookmarks of this place, in their order (its folder sheet
+  /// lists them; the rail does on a computer).
+  final List<SftpPin> phonePins;
+
+  /// The phone's Save: these files and folders into this device's downloads.
+  /// Null where it is not offered (this device's own files).
+  final Future<void> Function(List<PaneFileEntry> entries)? onSaveToDevice;
+
+  /// The phone's Share: these files to the system's share sheet (a folder is
+  /// refused with why). Null where it is not offered.
+  final Future<void> Function(List<PaneFileEntry> entries)? onShare;
+
+  /// The phone's Copy to...: these files and folders to another place, picked
+  /// with its folder. Null where it is not offered.
+  final Future<void> Function(List<PaneFileEntry> entries)? onCopyTo;
+
   const SftpPane({
     super.key,
     required this.source,
@@ -206,6 +235,12 @@ class SftpPane extends ConsumerStatefulWidget {
     this.onUploadHere,
     this.twoPanes,
     this.onTwoPanes,
+    this.phone = false,
+    this.phoneSourceSwitcher,
+    this.phonePins = const [],
+    this.onSaveToDevice,
+    this.onShare,
+    this.onCopyTo,
   });
 
   @override
@@ -383,6 +418,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   static const _minFont = 9.0;
   static const _maxFont = 22.0;
 
+
+  /// setState, for the phone's part of this pane ([_PhonePane]).
+  void _set(VoidCallback fn) => setState(fn);
 
   @override
   void initState() {
@@ -760,13 +798,17 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   /// Load entries for [_path] and replace the pane state. Pass `record:
   /// true` to push the path onto the back/forward history (set false when
   /// a navigation IS itself a history move).
+  ///
+  /// [quiet]: the list stays on screen while it is listed again (a pull to
+  /// refresh, which shows its own spinner).
   Future<void> _loadDirectory({
     bool record = false,
     bool forceFreeSpace = false,
+    bool quiet = false,
   }) async {
     if (mounted) {
       setState(() {
-        _loading = true;
+        if (!quiet) _loading = true;
         _error = null;
         _errorDetail = null;
         _selected.clear();
@@ -1138,6 +1180,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       if (q.isNotEmpty && !e.name.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
+
+    // The phone's one pane: rows for a finger, no columns, no drag.
+    if (widget.phone) return _buildPhone(visible);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2470,6 +2515,92 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     );
   }
 
+  /// A spinner WITH the path being listed.
+  Widget _buildLoadingState() {
+    final l10n = AppLocalizations.of(context)!;
+    // A spinner WITH the path being listed - never a bare spinner that could
+    // be mistaken for an empty directory (§8).
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(color: AppColors.brandOrange),
+          const SizedBox(height: 14),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Text(
+              _path.isEmpty ? l10n.sftpLoading : l10n.sftpLoadingPath(_path),
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+                fontFamily: 'JetBrainsMono',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// What failed, about which folder, with Retry and its details.
+  Widget _buildErrorState() {
+    final l10n = AppLocalizations.of(context)!;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.alertCircle, size: 48, color: AppColors.error),
+          const SizedBox(height: 16),
+          Text(
+            _error!,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          // Name the path the error is about - "permission denied" is far more
+          // actionable when you can see which directory refused you (§8).
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: Text(
+              _path,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+                fontFamily: 'JetBrainsMono',
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _retryAfterFailure,
+            icon: const Icon(LucideIcons.refreshCw),
+            label: Text(l10n.retry),
+          ),
+          if (_errorDetail != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: CopyDetailsButton(detail: _errorDetail!),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Copies [path] to the clipboard, through the recording mode's reveal gate.
+  Future<void> _copyPathToClipboard(String path) async {
+    if (!await confirmRevealWhileRecording(context, ref)) return;
+    if (!mounted) return;
+    await Clipboard.setData(ClipboardData(text: path));
+    if (mounted) {
+      showTopSnackBar(context, AppLocalizations.of(context)!.sftpPathCopied, duration: const Duration(seconds: 1));
+    }
+  }
+
   Widget _buildBody(List<PaneFileEntry> visible) {
     // A "target not readable" warning that fires on most rows isn't a warning.
     // Warn-tint broken links only when they're a genuine
@@ -2480,76 +2611,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         .length;
     _demoteBrokenLinks = linkRows > 0 && brokenRows > linkRows / 4;
     final l10n = AppLocalizations.of(context)!;
-    if (_loading) {
-      // A spinner WITH the path being listed - never a bare spinner that could
-      // be mistaken for an empty directory (§8).
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: AppColors.brandOrange),
-            const SizedBox(height: 14),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: Text(
-                _path.isEmpty ? l10n.sftpLoading : l10n.sftpLoadingPath(_path),
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                maxLines: 2,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  fontFamily: 'JetBrainsMono',
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(LucideIcons.alertCircle, size: 48, color: AppColors.error),
-            const SizedBox(height: 16),
-            Text(
-              _error!,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 6),
-            // Name the path the error is about - "permission denied" is far more
-            // actionable when you can see which directory refused you (§8).
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 340),
-              child: Text(
-                _path,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textSecondary,
-                  fontFamily: 'JetBrainsMono',
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _retryAfterFailure,
-              icon: const Icon(LucideIcons.refreshCw),
-              label: Text(l10n.retry),
-            ),
-            if (_errorDetail != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: CopyDetailsButton(detail: _errorDetail!),
-              ),
-          ],
-        ),
-      );
-    }
+    if (_loading) return _buildLoadingState();
+    if (_error != null) return _buildErrorState();
     if (visible.isEmpty) {
       // Empty directory - still wire it up as a DragTarget so users
       // can drop files INTO an empty folder without having to first

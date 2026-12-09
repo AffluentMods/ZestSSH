@@ -131,7 +131,7 @@ void main() {
   }
 
   Future<String> opened(String hostId) async =>
-      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: true)!;
+      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: true);
 
   final socks = const ProxySetting(kind: ProxyKind.socks5, host: '127.0.0.1', port: 9).encode();
 

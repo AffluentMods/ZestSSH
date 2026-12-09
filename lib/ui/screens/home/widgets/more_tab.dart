@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/config/official_identity.dart';
+import 'package:zestssh/features/ai/widgets/ai_panel.dart' show showAiSheet;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/sharing/share_providers.dart';
 import 'package:zestssh/features/tickets/ticket_service.dart';
@@ -133,6 +135,15 @@ class MoreTab extends ConsumerWidget {
             title: Text(l10n.scriptsTitle, style: PhoneListRow.titleStyle),
             subtitle: l10n.scriptsMoreDesc,
             onTap: () => context.push(Routes.scripts),
+          ),
+          // ZestSSH AI without a terminal open first (5.3): a computer has
+          // it in the pill bar, a phone had it only in a session's bar.
+          PhoneListRow(
+            key: const ValueKey('more-ai'),
+            icon: LucideIcons.sparkles,
+            title: Text(kInAppAiName, style: PhoneListRow.titleStyle),
+            subtitle: l10n.aiMoreDesc,
+            onTap: () => showAiSheet(context, ref),
           ),
         ]),
         PhoneListGroup(l10n.phoneMoreGroupApp),

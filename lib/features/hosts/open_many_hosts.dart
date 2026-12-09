@@ -5,14 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart';
-import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 
 import 'open_selected_hosts.dart';
@@ -35,20 +32,17 @@ const Duration kOpenBatchPatience = Duration(seconds: 60);
 /// panes, or a tab each all at once.
 enum OpenManyAs { batches, panes, all }
 
-String _nameOf(Connection c) => c.label.isNotEmpty ? c.label : c.host;
-
 /// Opens [hosts] in tabs [size] at a time: each batch once the sessions of
 /// the one before have connected or failed (or [patience] has gone by), so
 /// the servers never see them all log in at once. The tab of the first one
 /// opened comes to the front as it opens. [container] outlives the page the
-/// person asked on. Returns what was kept back (by the free plan).
-Future<SelectedHostsOpened> openHostsInBatches(
+/// person asked on. Returns how many opened.
+Future<int> openHostsInBatches(
   ProviderContainer container,
   List<Connection> hosts, {
   int size = kOpenBatchSize,
   Duration patience = kOpenBatchPatience,
 }) async {
-  final keptByPlan = <String>[];
   var opened = 0;
   var shown = false;
   for (var start = 0; start < hosts.length; start += size) {
@@ -56,10 +50,6 @@ Future<SelectedHostsOpened> openHostsInBatches(
     final ids = <String>[];
     for (final host in hosts.sublist(start, end)) {
       final id = container.read(activeSessionsProvider.notifier).startSession(host);
-      if (id == null) {
-        keptByPlan.add(_nameOf(host));
-        continue;
-      }
       container.read(workTabsProvider.notifier).onSessionCreated(id);
       ids.add(id);
     }
@@ -74,7 +64,7 @@ Future<SelectedHostsOpened> openHostsInBatches(
     }
     if (end < hosts.length && ids.isNotEmpty) await settledSessions(container, ids, patience);
   }
-  return (opened: opened, keptByPlan: keptByPlan, keptByPanes: const <String>[]);
+  return opened;
 }
 
 /// Waits until none of the sessions [ids] is still connecting (connected,
@@ -95,11 +85,10 @@ Future<void> settledSessions(ProviderContainer container, List<String> ids, Dura
 
 /// Opens [hosts] in tabs of split panes, as many as a tab holds in each
 /// ([kHostsSplitMaxPanes]), in the order given, the first of those tabs in
-/// front. Returns what was kept back (by the free plan).
-SelectedHostsOpened openHostsInPaneTabs(WidgetRef ref, List<Connection> hosts) {
+/// front. Returns how many opened.
+int openHostsInPaneTabs(WidgetRef ref, List<Connection> hosts) {
   final sessions = ref.read(activeSessionsProvider.notifier);
   final tabs = ref.read(workTabsProvider.notifier);
-  final keptByPlan = <String>[];
   String? first;
   var opened = 0;
   for (var start = 0; start < hosts.length; start += kHostsSplitMaxPanes) {
@@ -107,10 +96,6 @@ SelectedHostsOpened openHostsInPaneTabs(WidgetRef ref, List<Connection> hosts) {
     final ids = <String>[];
     for (final host in hosts.sublist(start, end)) {
       final id = sessions.startSession(host);
-      if (id == null) {
-        keptByPlan.add(_nameOf(host));
-        continue;
-      }
       tabs.onSessionCreated(id);
       ids.add(id);
     }
@@ -126,15 +111,15 @@ SelectedHostsOpened openHostsInPaneTabs(WidgetRef ref, List<Connection> hosts) {
     final sid = front?.paneTree.allLeaves.firstOrNull?.sessionIds.firstOrNull;
     if (sid != null) ref.read(v3ActiveSessionTabProvider.notifier).state = sid;
   }
-  return (opened: opened, keptByPlan: keptByPlan, keptByPanes: const <String>[]);
+  return opened;
 }
 
 /// Opens [hosts], asking first where there are more than [kOpenManyAskOver]
 /// ([askOpenMany]): a few at a time (the first choice), in tabs of split
 /// panes ([panes], a computer's), or all at once. No more than that, they
 /// open as [few] (the Open menu's choice, a tab each by default). Asks once
-/// before any Telnet host, and says what was kept back and why. False where
-/// nothing was opened, or the question was cancelled.
+/// before any Telnet host. False where nothing was opened, or the question
+/// was cancelled.
 Future<bool> openManyHostsFlow(
   BuildContext context,
   WidgetRef ref,
@@ -153,24 +138,10 @@ Future<bool> openManyHostsFlow(
     if (!ok) list = [for (final c in list) if (c.protocol != 'telnet') c];
   }
   if (list.isEmpty) return false;
-  final l10n = AppLocalizations.of(context)!;
-  void sayKept(BuildContext at, SelectedHostsOpened result) {
-    if (result.keptByPlan.isEmpty || !at.mounted) return;
-    final names = result.keptByPlan.map((e) => Redactable.host(e).display).join(', ');
-    showTopSnackBar(at, l10n.hostsSelNotOpenedPlan(names, freeSessionLimit), isWarning: true);
-  }
-
-  if (how == OpenManyAs.panes) {
-    final result = openHostsInPaneTabs(ref, list);
-    sayKept(context, result);
-    return result.opened > 0;
-  }
-  // The batches go on after the page that asked has gone; what was kept
-  // back is said there while it still is.
+  if (how == OpenManyAs.panes) return openHostsInPaneTabs(ref, list) > 0;
+  // The batches go on after the page that asked has gone.
   final container = ProviderScope.containerOf(context, listen: false);
-  unawaited(openHostsInBatches(container, list).then((result) {
-    if (context.mounted) sayKept(context, result);
-  }));
+  unawaited(openHostsInBatches(container, list));
   return true;
 }
 

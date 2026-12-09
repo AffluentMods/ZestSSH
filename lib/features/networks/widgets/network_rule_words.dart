@@ -42,10 +42,18 @@ String networkRuleWords(AppLocalizations l10n, NetworkTrigger trigger, {WidgetRe
     };
 
 /// When a network applies, in words: its first rule, and how many more.
-String networkWhenWords(AppLocalizations l10n, List<NetworkTrigger> triggers, {WidgetRef? ref}) {
+String networkWhenWords(
+  AppLocalizations l10n,
+  List<NetworkTrigger> triggers, {
+  bool matchAll = false,
+  WidgetRef? ref,
+}) {
   if (triggers.isEmpty) return '-';
   final first = networkRuleWords(l10n, triggers.first, ref: ref);
-  return triggers.length == 1 ? l10n.netPageWhen(first) : l10n.netPageWhenMore(first, triggers.length - 1);
+  if (triggers.length == 1) return l10n.netPageWhen(first);
+  return matchAll
+      ? l10n.netPageWhenAll(first, triggers.length - 1)
+      : l10n.netPageWhenMore(first, triggers.length - 1);
 }
 
 /// A saved host by its id, with its key and group; null when it is gone.

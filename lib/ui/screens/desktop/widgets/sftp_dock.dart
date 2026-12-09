@@ -11,7 +11,6 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimit, isProProvider;
 import 'package:zestssh/providers/sftp_pins_provider.dart' show sftpTimeFormatProvider;
 import 'package:zestssh/providers/terminal_folder_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -255,17 +254,20 @@ class SftpDockFrame extends ConsumerWidget {
             SftpDockTerminalFolder(sessionId: id, compact: !bottom),
             const SizedBox(width: 2),
           ],
-          // The whole pane for the files, or the terminal back beside them.
+          // The whole pane for the files, or the terminal back beside them:
+          // one icon button that stays where it is (5.2.1: it used to
+          // grow a label and take the Move button's place).
           _DockButton(
             key: const ValueKey('sftp-dock-whole'),
-            icon: whole ? LucideIcons.terminal : LucideIcons.maximize2,
-            label: whole ? l10n.sftpDockShowTerminal : null,
-            tooltip: whole ? (canSplit ? null : l10n.sftpDockNoRoomBoth) : l10n.sftpDockWhole,
-            semanticLabel: whole ? null : l10n.sftpDockWhole,
+            icon: whole ? LucideIcons.minimize2 : LucideIcons.maximize2,
+            tooltip: whole ? (canSplit ? l10n.sftpDockShowTerminal : l10n.sftpDockNoRoomBoth) : l10n.sftpDockWhole,
+            semanticLabel: whole ? l10n.sftpDockShowTerminal : l10n.sftpDockWhole,
             onTap: whole ? (canSplit ? () => notifier.setWhole(false) : null) : () => notifier.setWhole(true),
           ),
           const SizedBox(width: 2),
-          if (!whole && (bottom || canMoveBottom))
+          // Stays in its place while the files fill the pane, greyed: there
+          // is no side to move to then.
+          if (bottom || canMoveBottom)
           _DockButton(
             key: const ValueKey('sftp-dock-move'),
             icon: bottom ? LucideIcons.panelRight : LucideIcons.panelBottom,
@@ -274,11 +276,13 @@ class SftpDockFrame extends ConsumerWidget {
             semanticLabel: tight ? l10n.sftpDockMoveBottom : null,
             // Moves away from the side it is drawn on. The right side is
             // offered only when the window has room for it.
-            onTap: bottom
-                ? (canMoveRight
-                    ? () => notifier.setSide(SftpDockSide.right)
-                    : null)
-                : () => notifier.setSide(SftpDockSide.bottom),
+            onTap: whole
+                ? null
+                : bottom
+                    ? (canMoveRight
+                        ? () => notifier.setSide(SftpDockSide.right)
+                        : null)
+                    : () => notifier.setSide(SftpDockSide.bottom),
           ),
           const SizedBox(width: 2),
           _DockButton(
@@ -719,12 +723,7 @@ class _SftpDockDisconnectedState extends ConsumerState<SftpDockDisconnected> {
     if (!mounted) return;
     setState(() => _opening = false);
     if (id != null) return widget.onOpenSession?.call(id);
-    final full = !ref.read(isProProvider) && sessions.occupiedSessionSlots >= freeSessionLimit;
-    showTopSnackBar(
-      context,
-      full ? l10n.desktopShellFreeTierLimit(freeSessionLimit) : l10n.sftpDockHostGone(name),
-      isError: true,
-    );
+    showTopSnackBar(context, l10n.sftpDockHostGone(name), isError: true);
   }
 
   @override

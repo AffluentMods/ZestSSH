@@ -176,7 +176,9 @@ Future<HostBulkOutcome> applyHostBulkEdit(
           nextOthers = nextOthers.sublist(1);
         }
         next = next.copyWith(identityId: Value(key));
-        before = before.copyWith(identityId: Value(host.identityId));
+        // (And the users its other sign-ins name, 5.4, which follow its
+        // keys: Undo puts them back with the keys.)
+        before = before.copyWith(identityId: Value(host.identityId), signIns: Value(host.signIns));
         columns = true;
         if (!listEquals(others, nextOthers)) {
           undoAccounts[id] = others;

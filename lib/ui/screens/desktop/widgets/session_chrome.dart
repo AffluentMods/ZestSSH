@@ -38,7 +38,7 @@ import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/monitoring_providers.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart';
-import 'package:zestssh/providers/purchase_providers.dart';
+import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
@@ -47,8 +47,8 @@ import 'package:zestssh/features/session_logs/session_log_indicator.dart';
 import 'package:zestssh/services/session_log_service.dart';
 import 'package:zestssh/services/session_transcript_service.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
+import 'package:zestssh/ui/screens/desktop/focus_mode.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/transcript_actions.dart';
-import 'package:zestssh/ui/screens/purchase/pricing_modal.dart';
 import 'package:zestssh/ui/screens/sharing/share_session_dialog.dart';
 import 'package:zestssh/ui/screens/sharing/share_widgets.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_workspace.dart';
@@ -128,6 +128,7 @@ class SessionHeaderBar extends ConsumerWidget {
             .any((l) => l.type == 'sftp' && l.sessionId == sshSession) ??
         false;
     final inspectorOpen = ref.watch(sessionSlidePanelVisibleProvider);
+    final compactBar = ref.watch(compactSessionBarProvider);
     final recordingTranscript = SessionTranscriptService.isRecording(sessionId);
     // A session that is files only: its files are its pane, and it has no
     // terminal for tmux. It says SFTP where a terminal says nothing more.
@@ -188,7 +189,7 @@ class SessionHeaderBar extends ConsumerWidget {
           l10n.terminalBroadcast,
           l10n.sessionHeaderInspector,
         ].fold<double>(0, (sum, s) => sum + width(s, label) + 6 + 20 - 14);
-        final roomy =
+        final showLabels = !compactBar &&
             constraints.maxWidth >= left + 12 + _kToolbarIconsRoom + (dictation ? _kDictationRoom : 0) + labels;
         final showAddress = constraints.maxWidth >= 560 && hostPort.isNotEmpty;
         return Row(
@@ -264,7 +265,7 @@ class SessionHeaderBar extends ConsumerWidget {
               SessionTmuxButton(
                 key: const ValueKey('session-header-tmux'),
                 sessionId: sshSession,
-                showLabel: roomy,
+                showLabel: showLabels,
                 otherHost: otherHost,
               ),
               const SizedBox(width: 4),
@@ -272,7 +273,7 @@ class SessionHeaderBar extends ConsumerWidget {
                 key: const ValueKey('session-header-sftp'),
                 icon: LucideIcons.folderOpen,
                 label: l10n.pillSftp,
-                showLabel: roomy,
+                showLabel: showLabels,
                 on: sftpOpen,
                 isToggle: true,
                 tooltip: otherHost == null ? l10n.sessionHeaderSftpTooltip : l10n.sessionHeaderToolOn(l10n.pillSftp, otherHost),
@@ -280,11 +281,11 @@ class SessionHeaderBar extends ConsumerWidget {
               ),
               const SizedBox(width: 4),
             ],
-            _LayoutButton(showLabel: roomy, onApply: onApplyLayout),
+            _LayoutButton(showLabel: showLabels, onApply: onApplyLayout),
             const SizedBox(width: 4),
             // Typing into every terminal of the tab (3.0): a button of its
             // own, where it is seen and stopped.
-            BroadcastButton(showLabel: roomy),
+            BroadcastButton(showLabel: showLabels),
             if (dictation) ...[
               const SizedBox(width: 4),
               DictationButton(key: const ValueKey('session-header-dictate'), sessionId: sessionId),
@@ -292,9 +293,10 @@ class SessionHeaderBar extends ConsumerWidget {
             if (!screen) ...[
               const SizedBox(width: 4),
               HeaderButton(
+                key: const ValueKey('session-header-inspector'),
                 icon: LucideIcons.panelRight,
                 label: l10n.sessionHeaderInspector,
-                showLabel: roomy,
+                showLabel: showLabels,
                 on: inspectorOpen,
                 isToggle: true,
                 // Open, it is outlined in the accent: the panel beside it is
@@ -651,10 +653,15 @@ Future<void> _showSessionMenu(
         // A command, or several lines, written under the terminal and sent
         // (5.0).
         _menuItem('command_window', LucideIcons.textCursorInput, l10n.commandWindowTitle),
-        // Buttons under the header that type a text or run a snippet, a script
-        // or a workflow (5.0): shown or hidden, and their editor.
+        // The button bar (5.0): shown or not, as it is now.
         _menuItem('button_bar', LucideIcons.layoutGrid, barShown ? l10n.buttonBarHide : l10n.buttonBarShow),
         _menuItem('edit_button_bar', LucideIcons.slidersHorizontal, l10n.buttonBarEditBar),
+        if (!isTouchLayout)
+          _menuItem(
+            'focus_mode',
+            LucideIcons.maximize2,
+            ref.read(focusModeProvider) ? l10n.focusModeExit : l10n.focusModeEnter,
+          ),
         // A password saved in Keys typed at a sudo, enable or su prompt, never
         // shown (5.0). Where it may not be typed (Telnet, a local shell,
         // recording mode), choosing it says why.
@@ -716,6 +723,8 @@ Future<void> _showSessionMenu(
       toggleButtonBar(context, ref, sessionId: sessionId);
     case 'edit_button_bar':
       await showButtonBarEditor(context, sessionId: sessionId);
+    case 'focus_mode':
+      toggleFocusMode(ref);
     case 'type_password':
       await showTypeSavedPassword(context, ref, sessionId);
     case 'record_script':
@@ -934,16 +943,16 @@ class HeaderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final touch = touchSizedAt(context);
     return _HoverBox(
       tooltip: tooltip ?? (showLabel ? null : label),
       toggled: isToggle ? on : null,
-      grow: grow,
-      label: semanticLabel,
+      grow: grow ?? (!showLabel && !touch ? const EdgeInsets.symmetric(horizontal: 2, vertical: 2) : null),
+      label: semanticLabel ?? (showLabel ? null : label),
       onTap: (_) => onTap(),
       builder: (hover) {
         final fg = color ??
             (on || hover ? ZestColors.textPrimary : ZestColors.textSecondary);
-        final touch = touchSizedAt(context);
         return Container(
           // 44 to a finger where the controls are touch sized (4.0).
           height: touch ? 44 : 28,
@@ -1085,6 +1094,7 @@ class _LayoutButton extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return Builder(
       builder: (btnContext) => HeaderButton(
+        key: const ValueKey('session-header-layout'),
         icon: LucideIcons.layoutDashboard,
         label: l10n.sessionHeaderLayout,
         showLabel: showLabel,
@@ -1094,7 +1104,6 @@ class _LayoutButton extends StatelessWidget {
         onTap: () => showLayoutPopover(
           btnContext,
           onApply: onApply,
-          onUpgrade: () => PricingModal.show(context),
         ),
       ),
     );
@@ -1106,7 +1115,6 @@ class _LayoutButton extends StatelessWidget {
 void showLayoutPopover(
   BuildContext anchorContext, {
   required ValueChanged<LayoutPreset?> onApply,
-  VoidCallback? onUpgrade,
 }) {
   final box = anchorContext.findRenderObject() as RenderBox?;
   final overlay =
@@ -1135,7 +1143,7 @@ void showLayoutPopover(
       PopupMenuItem<void>(
         enabled: false,
         padding: EdgeInsets.zero,
-        child: LayoutPopover(onApply: onApply, onUpgrade: onUpgrade),
+        child: LayoutPopover(onApply: onApply),
       ),
     ],
   );
@@ -1149,12 +1157,9 @@ void showLayoutPopover(
 /// a few more, whose spare panes are places to connect. One with fewer panes
 /// than the tab has terminals is not offered: choosing it would have to move
 /// terminals out of sight. The arrangement the tab stands in is marked.
-///
-/// A free account opens [freeSessionLimit] terminals. Of the arrangements
-/// for more it is shown the next size up, locked, and no further; a click
-/// on one opens what unlocks it ([onUpgrade]).
+/// Every arrangement is offered on every plan (5.2).
 class LayoutPopover extends ConsumerWidget {
-  const LayoutPopover({super.key, required this.onApply, this.onUpgrade});
+  const LayoutPopover({super.key, required this.onApply});
 
   static const double width = 432;
 
@@ -1165,23 +1170,16 @@ class LayoutPopover extends ConsumerWidget {
   /// An arrangement was chosen; null for the automatic one.
   final ValueChanged<LayoutPreset?> onApply;
 
-  /// A locked arrangement was clicked. Left out, a locked one does nothing.
-  final VoidCallback? onUpgrade;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final isPro = ref.watch(isProProvider);
     final activeTab = ref.watch(activeWorkTabProvider);
 
     // The terminal panes of the tab: what an arrangement has to hold.
     final tree = activeTab?.paneTree;
     final count = layoutPaneCount(tree);
     final offer = presetsFor(count, room: kLayoutRoomOffered);
-    final roomier = [
-      for (final p in offer.roomier)
-        if (isPro || p.panes <= freeSessionLimit + 1) p,
-    ];
+    final roomier = offer.roomier;
     final standsIn = presetOf(tree);
     // The automatic grid is what the tab stands in when it is in its grid
     // with no place left empty: what choosing it would make.
@@ -1189,28 +1187,15 @@ class LayoutPopover extends ConsumerWidget {
         isTiled(tree) && withoutSftp(tree)!.allLeaves.length == count;
 
     Widget card(LayoutPreset p) {
-      final locked = !isPro && p.panes > freeSessionLimit;
-      final upgrade = onUpgrade;
       return _PresetCard(
         key: ValueKey('layout-${p.name}'),
         shape: p.shape,
         label: layoutPresetLabel(l10n, p),
-        // (A locked one says what unlocks it once, under the cards, and to
-        // the pointer.)
-        tooltip: locked ? l10n.deskLayoutMoreWithSqueezed : null,
-        locked: locked,
         selected: p == standsIn,
-        onTap: locked
-            ? (upgrade == null
-                ? null
-                : () {
-                    Navigator.of(context).pop();
-                    upgrade();
-                  })
-            : () {
-                Navigator.of(context).pop();
-                onApply(p);
-              },
+        onTap: () {
+          Navigator.of(context).pop();
+          onApply(p);
+        },
       );
     }
 
@@ -1224,7 +1209,6 @@ class LayoutPopover extends ConsumerWidget {
           shape: shapeOfRows(tileRows(count)),
           label: l10n.layoutAutomatic,
           tooltip: l10n.layoutAutomaticHint,
-          locked: false,
           selected: automaticNow,
           onTap: () {
             Navigator.of(context).pop();
@@ -1271,37 +1255,6 @@ class LayoutPopover extends ConsumerWidget {
               KeyedSubtree(
                 key: const ValueKey('layout-roomier'),
                 child: Column(mainAxisSize: MainAxisSize.min, children: rows(roomier.map(card).toList())),
-              ),
-            ],
-            // What the locked ones need, said once.
-            if (!isPro && [...offer.exact, ...roomier].any((p) => p.panes > freeSessionLimit)) ...[
-              const SizedBox(height: 10),
-              _HoverBox(
-                onTap: onUpgrade == null
-                    ? null
-                    : (_) {
-                        Navigator.of(context).pop();
-                        onUpgrade!();
-                      },
-                builder: (hover) => Padding(
-                  key: const ValueKey('layout-more-with-squeezed'),
-                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.lock, size: 12, color: ZestColors.textMuted),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          l10n.deskLayoutMoreWithSqueezed,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: hover && onUpgrade != null ? ZestColors.textPrimary : ZestColors.textMuted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ],
           ],
@@ -1351,7 +1304,6 @@ class _PresetCard extends StatelessWidget {
     super.key,
     required this.shape,
     required this.label,
-    required this.locked,
     required this.onTap,
     this.selected = false,
     this.tooltip,
@@ -1359,7 +1311,6 @@ class _PresetCard extends StatelessWidget {
 
   final PaneShape shape;
   final String label;
-  final bool locked;
 
   /// The tab stands in this arrangement now.
   final bool selected;
@@ -1387,49 +1338,29 @@ class _PresetCard extends StatelessWidget {
             width: selected ? 1.4 : 1,
           ),
         ),
-        // A locked arrangement: its preview grey and faint, a small lock at
-        // the card's corner, its name in the muted ink.
-        child: Stack(
-          clipBehavior: Clip.none,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Center(
-                  child: SizedBox(
-                    width: 52,
-                    height: 34,
-                    child: Opacity(
-                      opacity: locked ? 0.4 : 1,
-                      child: LayoutDiagram(shape: shape, muted: locked),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    height: 1.2,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: locked
-                        ? ZestColors.textMuted
-                        : selected
-                            ? ZestColors.textPrimary
-                            : ZestColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            if (locked)
-              Positioned(
-                top: -4,
-                right: 0,
-                child: Icon(LucideIcons.lock, size: 10, color: ZestColors.textMuted),
+            Center(
+              child: SizedBox(
+                width: 52,
+                height: 34,
+                child: LayoutDiagram(shape: shape),
               ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.2,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? ZestColors.textPrimary : ZestColors.textSecondary,
+              ),
+            ),
           ],
         ),
       ),

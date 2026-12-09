@@ -32,7 +32,7 @@ class _Sessions extends ActiveSessionsNotifier {
   final asked = <(String, bool, Space?)>[];
 
   @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -42,7 +42,7 @@ class _Sessions extends ActiveSessionsNotifier {
     Space? space,
   }) {
     asked.add((connection.id, unattended, space));
-    return null;
+    return 'session-${asked.length}';
   }
 }
 

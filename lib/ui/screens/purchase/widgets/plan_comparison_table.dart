@@ -1,7 +1,7 @@
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit, freeSessionLimit;
+import 'package:zestssh/providers/purchase_providers.dart' show freeMonitorLimit;
 import 'package:zestssh/theme/app_colors.dart';
 
 /// Feature row data for the comparison table.
@@ -23,8 +23,9 @@ const _unlimited = '∞';
 /// that Free kept 3 hosts, 5 snippets and 3 themes and had no sync and no
 /// backups, and that Juiced had every Squeezed feature; Free keeps hosts and
 /// snippets without limit, has every built-in theme, syncs with storage of
-/// one's own and backs up, and Juiced is ZestSSH Cloud alone). The counts are
-/// the limits the app checks ([freeSessionLimit], [freeMonitorLimit]).
+/// one's own and backs up, and Juiced is ZestSSH Cloud alone). The count is
+/// the limit the app checks ([freeMonitorLimit]); sessions at once are
+/// unlimited on every plan (5.2).
 class PlanComparisonTable extends StatelessWidget {
   const PlanComparisonTable({super.key});
 
@@ -38,8 +39,10 @@ class PlanComparisonTable extends StatelessWidget {
       _FeatureRow(l10n.planRowBackups, _yes, _yes, _yes),
       _FeatureRow(l10n.planRowBuiltInThemes, _yes, _yes, _yes),
       _FeatureRow(l10n.upgradeFeaturePortForwarding, _yes, _yes, _yes),
+      _FeatureRow(l10n.planRowSessions, _unlimited, _unlimited, _unlimited),
+      _FeatureRow(l10n.pricingFeatureZestAi, _yes, _yes, _yes),
       // What Squeezed unlocks.
-      _FeatureRow(l10n.planRowSessions, '$freeSessionLimit', _unlimited, '$freeSessionLimit'),
+      _FeatureRow(l10n.pricingFeatureAiProfiles, _no, _yes, _no),
       _FeatureRow(l10n.planRowMonitors, '$freeMonitorLimit', _unlimited, '$freeMonitorLimit'),
       _FeatureRow(l10n.upgradeFeatureAllThemes, _no, _yes, _no),
       _FeatureRow(l10n.upgradeFeatureJumpServer, _no, _yes, _no),

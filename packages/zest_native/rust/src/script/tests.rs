@@ -503,6 +503,45 @@ fn through_the_c_functions_stop_ends_a_run() {
 }
 
 #[test]
+fn a_released_callback_is_never_called_though_the_run_goes_on_and_forget_stops_it() {
+    let _one = held(c_path());
+    let request = serde_json::json!({ "source": "while (true) {}", "prelude": "", "timeout_ms": 60000 }).to_string();
+    // Dart let go of the callback (its isolate ended) while the run still went: its end, DONE,
+    // reaches nothing.
+    let handle = open(&request, record).unwrap();
+    assert!(crate::callback::is_set(crate::callback::Family::Script, handle));
+    release(handle);
+    stop(handle);
+    let t = Instant::now();
+    while running() > 0 {
+        assert!(t.elapsed() < Duration::from_secs(5), "the run did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(held(seen()).get(&handle).is_none_or(Vec::is_empty), "called after release");
+
+    // A finalizer's forget: the run is stopped as well, and says nothing.
+    let handle = open(&request, record).unwrap();
+    forget(handle);
+    let t = Instant::now();
+    while running() > 0 {
+        assert!(t.elapsed() < Duration::from_secs(5), "forget did not stop the run");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(held(seen()).get(&handle).is_none_or(Vec::is_empty));
+
+    // A run that ended lets go of its callback after DONE.
+    let handle = open(&serde_json::json!({ "source": "1", "prelude": "", "timeout_ms": 5000 }).to_string(), record).unwrap();
+    wait_done(handle);
+    let t = Instant::now();
+    while crate::callback::is_set(crate::callback::Family::Script, handle) {
+        assert!(t.elapsed() < Duration::from_secs(5), "the callback was kept after DONE");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
 fn a_request_that_is_not_one_is_refused_without_repeating_it() {
     let e = open("{\"source\": \"secret text", record).unwrap_err();
     assert!(!e.contains("secret"));

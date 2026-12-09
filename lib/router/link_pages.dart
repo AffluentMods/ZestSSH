@@ -22,11 +22,13 @@ import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import 'package:zestssh/ui/screens/desktop/dialogs/get_connected_dialogs.dart';
+import 'package:zestssh/ui/screens/desktop/focus_mode.dart';
 import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse;
 
 /// Switches a computer's shell to its page [section], in front of any
 /// terminal.
 void openShellSection(WidgetRef ref, NavSection section) {
+  exitFocusMode(ref);
   ref.read(v3ActiveSessionTabProvider.notifier).state = null;
   ref.read(activeSidebarNavProvider.notifier).state = section;
   ref.read(workTabsProvider.notifier).clearActiveTab();

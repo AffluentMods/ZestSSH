@@ -33,5 +33,7 @@ String identityTypeLabel(AppLocalizations l10n, Identity id) => switch (id.authM
         },
       'teamCertificate' => l10n.identityTeamCertificate,
       'passwordManager' => l10n.pmKeyTypeLabel,
+      // A key in this device's secure chip (5.3).
+      'deviceKey' => l10n.identityDeviceKey,
       _ => keyTypeLabel(l10n, id.keyType),
     };

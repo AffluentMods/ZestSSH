@@ -11,7 +11,7 @@
 ; Without signing, Windows SmartScreen will warn users on download/launch.
 
 #define MyAppName "ZestSSH"
-#define MyAppVersion "5.0.0"
+#define MyAppVersion "5.4.2"
 #define MyAppPublisher "Affluent Labs"
 #define MyAppURL "https://zestssh.com"
 #define MyAppExeName "zestssh.exe"
@@ -128,6 +128,9 @@ Name: "launchonstartup"; Description: "Launch ZestSSH automatically when Windows
 ; before it (EndCopiesStillRunning), after Setup asked it to close.
 Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: EndCopiesStillRunning
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; The window shown while an update installs (windows/updating): the app copies
+; it out of this folder before this setup replaces it.
+Source: "{#BuildDir}\zestssh_updating.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

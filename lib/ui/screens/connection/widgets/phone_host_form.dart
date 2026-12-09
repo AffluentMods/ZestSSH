@@ -293,6 +293,36 @@ class PhoneSegments<T> extends StatelessWidget {
   final T selected;
   final ValueChanged<T> onSelected;
 
+  /// A segment's words: the heavier of its two weights, so a segment holds
+  /// its words chosen or not.
+  static const _words = TextStyle(fontSize: 15, height: 1.25, fontWeight: FontWeight.w600);
+
+  /// The room a segment's icon takes beside its words, and a segment's own
+  /// padding at its two sides.
+  static const double _iconRoom = 17 + 8;
+  static const double _sidePadding = 16;
+
+  /// Whether every segment holds its icon beside its words with no word
+  /// broken in two, each segment [segmentWidth] wide.
+  bool _iconsHold(BuildContext context, double segmentWidth) {
+    final base = DefaultTextStyle.of(context).style.merge(_words);
+    for (final choice in choices) {
+      if (choice.icon == null) continue;
+      for (final word in choice.label.split(RegExp(r'\s+'))) {
+        final painter = TextPainter(
+          text: TextSpan(text: word, style: base),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final width = painter.width;
+        painter.dispose();
+        if (width + _iconRoom + _sidePadding > segmentWidth) return false;
+      }
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final light = ZestTokens.surfaceBase.computeLuminance() > 0.5;
@@ -304,21 +334,33 @@ class PhoneSegments<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(kPhoneFormRadius),
         border: Border.all(color: ZestTokens.border),
       ),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < choices.length; i++) ...[
-              if (i > 0) const SizedBox(width: 3),
-              Expanded(child: _segment(choices[i], light)),
-            ],
-          ],
-        ),
+      // The icons go where a segment is too narrow for its icon and a whole
+      // word of its name (a narrow box, a long word, a large text size:
+      // "Contraseña" was cut in two inside a sign-in's card at 1.3 times):
+      // the words say it, and no word is broken.
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final segment = box.maxWidth.isFinite
+              ? (box.maxWidth - 3 * (choices.length - 1)) / choices.length
+              : double.infinity;
+          final icons = _iconsHold(context, segment);
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < choices.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 3),
+                  Expanded(child: _segment(choices[i], light, icons: icons)),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
-  Widget _segment(PhoneChoice<T> choice, bool light) {
+  Widget _segment(PhoneChoice<T> choice, bool light, {required bool icons}) {
     final chosen = choice.value == selected;
     final ink = chosen ? ZestTokens.textPrimary : ZestTokens.textFaint;
     return Semantics(
@@ -354,7 +396,7 @@ class PhoneSegments<T> extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (choice.icon != null) ...[
+                if (choice.icon != null && icons) ...[
                   Icon(choice.icon, size: 17, color: ink),
                   const SizedBox(width: 8),
                 ],

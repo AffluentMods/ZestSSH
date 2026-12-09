@@ -110,7 +110,7 @@ void main() {
   test('a host that does not take the key: the password saved with it signs in, after the key', () async {
     await key(afterKey: true);
     final host = await playedHost('h-web');
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     final server = PlayedServer(line: await host.listener.line(), hostKey: host.shows);
     await server.greet();
     final signIn = PlayedSignIn(ways: ['publickey', 'password'], password: saved);
@@ -133,7 +133,7 @@ void main() {
   test('a password only left from before the identity became a key is never sent', () async {
     await key(afterKey: false);
     final host = await playedHost('h-web');
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     final server = PlayedServer(line: await host.listener.line(), hostKey: host.shows);
     await server.greet();
     final signIn = PlayedSignIn(ways: ['publickey', 'password'], password: saved);
@@ -158,7 +158,7 @@ void main() {
           createdAt: at,
           updatedAt: at,
         ));
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!);
     final server = PlayedServer(line: await bastion.listener.line(), hostKey: bastion.shows);
     await server.greet();
     return (id: id, server: server);
@@ -205,7 +205,8 @@ void main() {
 
   test('which kinds of key try it: a key, a certificate key and an agent key; not a team certificate, whose '
       "Crate's authority decides how it signs in", () {
-    expect(kKeysWithPasswordAfter, {'publicKey', 'certificate', 'hardwareToken'});
+    // A key in this device's chip too (5.3): it signs, then a host may ask for a password after it.
+    expect(kKeysWithPasswordAfter, {'publicKey', 'certificate', 'hardwareToken', 'deviceKey'});
   });
 }
 

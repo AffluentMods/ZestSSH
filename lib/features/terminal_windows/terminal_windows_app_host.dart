@@ -47,7 +47,7 @@ import 'package:zestssh/models/work_tab.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show freeSessionLimit, isProProvider;
+import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -167,9 +167,6 @@ class TerminalWindowsAppHost implements TerminalWindowsHost {
     // A session of its own, also for a host open already in the main
     // window: that one stays where it is.
     final sessionId = container.read(activeSessionsProvider.notifier).startSession(match.connection, allowDuplicate: true);
-    if (sessionId == null) {
-      return (sessionId: null, refusal: gl10n.desktopShellFreeTierLimit(freeSessionLimit));
-    }
     // The main window gave it a tab as it started: it is the window's.
     final tab = tabs.tabContaining(sessionId);
     if (tab != null) tabs.takeTab(tab.id, thenActive: before);

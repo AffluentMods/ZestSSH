@@ -113,7 +113,7 @@ void main() {
           updatedAt: at,
         ));
     final connection = (await tree.connectionsDao.getById('h-1'))!;
-    final id = container.read(activeSessionsProvider.notifier).startSession(connection)!;
+    final id = container.read(activeSessionsProvider.notifier).startSession(connection);
     await _until(() => container.read(activeSessionsProvider)[id]?.status == SessionStatus.connected, what: 'connected');
     await _until(() => host.sockets.isNotEmpty, what: 'the host\'s side of it');
     return id;

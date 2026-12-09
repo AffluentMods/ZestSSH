@@ -1,4 +1,5 @@
 import Flutter
+import MetricKit
 import UIKit
 import WidgetKit
 
@@ -127,6 +128,8 @@ final class AppChannels: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate 
 
     // A security key held near the top of the iPhone: bytes to it and back.
     fido = FidoChannel(messenger: messenger)
+    // Device-bound SSH keys (5.3): made and used in the Secure Enclave (DeviceKeysChannel.swift).
+    DeviceKeysChannel.register(with: messenger)
 
     // A remote screen's picture: buffers the Rust library writes, drawn by the engine.
     screenTextures = ScreenTextureChannel(messenger: messenger, textures: registrar.textures())
@@ -267,5 +270,69 @@ final class AppChannels: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate 
     shared.set(json, forKey: "widget_data")
     WidgetCenter.shared.reloadAllTimelines()
     return true
+  }
+}
+
+/// The app's crashes as iOS reports them (MetricKit's MXCrashDiagnostic), handed
+/// to the Dart side on zestssh/crash_records, which turns each
+/// into a local crash report (docs/crash-reports.md, `source: ios`) and keeps
+/// only the call stack's modules and offsets and the exception's kind. Nothing
+/// is written here and nothing is sent anywhere: a diagnostic is held in memory
+/// until the app asks for it ("diagnostics"), and the app is told when new ones
+/// come while it runs ("arrived").
+final class CrashRecordsChannel: NSObject, MXMetricManagerSubscriber {
+  private let channel: FlutterMethodChannel
+
+  /// Diagnostics delivered while the app runs, until it asks for them.
+  private var held: [[String: Any]] = []
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "zestssh/crash_records", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "diagnostics":
+        guard let self = self else {
+          result([])
+          return
+        }
+        // What came while the app ran, and what iOS delivered before this
+        // start (the app reads past ones it has not seen; it keeps which).
+        var all = self.held
+        self.held.removeAll()
+        for payload in MXMetricManager.shared.pastDiagnosticPayloads {
+          all.append(contentsOf: CrashRecordsChannel.entries(of: payload))
+        }
+        result(all)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    MXMetricManager.shared.add(self)
+  }
+
+  deinit {
+    MXMetricManager.shared.remove(self)
+  }
+
+  func didReceive(_ payloads: [MXDiagnosticPayload]) {
+    let entries = payloads.flatMap(CrashRecordsChannel.entries(of:))
+    guard !entries.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.held.append(contentsOf: entries)
+      self.channel.invokeMethod("arrived", arguments: nil)
+    }
+  }
+
+  /// Each crash of [payload]: its JSON, and the end of the time the payload
+  /// covers (milliseconds since 1970), as the report's time.
+  private static func entries(of payload: MXDiagnosticPayload) -> [[String: Any]] {
+    guard let crashes = payload.crashDiagnostics else { return [] }
+    let end = NSNumber(value: Int64(payload.timeStampEnd.timeIntervalSince1970 * 1000))
+    return crashes.compactMap { crash -> [String: Any]? in
+      guard let json = String(data: crash.jsonRepresentation(), encoding: .utf8) else { return nil }
+      return ["json": json, "end": end]
+    }
   }
 }

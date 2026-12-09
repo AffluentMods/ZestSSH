@@ -952,6 +952,13 @@ class _ScriptEditorState extends ConsumerState<ScriptEditor> {
           minLines: 12,
           maxLines: null,
           keyboardType: TextInputType.multiline,
+          // Code, kept as typed: a system that turns quotes and dashes into typographic ones, or
+          // corrects words, would change what the script is.
+          autocorrect: false,
+          enableSuggestions: false,
+          smartQuotesType: SmartQuotesType.disabled,
+          smartDashesType: SmartDashesType.disabled,
+          textCapitalization: TextCapitalization.none,
           style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.45),
         ),
         const SizedBox(height: 16),

@@ -57,6 +57,10 @@ int64_t MultiWindowManager::Create(std::string args) {
   int64_t id = g_next_id_;
 
   auto window = std::make_unique<FlutterWindow>(id, std::move(args), shared_from_this());
+  // ZestSSH patch: a window that could not be made is not kept (-1).
+  if (!window->IsValid()) {
+    return -1;
+  }
   auto channel = window->GetWindowChannel();
   channel->SetMethodCallHandler([this](int64_t from_window_id,
                                        int64_t target_window_id,

@@ -28,6 +28,7 @@ import 'package:zestssh/ui/screens/desktop/widgets/hardware_token_dialog.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_controller.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_first_steps.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
+import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
 import 'package:zestssh/ui/screens/identity/key_generation_screen.dart';
 import 'package:zestssh/ui/widgets/load_error_state.dart';
 import 'package:zestssh/ui/widgets/middle_ellipsis_text.dart' show middleEllipsis;
@@ -508,6 +509,10 @@ class _NewIdentityMenu extends ConsumerWidget {
     if (!mayAddScreenSpace(ref)) return const SizedBox.shrink();
     // Asked as the page is built: the menu's items are made as it opens.
     final onSecurityKey = ref.watch(makesKeysOnSecurityKeysProvider).valueOrNull ?? false;
+    // A key in this device's secure chip (5.3): where the device has one, and
+    // in your own keys only (it is in no team's vault).
+    final onDevice = ref.watch(deviceKeyHardwareProvider).valueOrNull != null &&
+        ref.watch(activeSpaceProvider) is! OrchardSpace;
     PopupMenuItem<String> item(String value, IconData icon, String label) =>
         PopupMenuItem(value: value, height: 36, child: _MenuRow(icon: icon, label: label));
     return PopupMenuButton<String>(
@@ -535,6 +540,7 @@ class _NewIdentityMenu extends ConsumerWidget {
         // screen does (it was not in this menu: platform parity audit,
         // November 2026); where there is a way to reach one.
         if (onSecurityKey) item('security_key', LucideIcons.nfc, l10n.fidoMakeOption),
+        if (onDevice) item('device_key', LucideIcons.fingerprint, l10n.deviceKeyOption),
         const PopupMenuDivider(),
         if (PasswordManagers.supported) item('pm', LucideIcons.listChecks, l10n.pmAddFrom),
         // A computer's SSH agent: none on a phone or a tablet.
@@ -580,6 +586,8 @@ class _NewIdentityMenu extends ConsumerWidget {
         KeyGenerationScreen.showAdaptive(context, initialFormat: KeyGenerationFormatHint.rsa);
       case 'security_key':
         IdentityEditScreen.showAdaptive(context, onSecurityKey: true);
+      case 'device_key':
+        DeviceKeyScreen.showAdaptive(context);
       case 'pm':
         addFromPasswordManager(context, ref);
       case 'agent':
@@ -940,6 +948,8 @@ IconData keyKindIcon(Identity id) => switch (id.authMethod) {
       'passwordManager' => LucideIcons.fileKey,
       'hardwareToken' => isHardwareKey(id) ? LucideIcons.usb : LucideIcons.plug,
       'certificate' || 'teamCertificate' => LucideIcons.award,
+      // A key in this device's secure chip: it signs once the person approves.
+      'deviceKey' => LucideIcons.fingerprint,
       _ => LucideIcons.keyRound,
     };
 
@@ -952,6 +962,7 @@ bool isHardwareKey(Identity id) => (id.keyType ?? '').toLowerCase().startsWith('
 String? keyTag(AppLocalizations l10n, Identity id) => switch (id.authMethod) {
       'password' || 'passwordManager' => null,
       'hardwareToken' => isHardwareKey(id) ? l10n.keysUiTagHardware : l10n.keysUiTagAgent,
+      'deviceKey' => l10n.keysUiTagDevice,
       'certificate' || 'teamCertificate' => identityTypeLabel(l10n, id),
       _ => keyTypeLabel(l10n, id.keyType),
     };
@@ -971,6 +982,10 @@ String? keySecretWhere(AppLocalizations l10n, Identity id, {required bool team})
       return l10n.keysUiLivesInAgent;
     case 'teamCertificate':
       return l10n.keysUiTeamCertSigned;
+    case 'deviceKey':
+      // Its fingerprint is shown, where it has one.
+      final fp = id.publicKeyFingerprint;
+      return fp == null || fp.isEmpty ? l10n.keysUiInDeviceChip : null;
   }
   final fp = id.publicKeyFingerprint;
   return fp == null || fp.isEmpty ? '-' : null;

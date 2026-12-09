@@ -128,7 +128,7 @@ void main() {
   }
 
   Future<String> opened(String hostId, {bool unattended = true}) async =>
-      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: unattended)!;
+      sessions().startSession((await tree.connectionsDao.getById(hostId))!, unattended: unattended);
 
   /// Nothing reached [listener] in the time a session takes to dial it.
   Future<void> nothingDialled(PlayedListener listener) async {

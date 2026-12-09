@@ -389,7 +389,7 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 **What to do.**
 
 1. Close this session and open the host again: it signs in with the host's own account.
-2. To sign in as that account again, edit the host, add its key with Add another key, then use Connect as.
+2. To sign in that way again, edit the host, add it with Add another sign-in, then use Connect as.
 
 *Since ZestSSH 5.0.*
 
@@ -1944,7 +1944,7 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 **What to do.**
 
-1. Open Settings > AI, paste the key again (or a new one from the service's console), and press Test.
+1. Open Settings > AI, paste the key again (or a new one from the service's console), and press Save key: it is checked at once, and the Connection row says whether it works.
 2. Check that the key's account may use the model you picked.
 
 **For whoever is helping.** Copy details carries the HTTP status (401 or 403) and the service's error type; never the key.

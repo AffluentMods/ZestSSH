@@ -25,7 +25,8 @@ void main() {
 
   /// A database made at this version, then [dropped] taken away and the version set one back,
   /// so the last step (which does not make [dropped]) runs on it.
-  Future<AppDatabase> upgradedWithout(String dropped) async {
+  /// [from]: the version it is set back to, where the step that makes [dropped] is an earlier one.
+  Future<AppDatabase> upgradedWithout(String dropped, {int? from}) async {
     final made = AppDatabase.forTesting(NativeDatabase(file()));
     await made.customStatement(
         "INSERT INTO connections (id, label, host, created_at, updated_at) VALUES ('c1', 'web', '10.50.0.10', 0, 0)");
@@ -35,7 +36,7 @@ void main() {
       if (done) return;
       done = true;
       raw.execute('DROP TABLE "$dropped"');
-      raw.execute('PRAGMA user_version = ${AppDatabase.currentSchemaVersion - 1}');
+      raw.execute('PRAGMA user_version = ${from ?? AppDatabase.currentSchemaVersion - 1}');
     }));
     addTearDown(db.close);
     return db;
@@ -53,7 +54,8 @@ void main() {
   }
 
   test('an upgrade that leaves every table in place passes it, and keeps what was there', () async {
-    final db = await upgradedWithout('host_cas');
+    // From 64: the step to 65 makes host_cas again. (The last step, to 66, adds a column and makes no table.)
+    final db = await upgradedWithout('host_cas', from: 64);
     expect((await db.connectionsDao.getById('c1'))?.label, 'web');
     final present = {
       for (final r in await db.customSelect("SELECT name FROM sqlite_master WHERE type = 'table'").get())

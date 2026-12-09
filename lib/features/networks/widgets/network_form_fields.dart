@@ -283,6 +283,7 @@ class NetworkDerivedLine extends ConsumerWidget {
     final expr = derivedMatchExpression(
       controller.triggers,
       isFallback: controller.isFallback,
+      matchAll: controller.matchAll,
     );
     // Total host count feeds the "N hosts go through VPN" clause - a bring-up
     // VPN routes every host reached while this network is active.
@@ -296,6 +297,7 @@ class NetworkDerivedLine extends ConsumerWidget {
       derivedMatchExpression(
         controller.triggers,
         isFallback: controller.isFallback,
+        matchAll: controller.matchAll,
         displaySsid: (s) => Redactable.network(s).displayIn(ref),
       ),
     ).displayIn(ref);
@@ -369,6 +371,91 @@ class NetworkDerivedLine extends ConsumerWidget {
     }
     if (clauses.isEmpty) return null;
     return '${clauses.join(', ')}.';
+  }
+}
+
+/// Compact 2-way toggle for choosing whether a network matches when ANY rule
+/// applies (OR, default) or only when ALL rules apply (AND). Reused by the
+/// Simple, Advanced and mobile network editors.
+class NetworkMatchModeToggle extends StatelessWidget {
+  const NetworkMatchModeToggle({
+    super.key,
+    required this.matchAll,
+    required this.onChanged,
+  });
+
+  final bool matchAll;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Widget pill({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(5),
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: selected ? ZestTokens.brandFill : Colors.transparent,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: selected ? ZestTokens.brand : Colors.transparent,
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? ZestTokens.brandInk : ZestTokens.textTertiary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('network-match-mode-toggle'),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: ZestTokens.surfaceSunken,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: ZestTokens.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          pill(
+            key: const ValueKey('network-match-any'),
+            label: l10n.netEdMatchAny,
+            selected: !matchAll,
+            onTap: () => onChanged(false),
+          ),
+          const SizedBox(width: 2),
+          pill(
+            key: const ValueKey('network-match-all'),
+            label: l10n.netEdMatchAll,
+            selected: matchAll,
+            onTap: () => onChanged(true),
+          ),
+        ],
+      ),
+    );
   }
 }
 

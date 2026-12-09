@@ -19,7 +19,9 @@ import '../../widgets/responsive_scaffold.dart';
 import '../../widgets/top_snackbar.dart';
 import '../backup/backup_actions.dart';
 import '../identity/identity_edit_screen.dart' show InitialImportedKey;
+import 'ansible_inventory_export.dart';
 import 'ssh_config_export.dart';
+import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart' show HostFileKind;
 import 'package:zestssh/ui/screens/settings/clear_all_data_dialog.dart';
 import 'package:zestssh/ui/screens/settings/settings_screen.dart' show confirmResetAllSettings, phoneAutoBackupSummary, showPhoneAutoBackupConfig;
 import 'package:zestssh/features/cloud_import/ui/cloud_accounts_view.dart';
@@ -176,6 +178,16 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
               },
             ),
             ListTile(
+              key: const ValueKey('import-data-ansible'),
+              leading: const PhoneIconTile(LucideIcons.fileCode),
+              title: const Text('Ansible'),
+              subtitle: Text(l10n.ansibleImpDesc),
+              onTap: () {
+                Navigator.pop(ctx);
+                openCsvImport(context, kind: HostFileKind.ansible);
+              },
+            ),
+            ListTile(
               leading: const PhoneIconTile(LucideIcons.keyRound),
               title: Text(l10n.settingsMobPuttyPrivateKey),
               onTap: () {
@@ -237,6 +249,16 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 exportSshConfig(context, ref);
+              },
+            ),
+            ListTile(
+              key: const ValueKey('export-data-ansible'),
+              leading: const PhoneIconTile(LucideIcons.fileCode),
+              title: Text(l10n.ansibleExportTitle),
+              subtitle: Text(l10n.ansibleExportDesc),
+              onTap: () {
+                Navigator.pop(ctx);
+                exportAnsibleInventory(context, ref);
               },
             ),
             const SizedBox(height: 8),

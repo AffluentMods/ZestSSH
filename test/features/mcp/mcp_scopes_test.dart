@@ -154,6 +154,7 @@ void main() {
     expect(r.text, contains('has not chosen any hosts for Claude Code yet'));
     final open = await tool('open_session').run(const {'host_id': 'h1'}, caller);
     expect(open.text, startsWith('out_of_scope: web-01'));
+    expect(open.structured, isNull, reason: 'the host to allow is for the in-app AI\'s card alone, never sent to an app');
     expect(asked, isEmpty, reason: 'refused before any question');
   });
 

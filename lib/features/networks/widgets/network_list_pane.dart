@@ -118,8 +118,8 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
     bool shown(Network n) =>
         q.isEmpty ||
         n.name.toLowerCase().contains(q) ||
-        summariseTriggers(context, n.triggers).toLowerCase().contains(q) ||
-        networkWhenWords(l10n, n.triggers).toLowerCase().contains(q);
+        summariseTriggers(context, n.triggers, matchAll: n.matchAll).toLowerCase().contains(q) ||
+        networkWhenWords(l10n, n.triggers, matchAll: n.matchAll).toLowerCase().contains(q);
     final filtered = networks.where(shown).toList();
     final reorderable = filtered.where((n) => !n.isFallback).toList(growable: false);
     final pinned = filtered.where((n) => n.isFallback).toList(growable: false);
@@ -484,7 +484,9 @@ class _NetworkCardState extends ConsumerState<_NetworkCard> {
     final l10n = AppLocalizations.of(context)!;
     final net = widget.network;
     final selected = widget.selected;
-    final when = net.isFallback ? l10n.zestNetworkFallbackWhen : networkWhenWords(l10n, net.triggers, ref: ref);
+    final when = net.isFallback
+        ? l10n.zestNetworkFallbackWhen
+        : networkWhenWords(l10n, net.triggers, matchAll: net.matchAll, ref: ref);
     final subtitle = [when, ..._effect(l10n)].join(' · ');
 
     return Padding(

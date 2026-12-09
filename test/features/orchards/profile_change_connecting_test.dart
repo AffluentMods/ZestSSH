@@ -83,7 +83,7 @@ void main() {
         id: 'h', label: 'Prod DB', host: 'db.acme.example', protocol: const Value('ssh'), createdAt: at, updatedAt: at));
     shell = _SlowShell();
     sessions = c.read(activeSessionsProvider.notifier)..debugShellFor = (_) => shell;
-    id = sessions.startSession((await db.connectionsDao.getById('h'))!)!;
+    id = sessions.startSession((await db.connectionsDao.getById('h'))!);
     for (var i = 0; i < 500 && !shell.connecting; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
@@ -125,7 +125,7 @@ void main() {
     final second = _SlowShell();
     sessions.debugShellFor = (_) => second;
     await Future<void>.delayed(const Duration(milliseconds: 5));
-    final other = sessions.startSession((await db.connectionsDao.getById('h'))!, allowDuplicate: true)!;
+    final other = sessions.startSession((await db.connectionsDao.getById('h'))!, allowDuplicate: true);
     expect(other, isNot(id));
     await sessions.endSession(other, byThePerson: false);
     await Future<void>.delayed(const Duration(milliseconds: 200));

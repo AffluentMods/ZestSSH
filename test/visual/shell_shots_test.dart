@@ -207,9 +207,6 @@ class _Sessions extends ActiveSessionsNotifier {
   /// time).
   Completer<void>? holdEnding;
 
-  /// While set, no session is opened: the free plan's limit is reached.
-  bool full = false;
-
   /// When the connection of a session that dropped did, where the test says.
   DateTime? dropTime;
 
@@ -223,11 +220,11 @@ class _Sessions extends ActiveSessionsNotifier {
   }
 
   /// Hosts that are not saved, asked to open (quick connect): each with the
-  /// user typed. None is opened.
+  /// user typed. None is opened: each gets an id with no session behind it.
   final quick = <(Connection, String?)>[];
 
   @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -238,9 +235,8 @@ class _Sessions extends ActiveSessionsNotifier {
   }) {
     if (connection.id.startsWith('quick_')) {
       quick.add((connection, usernameOverride));
-      return null;
+      return 'quick-${quick.length}';
     }
-    if (full) return null;
     final opened = this.opened;
     if (opened == null) {
       return super.startSession(
@@ -4492,9 +4488,9 @@ void main() {
 
   // No picture, always on (found while comparing the five
   // versions): a host chosen in the palette was started as a bare session: no
-  // Telnet warning, nothing said at the free plan's limit.
+  // Telnet warning.
   testWidgets('a host chosen in the palette is connected to as from the Hosts page: a Telnet host after its warning, '
-      "with its tab in front; at the free plan's limit, said so", (tester) async {
+      'with its tab in front', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final l10n = lookupAppLocalizations(const Locale('en'));
     final s = await pumpShell(
@@ -4538,9 +4534,6 @@ void main() {
     expect(live.opened, ['c6']);
     expect(c.read(v3ActiveSessionTabProvider), 'r1', reason: 'its tab in front');
 
-    live.full = true;
-    await pick('web-02'); // (among the recent hosts)
-    expect(find.text(l10n.desktopShellFreeTierLimit(freeSessionLimit)), findsOneWidget, reason: 'nothing was said');
     await tester.pump(const Duration(seconds: 12));
     await tearDownShell(tester, s);
   });

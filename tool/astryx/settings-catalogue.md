@@ -28,6 +28,8 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Appearance > Custom theme: Design your own app palette in the theme designer
 - Appearance > Match terminal to app theme: Apply the paired terminal colors when the app theme changes
 - Appearance > Control size: How big buttons, rows and tabs are. Auto makes them touch sized while you use touch, and smaller while you use a mouse or trackpad.
+- Appearance > Compact session bar: Show icons with tooltips in the session bar instead of text labels on buttons.
+- Appearance > Dim inactive split panes: Darken unfocused panes when a tab is split so the active pane stands out.
 - Appearance > Density: Card height and typography
 - Appearance > Columns: Override responsive grid layout
 - Appearance > Accent rail: Colored stripe on the left edge
@@ -91,17 +93,18 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Remote screens > Draw remote screens with the graphics card: A remote screen's picture is kept as one image the graphics card updates. Turn this off if a remote screen stays black or flickers: it is then drawn in small pieces, as earlier versions did. Applies to screens opened from now on.
 - Remote screens > Send system keys in full screen: The Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+Space, Alt+F4, Print Screen and the menu key go to the remote while a screen in full screen has the keyboard, as in Windows' own Remote Desktop. Ctrl+Alt+Break leaves full screen; Ctrl+Alt+Del and Windows+L stay this PC's.
 - Remote screens > Remote access to this PC: See whether another device can reach this PC's desktop over Remote Desktop, turn it on, and find the address to add.
+- AI > Profile: Keep more than one AI set up, each with its own provider, key and model, and switch between them at any time.
 - AI > Provider: Claude by Anthropic, OpenAI, or another service that speaks the OpenAI API (OpenRouter, Ollama, LM Studio, a company gateway).
 - AI > Address: The address of its OpenAI API. Plain http only on this computer or a private network.
 - AI > API key: Kept in this device's keychain only: never synced, never in a backup, never shown again.
 - AI > Model: The model that answers, from the provider's own list. Claude Opus 5.5 unless you pick another.
-- AI > Test: Asks the provider for its model list with your key. Nothing of yours is sent.
-- AI > Hosts the AI may use: None until you choose them, here or with "Let the AI use this host" on a host's menu. Team hosts are never offered.
-- AI apps > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
-- AI apps > Status: a row of Settings.
-- AI apps > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
-- AI apps > Your AI apps: Each AI app has a token of its own and reaches only the hosts you choose for it. A new one reaches none until you do.
-- AI apps > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
+- AI > Connection: Saving a key or choosing a local server checks it and lists the models. Only the model list is asked for: nothing of yours is sent.
+- AI > Hosts the AI may use: The hosts ZestSSH AI may use. None at first: choose them here or with "Let the AI use this host" on a host's menu. Team hosts are never offered.
+- AI > AI apps > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
+- AI > AI apps > Status: a row of Settings.
+- AI > AI apps > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
+- AI > AI apps > Your AI apps: Each AI app has a token of its own and reaches only the hosts you choose for it. A new one reaches none until you do.
+- AI > AI apps > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
 - Security and privacy > App lock: a row of Settings.
 - Security and privacy > Change PIN: Requires your current PIN
 - Security and privacy > Auto-lock: Re-lock the app after this long away from it.
@@ -120,12 +123,15 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - Backups and data > Export: A .zest file of everything that syncs: hosts and groups, keys with their passwords, snippets, port forwards, known hosts, networks, tags, alerts, command history and settings. With a password it is encrypted; without one it is not.
 - Backups and data > Import: Restore from a .zest backup file.
 - Backups and data > Hosts as SSH config: Portable OpenSSH config (no secrets)
+- Backups and data > Hosts as Ansible inventory: YAML or INI inventory (no secrets)
 - Backups and data > Automatic backups: a row of Settings.
 - Backups and data > Clear cache: Thumbnails, SFTP listings and search indexes. Nothing you created.
 - Backups and data > Cloud accounts: a row of Settings.
 - Backups and data > Delete all local data: Removes every host, key, password and snippet on this device, and signs you out. Your synced data stays where it is. Cannot be undone.
 - Backups and data > Reset all settings: Returns every setting on this screen to its default. Your hosts, keys, snippets and history are not touched.
 - About > Setup details: For support: your device and layout, the settings you changed, and the log since the app opened. Names, addresses and passwords are taken out.
+- About > Crash reports: When ZestSSH closes unexpectedly, a short report is kept on this device. Nothing is sent: you choose whether to share one.
+- About > Keep a full dump with each crash report: A dump holds what the app's threads had in memory at the moment of the crash, which can include what was on screen or being typed. It stays on this device and is never sent. Off unless you turn it on.
 - About > Check for updates automatically: ZestSSH asks zestssh.com for the newest version at most every six hours, and shows a new one at the top once it is ready for you (where updates download in the background, once it is downloaded). Turned off, it never asks by itself; you can still check from this page.
 - About > Install updates automatically: A new version is installed as ZestSSH starts (it then opens again), and Update available is not shown at the top. The version in the status bar still says when one is out.
 - About > Download updates in the background: A new version is downloaded quietly and installed when you quit ZestSSH, so the next start is the new version. Nothing restarts while you work. Where Windows asks to allow each update (a copy installed for all accounts, or in a folder this account cannot change), it waits for Restart to update instead.

@@ -269,6 +269,10 @@ void main() {
     for (final file in [...loose, exported]) {
       await file.create(recursive: true);
     }
+    // The device's local crash reports, and the switch for Windows minidumps.
+    final crashes = Directory(p.join(world.base.path, 'crash-reports'));
+    await File(p.join(crashes.path, 'report-20261202T150405Z.txt')).create(recursive: true);
+    await File(p.join(crashes.path, 'keep-dumps')).create();
 
     await manager.beginWipeEverything();
     expect(await manager.vault.hasSlots(), isFalse);
@@ -291,6 +295,7 @@ void main() {
       expect(file.existsSync(), isFalse, reason: p.basename(file.path));
     }
     expect(exported.existsSync(), isTrue, reason: 'it is the person\'s, where they put it');
+    expect(crashes.existsSync(), isFalse, reason: 'the crash reports go with everything on this computer');
     await guestDb.close();
     // It starts as a clean computer.
     Profiles.debugReset();

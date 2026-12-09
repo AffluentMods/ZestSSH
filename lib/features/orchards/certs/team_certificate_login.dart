@@ -16,7 +16,8 @@ const String kTeamCertificateAuth = 'teamCertificate';
 /// The key pair the team certificate key [identity] (in the Orchard
 /// database [db]) connects with: this device's key for the Orchard with a
 /// certificate from the authority of the Crate the key is in, as
-/// [Identity.username]. With [ask] false nothing is asked of the server and
+/// [userName]: the user the sign-in is made as, which is the key's own
+/// ([Identity.username]) unless the host names another (5.4). With [ask] false nothing is asked of the server and
 /// only a certificate already on this device counts (nobody is there to
 /// wait); otherwise it waits up to [wait] for an owner's device to sign one.
 /// Throws [TeamCertificateUnavailable].
@@ -24,6 +25,7 @@ Future<SSHKeyPair> teamCertificateLogin(
   OrchardService service,
   AppDatabase db,
   Identity identity, {
+  String? userName,
   bool ask = true,
   Duration wait = const Duration(seconds: 20),
   void Function(String line)? onLog,
@@ -31,7 +33,7 @@ Future<SSHKeyPair> teamCertificateLogin(
   final crate = await teamCertificateCrate(db, identity);
   if (crate == null) throw const TeamCertificateUnavailable(TeamCertificateProblem.noAuthority);
   return service.teamCertificateKey(crate.orchardId, crate.crateId,
-      userName: identity.username, ask: ask, wait: wait, onLog: onLog);
+      userName: userName ?? identity.username, ask: ask, wait: wait, onLog: onLog);
 }
 
 /// The Orchard and the Crate the team certificate key [identity] (in the
@@ -72,14 +74,17 @@ bool teamCertificateCanBeHanded(Object e) =>
 /// database [db]) is left with when [e] kept it from getting a certificate:
 /// what to tell the person, and, where an owner can sign one directly, the
 /// Crate that takes it, for whatever shows the failure to offer that.
+/// [userName]: the user the login was made as, where that is not the key's
+/// own (a host that names its own, 5.4): the one the message names.
 Future<({String message, ({String orchardId, String crateId})? handover})> teamCertificateFailure(
   AppLocalizations l10n,
   Object e,
   AppDatabase db,
-  Identity identity,
-) async =>
+  Identity identity, {
+  String? userName,
+}) async =>
     (
-      message: teamCertificateFailureMessage(l10n, e, identity.username),
+      message: teamCertificateFailureMessage(l10n, e, userName ?? identity.username),
       handover: teamCertificateCanBeHanded(e) ? await teamCertificateCrate(db, identity) : null,
     );
 

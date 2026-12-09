@@ -99,7 +99,7 @@ void main() {
   test('files asked for on a host whose connection fails are asked no longer', () async {
     answering('not-a-real-password');
     container.read(sftpPendingConnectionProvider.notifier).state = 'h-web';
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await failed(id);
     expect(container.read(sftpPendingConnectionProvider), isNull,
         reason: 'the next session to this host would open its files by itself');
@@ -108,7 +108,7 @@ void main() {
   test('files asked for on a host whose connection is cancelled are asked no longer', () async {
     answering(null);
     container.read(sftpPendingConnectionProvider.notifier).state = 'h-web';
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await failed(id);
     expect(container.read(sftpPendingConnectionProvider), isNull);
   });
@@ -116,7 +116,7 @@ void main() {
   test('tmux asked for on a host whose connection fails is asked no longer', () async {
     answering('not-a-real-password');
     container.read(tmuxPendingConnectionProvider.notifier).state = 'h-web';
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-web'))!);
     await failed(id);
     expect(container.read(tmuxPendingConnectionProvider), isNull);
   });
@@ -124,7 +124,7 @@ void main() {
   test('another host whose connection fails leaves the request for this one', () async {
     answering('not-a-real-password');
     container.read(sftpPendingConnectionProvider.notifier).state = 'h-web';
-    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('h-db'))!);
     await failed(id);
     expect(container.read(sftpPendingConnectionProvider), 'h-web');
   });

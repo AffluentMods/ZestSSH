@@ -138,6 +138,7 @@ void main() {
         'a camera view (needs a camera); its close is in an AppBar',
     'identityEdit': 'ResponsiveScaffold: an AppBar on a phone',
     'identityEditId': 'ResponsiveScaffold: an AppBar on a phone',
+    'deviceKeyNew': 'ResponsiveScaffold: an AppBar on a phone (device_key_screen.dart; drawn only where the device has a secure chip)',
     'terminal':
         'its own SafeArea top and bottom (terminal_screen.dart); needs a live session',
     'snippets':

@@ -233,7 +233,7 @@ void main() {
     await host('web-01', address: '192.168.10.21');
     final shell = _Host();
     sessions().debugShellFor = (_) => shell;
-    final id = sessions().startSession((await tree.connectionsDao.getById('web-01'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('web-01'))!);
     await until(() => stateOf(id)?.status == SessionStatus.connected, what: 'the session');
     expect(SessionLogService.isLogging(id), isTrue);
     TeamSessionLogs.expect(id);
@@ -329,7 +329,7 @@ void main() {
       return (server, channel);
     }
 
-    final id = sessions().startSession((await tree.connectionsDao.getById('web-02'))!)!;
+    final id = sessions().startSession((await tree.connectionsDao.getById('web-02'))!);
     final (server, channel) = await signIn(id, first);
     expect(SessionLogService.isLogging(id), isTrue);
     expect(SessionLogService.secretsKept, 1, reason: 'told what the session signed in with');
@@ -349,7 +349,7 @@ void main() {
 
     // With no log of either kind, nothing of the sign-in is kept anywhere.
     container.read(sessionLogEnabledProvider.notifier).state = false;
-    final unlogged = sessions().startSession((await tree.connectionsDao.getById('web-03'))!)!;
+    final unlogged = sessions().startSession((await tree.connectionsDao.getById('web-03'))!);
     await signIn(unlogged, second);
     expect(SessionLogService.isLogging(unlogged), isFalse);
     expect((TeamSessionLogs.secretsKept, SessionLogService.secretsKept), (0, 0));

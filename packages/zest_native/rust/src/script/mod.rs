@@ -35,6 +35,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::callback::Family;
+
 /// The most memory one run's JavaScript may hold.
 pub const MEMORY_LIMIT: usize = 64 << 20;
 
@@ -96,8 +98,9 @@ pub mod event {
 }
 
 /// The callback into Dart: (run, kind, a, data, len), the shape of Mosh's. `data` (when not null)
-/// is the library's, freed by Dart with `zest_script_free_bytes(data, len)` once read.
-pub type Callback = extern "C" fn(u64, u32, i64, *mut u8, usize);
+/// is the library's, freed by Dart with `zest_script_free_bytes(data, len)` once read. Guarded
+/// (crate::callback): nothing calls it once it was released.
+pub type Callback = crate::callback::Callback;
 
 /// The language a script is written in (5.0).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
@@ -156,17 +159,19 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// [engine::Host] over the C callback: each event's bytes handed to Dart.
+/// [engine::Host] over the run's guarded callback: each event's bytes handed to Dart.
 struct CallbackHost {
     handle: u64,
-    callback: Callback,
 }
 
 impl CallbackHost {
     fn send(&self, kind: u32, a: i64, bytes: Vec<u8>) {
         let len = bytes.len();
         let ptr = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
-        (self.callback)(self.handle, kind, a, ptr, len);
+        if !crate::callback::call(Family::Script, self.handle, kind, a, ptr, len) {
+            // SAFETY: made just above, and handed to no one.
+            unsafe { free_bytes(ptr, len) };
+        }
     }
 }
 
@@ -202,11 +207,12 @@ pub fn open(request_json: &str, callback: Callback) -> Result<u64, String> {
         }
         all.insert(handle, Arc::new(Handle { tx, stop: stop.clone(), abandoned: abandoned.clone() }));
     }
+    crate::callback::set(Family::Script, handle, callback);
     let spawned = std::thread::Builder::new()
         .name(format!("zest-script-{handle}"))
         .stack_size(THREAD_STACK)
         .spawn(move || {
-            let mut host = CallbackHost { handle, callback };
+            let mut host = CallbackHost { handle };
             // Nothing the script does panics; should the engine, the app still gets its DONE.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 engine::run(&request, &mut host, &rx, &stop)
@@ -235,9 +241,12 @@ pub fn open(request_json: &str, callback: Callback) -> Result<u64, String> {
             }
             let done = serde_json::to_string(&result).unwrap_or_else(|_| r#"{"status":"error"}"#.into());
             host.send(event::DONE, 0, done.into_bytes());
+            // DONE was the run's last callback: nothing of it calls Dart again.
+            release(handle);
         });
     if let Err(e) = spawned {
         held(runs()).remove(&handle);
+        release(handle);
         return Err(format!("thread: {e}"));
     }
     Ok(handle)
@@ -248,6 +257,19 @@ pub fn answer(handle: u64, id: u64, ok: bool, json: String) {
     if let Some(run) = held(runs()).get(&handle).cloned() {
         let _ = run.tx.send(Command::Answer { id, ok, json });
     }
+}
+
+/// Dart is done with run [handle]'s callback: nothing calls it from now on. Returns once no call
+/// to it is under way. Twice is once.
+pub fn release(handle: u64) {
+    crate::callback::clear(Family::Script, handle);
+}
+
+/// The isolate that made run [handle]'s callback is gone: nothing calls it again, and the run is
+/// stopped.
+pub fn forget(handle: u64) {
+    release(handle);
+    stop(handle);
 }
 
 /// Stops run [handle]: returns at once; the run ends within ~100 ms, DONE last.

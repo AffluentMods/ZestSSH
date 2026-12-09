@@ -31,13 +31,9 @@ class _Sessions extends ActiveSessionsNotifier {
   _Sessions(super.ref);
 
   final asked = <({Connection host, String? user, String? account})>[];
-  var held = 0;
 
   @override
-  int get occupiedSessionSlots => held;
-
-  @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,
@@ -319,18 +315,6 @@ void main() {
     await connect(tester, 'deploy@web-01:70000');
     expect(sessions.asked, isEmpty);
     expect(pages, isEmpty);
-  });
-
-  testWidgets("the free plan's limit is said, in words, with the way to more", (tester) async {
-    await seed();
-    await pump(tester, pro: false);
-    sessions.held = 99;
-    await connect(tester, 'root@web-01.example.com');
-    expect(sessions.asked, isEmpty);
-    expect(find.text(l10n.hostsHomeFreeTierLimit), findsOneWidget);
-    await tester.tap(find.text(l10n.upgrade));
-    await tester.pumpAndSettle();
-    expect(pages, [Routes.upgrade]);
   });
 
   testWidgets('a failure before anything is connected is said in words, with its details', (tester) async {

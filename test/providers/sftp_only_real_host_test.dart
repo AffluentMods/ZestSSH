@@ -125,7 +125,7 @@ void main() {
           keyPairs: [signIn ?? key!],
           onHostKeyVerify: (_, _, _) async => true,
         );
-    return sessions().startSession((await tree.connectionsDao.getById('h-files'))!)!;
+    return sessions().startSession((await tree.connectionsDao.getById('h-files'))!);
   }
 
   /// The text the session's terminal holds.
@@ -244,7 +244,7 @@ void main() {
     await sessions().endSession(id);
 
     // And every session to it from now on is files only.
-    final next = sessions().startSession((await tree.connectionsDao.getById('h-files'))!)!;
+    final next = sessions().startSession((await tree.connectionsDao.getById('h-files'))!);
     expect(sessions().isFilesOnly(next), isTrue);
     await until(() => stateOf(next)?.status == SessionStatus.connected, 'the next one connected');
     await sessions().endSession(next);

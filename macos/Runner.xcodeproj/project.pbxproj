@@ -28,10 +28,13 @@
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		A6060A012A60C00A00C060A1 /* KeychainNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A002A60C00A00C060A1 /* KeychainNames.swift */; };
+		D3E1C7A90000000000000011 /* DeviceKeysChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E1C7A90000000000000012 /* DeviceKeysChannel.swift */; };
+		A6060A0C2A60C00A00C060A1 /* NetworkStateChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A0B2A60C00A00C060A1 /* NetworkStateChannel.swift */; };
 		A6060A032A60C00A00C060A1 /* PasskeyChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */; };
 		5C7E0A11B2D34F6A8E9C0D04 /* ScreenTextureChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */; };
 		A6060A052A60C00A00C060A1 /* SecureEnclaveChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */; };
 		A6060A072A60C00A00C060A1 /* PointerCaptureChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */; };
+		A6060A0A2A60C00A00C060A1 /* CrashReports.c in Sources */ = {isa = PBXBuildFile; fileRef = A6060A092A60C00A00C060A1 /* CrashReports.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -76,10 +79,13 @@
 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		A6060A002A60C00A00C060A1 /* KeychainNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainNames.swift; sourceTree = "<group>"; };
+		D3E1C7A90000000000000012 /* DeviceKeysChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeysChannel.swift; sourceTree = "<group>"; };
+		A6060A0B2A60C00A00C060A1 /* NetworkStateChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkStateChannel.swift; sourceTree = "<group>"; };
 		A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeyChannel.swift; sourceTree = "<group>"; };
 		5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTextureChannel.swift; sourceTree = "<group>"; };
 		A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureEnclaveChannel.swift; sourceTree = "<group>"; };
 		A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerCaptureChannel.swift; sourceTree = "<group>"; };
+		A6060A092A60C00A00C060A1 /* CrashReports.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = CrashReports.c; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -175,10 +181,13 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				A6060A002A60C00A00C060A1 /* KeychainNames.swift */,
+				D3E1C7A90000000000000012 /* DeviceKeysChannel.swift */,
+				A6060A0B2A60C00A00C060A1 /* NetworkStateChannel.swift */,
 				A6060A022A60C00A00C060A1 /* PasskeyChannel.swift */,
 				5C7E0A11B2D34F6A8E9C0D03 /* ScreenTextureChannel.swift */,
 				A6060A042A60C00A00C060A1 /* SecureEnclaveChannel.swift */,
 				A6060A062A60C00A00C060A1 /* PointerCaptureChannel.swift */,
+				A6060A092A60C00A00C060A1 /* CrashReports.c */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -361,10 +370,13 @@
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				A6060A012A60C00A00C060A1 /* KeychainNames.swift in Sources */,
+				D3E1C7A90000000000000011 /* DeviceKeysChannel.swift in Sources */,
+				A6060A0C2A60C00A00C060A1 /* NetworkStateChannel.swift in Sources */,
 				A6060A032A60C00A00C060A1 /* PasskeyChannel.swift in Sources */,
 				5C7E0A11B2D34F6A8E9C0D04 /* ScreenTextureChannel.swift in Sources */,
 				A6060A052A60C00A00C060A1 /* SecureEnclaveChannel.swift in Sources */,
 				A6060A072A60C00A00C060A1 /* PointerCaptureChannel.swift in Sources */,
+				A6060A0A2A60C00A00C060A1 /* CrashReports.c in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

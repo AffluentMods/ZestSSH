@@ -144,7 +144,7 @@ void main() {
       ('h-bastion', 'bastion', listener.host, listener.port, null, _viewCrate),
       ('h-db', 'db-primary', '10.50.0.5', 22, 'h-bastion', kFixtureCrateId),
     ], listener, shows, pinnedIn);
-    final id = sessions().startSession((await db.connectionsDao.getById('h-db'))!)!;
+    final id = sessions().startSession((await db.connectionsDao.getById('h-db'))!);
     final bastion = PlayedJumpHost(line: await listener.line(), hostKey: shows);
     addTearDown(bastion.stop);
     return (id: id, bastion: bastion, host: listener.host, port: listener.port);

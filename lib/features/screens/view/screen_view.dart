@@ -146,6 +146,9 @@ class _ScreenViewState extends State<ScreenView> {
       e.kind == PointerDeviceKind.stylus ||
       e.kind == PointerDeviceKind.invertedStylus;
 
+  /// A tap on the picture: already sent as pointer events ([_down], [_up]).
+  static void _claimTap() {}
+
   void _down(PointerDownEvent e) {
     if (!_focus.hasFocus) _focus.requestFocus();
     if (_isTouch(e)) {
@@ -228,39 +231,49 @@ class _ScreenViewState extends State<ScreenView> {
             },
             child: MouseRegion(
               cursor: cursor,
-              child: Listener(
+              // The picture claims its taps (and does nothing with them: the
+              // pointer goes to the remote from the Listener below). Unclaimed,
+              // the main window's root takes the keyboard away on a tap
+              // (TapAwayUnfocus): the keyboard the press gave the picture
+              // was gone with the release.
+              child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPointerDown: _down,
-                onPointerMove: _move,
-                onPointerUp: _up,
-                onPointerCancel: _cancel,
-                onPointerHover: _hover,
-                onPointerSignal: _signal,
-                onPointerPanZoomStart: _c.mouse.panZoomStart,
-                onPointerPanZoomUpdate: _c.mouse.panZoomUpdate,
-                onPointerPanZoomEnd: _c.mouse.panZoomEnd,
-                child: ColoredBox(
-                  color: AppColors.screenLetterbox,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      // The engine's texture, where the picture is one (the
-                      // painter then draws only the cursor over it).
-                      ScreenTexturePicture(controller: _c),
-                      CustomPaint(key: const ValueKey('screen-picture'), painter: _painter),
-                      if (!hasPicture)
-                        Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Text(
-                              l10n.screenViewWaiting,
-                              key: const ValueKey('screen-waiting'),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: AppColors.screenLetterboxInk, fontSize: 13),
+                excludeFromSemantics: true,
+                onTap: _claimTap,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: _down,
+                  onPointerMove: _move,
+                  onPointerUp: _up,
+                  onPointerCancel: _cancel,
+                  onPointerHover: _hover,
+                  onPointerSignal: _signal,
+                  onPointerPanZoomStart: _c.mouse.panZoomStart,
+                  onPointerPanZoomUpdate: _c.mouse.panZoomUpdate,
+                  onPointerPanZoomEnd: _c.mouse.panZoomEnd,
+                  child: ColoredBox(
+                    color: AppColors.screenLetterbox,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // The engine's texture, where the picture is one (the
+                        // painter then draws only the cursor over it).
+                        ScreenTexturePicture(controller: _c),
+                        CustomPaint(key: const ValueKey('screen-picture'), painter: _painter),
+                        if (!hasPicture)
+                          Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                l10n.screenViewWaiting,
+                                key: const ValueKey('screen-waiting'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: AppColors.screenLetterboxInk, fontSize: 13),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

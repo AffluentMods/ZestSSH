@@ -531,9 +531,6 @@ enum ShareTmuxJoinProblem {
 
   /// The Orchard is closed on this device right now.
   orchardClosed,
-
-  /// No new session could be opened (the session limit of the plan).
-  noSession,
 }
 
 /// Joining shared tmux sessions: this person connects to the host with
@@ -609,7 +606,6 @@ class ShareTmuxJoins {
     final crate = connection == null ? null : await CratePlacement(db).crateOf('host', connection.id);
     if (connection == null || crate != invitation.crateId) return (null, ShareTmuxJoinProblem.hostMissing);
     final sessionId = _ref.read(activeSessionsProvider.notifier).startSession(connection, allowDuplicate: true);
-    if (sessionId == null) return (null, ShareTmuxJoinProblem.noSession);
     _attach[sessionId] = invitation.tmuxSession;
     await _leave(share.shareId);
     final line = _ref.read(shareLinkFactoryProvider)(share.shareId, host: false);

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/ai/widgets/ai_panel.dart' show aiPanelOpenProvider;
+import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/theme/ui_density.dart' show mouseExtrasProvider, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -24,6 +26,7 @@ import 'package:zestssh/providers/help_dock_provider.dart';
 import 'package:zestssh/features/tmux/tmux_session_counts.dart';
 import 'package:zestssh/providers/saved_tab_groups_provider.dart';
 import 'package:zestssh/features/shortcuts/shortcut_action.dart';
+import 'package:zestssh/features/terminal/running_app_icon.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -88,6 +91,10 @@ class PillBar extends ConsumerWidget {
   final VoidCallback onCommandPalette;
   /// Toggles the docked Help panel.
   final VoidCallback onHelp;
+
+  /// Opens or closes the ZestSSH AI dock (5.2): a button beside Help, lit while the dock is open.
+  /// None: no button.
+  final VoidCallback? onAi;
 
   /// A session tab's tmux badge was clicked: open tmux in that session.
   final ValueChanged<String>? onOpenTmux;
@@ -173,6 +180,7 @@ class PillBar extends ConsumerWidget {
     required this.onNewSession,
     required this.onCommandPalette,
     required this.onHelp,
+    this.onAi,
     this.onOpenTmux,
     this.onTabAction,
     this.onTabMove,
@@ -190,7 +198,24 @@ class PillBar extends ConsumerWidget {
     this.editorTab,
     this.onEditorTab,
     this.onEditorClose,
+    this.newTab,
+    this.onNewTab,
+    this.onNewTabTab,
+    this.onNewTabClose,
   });
+
+  /// The New tab page's tab after the session tabs (5.3, a computer) while it is open: whether it is
+  /// the one in front.
+  final ({bool front})? newTab;
+
+  /// The + after the tabs (a computer): opens the New tab page in a tab of its own. Null leaves it out.
+  final VoidCallback? onNewTab;
+
+  /// The New tab page's tab chosen: the page in front.
+  final VoidCallback? onNewTabTab;
+
+  /// The New tab page's tab closed.
+  final VoidCallback? onNewTabClose;
 
   /// The file editor's tab after the session tabs (4.0.1), while it has
   /// files: how many, how many unsaved, and whether it is the one in front.
@@ -230,20 +255,44 @@ class PillBar extends ConsumerWidget {
   /// editor's after them while it is open.
   Widget _tabStrip(WidgetRef ref, AppLocalizations l10n) {
     final editor = editorTab;
+    final page = newTab;
     final tabs = _sessionTabs(ref, l10n);
-    if (editor == null) return tabs;
+    // The + after the tabs is a computer's (a touch screen's strip has its own, Quick connect).
+    final plus = touch ? null : onNewTab;
+    if (editor == null && page == null && plus == null) return tabs;
     return Row(
       children: [
         Flexible(child: tabs),
-        _EditorTab(
-          key: const ValueKey('tab-editor'),
-          files: editor.files,
-          unsaved: editor.unsaved,
-          active: editor.front,
-          touch: touch,
-          onTap: onEditorTab,
-          onClose: onEditorClose,
-        ),
+        if (editor != null)
+          _EditorTab(
+            key: const ValueKey('tab-editor'),
+            files: editor.files,
+            unsaved: editor.unsaved,
+            active: editor.front,
+            touch: touch,
+            onTap: onEditorTab,
+            onClose: onEditorClose,
+          ),
+        if (page != null)
+          _EditorTab(
+            key: const ValueKey('tab-new-tab'),
+            files: 0,
+            unsaved: 0,
+            active: page.front,
+            touch: touch,
+            label: l10n.newTabTitle,
+            icon: LucideIcons.search,
+            closeKey: const ValueKey('tab-new-tab-close'),
+            onTap: onNewTabTab,
+            onClose: onNewTabClose,
+          ),
+        if (plus != null)
+          _PillBarIconButton(
+            key: const ValueKey('pill-bar-new-tab'),
+            tooltip: l10n.newTabTitle,
+            icon: LucideIcons.plus,
+            onTap: plus,
+          ),
       ],
     );
   }
@@ -381,6 +430,7 @@ class PillBar extends ConsumerWidget {
             const SizedBox(width: 4),
             const NotificationBell(),
             const _SharedSessionsButton(),
+            if (onAi != null) _AiButton(onTap: onAi!),
             _HelpButton(onTap: onHelp),
           ],
         ),
@@ -543,6 +593,7 @@ class PillBar extends ConsumerWidget {
           const _RecordingToggle(),
           const SizedBox(width: 4),
           const _SharedSessionsButton(),
+          if (onAi != null) _AiButton(onTap: onAi!),
           _HelpButton(onTap: onHelp),
           const SizedBox(width: 6),
           // Windows/Linux: in-theme window controls (frameless title bar).
@@ -2568,6 +2619,9 @@ class _EditorTab extends StatefulWidget {
     required this.touch,
     this.onTap,
     this.onClose,
+    this.label,
+    this.icon = LucideIcons.fileCode,
+    this.closeKey = const ValueKey('tab-editor-close'),
   });
 
   final int files;
@@ -2576,6 +2630,12 @@ class _EditorTab extends StatefulWidget {
   final bool touch;
   final VoidCallback? onTap;
   final VoidCallback? onClose;
+
+  /// Another page's tab drawn the same way (the New tab page, 5.3): its name, in place of the
+  /// editor's files, and its icon.
+  final String? label;
+  final IconData icon;
+  final Key closeKey;
 
   @override
   State<_EditorTab> createState() => _EditorTabState();
@@ -2587,10 +2647,13 @@ class _EditorTabState extends State<_EditorTab> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final label = l10n.editorMinimizedFiles(widget.files);
+    final label = widget.label ?? l10n.editorMinimizedFiles(widget.files);
     final said = widget.unsaved > 0 ? '$label, ${l10n.editorMinimizedUnsaved(widget.unsaved)}' : label;
     return Tooltip(
-      message: widget.unsaved > 0 ? '${l10n.editorShowEditor}\n${l10n.editorMinimizedUnsaved(widget.unsaved)}' : l10n.editorShowEditor,
+      message: widget.label ??
+          (widget.unsaved > 0
+              ? '${l10n.editorShowEditor}\n${l10n.editorMinimizedUnsaved(widget.unsaved)}'
+              : l10n.editorShowEditor),
       excludeFromSemantics: true,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -2625,7 +2688,7 @@ class _EditorTabState extends State<_EditorTab> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const SizedBox(width: 10),
-                  Icon(LucideIcons.fileCode, size: 14, color: AppColors.v3AccentInk),
+                  Icon(widget.icon, size: 14, color: AppColors.v3AccentInk),
                   const SizedBox(width: 7),
                   Flexible(
                     child: Text(
@@ -2664,7 +2727,7 @@ class _EditorTabState extends State<_EditorTab> {
                         excludeSemantics: true,
                         onTap: widget.onClose,
                         child: GestureDetector(
-                          key: const ValueKey('tab-editor-close'),
+                          key: widget.closeKey,
                           onTap: widget.onClose,
                           behavior: HitTestBehavior.opaque,
                           child: widget.touch
@@ -2710,20 +2773,27 @@ class _KindTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final (IconData glyph, Color tint) = switch (kind) {
-      _TabKind.terminal => (LucideIcons.terminal, AppColors.v3TextSecondary),
-      _TabKind.local => (LucideIcons.laptop, AppColors.v3TextSecondary),
-      _TabKind.files => (LucideIcons.folder, ZestColors.statusWarning),
-      _TabKind.screen => (LucideIcons.monitor, ZestColors.statusInfo),
-      _TabKind.split => (LucideIcons.layoutPanelLeft, AppColors.v3TextSecondary),
-    };
+    final runningApp = (kind == _TabKind.terminal || kind == _TabKind.local)
+        ? ref.watch(runningAppForSessionProvider(sessionId))
+        : null;
+    final (IconData glyph, Color tint) = runningApp != null
+        ? (runningApp.icon, AppColors.v3TextSecondary)
+        : switch (kind) {
+            _TabKind.terminal => (LucideIcons.terminal, AppColors.v3TextSecondary),
+            _TabKind.local => (LucideIcons.laptop, AppColors.v3TextSecondary),
+            _TabKind.files => (LucideIcons.folder, ZestColors.statusWarning),
+            _TabKind.screen => (LucideIcons.monitor, ZestColors.statusInfo),
+            _TabKind.split => (LucideIcons.layoutPanelLeft, AppColors.v3TextSecondary),
+          };
     final sessions = ref.read(activeSessionsProvider.notifier);
-    final tooltip = switch (kind) {
-      _TabKind.screen => sessions.isRdpScreen(sessionId) ? l10n.screenTagTooltipRdp : l10n.screenTagTooltip,
-      _TabKind.files => sessions.isFtps(sessionId) ? l10n.sessionFilesOnlyLineFtps : l10n.sessionFilesOnlyLine,
-      _TabKind.local => l10n.homeLocalTerminal,
-      _ => null,
-    };
+    final tooltip = runningApp != null
+        ? runningApp.name
+        : switch (kind) {
+            _TabKind.screen => sessions.isRdpScreen(sessionId) ? l10n.screenTagTooltipRdp : l10n.screenTagTooltip,
+            _TabKind.files => sessions.isFtps(sessionId) ? l10n.sessionFilesOnlyLineFtps : l10n.sessionFilesOnlyLine,
+            _TabKind.local => l10n.homeLocalTerminal,
+            _ => null,
+          };
     final tile = SizedBox(
       width: 20,
       height: 20,
@@ -2941,6 +3011,25 @@ class _SharedSessionsButton extends ConsumerWidget {
   }
 }
 
+/// The ZestSSH AI button (5.2): opens the AI dock beside what is on screen, and closes it. Lit while
+/// the dock is open. Its tooltip names the shortcut.
+class _AiButton extends ConsumerWidget {
+  const _AiButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return _PillBarIconButton(
+      key: const ValueKey('pill-bar-ai'),
+      tooltip: kInAppAiName,
+      icon: LucideIcons.sparkles,
+      active: ref.watch(aiPanelOpenProvider),
+      onTap: onTap,
+    );
+  }
+}
+
 class _HelpButton extends ConsumerWidget {
   const _HelpButton({required this.onTap});
 
@@ -2992,6 +3081,7 @@ class _PillBarIconButton extends StatefulWidget {
   final bool active;
 
   const _PillBarIconButton({
+    super.key,
     required this.tooltip,
     required this.icon,
     required this.onTap,

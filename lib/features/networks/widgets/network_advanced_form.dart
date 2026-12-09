@@ -311,6 +311,24 @@ class _TriggersSection extends StatelessWidget {
           count: triggers.length,
           trailing: _AddTriggerAction(controller: controller),
         ),
+        if (triggers.length >= 2 || controller.matchAll) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              NetworkMatchModeToggle(
+                matchAll: controller.matchAll,
+                onChanged: controller.setMatchAll,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  controller.matchAll ? l10n.netEdAllRules : l10n.netEdAnyRule,
+                  style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         if (controller.triggersError != null) ...[
           Padding(

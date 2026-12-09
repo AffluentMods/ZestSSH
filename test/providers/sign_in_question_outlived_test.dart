@@ -87,7 +87,7 @@ void main() {
   const answer = PasswordPromptResult(password: 'made-up-secret', saveToIdentity: true);
 
   test('an answer that was not outlived: the password is saved, and the dial goes on', () async {
-    final id = sessions().startSession(await savedHost('h1'), usernameOverride: 'deploy')!;
+    final id = sessions().startSession(await savedHost('h1'), usernameOverride: 'deploy');
     (await asked()).completer.complete(answer);
     await settled();
     expect(dialled, greaterThan(0));
@@ -100,7 +100,7 @@ void main() {
     ('its session was ended', (id) => sessions().endSession(id)),
   ]) {
     test('answered with Save after $how: nothing is saved or dialled', () async {
-      final id = sessions().startSession(await savedHost('h1'), usernameOverride: 'deploy')!;
+      final id = sessions().startSession(await savedHost('h1'), usernameOverride: 'deploy');
       final request = await asked();
       await end(id);
       request.completer.complete(answer);

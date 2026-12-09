@@ -5,8 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zest_native/screen.dart';
+import 'package:zest_native/screen_testing.dart';
 import 'package:zestssh/features/screens/window/screen_window_app.dart';
 import 'package:zestssh/features/screens/window/screen_window_protocol.dart';
+import 'package:zestssh/features/screens/window/screen_windows.dart';
 import 'package:zestssh/features/screens/window/view_windows.dart';
 import 'package:zestssh/ui/windows/editor_window.dart' show editorWindowHandlers;
 
@@ -60,6 +62,24 @@ void main() {
     expect(calls.last.arguments, {'id': 1000, 'on': true});
   });
 
+  testWidgets('a window whose payload names where it goes is opened there, its view made at that size: placed there '
+      'after, nothing is sized again', (tester) async {
+    final windows = ViewWindows(channel: channel, viewOf: (id) => id == 7 ? tester.view : null);
+    final backend = ViewWindowsBackend(windows);
+    const frame = Rect.fromLTWH(120, 100, 1100, 720);
+    await backend.createWindow(jsonEncode({...jsonDecode(payload()) as Map, kOpenFrameKey: openFrameToJson(frame)}));
+    expect(calls.first.method, 'open');
+    expect(calls.first.arguments, {'x': 120, 'y': 100, 'width': 1100, 'height': 720});
+    // No frame named (an older caller): the size only, where Windows puts it.
+    openAnswer = {'id': 1001, 'viewId': 7};
+    await backend.createWindow(payload());
+    expect(calls.last.arguments, {'width': 1100, 'height': 720});
+    // A frame that is not one is not taken.
+    expect(openFrameOf({kOpenFrameKey: [1, 2, 0, 5]}), isNull);
+    expect(openFrameOf({kOpenFrameKey: 'x'}), isNull);
+    expect(openFrameOf({kOpenFrameKey: [1, 2, 3, 4]}), const Rect.fromLTWH(1, 2, 3, 4));
+  });
+
   testWidgets('the tab\'s calls reach the window\'s own handler, here', (tester) async {
     final windows = ViewWindows(channel: channel, viewOf: (id) => tester.view);
     final backend = ViewWindowsBackend(windows);
@@ -103,6 +123,51 @@ void main() {
     expect(windows.windows.value.containsKey(second), isFalse);
     expect(calls.last.method, 'close');
     expect(calls.last.arguments, {'id': 1001});
+  });
+
+  testWidgets('a screen\'s window closed with its own button: the screen is back in its tab as soon as the window '
+      'has gone, not at the next look', (tester) async {
+    final windows = ViewWindows(channel: channel, viewOf: (id) => tester.view);
+    final screens = ScreenWindows.instance;
+    final before = (screens.backend, screens.watchEvery);
+    screens
+      ..backend = ViewWindowsBackend(windows)
+      // (Only this test's own look: none comes on its own while it runs.)
+      ..watchEvery = const Duration(hours: 1);
+    final native = FakeScreenNative();
+    final session = ScreenSession.open(const ScreenConnectOptions.rdp(), native: native);
+    native.sessions.single.connect(name: 'office-pc', width: 1280, height: 800);
+    addTearDown(() async {
+      await screens.closeAll();
+      screens
+        ..backend = before.$1
+        ..watchEvery = before.$2;
+      session.close();
+    });
+    final opened = screens.open(
+      session,
+      ScreenWindowPayload(
+        sessionId: 's1',
+        handle: session.handle,
+        protocol: ScreenProtocol.rdp,
+        info: const {'protocol': 'rdp', 'width': 1280, 'height': 800},
+      ),
+    );
+    await tester.pump();
+    expect(await opened, isTrue);
+    expect(screens.isShown('s1'), isTrue);
+
+    final asked = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(const MethodCall('closeRequested', {'id': 1000})),
+      (_) {},
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    await asked;
+    expect(windows.windows.value, isEmpty);
+    expect(screens.isShown('s1'), isFalse, reason: 'back in its tab at once');
   });
 
   testWidgets('closed twice at once (its X while the session ends): one close, after the frame without it', (tester) async {

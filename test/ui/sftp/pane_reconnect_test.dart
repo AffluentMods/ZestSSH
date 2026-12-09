@@ -51,7 +51,7 @@ class PlayedSessions extends ActiveSessionsNotifier {
   /// A session for [connection] that is connecting, as the app's own makes
   /// one: 's3', 's4' and so on.
   @override
-  String? startSession(
+  String startSession(
     Connection connection, {
     bool allowDuplicate = false,
     String? usernameOverride,

@@ -1,0 +1,40 @@
+ZestSSH crash report 1
+app: 9.8.7+654
+os: TestOS 1.0
+arch: x86_64
+source: rust-panic
+time: 2026-12-02T16:06:53Z
+uptime-ms: 3
+thread: 197868
+kind: panic
+message: (left out, 42 characters)
+location: zest_native/src/crash.rs:642:17
+frames:
+  0 zest_native-1d702ecd532d2d93.exe+0x6e817
+  1 zest_native-1d702ecd532d2d93.exe+0x1f096
+  2 zest_native-1d702ecd532d2d93.exe+0x1d8e3
+  3 zest_native-1d702ecd532d2d93.exe+0x46c15
+  4 zest_native-1d702ecd532d2d93.exe+0x5ceca4
+  5 zest_native-1d702ecd532d2d93.exe+0x5babde
+  6 zest_native-1d702ecd532d2d93.exe+0x5b81ff
+  7 zest_native-1d702ecd532d2d93.exe+0x5bb3ee
+  8 zest_native-1d702ecd532d2d93.exe+0x60d31d
+  9 zest_native-1d702ecd532d2d93.exe+0x46773
+  10 zest_native-1d702ecd532d2d93.exe+0x3ffc6
+  11 zest_native-1d702ecd532d2d93.exe+0x16883
+  12 zest_native-1d702ecd532d2d93.exe+0x16816
+  13 zest_native-1d702ecd532d2d93.exe+0x5c385
+  14 zest_native-1d702ecd532d2d93.exe+0x46078
+  15 zest_native-1d702ecd532d2d93.exe+0x65486
+  16 zest_native-1d702ecd532d2d93.exe+0x8e9e0
+  17 zest_native-1d702ecd532d2d93.exe+0x9c9ab
+  18 zest_native-1d702ecd532d2d93.exe+0x96e1d
+  19 zest_native-1d702ecd532d2d93.exe+0xa0a25
+  20 zest_native-1d702ecd532d2d93.exe+0x5d6393
+  21 KERNEL32.DLL+0x2dda7
+  22 ntdll.dll+0xc9c6c
+modules:
+  zest_native-1d702ecd532d2d93.exe pdb=zest_native-1d702ecd532d2d93.pdb:93D0481EFA524EE79238B38C1EA21DD8:1 time=0x6b10421c size=0x834000
+  KERNEL32.DLL pdb=kernel32.pdb:32220F3E2F2527526588EE4FA3488BB7:1 time=0xe1bf79d9 size=0xcb000
+  ntdll.dll pdb=ntdll.pdb:AAA781080E26D1896D5DAC94F17241D0:1 time=0x69b50efb size=0x26d000
+end
