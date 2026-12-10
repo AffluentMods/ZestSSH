@@ -407,7 +407,7 @@ void main() {
       'screen: nothing is typed', () async {
     hold = true;
     final protocol = McpProtocol(serverName: 'ZestSSH', serverVersion: '4.1.0', instructions: '', tools: tools.all);
-    final server = McpServer(protocol: protocol, tokens: () => const [], port: 0);
+    final server = McpServer(protocol: protocol, tokens: () => const [], everyApp: () => true, port: 0);
     await server.start();
     final call = protocol.handle(
       'POST',

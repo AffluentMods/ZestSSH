@@ -203,61 +203,35 @@ void main() {
       return edge.dx;
     }
 
-    test('what is left over goes to the metric columns, not to Host, which is as wide as its content', () {
+    test('Host is as wide as its content, the rest as wide as their own, and nothing grows to fill the window', () {
+      // The room a wide window left went to the metric columns: on a 2560
+      // wide window a host's name, its bars and its numbers drifted hundreds
+      // of pixels apart (the owner, December 2026). The table is as wide as
+      // its columns now, and that room is the detail pane's.
       final widths = monitorColumnWidths(
         columns: const [
           (key: 'host', width: 180, isMetric: false, isHost: true),
-          (key: 'cpu', width: 88, isMetric: true, isHost: false),
-          (key: 'ram', width: 88, isMetric: true, isHost: false),
+          (key: 'cpu', width: 120, isMetric: true, isHost: false),
+          (key: 'ram', width: 120, isMetric: true, isHost: false),
           (key: 'seen', width: 64, isMetric: false, isHost: false),
         ],
         set: const {},
         hostContent: 200,
-        available: 640,
       );
-      expect(widths['host'], 200);
-      expect(widths['seen'], 64);
-      expect(widths['cpu'], 188);
-      expect(widths['ram'], 188);
+      expect(widths, {'host': 200, 'cpu': 120, 'ram': 120, 'seen': 64});
     });
 
-    test('a width set stays; the rest of the room goes to the columns with none', () {
+    test("a width set stays, Host's too; the columns with none keep their own", () {
       final widths = monitorColumnWidths(
         columns: const [
           (key: 'host', width: 180, isMetric: false, isHost: true),
-          (key: 'cpu', width: 88, isMetric: true, isHost: false),
-          (key: 'ram', width: 88, isMetric: true, isHost: false),
+          (key: 'cpu', width: 120, isMetric: true, isHost: false),
+          (key: 'ram', width: 120, isMetric: true, isHost: false),
         ],
         set: const {'cpu': 100, 'host': 150},
         hostContent: 200,
-        available: 500,
       );
-      expect(widths['host'], 150);
-      expect(widths['cpu'], 100);
-      expect(widths['ram'], 250);
-    });
-
-    test('with no metric column to take it, Host does; and past the room there is nothing to share', () {
-      final none = monitorColumnWidths(
-        columns: const [
-          (key: 'host', width: 180, isMetric: false, isHost: true),
-          (key: 'seen', width: 64, isMetric: false, isHost: false),
-        ],
-        set: const {},
-        hostContent: 200,
-        available: 500,
-      );
-      expect(none['host'], 436);
-      final tight = monitorColumnWidths(
-        columns: const [
-          (key: 'host', width: 180, isMetric: false, isHost: true),
-          (key: 'cpu', width: 88, isMetric: true, isHost: false),
-        ],
-        set: const {},
-        hostContent: 200,
-        available: 100,
-      );
-      expect(tight, {'host': 200, 'cpu': 88});
+      expect(widths, {'host': 150, 'cpu': 100, 'ram': 120});
     });
 
     desktopTest("a column's edge drags its width, and it is remembered", (tester) async {

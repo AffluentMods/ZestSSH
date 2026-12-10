@@ -155,7 +155,8 @@ void main() {
   }
 
   Future<void> open(WidgetTester tester) async {
-    await tester.tap(find.text('Ops laptop'));
+    // Its row (the details beside the list show its name too).
+    await tester.tap(find.text('Ops laptop').first);
     await settle(tester);
   }
 

@@ -2129,26 +2129,18 @@ class _ContentArea extends ConsumerWidget {
   /// token, the setup to paste into an AI app, and what AI apps did.
   List<Widget> _buildMcp(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    // Squeezed's (a team seat has the full app): without it the switch shows
-    // off and opens the plans.
-    final isPro = ref.watch(isProProvider);
-    final inTeam = (ref.watch(orchardSummariesProvider).valueOrNull ?? const []).isNotEmpty;
+    // On every plan: the free plan has one AI app, more than one is
+    // Squeezed's (a team seat has the full app), which the list of AI apps
+    // says where it applies (McpAppsList).
     return [
       _SettingRow(
         label: l10n.mcpSwitch,
-        labelTrailing: inTeam ? null : const PlanChip(plan: AccountPlan.squeezed),
         subtitle: l10n.mcpSwitchDesc,
         alwaysShowSubtitle: true,
         child: _Toggle(
           key: const ValueKey('mcp-switch'),
-          value: isPro && ref.watch(mcpEnabledProvider),
-          onChanged: (v) {
-            if (v && !isPro) {
-              PricingModal.show(context);
-              return;
-            }
-            ref.read(mcpEnabledProvider.notifier).set(v);
-          },
+          value: ref.watch(mcpEnabledProvider),
+          onChanged: (v) => ref.read(mcpEnabledProvider.notifier).set(v),
         ),
       ),
       _SettingRow(

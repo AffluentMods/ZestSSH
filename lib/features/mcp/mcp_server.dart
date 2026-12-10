@@ -11,6 +11,9 @@
 ///   constant time with each kept hash ([mcpTokenOf]). The token it is says
 ///   who the caller is; one the person removed is refused at its next
 ///   request.
+/// * On the free plan, only the AI apps it has ([mcpFreeApps]): the token of
+///   another of the person's apps is known and refused (403, with why), and
+///   nothing of its request is read as a call.
 /// * Not a web page: a browser's request names a page in `Origin` (or says
 ///   it is cross-site), and a page that reached 127.0.0.1 through its own
 ///   name (DNS rebinding) sends that name as `Host`; both are refused (403).
@@ -45,6 +48,13 @@ const kMcpProofPath = '/mcp/proof';
 /// What the proof is an HMAC of, before the address and the nonce. Changed if the proof ever is.
 const kMcpProofLabel = 'zestssh-mcp-proof-1';
 
+/// What an AI app that the free plan does not have is told (403): one of the person's apps, with a
+/// token that is right. Which app the free plan's one is, is not said to a caller.
+const kMcpNeedsSqueezedMessage =
+    'Forbidden: the free ZestSSH plan has one AI app, and this is another one. The token of this app is right: it '
+    'works again with ZestSSH Squeezed (in ZestSSH, Settings > Plan), or once the other AI app is removed in '
+    'Settings > AI > AI apps. Nothing was done.';
+
 /// The largest request body read.
 const kMcpMaxBody = 1024 * 1024;
 
@@ -61,6 +71,7 @@ class McpServer {
   McpServer({
     required this.protocol,
     required this.tokens,
+    required this.everyApp,
     required this.port,
     this.onUsed,
     this.bodyTimeout = kMcpBodyTimeout,
@@ -74,6 +85,11 @@ class McpServer {
   /// person removed a moment ago is refused, one they added is served, with
   /// no restart.
   final List<McpAppToken> Function() tokens;
+
+  /// Whether the plan lets every AI app call (Squeezed or a team seat), asked at every request like
+  /// [tokens]: a plan that ends or starts counts from the next request, with no restart. Where it
+  /// does not, only the apps of [mcpFreeApps] are served.
+  final bool Function() everyApp;
 
   /// Told the token each request that passed came with.
   final void Function(McpAppToken token)? onUsed;
@@ -130,9 +146,17 @@ class McpServer {
     // page, no token or a wrong one) never holds one of the places of the person's AI apps, so a
     // program with no token cannot keep them out.
     final refusal = _refusal(request);
-    final token = refusal != null ? null : mcpTokenOf(request.headers.value(HttpHeaders.authorizationHeader), tokens());
+    final kept = tokens();
+    final token = refusal != null ? null : mcpTokenOf(request.headers.value(HttpHeaders.authorizationHeader), kept);
     if (refusal != null || token == null) {
       await _refuse(request, refusal ?? HttpStatus.unauthorized);
+      return;
+    }
+    // One of the person's AI apps, but not one the free plan has: refused as such, never as a wrong
+    // token (the app's setup is right, and a new token would change nothing). Like the refusals
+    // above it takes no place and nothing of it is read as a call.
+    if (!mcpAppWorks(token.id, kept, everyApp: everyApp())) {
+      await _refuse(request, HttpStatus.forbidden, why: kMcpNeedsSqueezedMessage);
       return;
     }
     if (_serving >= maxRequests) {
@@ -157,8 +181,9 @@ class McpServer {
   /// Answers [request] with the refusal [status]. Its body is read to its end first (for
   /// [bodyTimeout] at most), so that the answer reaches an app that is still sending; but only for
   /// [maxRequests] refusals at a time, counted apart from the requests served. Past that the answer
-  /// goes at once and the connection is closed, body unread.
-  Future<void> _refuse(HttpRequest request, int status) async {
+  /// goes at once and the connection is closed, body unread. [why] is said in place of the status's
+  /// own words.
+  Future<void> _refuse(HttpRequest request, int status, {String? why}) async {
     final res = request.response;
     try {
       if (_refusing >= maxRequests) {
@@ -184,7 +209,7 @@ class McpServer {
       // Why, as a JSON-RPC error: the SDKs show its message (with no body
       // they said only "Server returned an error response"), so a person
       // whose AI app has a token that was removed learns where to get one.
-      final why = _refusalMessages[status];
+      why ??= _refusalMessages[status];
       if (why != null) {
         res.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
         res.add(utf8.encode(jsonEncode({

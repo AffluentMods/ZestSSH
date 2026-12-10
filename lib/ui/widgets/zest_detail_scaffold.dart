@@ -46,7 +46,14 @@ class ZestDetailScaffold extends StatelessWidget {
     this.headerAction,
     this.footer,
     this.notice,
+    this.bodyMaxWidth,
   });
+
+  /// The widest the body's content stands, at the pane's start, where the
+  /// pane can be far wider than a form reads (beside a list on a wide
+  /// window); the header and the footer keep the pane's width. Null: the
+  /// pane's width.
+  final double? bodyMaxWidth;
 
   /// Already-localized pane title.
   final String title;
@@ -137,7 +144,12 @@ class ZestDetailScaffold extends StatelessWidget {
             child: ZestScrollFade(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.only(bottom: 24),
-                child: body,
+                child: bodyMaxWidth == null
+                    ? body
+                    : Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: ConstrainedBox(constraints: BoxConstraints(maxWidth: bodyMaxWidth!), child: body),
+                      ),
               ),
             ),
           ),

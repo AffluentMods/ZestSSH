@@ -956,6 +956,12 @@ class _FakeDetector implements NetworkDetector {
   }
 
   @override
+  Future<List<NetworkMatch>> detectActive({bool useSsid = false}) async {
+    detectCount++;
+    return [NetworkMatch(network: _network)];
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) {
     throw UnsupportedError(
       'NetworkDetector.${invocation.memberName} '

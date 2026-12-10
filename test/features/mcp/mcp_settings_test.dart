@@ -25,7 +25,10 @@ import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/sync_health_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/settings_inline_view.dart';
+import 'package:zestssh/ui/screens/purchase/plan_popover.dart' show PlanChip;
+import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/utils/secret_clipboard.dart';
 
@@ -59,9 +62,7 @@ class _Plan extends StateNotifier<bool> implements ProStatusNotifier {
 /// The server as if it listened, so the test opens no port.
 class _Listening extends McpServerController {
   @override
-  McpStatus build() => ref.watch(mcpEnabledProvider) && ref.watch(isProProvider)
-      ? McpListening(ref.watch(mcpPortProvider))
-      : const McpOff();
+  McpStatus build() => ref.watch(mcpEnabledProvider) ? McpListening(ref.watch(mcpPortProvider)) : const McpOff();
 }
 
 void main() {
@@ -221,14 +222,90 @@ void main() {
     await takeDown(tester);
   });
 
-  testWidgets('without Squeezed the switch stays off and nothing is turned on', (tester) async {
-    // (A tap opens the plans, a route of the app's router, which this test has not.)
+  testWidgets('on the free plan the switch has no plan chip and turns AI apps on; with its one AI app there, Add an '
+      'AI app shows a lock and says more come with Squeezed', (tester) async {
+    // (The keychain as 4.x left it: the one token of before, which is the free plan's one AI app.)
     final container = await pump(tester, const SettingsInlineView(), squeezed: false);
-    await container.read(mcpEnabledProvider.notifier).set(true);
-    await tester.pump(const Duration(milliseconds: 600));
+    final squeezedChip = find.byWidgetPredicate((w) => w is PlanChip && w.plan == AccountPlan.squeezed);
+    expect(squeezedChip, findsNothing, reason: 'neither the switch nor the one app names a plan');
     final toggle = find.descendant(of: find.byKey(const ValueKey('mcp-switch')), matching: find.byType(ZestSwitch));
-    expect(tester.widget<ZestSwitch>(toggle).value, isFalse, reason: 'shown off without Squeezed');
-    expect(find.text(en.mcpStatusOff), findsOneWidget);
+    expect(tester.widget<ZestSwitch>(toggle).value, isFalse);
+    await tester.tap(find.byKey(const ValueKey('mcp-switch')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(container.read(mcpEnabledProvider), isTrue, reason: 'turned on without Squeezed');
+    expect(tester.widget<ZestSwitch>(toggle).value, isTrue);
+    expect(find.text(en.mcpStatusListening('http://127.0.0.1:47390/mcp')), findsOneWidget);
+
+    final app = container.read(mcpTokensProvider).value!.single;
+    expect(find.byKey(ValueKey('mcp-app-needs-squeezed-${app.id}')), findsNothing, reason: 'the one of the free plan works');
+    // (A tap opens the plans, a route of the app's router, which this test has not.)
+    final add = tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add')));
+    expect(add.icon, LucideIcons.lock, reason: 'it leads to the plans');
+    expect(add.onPressed, isNotNull);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('mcp-apps-squeezed'))).data, en.mcpAppsSqueezed);
+    expect(find.text(en.mcpAppAddBody), findsNothing);
+    await takeDown(tester);
+  });
+
+  testWidgets('on the free plan with no AI app yet, and with Squeezed, Add an AI app is as it was', (tester) async {
+    await pump(tester, const SettingsInlineView(), squeezed: false, keychain: const {});
+    var add = tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add')));
+    expect(add.icon, LucideIcons.plus, reason: 'the one AI app of the free plan is still to be added');
+    expect(find.byKey(const ValueKey('mcp-apps-squeezed')), findsNothing);
+    await takeDown(tester);
+
+    await pump(tester, const SettingsInlineView());
+    add = tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add')));
+    expect(add.icon, LucideIcons.plus);
+    expect(find.byKey(const ValueKey('mcp-apps-squeezed')), findsNothing);
+    await takeDown(tester);
+  });
+
+  testWidgets('the free plan with more AI apps kept from a paid plan: the first works, the others say they need '
+      'Squeezed and can be removed; with the first removed the next one works', (tester) async {
+    final container = await pump(tester, const SettingsInlineView(), squeezed: false, keychain: {
+      kMcpTokensKey: keptTokens([
+        appToken(kTokenA, 'zmcp_a'),
+        appToken(kTokenB, 'zmcp_b', label: 'Cursor'),
+        appToken('cccccccccccccccc', 'zmcp_c', label: 'Codex'),
+      ]),
+    });
+    Finder needs(String id) => find.byKey(ValueKey('mcp-app-needs-squeezed-$id'));
+    Finder chipIn(String id) => find.descendant(
+        of: find.byKey(ValueKey('mcp-app-card-$id')),
+        matching: find.byWidgetPredicate((w) => w is PlanChip && w.plan == AccountPlan.squeezed));
+    expect(needs(kTokenA), findsNothing);
+    expect(chipIn(kTokenA), findsNothing);
+    for (final id in const [kTokenB, 'cccccccccccccccc']) {
+      expect(tester.widget<Text>(needs(id)).data, en.mcpAppNeedsSqueezed, reason: id);
+      expect(chipIn(id), findsOneWidget, reason: id);
+      expect(find.byKey(ValueKey('mcp-app-remove-$id')), findsOneWidget, reason: id);
+    }
+    expect(tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add'))).icon, LucideIcons.lock);
+    if (shotsEnabled) await saveShot(tester, shot, 'mcp_apps_free_plan');
+
+    // The first removed (asked first, as ever): the next oldest is the free plan's.
+    await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await tester.tap(find.text(en.mcpAppRemove).last);
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect([for (final a in container.read(mcpTokensProvider).value!) a.id], [kTokenB, 'cccccccccccccccc']);
+    expect(needs(kTokenB), findsNothing);
+    expect(chipIn(kTokenB), findsNothing);
+    expect(needs('cccccccccccccccc'), findsOneWidget);
+
+    // Squeezed again: every app works, and one more can be added.
+    (container.read(isProProvider.notifier) as _Plan).state = true;
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(needs('cccccccccccccccc'), findsNothing);
+    expect(tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add'))).icon, LucideIcons.plus);
+    expect(find.byKey(const ValueKey('mcp-apps-squeezed')), findsNothing);
     await takeDown(tester);
   });
 
@@ -529,9 +606,18 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
       await tester.pumpAndSettle(
           const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 20));
-      final shown = en.mcpAppSaysItIs('Cursor on this PC', 'Claude Code');
-      expect(shown, 'Cursor on this PC (says it is Claude Code)');
-      expect(find.text(en.mcpOpenTitle(shown, 'db-01')), findsOneWidget);
+      // The heading carries the person's own name alone (5.5); what the app says it is stands in a
+      // line of its own under it, as its own word, and decides nothing: the mark is Cursor's, the
+      // one the person's name for it means, never Claude's.
+      expect(find.text(en.mcpOpenTitle('Cursor on this PC', 'db-01')), findsOneWidget);
+      expect(find.text(en.mcpSaysItIs('Claude Code')), findsOneWidget);
+      expect(en.mcpSaysItIs('Claude Code'), 'It says it is Claude Code');
+      expect(find.textContaining('Claude Code'), findsOneWidget, reason: 'nowhere but in that line');
+      expect(find.byKey(const ValueKey('ai-mark-cursor')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ai-mark-claude')), findsNothing);
+      // (Where a question has no line of its own for it, a script's, the two stay in one name.)
+      expect(en.mcpAppSaysItIs('Cursor on this PC', 'Claude Code'), 'Cursor on this PC (says it is Claude Code)');
+      expect(mcpAppShown(en, request.caller), 'Cursor on this PC (says it is Claude Code)');
       await tester.tap(find.text(en.mcpDeny));
       await tester.pump(const Duration(milliseconds: 400));
       expect(await answer, isFalse);

@@ -64,6 +64,8 @@ void main() {
         currentNetworkStateProvider.overrideWith((ref) async => const NetworkState(
             localAddresses: ['10.50.0.42'], connectivityKind: ConnectivityKind.wifi, ssid: 'harbor-5G')),
         detectedNetworkProvider.overrideWith((ref) => Stream.value(fallback)),
+        activeNetworkMatchesProvider
+            .overrideWith((ref) => Stream.value([NetworkMatch(network: fallback, reason: const AlwaysTrigger())])),
         detectedNetworkMatchProvider
             .overrideWith((ref) => Stream.value(NetworkMatch(network: fallback, reason: const AlwaysTrigger()))),
       ],

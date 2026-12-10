@@ -15,6 +15,11 @@ enum HostIconCategory {
 
   /// Labels with no infrastructure meaning (star, flame, production, ...).
   tags,
+
+  /// The AI apps a person connects to ZestSSH (5.5): their marks, and a tile of initials for
+  /// those whose logo is not in the set. Last for a host; first where the picker is opened for
+  /// an AI app.
+  aiApps,
 }
 
 class OsDescriptor {

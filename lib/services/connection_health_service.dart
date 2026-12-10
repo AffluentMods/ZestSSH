@@ -175,15 +175,16 @@ class ReachabilityTargets {
   /// hosts due at one tick are resolved on one lookup.
   static const networkGoodFor = Duration(seconds: 4);
 
-  Future<Network>? _network;
+  Future<List<Network>>? _network;
   DateTime? _networkAt;
 
-  Future<Network> _currentNetwork() {
+  /// The networks in use, in order of priority (several can be at once).
+  Future<List<Network>> _currentNetworks() {
     final at = _networkAt;
     final known = _network;
     if (known != null && at != null && _now().difference(at) < networkGoodFor) return known;
     _networkAt = _now();
-    return _network = _ref.read(connectionResolverProvider).currentNetwork().timeout(const Duration(seconds: 5));
+    return _network = _ref.read(connectionResolverProvider).currentNetworks().timeout(const Duration(seconds: 5));
   }
 
   Future<ProbeTarget?> of(Connection connection) async {
@@ -197,7 +198,7 @@ class ReachabilityTargets {
 
     ResolvedConnection? resolved;
     try {
-      resolved = await _ref.read(connectionResolverProvider).resolveOn(await _currentNetwork(), connection.id);
+      resolved = await _ref.read(connectionResolverProvider).resolveAmong(await _currentNetworks(), connection.id);
     } on HostUnreachableException {
       return null;
     } catch (_) {

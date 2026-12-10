@@ -15,7 +15,8 @@ const String kDefaultNetworkId = 'system_default';
 /// A user-defined network is a named environment with a list of triggers
 /// and a precedence position in the evaluation order.
 ///
-/// The list is evaluated top to bottom; first match wins. The Default
+/// Every network of the list whose triggers match is in use at once, in the
+/// list's order, which is their priority (5.5). The Default
 /// network is pinned to the bottom and always matches via [AlwaysTrigger].
 @immutable
 class Network {
@@ -27,6 +28,8 @@ class Network {
     required this.triggers,
     required this.isFallback,
     this.matchAll = false,
+    this.exclusive = false,
+    this.overlay = false,
     this.colorValue,
     this.bringUpVpn,
   });
@@ -67,6 +70,19 @@ class Network {
   /// Always false on the system Default fallback network.
   final bool matchAll;
 
+  /// "Only this network while it's on" (5.5): while this network matches,
+  /// it is the only one in use, whatever else matches above or below it in
+  /// the list. For a VPN that takes all traffic: the device still has its
+  /// address on the network it sits on, and nothing there can be reached.
+  /// Always false on the system Default fallback network.
+  final bool exclusive;
+
+  /// "Keeps working through a full-tunnel VPN" (5.5): this network stays
+  /// in use beside one that is [exclusive]. For an overlay such as
+  /// Tailscale, which reaches its own hosts whatever VPN is over it.
+  /// Always false on the system Default fallback network.
+  final bool overlay;
+
   /// True only for the system Default network. Cannot be deleted, always
   /// last in evaluation order, has a single [AlwaysTrigger].
   final bool isFallback;
@@ -84,6 +100,8 @@ class Network {
     IconData? icon,
     List<NetworkTrigger>? triggers,
     bool? matchAll,
+    bool? exclusive,
+    bool? overlay,
     bool? isFallback,
     Object? bringUpVpn = _sentinel,
   }) {
@@ -96,6 +114,8 @@ class Network {
       icon: icon ?? this.icon,
       triggers: triggers ?? this.triggers,
       matchAll: matchAll ?? this.matchAll,
+      exclusive: exclusive ?? this.exclusive,
+      overlay: overlay ?? this.overlay,
       isFallback: isFallback ?? this.isFallback,
       bringUpVpn:
           bringUpVpn == _sentinel ? this.bringUpVpn : bringUpVpn as String?,

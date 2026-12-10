@@ -17,6 +17,7 @@ import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_controller.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_detail_pane.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_inspector_pane.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/keys_list_pane.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_view.dart';
 import 'package:zestssh/ui/widgets/app_lock_offer.dart';
 import 'package:zestssh/utils/platform_utils.dart';
@@ -171,16 +172,22 @@ void main() {
         .byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('keys-row-fingerprint-'))
         .evaluate()
         .map((e) => (e.widget as Text).data!);
-    // Wide: whole (it was cut to "SHA256:Aq65otBkq…WRjtuK" with half the
-    // row empty, as a design review found).
+    // Wide: the list beside the details, whole where its line holds it (it
+    // was cut to "SHA256:Aq65otBkq…WRjtuK" with half the row empty, as a
+    // design review found), else cut in its middle with both ends kept, and
+    // whole in its tooltip and the details.
     await seed(tester);
     await pump(tester, size: const Size(2600, 1000));
-    expect(cells(), containsAll([_fp, 'SHA256:short']));
+    expect(cells(), contains('SHA256:short'));
+    final wide = cells().firstWhere((t) => t.startsWith('SHA256:Aq'));
+    expect(wide, endsWith('tuK'));
+    expect(find.byTooltip(_fp), findsOneWidget);
+    expect(find.descendant(of: find.byType(KeysInspectorPane), matching: find.text(_fp)), findsOneWidget);
     await finish(tester);
-    // Narrow: as much of it as fits, from both ends.
+    // A narrow window's table: as much of it as fits, from both ends.
     await seed(tester);
-    await pump(tester, size: const Size(1100, 1000));
-    final cut = cells().firstWhere((t) => t.startsWith('SHA256:Aq65'));
+    await pump(tester, size: const Size(990, 1000));
+    final cut = cells().firstWhere((t) => t.startsWith('SHA256:Aq'));
     expect(cut, contains('…'));
     expect(cut, endsWith('tuK'));
     expect(cut.length, lessThan(_fp.length));
@@ -190,7 +197,9 @@ void main() {
   testWidgets('one table: the columns, the four sections in order with their own actions, each row as the design '
       'says it', (tester) async {
     await seed(tester);
-    await pump(tester);
+    // The table with its columns is a narrow window's; a wide one has the
+    // list beside a key's details (keys_wide_window_test.dart).
+    await pump(tester, size: const Size(990, 1000));
     for (final head in [l10n.keysUiColName, l10n.keysUiColFingerprint, l10n.keysUiColUsedBy, l10n.keysUiColLastUsed, l10n.keysUiColAdded]) {
       expect(find.text(head.toUpperCase()), findsOneWidget, reason: head);
     }
@@ -210,7 +219,7 @@ void main() {
 
     // The rows.
     expect(find.text('ED25519'), findsNWidgets(2), reason: "a key's algorithm as its tag");
-    expect(find.textContaining(RegExp(r'^SHA256:Aq65.*tuK$')), findsOneWidget, reason: 'its fingerprint, both ends');
+    expect(find.textContaining(RegExp(r'^SHA256:Aq.*tuK$')), findsOneWidget, reason: 'its fingerprint, both ends');
     expect(find.text(l10n.keysUiHosts(15)), findsOneWidget);
     expect(find.text(l10n.keysUiHosts(1)), findsOneWidget);
     expect(find.text(l10n.keysUiHosts(0)), findsNWidgets(4));
@@ -295,6 +304,8 @@ void main() {
     await seed(tester);
     await pump(tester);
     Finder segment(String name) => find.byKey(ValueKey('keys-filter-$name'));
+    // What the list shows (the details beside it show a key of their own).
+    Finder listed(String name) => find.descendant(of: find.byType(KeysListPane), matching: find.text(name));
     expect(find.descendant(of: segment('all'), matching: find.text('6')), findsOneWidget);
     expect(find.descendant(of: segment('unused'), matching: find.text('4')), findsOneWidget);
     expect(find.descendant(of: segment('inAgent'), matching: find.text('2')), findsOneWidget);
@@ -302,37 +313,40 @@ void main() {
 
     await tester.tap(segment('inAgent'));
     await settle(tester);
-    expect(find.text('yubikey'), findsOneWidget);
-    expect(find.text('Ops laptop'), findsNothing);
+    expect(listed('yubikey'), findsOneWidget);
+    expect(listed('Ops laptop'), findsNothing);
     expect(find.byKey(const ValueKey('keys-section-ssh')), findsNothing, reason: 'an empty section is left out');
 
     await tester.tap(segment('unused'));
     await settle(tester);
-    expect(find.text('Spare key'), findsOneWidget);
-    expect(find.text('Old box'), findsOneWidget);
-    expect(find.text('Ops laptop'), findsNothing);
-    expect(find.text('Cluster nodes'), findsNothing);
+    expect(listed('Spare key'), findsOneWidget);
+    expect(listed('Old box'), findsOneWidget);
+    expect(listed('Ops laptop'), findsNothing);
+    expect(listed('Cluster nodes'), findsNothing);
 
     await tester.tap(segment('unused'));
     await settle(tester);
-    expect(find.text('Ops laptop'), findsOneWidget, reason: 'tapped again, all');
+    expect(listed('Ops laptop'), findsOneWidget, reason: 'tapped again, all');
 
     // The filter box.
     await tester.enterText(find.byType(TextField).first, 'cluster');
     await settle(tester);
-    expect(find.text('Cluster nodes'), findsOneWidget);
-    expect(find.text('Ops laptop'), findsNothing);
+    expect(listed('Cluster nodes'), findsOneWidget);
+    expect(listed('Ops laptop'), findsNothing);
     await finish(tester);
   });
 
   testWidgets("a picked key's details: public facts only, no secret read; Edit opens the editor, which reads them; "
-      'closed, back to the details, then to the whole list', (tester) async {
+      'closed, back to the details, which stay beside the list', (tester) async {
     await seed(tester);
     await pump(tester);
-    expect(find.byType(KeysInspectorPane), findsNothing, reason: 'nothing picked: the list has the width');
+    // Nothing picked on a wide window: the first key's details beside the
+    // list (keys_wide_window_test.dart), nothing secret read for them.
+    expect(find.byType(KeysInspectorPane), findsOneWidget);
     expect(find.byType(KeysDetailPane), findsNothing);
+    expect(crud.secretReads, 0);
 
-    await tester.tap(find.text('Ops laptop'));
+    await tester.tap(find.text('Ops laptop').first);
     await settle(tester);
     expect(find.byType(KeysInspectorPane), findsOneWidget);
     expect(crud.secretReads, 0, reason: 'nothing secret is read to show the details');
@@ -372,8 +386,9 @@ void main() {
     await settle(tester);
     expect(find.byType(KeysInspectorPane), findsOneWidget);
 
-    await tapKey(tester, 'keys-inspector-close');
-    expect(find.byType(KeysInspectorPane), findsNothing);
+    // Beside the list for good: no close of their own, which would only
+    // bring another key's.
+    expect(find.byKey(const ValueKey('keys-inspector-close')), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await finish(tester);
   });
@@ -408,7 +423,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('New identity: a new key is composed in the editor; closed unsaved, nothing is open', (tester) async {
+  testWidgets('New identity: a new key is composed in the editor; closed unsaved, nothing new is open', (tester) async {
     await seed(tester);
     await pump(tester);
     await tester.tap(find.byKey(const ValueKey('keys-new-identity')));
@@ -427,7 +442,9 @@ void main() {
     await tester.tap(find.byTooltip(l10n.close).first);
     await settle(tester);
     expect(find.byType(KeysDetailPane), findsNothing);
-    expect(find.byType(KeysInspectorPane), findsNothing);
+    // Nothing new open: a wide window shows the details of the key last
+    // open beside the list again.
+    expect(find.byType(KeysInspectorPane), findsOneWidget);
     await finish(tester);
   });
 

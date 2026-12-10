@@ -280,14 +280,8 @@ class ZestConfirmDialog extends StatelessWidget {
     // does not have: it is not asked in place.)
     final host = closeWhen == null ? ZestInPlaceHost.maybeOf(context) : null;
     if (host != null) return host.show<bool>((_) => dialog);
-    final Widget shown = closeWhen == null ? dialog : _ClosedWhen(closeWhen, child: dialog);
-    // A phone: a bottom sheet (3.0 UI).
-    if (zestUsesSheets(context)) return showZestSheet<bool>(context: context, child: shown);
-    return showDialog<bool>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-      builder: (_) => ZestInPlaceHost(child: shown),
-    );
+    // A phone: a bottom sheet (3.0 UI); a computer: a dialog.
+    return ZestDialogShell.showQuestion<bool>(context, dialog, closeWhen: closeWhen);
   }
 
   /// A question whose two buttons each do something: resolves with [confirm] or
@@ -846,6 +840,8 @@ class ZestDialogShell extends StatelessWidget {
     required this.title,
     required this.body,
     this.icon,
+    this.leading,
+    this.titleNote,
     this.subtitle,
     this.primaryAction,
     this.secondaryAction,
@@ -861,6 +857,8 @@ class ZestDialogShell extends StatelessWidget {
     this.tertiaryKey,
     this.primaryDanger = false,
     this.primaryBrand = false,
+    this.primaryWarning = false,
+    this.sheetButtonsBeside = false,
     this.secondaryDanger = false,
     this.tertiaryDanger = false,
     this.bodyScrolls = true,
@@ -912,6 +910,20 @@ class ZestDialogShell extends StatelessWidget {
     );
   }
 
+  /// [dialog], a question built on this shell that is not a
+  /// [ZestConfirmDialog] (an AI app's, with its own head, 5.5), put up as
+  /// [ZestConfirmDialog.show] puts one up: a bottom sheet on a phone, a dialog on a computer,
+  /// closed (null) when [closeWhen] completes first.
+  static Future<T?> showQuestion<T>(BuildContext context, Widget dialog, {Future<void>? closeWhen}) {
+    final Widget shown = closeWhen == null ? dialog : _ClosedWhen(closeWhen, child: dialog);
+    if (zestUsesSheets(context)) return showZestSheet<T>(context: context, child: shown);
+    return showDialog<T>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      builder: (_) => ZestInPlaceHost(child: shown),
+    );
+  }
+
   /// What the dialog means ([ZestDialogTone]): the icon's colour (neutral,
   /// red or green) and the main button's (orange, or red).
   final ZestDialogTone tone;
@@ -925,6 +937,15 @@ class ZestDialogShell extends StatelessWidget {
 
   /// Override the tone's default icon (rarely needed).
   final IconData? icon;
+
+  /// What stands at the head in the icon's place, drawn as it is (a question
+  /// an AI app asks: that app's mark, 5.5). Null: the tone's [icon] in its tile.
+  final Widget? leading;
+
+  /// A quiet line under the title that stays in the head on a phone's sheet
+  /// too (who a question's asker says it is, 5.5), where a [subtitle] opens
+  /// the body.
+  final Widget? titleNote;
 
   /// Arbitrary body widget - form, list, status panel, etc. No buttons in
   /// it: they go in the footer (a side option as [tertiaryAction]).
@@ -974,6 +995,18 @@ class ZestDialogShell extends StatelessWidget {
   /// The main button in the accent whatever the tone: a dialog that says
   /// something went wrong (red) and offers to try again.
   final bool primaryBrand;
+
+  /// The main button in the warning colour: an AI app's command that the
+  /// dangerous command check flags, or that hides what it does (5.5, the
+  /// owner's mockup). The one dialog that does: every other warning says
+  /// itself in its callout alone.
+  final bool primaryWarning;
+
+  /// On a phone's sheet, the two buttons beside each other, each half the
+  /// width, the main one last (5.5, an AI app's question: the owner's
+  /// mockup), where both labels fit so; over each other otherwise, as on
+  /// every sheet.
+  final bool sheetButtonsBeside;
 
   /// The second button refuses or raises an alarm (Decline, They do not
   /// match, This was not me): red outlined.
@@ -1040,7 +1073,17 @@ class ZestDialogShell extends StatelessWidget {
     // up must not take away the field it came up for.)
     final media = MediaQuery.maybeOf(context);
     final short = sheet && media != null && media.size.height - media.viewInsets.bottom < _kSheetShortUnder;
-    final buttonsInRow = short && media.size.width >= _kSheetRowOfButtonsFrom;
+    // Two buttons beside each other on a sheet that asks for it, where both labels fit whole
+    // at the text size in use: else over each other, as every sheet has them.
+    final beside = sheet &&
+        !short &&
+        sheetButtonsBeside &&
+        media != null &&
+        primaryAction != null &&
+        secondaryAction != null &&
+        tertiaryAction == null &&
+        _labelsFitBeside(context, [primaryAction!.label, secondaryAction!.label], media.size.width - 44);
+    final buttonsInRow = beside || (short && media.size.width >= _kSheetRowOfButtonsFrom);
     return _DialogFrame(
       constraints: BoxConstraints(
         minWidth: spec?.minWidth ?? 0,
@@ -1077,14 +1120,20 @@ class ZestDialogShell extends StatelessWidget {
                   ),
                   ),
                 ) else Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 20, 14, 4),
+                  // (A [leading] mark lines up with the body's start edge in either
+                  // direction: right to left too.)
+                  padding: leading != null
+                      ? const EdgeInsetsDirectional.fromSTEB(22, 20, 14, 4)
+                      : const EdgeInsets.fromLTRB(22, 20, 14, 4),
                   child: Row(
                     // A title alone sits on the icon's middle line.
-                    crossAxisAlignment: headerSubtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                    crossAxisAlignment: headerSubtitle == null && (titleNote == null || leading != null)
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
                     children: [
                       // A small icon, neutral; green for done, red for what
                       // deletes or exposes something (no big tinted tile).
-                      ExcludeSemantics(child: Container(
+                      if (leading != null) leading! else ExcludeSemantics(child: Container(
                         key: const ValueKey('zest-dialog-icon'),
                         width: 30,
                         height: 30,
@@ -1101,7 +1150,7 @@ class ZestDialogShell extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Padding(
-                          padding: EdgeInsets.only(top: headerSubtitle == null ? 0 : 5),
+                          padding: EdgeInsets.only(top: headerSubtitle == null || leading != null ? 0 : 5),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1122,6 +1171,10 @@ class ZestDialogShell extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              if (titleNote != null) ...[
+                                const SizedBox(height: 3),
+                                titleNote!,
+                              ],
                               if (headerSubtitle != null) ...[
                                 const SizedBox(height: 3),
                                 Text(headerSubtitle, style: subtitleStyle),
@@ -1161,7 +1214,11 @@ class ZestDialogShell extends StatelessWidget {
                     // A phone: the buttons across the width, the main
                     // one first.
                     Padding(
-                      padding: short ? const EdgeInsets.fromLTRB(16, 8, 16, 8) : const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      // (Beside each other on a sheet that asks for it, the buttons line up with
+                      // the body's edges.)
+                      padding: short
+                          ? const EdgeInsets.fromLTRB(16, 8, 16, 8)
+                          : (beside ? const EdgeInsets.fromLTRB(22, 14, 22, 16) : const EdgeInsets.fromLTRB(16, 12, 16, 16)),
                       child: Flex(
                         direction: buttonsInRow ? Axis.horizontal : Axis.vertical,
                         mainAxisSize: MainAxisSize.min,
@@ -1179,7 +1236,11 @@ class ZestDialogShell extends StatelessWidget {
                                 label: primaryAction!.label,
                                 icon: primaryAction!.icon,
                                 onPressed: primaryAction!.onPressed,
-                                accent: primaryDanger ? AppColors.v3Error : (primaryBrand ? AppColors.v3AccentPrimary : tone.buttonAccent),
+                                accent: primaryDanger
+                                    ? AppColors.v3Error
+                                    : (primaryWarning
+                                        ? AppColors.v3Warning
+                                        : (primaryBrand ? AppColors.v3AccentPrimary : tone.buttonAccent)),
                                 filled: true,
                                 expand: true,
                               ),
@@ -1211,7 +1272,9 @@ class ZestDialogShell extends StatelessWidget {
                     )
                   else
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 16, 22, 18),
+                    padding: leading != null
+                        ? const EdgeInsetsDirectional.fromSTEB(14, 16, 22, 18)
+                        : const EdgeInsets.fromLTRB(14, 16, 22, 18),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
@@ -1260,7 +1323,11 @@ class ZestDialogShell extends StatelessWidget {
                                   label: primaryAction!.label,
                                   icon: primaryAction!.icon,
                                   onPressed: primaryAction!.onPressed,
-                                  accent: primaryDanger ? AppColors.v3Error : (primaryBrand ? AppColors.v3AccentPrimary : tone.buttonAccent),
+                                  accent: primaryDanger
+                                    ? AppColors.v3Error
+                                    : (primaryWarning
+                                        ? AppColors.v3Warning
+                                        : (primaryBrand ? AppColors.v3AccentPrimary : tone.buttonAccent)),
                                   filled: true,
                                   autofocus: autofocusPrimary,
                                 ),
@@ -1276,6 +1343,27 @@ class ZestDialogShell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Whether two sheet buttons with [labels] fit beside each other in [width], each half of it,
+/// with every label whole on one line at the text size in use.
+bool _labelsFitBeside(BuildContext context, List<String> labels, double width) {
+  final each = (width - 8) / 2 - 34;
+  for (final label in labels) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(fontFamily: 'GeistSans', fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.1),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final fits = painter.width <= each;
+    painter.dispose();
+    if (!fits) return false;
+  }
+  return true;
 }
 
 /// Under this much height, a sheet's head gives up its room ([ZestDialogShell]).

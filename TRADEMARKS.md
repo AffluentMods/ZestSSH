@@ -48,9 +48,10 @@ A build you distribute, changed or not, is yours and must look like yours:
 
 ## Marks of others
 
-Operating system, distribution, application and font names and logos that appear in the app (the host icons, the
-import screens, the font picker) are trademarks of their owners. They are shown only to identify those systems and
-are not covered by this project's licence. The app's licences page (About, Open source licenses) has the credits.
+Operating system, distribution, application, AI app and font names and logos that appear in the app (the host icons,
+the import screens, the font picker, the marks of the AI apps a person connects) are trademarks of their owners. They
+are shown only to identify those systems and are not covered by this project's licence. The app's licences page
+(About, Open source licenses) has the credits.
 
 ## Questions
 

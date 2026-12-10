@@ -17,7 +17,7 @@ class NetworkListTile extends ConsumerWidget {
   const NetworkListTile({
     super.key,
     required this.network,
-    required this.isMatched,
+    required this.inUseLabel,
     required this.onTap,
     this.order,
     this.showDragHandle = true,
@@ -29,13 +29,15 @@ class NetworkListTile extends ConsumerWidget {
   /// The network represented by this row.
   final Network network;
 
-  /// 1-based position in the evaluation order, shown as a leading badge so
-  /// the "first match wins" priority is explicit (A4). Null hides the badge.
+  /// 1-based position in the order, shown as a leading badge so the
+  /// priority is explicit (A4). Null hides the badge.
   final int? order;
 
-  /// Whether this network is the one the detector currently matches.
-  /// Drives the "Matched now" pill on the right.
-  final bool isMatched;
+  /// What the network is marked with while it is in use: "In use", or with
+  /// several in use its place among them ("In use, priority 2"). Null while
+  /// it is not in use. Shown under the name, where a long translation has
+  /// the row's width.
+  final String? inUseLabel;
 
   /// Tapping the body opens the editor (Section 6).
   final VoidCallback onTap;
@@ -54,7 +56,7 @@ class NetworkListTile extends ConsumerWidget {
 
   /// Optional "{n} host overrides" badge (A3), supplied by the parent row
   /// so the tile stays presentation-only. Null when no hosts override on
-  /// this network. Rendered in the trailing area before the matched pill.
+  /// this network. Rendered in the trailing area.
   final Widget? overrideBadge;
 
   @override
@@ -164,22 +166,20 @@ class NetworkListTile extends ConsumerWidget {
                         color: AppColors.v3TextTertiary,
                       ),
                     ),
+                    // In use now (live), with its place among several.
+                    if (inUseLabel != null) ...[
+                      const SizedBox(height: 2),
+                      _MatchedPill(label: inUseLabel!),
+                    ],
                   ],
                 ),
               ),
 
               // Override-count badge (A3) - tappable disclosure supplied by
-              // the parent row. Sits before the matched pill so the live
-              // "Matched now" state stays closest to the edit affordances.
+              // the parent row.
               if (overrideBadge != null) ...[
                 const SizedBox(width: 8),
                 overrideBadge!,
-              ],
-
-              // "Matched now" pill (live)
-              if (isMatched) ...[
-                const SizedBox(width: 8),
-                _MatchedPill(label: l10n.networksMatchedNow),
               ],
 
               // Visible edit affordance - the whole row is tappable, but a
@@ -224,9 +224,9 @@ class NetworkListTile extends ConsumerWidget {
   }
 }
 
-/// The words beside a network when the detector currently matches it.
-/// Live-updates from the detector stream - the parent rebuilds with a
-/// different `isMatched` and the words come or go. Plain text in the accent
+/// The words under a network's name while it is in use. Live-updates from
+/// the detector stream - the parent rebuilds with another label and the
+/// words come or go. Plain text in the accent
 /// (it was a pill; chips are for filters and what needs someone, the 3.0
 /// quick wins), as this list is the phone's and the tablet's alone.
 class _MatchedPill extends StatelessWidget {
@@ -239,6 +239,8 @@ class _MatchedPill extends StatelessWidget {
     return Text(
       label,
       key: const ValueKey('network-matched-now'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.v3AccentInk),
     );
   }

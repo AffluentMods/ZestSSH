@@ -31,7 +31,7 @@ import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/ui/screens/desktop/focus_mode.dart' show focusModeProvider;
-import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestConfirmDialog;
+import 'package:zestssh/features/mcp/widgets/mcp_question_dialog.dart';
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../scripting/script_test_support.dart' show TestConnector;
@@ -446,7 +446,7 @@ void main() {
     final answered = askMcp(container.read, request);
     await settle(tester);
     expect(navigatorKey.currentState!.canPop(), isFalse, reason: 'no dialog in the main window');
-    expect(inWindowApp(find.byType(ZestConfirmDialog)), findsOneWidget, reason: 'the dialog is in the AI window');
+    expect(inWindowApp(find.byType(McpQuestionDialog)), findsOneWidget, reason: 'the dialog is in the AI window');
     expect(calls.map((c) => c.method), contains('focus'), reason: 'the AI window is brought forward');
     final en = lookupAppLocalizations(const Locale('en'));
     await tester.tap(inWindowApp(find.text(en.mcpDeny)));
@@ -454,7 +454,7 @@ void main() {
     expect(request.isOpen, isFalse);
     expect(await answered, isFalse);
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(ZestConfirmDialog), findsNothing);
+    expect(find.byType(McpQuestionDialog), findsNothing);
     await finish(tester);
   });
 
@@ -559,13 +559,13 @@ void main() {
     final request = otherAppRun();
     final answered = askMcp(container.read, request);
     await settle(tester);
-    expect(find.byType(ZestConfirmDialog), findsNothing, reason: 'it waits');
+    expect(find.byType(McpQuestionDialog), findsNothing, reason: 'it waits');
     expect(inWindow(find.byKey(const ValueKey('ai-room-review'))), findsOneWidget);
     expect(calls.where((c) => c.method == 'focus'), isEmpty);
     await tester.tap(inWindow(find.byKey(const ValueKey('ai-room-review'))));
     await settle(tester);
     expect(navigatorKey.currentState!.canPop(), isFalse, reason: 'no dialog in the main window');
-    expect(inWindowApp(find.byType(ZestConfirmDialog)), findsOneWidget);
+    expect(inWindowApp(find.byType(McpQuestionDialog)), findsOneWidget);
     final en = lookupAppLocalizations(const Locale('en'));
     await tester.tap(inWindowApp(find.text(en.mcpDeny)));
     await settle(tester);

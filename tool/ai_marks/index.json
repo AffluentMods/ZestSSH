@@ -1,0 +1,15 @@
+[
+  {"id": "claude", "slug": "claude", "name": "Claude", "hex": "D97757"},
+  {"id": "anthropic", "slug": "anthropic", "name": "Anthropic", "hex": "191919"},
+  {"id": "gemini", "slug": "googlegemini", "name": "Google Gemini", "hex": "8E75B2"},
+  {"id": "cursor", "slug": "cursor", "name": "Cursor", "hex": "000000"},
+  {"id": "copilot", "slug": "githubcopilot", "name": "GitHub Copilot", "hex": "000000"},
+  {"id": "windsurf", "slug": "windsurf", "name": "Windsurf", "hex": "0B100F"},
+  {"id": "cline", "slug": "cline", "name": "Cline", "hex": "18181B"},
+  {"id": "zed", "slug": "zedindustries", "name": "Zed Industries", "hex": "084CCF"},
+  {"id": "jetbrains", "slug": "jetbrains", "name": "JetBrains", "hex": "000000"},
+  {"id": "ollama", "slug": "ollama", "name": "Ollama", "hex": "000000"},
+  {"id": "openrouter", "slug": "openrouter", "name": "OpenRouter", "hex": "94A3B8"},
+  {"id": "mistral", "slug": "mistralai", "name": "Mistral AI", "hex": "FA520F"},
+  {"id": "perplexity", "slug": "perplexity", "name": "Perplexity", "hex": "1FB8CD"}
+]

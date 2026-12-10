@@ -16,6 +16,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/services/clear_all_data.dart';
 import 'package:zestssh/services/profiles/profile_preferences.dart';
 
@@ -25,6 +26,15 @@ import 'mcp_test_support.dart';
 /// the person gave each, a token says which app calls, and the one token every app shared before
 /// 5.0 goes on working as the first of them, with every host any app's name could reach with it.
 /// Names and tokens are made up.
+///
+/// The plan in these tests: Squeezed unless a test says otherwise (the free plan has one AI app).
+class _Plan extends StateNotifier<bool> implements ProStatusNotifier {
+  _Plan(super.squeezed);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final en = lookupAppLocalizations(const Locale('en'));
@@ -37,6 +47,7 @@ void main() {
     final container = ProviderContainer(overrides: [
       currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
       sharedPreferencesProvider.overrideWithValue(prefs),
+      isProProvider.overrideWith((ref) => _Plan(true)),
     ]);
     addTearDown(container.dispose);
     if (!database) return container;
@@ -69,6 +80,70 @@ void main() {
   const all = {'kind': 'all'};
   Map<String, Object> hosts(List<String> ids) => {'kind': 'hosts', 'ids': ids};
   Map<String, Object> groups(List<String> ids) => {'kind': 'groups', 'ids': ids};
+
+  test('the free plan\'s AI app is the first of the kept list; removed, the next one is; with Squeezed or a team '
+      'seat every app works', () {
+    expect(kMcpFreeApps, 1);
+    final a = appToken(kTokenA, 'zmcp_one');
+    final b = appToken(kTokenB, 'zmcp_two', label: 'Cursor');
+    final c = appToken('cccccccccccccccc', 'zmcp_three', label: 'Codex');
+    expect(mcpFreeApps(const []), isEmpty);
+    expect([for (final t in mcpFreeApps([a, b, c])) t.id], [kTokenA]);
+    expect([for (final t in mcpFreeApps([b, c])) t.id], [kTokenB], reason: 'the first removed');
+    expect([for (final t in mcpFreeApps([a, c])) t.id], [kTokenA], reason: 'another removed: the same one');
+    expect(mcpAppWorks(kTokenA, [a, b, c], everyApp: false), isTrue);
+    expect(mcpAppWorks(kTokenB, [a, b, c], everyApp: false), isFalse);
+    expect(mcpAppWorks('cccccccccccccccc', [a, b, c], everyApp: false), isFalse);
+    expect(mcpAppWorks(kTokenB, [b, c], everyApp: false), isTrue);
+    for (final t in [a, b, c]) {
+      expect(mcpAppWorks(t.id, [a, b, c], everyApp: true), isTrue);
+    }
+    // Using an app does not change which one is first.
+    expect([for (final t in mcpFreeApps([a, b.usedAt(DateTime.utc(2026, 11, 21))])) t.id], [kTokenA]);
+  });
+
+  test('adding an AI app: the free plan takes one and refuses a second, with nothing added or kept; Squeezed and a '
+      'team seat take more', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    L10nGlobal.update(en);
+    final prefs = await SharedPreferences.getInstance();
+    late _Plan plan;
+    final container = ProviderContainer(overrides: [
+      currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      isProProvider.overrideWith((ref) => plan = _Plan(false)),
+    ]);
+    addTearDown(container.dispose);
+    container.read(isProProvider);
+    final tokens = container.read(mcpTokensProvider.notifier);
+    final first = (await tokens.add('Claude Code on this PC'))!;
+    final keptThen = await keychain.read(key: kMcpTokensKey);
+    await expectLater(tokens.add('Cursor'), throwsA(isA<McpAppsNeedSqueezed>()));
+    expect([for (final t in container.read(mcpTokensProvider).value!) t.id], [first.app.id]);
+    expect(await keychain.read(key: kMcpTokensKey), keptThen, reason: 'nothing written');
+
+    // Squeezed: a second one.
+    plan.state = true;
+    final second = (await tokens.add('Cursor'))!;
+    // A team seat (the full app, as Squeezed): a third.
+    container.read(teamSeatProvider.notifier).state = true;
+    expect(container.read(accountPlanProvider), AccountPlan.teamSeat);
+    final third = (await tokens.add('Codex'))!;
+    expect([for (final t in container.read(mcpTokensProvider).value!) t.id],
+        [first.app.id, second.app.id, third.app.id]);
+
+    // The plan ended with three kept: none is added, each can be removed, and the oldest left is the free one.
+    container.read(teamSeatProvider.notifier).state = false;
+    plan.state = false;
+    await expectLater(tokens.add('Windsurf'), throwsA(isA<McpAppsNeedSqueezed>()));
+    await tokens.remove(first.app.id);
+    final left = container.read(mcpTokensProvider).value!;
+    expect([for (final t in mcpFreeApps(left)) t.id], [second.app.id]);
+    await tokens.remove(second.app.id);
+    await tokens.remove(third.app.id);
+    expect((await tokens.add('Windsurf'))!.app.label, 'Windsurf', reason: 'the free plan\'s one again');
+  });
 
   test('a token is found among the apps\' by its hash; anything else is nobody', () {
     final apps = [appToken(kTokenA, 'zmcp_one'), appToken(kTokenB, 'zmcp_two', label: 'Cursor')];

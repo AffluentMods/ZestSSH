@@ -358,7 +358,8 @@ Value<String?> _hostSignInsFrom(Map<dynamic, dynamic> map) {
 }
 
 /// Optional boolean row-extra column (5.4: networks.matchAll and
-/// connections.networksAllowOnly). Missing key means the sending build predates
+/// connections.networksAllowOnly; 5.5: networks.exclusive and
+/// networks.overlay). Missing key means the sending build predates
 /// the column, so leave the local value alone (absent). Explicit true/false/null
 /// updates the local column.
 Value<bool?> _boolOptFrom(Map<dynamic, dynamic> map, String key) {
@@ -1379,9 +1380,13 @@ class SyncDataService {
 
   /// A network as the blob carries it: its row's JSON, without matchAll (5.4)
   /// while it was never set, so it stays what a version before the column wrote.
+  /// Only this network while it is on, and keeps working through such a
+  /// network (5.5), likewise: carried once ever set.
   static Map<String, dynamic> networkJson(NetworkRow n) {
     final json = n.toJson();
     if (json['matchAll'] == null) json.remove('matchAll');
+    if (json['exclusive'] == null) json.remove('exclusive');
+    if (json['overlay'] == null) json.remove('overlay');
     return json;
   }
 
@@ -1434,7 +1439,7 @@ class SyncDataService {
   static const _rowExtras = <(String, List<String>, List<String>)>[
     ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly']),
     ('connection_groups', ['connection_groups'], ['sessionLog']),
-    ('networks', ['networks'], ['matchAll']),
+    ('networks', ['networks'], ['matchAll', 'exclusive', 'overlay']),
     ('host_network_overrides', ['host_network_overrides'], ['proxy']),
     ('terminal_triggers', ['terminal_triggers'], ['highlightStyle', 'triggerAction']),
   ];
@@ -3069,6 +3074,8 @@ class SyncDataService {
               iconFontPackage: Value(_capTextOpt(map['iconFontPackage'], 128)),
               triggersJson: Value(triggersJson),
               matchAll: _boolOptFrom(map, 'matchAll'),
+              exclusive: _boolOptFrom(map, 'exclusive'),
+              overlay: _boolOptFrom(map, 'overlay'),
               isFallback: Value(_bool(map['isFallback'])),
               bringUpVpn: Value(_capTextOpt(map['bringUpVpn'], 128)),
               sortOrder: Value(_clampInt(map['sortOrder'], 0, 1 << 30)),

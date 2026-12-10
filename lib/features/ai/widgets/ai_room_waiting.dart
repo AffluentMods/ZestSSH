@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
+import 'package:zestssh/features/mcp/widgets/mcp_app_mark.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show mcpAppShown, reviewMcpRequest;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart' show timeLeftWords;
@@ -136,8 +136,9 @@ class _AiRoomWaitingState extends ConsumerState<AiRoomWaiting> with SingleTicker
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(LucideIcons.bot, size: 16, color: AppColors.v3TextSecondary),
-              const SizedBox(width: 8),
+              // Who asks, by the mark of the person's own name for it (never the app's word).
+              McpCallerMark(request.caller, size: 32),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

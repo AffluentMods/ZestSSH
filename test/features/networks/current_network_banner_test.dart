@@ -37,9 +37,9 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         allNetworksProvider.overrideWith((ref) => Stream.value(networks)),
-        effectiveNetworkProvider.overrideWithValue(AsyncData(inUse)),
+        effectiveNetworksProvider.overrideWithValue(AsyncData([inUse])),
         manualNetworkOverrideIdProvider.overrideWithValue(forced),
-        detectedNetworkMatchProvider.overrideWith((ref) => const Stream.empty()),
+        activeNetworkMatchesProvider.overrideWith((ref) => const Stream.empty()),
         recordingModeProvider.overrideWith((ref) => false),
       ],
       child: const MaterialApp(

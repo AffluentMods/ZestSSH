@@ -76,9 +76,13 @@ class AutomationSettingsScreen extends ConsumerWidget {
                     ],
                   )),
                   subtitle: Text(l10n.settingsMobExternalAutomationDesc),
-                  secondary: Opacity(opacity: isPro ? 1 : 0.4, child: const PhoneIconTile(LucideIcons.bot)),
-                  value: automationEnabled,
-                  onChanged: isPro ? (v) => setAutomationOn(context, ref, v) : null,
+                  secondary: const PhoneIconTile(LucideIcons.bot),
+                  // Without Squeezed the switch shows off and a tap opens the
+                  // plans (setAutomationOn), as the app's other rows of a plan
+                  // do. It was greyed out, its icon faded, and a tap did
+                  // nothing: nothing said why beyond the chip.
+                  value: isPro && automationEnabled,
+                  onChanged: (v) => setAutomationOn(context, ref, v),
                 ),
 
                 // API Keys: visible when Pro and automation is enabled

@@ -13,6 +13,7 @@ import 'package:zestssh/features/mcp/mcp_in_app_mode.dart';
 import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
 import 'package:zestssh/features/mcp/mcp_requests.dart';
 import 'package:zestssh/features/mcp/mcp_scopes.dart';
+import 'package:zestssh/features/mcp/command_host_parts.dart' show hostProducesPartOf;
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show McpCommandBox;
 import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart' show mcpScopeWords, showMcpScopeDialog;
 import 'package:zestssh/features/scripting/host_scope.dart';
@@ -1526,7 +1527,8 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
           _questionBody(l10n, question),
           if (question is McpRunRequest) ...[
             const SizedBox(height: 8),
-            McpCommandBox(question.command),
+            // The parts the host fills in as it runs are marked, and said under the box.
+            McpCommandBox(question.command, filledBy: host),
           ],
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1580,15 +1582,17 @@ class _AiToolCardViewState extends ConsumerState<AiToolCardView> {
       _ => '',
     };
     final dangers = question is McpRunRequest && question.dangers.isNotEmpty;
+    // Part of the command is produced on the host as it runs: said as the dialog says it (5.5).
+    final hidden = question is McpRunRequest && hostProducesPartOf(question.command);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (dangers)
+      for (final warning in [if (dangers) l10n.mcpRunDanger, if (hidden) l10n.mcpRunHidden(host)])
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(LucideIcons.alertTriangle, size: 13, color: AppColors.v3Warning),
             const SizedBox(width: 6),
             Expanded(
-              child: Text(l10n.mcpRunDanger, style: style.copyWith(color: AppColors.v3Warning, fontWeight: FontWeight.w600)),
+              child: Text(warning, style: style.copyWith(color: AppColors.v3Warning, fontWeight: FontWeight.w600)),
             ),
           ]),
         ),

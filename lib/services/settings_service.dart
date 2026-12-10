@@ -175,7 +175,7 @@ class SettingsService {
     // What was seen, answered or done once, and is not asked again.
     'acked_policy_version', 'ios_port_forward_intro_shown', 'onboarding_complete', 'pins_migrated_to_db',
     'tmux_intro_seen', 'screen_hints_seen', 'update_dismissed_version', 'update_pill_hidden_on', 'sync_turn_on_asked', 'app_lock_offered', 'passkey_offered', 'step_up_at',
-    'recovery_proof_ask_dismissed',
+    'recovery_proof_ask_dismissed', 'session_notification_asked',
     // What the app keeps for its own work: a host key that changed and waits for its person, reports that wait to be
     // sent, what was bought, when things last ran, what was measured, how far a replacement of team keys has come.
     // The texts sent from the command window (5.0): the person's on this device, never synced, never in a
@@ -299,6 +299,8 @@ class SettingsService {
     // Asked or shown once on this device.
     'acked_policy_version', 'app_lock_offered', 'ios_port_forward_intro_shown', 'onboarding_complete',
     'review_asked_version', 'review_first_seen', 'review_good_sessions', 'tmux_intro_seen',
+    // The system's question about notifications, asked as the first session connected (Android 13 and later).
+    'session_notification_asked',
     // The id this device gives with a +1 when nobody is signed in: one per device, whoever uses it.
     'report_vote_device_id', 'report_vote_device_votes',
   };

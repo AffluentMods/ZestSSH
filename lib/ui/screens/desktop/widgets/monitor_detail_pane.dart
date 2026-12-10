@@ -138,7 +138,7 @@ class MonitorDetailPane extends ConsumerStatefulWidget {
     required this.details,
     required this.view,
     required this.stats,
-    required this.onClose,
+    this.onClose,
     required this.onRefresh,
     required this.onViewFailedUnits,
     this.phoneLayout = false,
@@ -153,7 +153,10 @@ class MonitorDetailPane extends ConsumerStatefulWidget {
   final ConnectionWithDetails details;
   final MonitorHostView view;
   final ServerStats? stats;
-  final VoidCallback onClose;
+
+  /// Closes the pane; null where it stands beside the table for good (a
+  /// wide window), where a close would only bring another host's.
+  final VoidCallback? onClose;
 
   /// Refresh just this host (health + a single stats collect).
   final Future<void> Function() onRefresh;
@@ -351,13 +354,14 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
                 : Icon(LucideIcons.refreshCw,
                     size: 18, color: AppColors.v3TextSecondary),
           ),
-          IconButton(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            onPressed: widget.onClose,
-            visualDensity: VisualDensity.compact,
-            icon:
-                Icon(LucideIcons.x, size: 18, color: AppColors.v3TextSecondary),
-          ),
+          if (widget.onClose != null)
+            IconButton(
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              onPressed: widget.onClose,
+              visualDensity: VisualDensity.compact,
+              icon:
+                  Icon(LucideIcons.x, size: 18, color: AppColors.v3TextSecondary),
+            ),
         ],
       ),
     );

@@ -29,6 +29,7 @@ import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKin
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart';
 import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
 import 'package:zestssh/features/run/install_key_view.dart';
+import 'package:zestssh/features/selection/item_selection.dart' show shownItemIdsProvider;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/screens/model/rdp_offered.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -61,15 +62,31 @@ const String _kNewSelection = '__new__';
 /// secret.
 final keyDraftsProvider = editDraftsProvider<KeyEditDraft>();
 
+/// The key whose details were last open on the Keys page, this session: on a
+/// wide window the page opens on it again, as a mail app opens on the last
+/// message read.
+final keysLastShownProvider = StateProvider<String?>((ref) => null);
+
+/// How wide the list of keys is beside a key's details on a wide window: a
+/// share of the page, from [kKeysListMinWidth] to [kKeysListMaxWidth], so a
+/// key's name, its fingerprint and its hosts stay close enough to read as
+/// one (on a 2560 wide window the table spread them over 2200 pixels).
+const double kKeysListMinWidth = 540;
+const double kKeysListMaxWidth = 600;
+const double _kKeysListShare = 0.45;
+
 /// The Keys page on a computer, as the design
 /// draws it: [KeysListPane] (the page's line and the table of every sign-in)
 /// and, once a row is picked, its details beside it: [KeysInspectorPane],
 /// which shows only what is public about it, and, behind its Edit, the
 /// editor [KeysDetailPane] (kept as it was),
 /// which is where a key's private details are loaded.
-/// With nothing picked the list has the whole width. In a narrow window the
-/// details open as a page of their own. A key file dropped on the page opens
-/// in the new key's editor (4.0).
+/// On a wide window the list keeps a readable width ([kKeysListMaxWidth]) and
+/// a key's details always stand beside it: with nothing picked, those of the
+/// key last open this session, else of the list's first key, as a mail app
+/// opens on a message (the details read nothing secret). In a narrow window
+/// the list has the whole width and the details open as a page of their own.
+/// A key file dropped on the page opens in the new key's editor (4.0).
 ///
 /// The screen owns the selection, the dirty guard, and the identity CRUD and
 /// secure-storage I/O the [KeyEditController] deliberately avoids.
@@ -93,6 +110,10 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
 
   /// The editor is open (else the details).
   bool _editing = false;
+
+  /// The key open was shown by the page (a wide window with none picked),
+  /// not picked: a Ctrl-click that starts selecting does not take it in.
+  bool _openedByDefault = false;
 
   /// Where a new key is saved ("Save in", 3.4); null: where new items of the
   /// space on screen go.
@@ -169,12 +190,14 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     return null;
   }
 
-  void _setPane(String? id, {required bool editing}) {
+  void _setPane(String? id, {required bool editing, bool byDefault = false}) {
     if (!mounted) return;
     if (_reopening?.original?.id != id) _reopening = null;
+    if (id != null && id != _kNewSelection) ref.read(keysLastShownProvider.notifier).state = id;
     setState(() {
       _selectedId = id;
       _editing = editing;
+      _openedByDefault = byDefault;
     });
     _paneTick.value++;
   }
@@ -193,6 +216,8 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
 
   Future<void> _select(String id, {required bool narrow}) async {
     if (_selectedId == id && !_editing) {
+      // The key the page showed by itself, picked now.
+      if (_openedByDefault) setState(() => _openedByDefault = false);
       if (narrow) await _pushPaneRoute();
       return;
     }
@@ -378,7 +403,9 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     }
   }
 
-  /// Closes the pane (the details' close): the list has the whole width.
+  /// Closes the pane (the details' close in a narrow window): the list has
+  /// the whole width. On a wide window another key's details come in its
+  /// place ([_keyShownFirst]).
   void _closePane() {
     _setPane(null, editing: false);
     final route = _routeContext;
@@ -797,8 +824,11 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
 
   // ── The pane ────────────────────────────────────────────────────────
 
-  Widget _pane() {
-    final id = _selectedId;
+  /// The pane of the key [shown] (else of the one selected). [beside]: the
+  /// details stand beside the list for good (a wide window), so they have no
+  /// close of their own.
+  Widget _pane({String? shown, bool beside = false}) {
+    final id = shown ?? _selectedId;
     if (id == null) return const SizedBox.shrink();
     if (_editing) {
       // A saved key's Move or copy (4.0), where Move to... or Copy to...
@@ -844,7 +874,7 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
       key: ValueKey('keys-inspector-$id'),
       identityId: id,
       onEdit: () => unawaited(_edit()),
-      onClose: _closePane,
+      onClose: beside ? null : _closePane,
       onCopyPublicKey: () => unawaited(_exportPublic()),
       onOpenHost: _openHost,
       onInstallOnHosts: () => unawaited(_installOnHosts()),
@@ -909,14 +939,31 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     final identities = ref.watch(identitiesProvider).valueOrNull ?? const [];
     _reconcileSelection(identities);
     final l10n = AppLocalizations.of(context)!;
+    // What a wide window opens on with no key picked ([_keyShownFirst]).
+    final lastShown = ref.watch(keysLastShownProvider);
+    final listed = ref.watch(shownItemIdsProvider(TransferKinds.key));
 
     return ColoredBox(
       color: ZestTokens.surfaceBase,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final narrow = constraints.maxWidth < ZestSizing.singleColumnBreakpoint;
+          // On a wide window a key's details are always beside the list:
+          // with none picked, the last open, else the list's first.
+          final shown =
+              narrow ? _selectedId : (_selectedId ?? _keyShownFirst(identities, last: lastShown, listed: listed));
+          if (!narrow && _selectedId == null && shown != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _selectedId == null && _routeContext == null && _findIdentity(shown) != null) {
+                _setPane(shown, editing: false, byDefault: true);
+              }
+            });
+          }
+          final beside = !narrow && shown != null;
           final list = KeysListPane(
-            selectedId: _selectedId,
+            selectedId: shown,
+            openId: _openedByDefault || _selectedId == null ? null : _selectedId,
+            listForm: beside,
             onSelect: (id) => _select(id, narrow: narrow),
             onNew: (method) => _createNew(method, narrow: narrow),
             onImportKey: () => unawaited(_importKeyFile(narrow: narrow)),
@@ -926,17 +973,18 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
             // editor about its changes first (3.4).
             beforeChange: () => _mayLeaveEditor(),
           );
-          final page = narrow || _selectedId == null
+          final page = !beside
               ? list
               : Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: FocusTraversalGroup(child: list)),
-                    VerticalDivider(width: 1, thickness: 1, color: ZestTokens.border),
                     SizedBox(
-                      width: (constraints.maxWidth * 0.34).clamp(440.0, 540.0),
-                      child: FocusScope(debugLabel: 'Keys pane', child: _pane()),
+                      key: const ValueKey('keys-list-beside'),
+                      width: (constraints.maxWidth * _kKeysListShare).clamp(kKeysListMinWidth, kKeysListMaxWidth),
+                      child: FocusTraversalGroup(child: list),
                     ),
+                    VerticalDivider(width: 1, thickness: 1, color: ZestTokens.border),
+                    Expanded(child: FocusScope(debugLabel: 'Keys pane', child: _pane(shown: shown, beside: true))),
                   ],
                 );
           // A key file dropped anywhere on the page is imported (4.0), with
@@ -954,6 +1002,25 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
         },
       ),
     );
+  }
+
+  /// The key a wide window shows with none picked: the one last open this
+  /// session, else the first the list shows (with its filter and search),
+  /// else the table's first. Null: there is no key.
+  String? _keyShownFirst(List<Identity> identities, {required String? last, required List<String> listed}) {
+    if (identities.isEmpty) return null;
+    final ids = {for (final i in identities) i.id};
+    if (last != null && ids.contains(last)) return last;
+    for (final id in listed) {
+      if (ids.contains(id)) return id;
+    }
+    final ordered = [
+      ...sshKeysOf(identities),
+      ...passwordsOf(identities),
+      ...agentKeysOf(identities),
+      ...certificatesOf(identities),
+    ];
+    return (ordered.isEmpty ? identities : ordered).first.id;
   }
 
   /// Drop the selection if the open identity no longer exists (deleted

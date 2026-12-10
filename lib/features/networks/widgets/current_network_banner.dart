@@ -11,11 +11,12 @@ import '../../../ui/widgets/redacted_text.dart';
 import '../../../ui/widgets/zest_dialog.dart';
 import '../models/network.dart';
 import '../models/network_trigger.dart';
+import 'networks_in_use.dart';
 import 'trigger_summary.dart';
 
-/// Slim, cross-tab banner (Doc-3 A2) that shows which network profile is
-/// currently active, WHY it matched, and a manual-override control to force
-/// a different one.
+/// Slim, cross-tab banner (Doc-3 A2) that shows which networks are in use
+/// (several can be at once: "Home + Tailscale"), WHY each matched, and a
+/// manual-override control to force one of them.
 ///
 /// Mounted at the top of the mobile home PageView (beside `UpdateBanner`) so
 /// it's visible on every tab. Renders nothing until networks load, and stays
@@ -34,8 +35,10 @@ class CurrentNetworkBanner extends ConsumerWidget {
     final hasCustom = networks.any((n) => !n.isFallback);
     if (!hasCustom) return const SizedBox.shrink();
 
-    final effective = ref.watch(effectiveNetworkProvider).valueOrNull;
-    if (effective == null) return const SizedBox.shrink();
+    // Every network in use, in order of priority; the first lends its icon.
+    final active = networksInUse(ref);
+    if (active.isEmpty) return const SizedBox.shrink();
+    final effective = active.first;
 
     final overrideId = ref.watch(manualNetworkOverrideIdProvider);
     final isForced =
@@ -46,22 +49,34 @@ class CurrentNetworkBanner extends ConsumerWidget {
     // with the way back to Automatic.
     if (effective.isFallback && !isForced) return const SizedBox.shrink();
 
-    // Why this profile is active: the manual override, or (in auto mode) the
-    // trigger the detector matched on.
-    final reason = ref.watch(detectedNetworkMatchProvider).valueOrNull?.reason;
-    final why = isForced
-        ? l10n.networkBannerForcedReason
-        : _whyLabel(l10n, reason, ref);
+    // The profile names identify the environment: painted (and announced) in
+    // their display form (recording mode). Two are named in full, more as the
+    // first and how many more: the row is a phone's width.
+    final names = [for (final n in active) Redactable.network(n.name).displayIn(ref)];
+    final shownName = networkNamesShown(l10n, names);
+
+    // Why these profiles are active: the manual override, or (in auto mode)
+    // the trigger the detector matched each on, by its name where several
+    // are in use.
+    final reasons = networksInUseReasons(ref);
+    final String? why;
+    if (isForced) {
+      why = l10n.networkBannerForcedReason;
+    } else if (active.length == 1) {
+      why = _whyLabel(l10n, reasons[effective.id], ref);
+    } else {
+      final parts = [
+        for (var i = 0; i < active.length; i++)
+          if (_whyLabel(l10n, reasons[active[i].id], ref) case final w?) l10n.netBannerWhyNamed(names[i], w),
+      ];
+      why = parts.isEmpty ? null : parts.join(' · ');
+    }
 
     final color = effective.effectiveColor;
 
-    // The profile name identifies the environment: painted (and announced) in
-    // its display form (recording mode).
-    final shownName = Redactable.network(effective.name).displayIn(ref);
-
     return Semantics(
       container: true,
-      label: l10n.networkBannerSemantics(shownName),
+      label: l10n.networkBannerSemantics(names.join(' + ')),
       child: Container(
         decoration: BoxDecoration(
           color: AppColors.v3Surface,
@@ -131,7 +146,8 @@ class CurrentNetworkBanner extends ConsumerWidget {
                                   padding: const EdgeInsets.only(top: 1),
                                   child: Text(
                                     why,
-                                    maxLines: 1,
+                                    key: const ValueKey('network-banner-why'),
+                                    maxLines: active.length > 1 ? 2 : 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 11,

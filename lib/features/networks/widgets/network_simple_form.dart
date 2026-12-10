@@ -65,6 +65,15 @@ class NetworkSimpleForm extends ConsumerWidget {
                 ),
               ),
             _Rules(controller: controller),
+            // How it stands beside the other networks that match with it.
+            const SizedBox(height: 22),
+            ZestSectionHeader(label: l10n.netEdAmongOthers),
+            NetworkAmongOthersSwitches(
+              exclusive: controller.exclusive,
+              overlay: controller.overlay,
+              onExclusiveChanged: controller.setExclusive,
+              onOverlayChanged: controller.setOverlay,
+            ),
           ],
           const SizedBox(height: 22),
           ZestSectionHeader(label: l10n.netEdReachHosts),

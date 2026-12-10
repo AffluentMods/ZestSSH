@@ -70,7 +70,8 @@ void main() {
       ),
     ));
     await settle();
-    await tester.tap(find.text('Cluster nodes'));
+    // Its row (the details beside the list may show its name too).
+    await tester.tap(find.text('Cluster nodes').first);
     await settle();
     await tester.tap(find.byKey(const ValueKey('keys-inspector-edit')));
     await settle();

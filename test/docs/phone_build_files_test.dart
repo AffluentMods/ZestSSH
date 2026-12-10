@@ -78,4 +78,43 @@ void main() {
       expect(RegExp(r'path = FidoChannel\.swift;').hasMatch(project), isTrue);
     });
   });
+
+  group('Android R8 rules keep DEX optimization above Google Play\'s threshold', () {
+    final gradle = read('android/app/build.gradle.kts');
+    final proguard = read('android/app/proguard-rules.pro');
+
+    test('release minification, resource shrinking, and optimize rules stay enabled', () {
+      expect(gradle, contains('isMinifyEnabled = true'));
+      expect(gradle, contains('isShrinkResources = true'));
+      expect(gradle, contains('getDefaultProguardFile("proguard-android-optimize.txt")'));
+    });
+
+    test('no blanket library wildcards disable R8 across entire SDK trees', () {
+      for (final forbidden in [
+        '-keep class io.flutter.** { *; }',
+        '-keep class com.google.firebase.** { *; }',
+        '-keep class com.google.android.gms.** { *; }',
+        '-keep class com.revenuecat.purchases.** { *; }',
+        '-keep class androidx.camera.** { *; }',
+        '-keep interface androidx.camera.** { *; }',
+        '-keep class androidx.work.** { *; }',
+      ]) {
+        expect(proguard, isNot(contains(forbidden)), reason: 'blanket keep rule disables R8 shrinking/optimization/obfuscation: $forbidden');
+      }
+    });
+
+    test('narrow app-level keep rules stay in place', () {
+      expect(proguard, contains('-keep class androidx.camera.camera2.Camera2Config { *; }'));
+      expect(proguard, contains('-keep class androidx.camera.camera2.Camera2Config\$Companion { *; }'));
+      expect(proguard, contains('-keep class androidx.credentials.playservices.** {'));
+      expect(proguard, contains('-keep class com.affluentlabs.zestssh.scheduler.SshTaskWorker { *; }'));
+      expect(proguard, contains('-keep class com.affluentlabs.zestssh.screens.ScreenTextureNative { native <methods>; }'));
+      // Room makes WorkManager's database by its no-argument constructor; room-runtime 2.5.0 keeps the
+      // class only, so without this the minified app dies as it starts (seen on an emulator).
+      expect(proguard, contains('-keep class * extends androidx.room.RoomDatabase { void <init>(); }'));
+      // WorkManager makes a run-once job's input merger by its no-argument constructor; work-runtime
+      // 2.9.0 keeps the class only, so without this no run-once job starts (seen on an emulator).
+      expect(proguard, contains('-keep class * extends androidx.work.InputMerger { void <init>(); }'));
+    });
+  });
 }

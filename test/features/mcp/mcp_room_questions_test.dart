@@ -8,7 +8,7 @@ import 'package:zestssh/features/mcp/mcp_protocol.dart';
 import 'package:zestssh/features/mcp/mcp_requests.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
-import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestConfirmDialog;
+import 'package:zestssh/features/mcp/widgets/mcp_question_dialog.dart';
 
 /// Another AI app's question and the AI room (5.2): while a room is on screen and ZestSSH's window is
 /// in front, the question waits in the room, and Review opens its usual dialog, where it is answered;
@@ -67,7 +67,7 @@ void main() {
     }
   }
 
-  Finder dialog() => find.byType(ZestConfirmDialog);
+  Finder dialog() => find.byType(McpQuestionDialog);
 
   testWidgets('with the room on screen and the window in front, the question waits there; Review opens its dialog',
       (tester) async {

@@ -20,7 +20,7 @@ import '../engine/cidr.dart';
 import '../engine/network_state.dart' show wifiNamesReadHere;
 import '../models/network.dart';
 import '../models/network_trigger.dart';
-import '../widgets/network_form_fields.dart' show NetworkMatchModeToggle;
+import '../widgets/network_form_fields.dart' show NetworkAmongOthersSwitches, NetworkMatchModeToggle;
 import '../widgets/trigger_summary.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
@@ -87,6 +87,8 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
   late IconData _icon;
   late final List<_TriggerDraft> _triggers;
   late bool _matchAll;
+  late bool _exclusive;
+  late bool _overlay;
   // Kept as stored: its picker is gone, as nothing ever brought a VPN up
   // before, and a save leaves the value as it was.
   String? _bringUpVpn;
@@ -110,6 +112,8 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
     _color = n?.color ?? GroupColor.blue;
     _icon = n?.icon ?? LucideIcons.network;
     _matchAll = n?.matchAll ?? false;
+    _exclusive = n?.exclusive ?? false;
+    _overlay = n?.overlay ?? false;
     _bringUpVpn = n?.bringUpVpn;
 
     // Seed the trigger drafts. Default's [AlwaysTrigger] becomes a single
@@ -220,6 +224,8 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
       icon: _icon,
       triggers: triggers,
       matchAll: _isDefault ? false : _matchAll,
+      exclusive: _isDefault ? false : _exclusive,
+      overlay: _isDefault ? false : _overlay,
       isFallback: _isDefault,
       bringUpVpn: _bringUpVpn,
     );
@@ -335,6 +341,18 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
             }
           },
         ),
+        // How it stands beside the other networks that match with it.
+        if (!_isDefault) ...[
+          const SizedBox(height: 20),
+          _SectionLabel(label: l10n.netEdAmongOthers),
+          const SizedBox(height: 8),
+          NetworkAmongOthersSwitches(
+            exclusive: _exclusive,
+            overlay: _overlay,
+            onExclusiveChanged: (v) => setState(() => _exclusive = v),
+            onOverlayChanged: (v) => setState(() => _overlay = v),
+          ),
+        ],
       ],
     );
   }

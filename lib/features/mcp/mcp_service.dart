@@ -30,11 +30,20 @@
 /// Everything an AI app did is kept in the activity list (the automation
 /// history of the person's Tree), without what the hosts printed.
 ///
-/// The server runs only on a computer (Windows, macOS, Linux), only with
-/// Squeezed (or a team seat, which has the full app), only while the switch
-/// is on and the database open, and answers nothing while ZestSSH is locked:
-/// locking takes back every question and what was allowed for reading.
-/// A plan that ends stops it; the switch is kept for when it comes back.
+/// The server runs only on a computer (Windows, macOS, Linux), only while the
+/// switch is on and the database open, and answers nothing while ZestSSH is
+/// locked: locking takes back every question and what was allowed for
+/// reading.
+///
+/// It runs on every plan. The free plan has one AI app ([kMcpFreeApps]): the
+/// first of the kept list, the oldest ([mcpFreeApps]). More than one is
+/// Squeezed's (or a team seat's, which has the full app): on the free plan a
+/// request with another app's token is refused with why, and no second app
+/// is added. The plan is asked at every request, so one that ends or starts
+/// counts from the next request, with no restart; one that ends also ends
+/// the calls still running of the apps it no longer has, and forgets what
+/// they were allowed. Scripts through an AI app stay Squeezed's on their own
+/// ([McpTools._needsSqueezed]).
 library;
 
 import 'package:zestssh/features/activity/activity_log.dart';
@@ -163,8 +172,9 @@ class McpServerController extends Notifier<McpStatus> {
     final enabled = ref.watch(mcpEnabledProvider);
     final port = ref.watch(mcpPortProvider);
     final dbReady = ref.watch(dbReadyProvider);
-    final squeezed = ref.watch(isProProvider);
-    if (!isDesktopPlatform || !enabled || !dbReady || !squeezed) return const McpOff();
+    // On every plan: which apps the plan has is asked at each request (McpServer.everyApp), never
+    // here, so the plan changing does not start the server again.
+    if (!isDesktopPlatform || !enabled || !dbReady) return const McpOff();
     // Watched only now: the tokens are read the first time they are needed
     // (AI apps turned on, or Settings showing them), never for a person who
     // has not turned AI apps on. Only whether they are read: one added,
@@ -179,8 +189,9 @@ class McpServerController extends Notifier<McpStatus> {
     }
     if (read == null) return const McpStarting();
 
-    // These tools are this server's: AI apps turned off or the plan ending
-    // make new ones, so what the person allowed before is asked again.
+    // These tools are this server's: AI apps turned off make new ones, so
+    // what the person allowed before is asked again. (A plan that ends
+    // forgets it for the apps the free plan does not have: below.)
     final tools = McpTools(ref);
     ref.onDispose(tools.close);
     final server = McpServer(
@@ -193,6 +204,7 @@ class McpServerController extends Notifier<McpStatus> {
         apiVersion: kScriptApiVersion,
       ),
       tokens: () => ref.read(mcpTokensProvider).valueOrNull ?? const [],
+      everyApp: () => ref.read(isProProvider),
       onUsed: (token) => ref.read(mcpTokensProvider.notifier).used(token.id, DateTime.now()),
       port: port,
     );
@@ -204,6 +216,19 @@ class McpServerController extends Notifier<McpStatus> {
       final kept = {for (final t in now.valueOrNull ?? const <McpAppToken>[]) t.id};
       for (final t in before?.valueOrNull ?? const <McpAppToken>[]) {
         if (kept.contains(t.id)) continue;
+        server.protocol.cancelToken(t.id);
+        tools.forget(t.id);
+      }
+    });
+    // The plan ended: the apps the free plan does not have are refused from their next request (the
+    // server asks the plan at each one); as for a removed app, their calls still running end with
+    // their questions taken back, and what they were allowed is forgotten, so it is asked again
+    // when the plan is back. The free plan's own app goes on.
+    ref.listen<bool>(isProProvider, (_, squeezed) {
+      if (squeezed) return;
+      final kept = ref.read(mcpTokensProvider).valueOrNull ?? const <McpAppToken>[];
+      for (final t in kept) {
+        if (mcpAppWorks(t.id, kept, everyApp: false)) continue;
         server.protocol.cancelToken(t.id);
         tools.forget(t.id);
       }
@@ -770,7 +795,7 @@ class McpTools {
       final who = _who(caller);
       final key = '${c.id}\n$who';
       if (!_openAllowed.contains(key)) {
-        final refusal = await _ask(McpOpenRequest(caller: caller, hostName: c.label), caller,
+        final refusal = await _ask(McpOpenRequest(caller: caller, hostName: c.label, connectionId: c.id), caller,
             'The person did not allow opening a session to ${c.label}.');
         if (refusal != null) {
           _log('mcp_open_session', caller, connectionId: c.id, success: false);
@@ -836,7 +861,7 @@ class McpTools {
     final who = _who(caller);
     // (ZestSSH AI let read on its own, 5.4: a session of a host in its scope is read without asking.)
     if (!(_readable[id]?.contains(who) ?? false) && !_readsOnItsOwn(caller)) {
-      final refusal = await _ask(McpReadRequest(caller: caller, hostName: own.state.connectionLabel), caller,
+      final refusal = await _ask(McpReadRequest(caller: caller, hostName: own.state.connectionLabel, connectionId: own.connectionId), caller,
           'The person did not allow reading this session.',
           reads: true);
       if (refusal != null) {
@@ -920,7 +945,13 @@ class McpTools {
     }
     final dangers = [for (final m in DangerousCommandService.checkFilled(command)) m.pattern];
     final refusal = await _ask(
-      McpRunRequest(caller: caller, hostName: own.state.connectionLabel, command: command, dangers: dangers),
+      McpRunRequest(
+        caller: caller,
+        hostName: own.state.connectionLabel,
+        command: command,
+        dangers: dangers,
+        connectionId: own.connectionId,
+      ),
       caller,
       'The person did not allow this command. Nothing was typed.',
     );
@@ -1088,8 +1119,8 @@ class McpTools {
 
   // ── list_scripts ──
 
-  /// Why the person's scripts cannot be listed or run: they are Squeezed's (the server stops when
-  /// the plan ends; a call can come in between).
+  /// Why the person's scripts cannot be listed or run: they are Squeezed's, on their own (the free
+  /// plan's AI app is served, and has every tool but these).
   String? _needsSqueezed() => _ref.read(isProProvider)
       ? null
       : "Scripts need ZestSSH Squeezed, which this person's plan does not have now. Nothing was run.";

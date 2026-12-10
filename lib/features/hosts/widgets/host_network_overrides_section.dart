@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/services/proxy_failure_text.dart' show proxyCommandProblemText;
@@ -27,6 +28,8 @@ import '../../../ui/widgets/zest_section_header.dart';
 import '../../networks/engine/connection_resolver.dart';
 import '../../networks/models/network.dart';
 import '../../networks/models/network_trigger.dart';
+import '../../networks/widgets/networks_in_use.dart';
+import '../quick_target.dart';
 import '../models/host_network_override.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
@@ -420,6 +423,36 @@ class HostNetworkOverridesSectionState
     return out;
   }
 
+  /// Which of the networks in use ([active], in order of priority) this host
+  /// goes by now, with the rules as they stand on screen, saved or not: the
+  /// first that gives it a way ([ConnectionResolver.pickForHost], which a
+  /// connection follows). Null where none is in use here, or the host is
+  /// refused on all of them.
+  String? _goesBy(List<Network> active) {
+    final here = [
+      for (final n in active)
+        if (_drafts.containsKey(n.id)) n,
+    ];
+    if (here.isEmpty) return null;
+    // The host as the form has it: the resolver asks it for the reachable-on
+    // mode alone (and its name for an error, not shown here).
+    final host = quickConnectionOf(
+      QuickTarget(host: widget.baseAddress, port: widget.basePort),
+    ).copyWith(networksAllowOnly: Value(_allowOnly));
+    final hostId = widget.hostId ?? '';
+    try {
+      return ConnectionResolver.pickForHost(
+        host: host,
+        active: here,
+        rules: {
+          for (final n in here) n.id: _drafts[n.id]!.bake(hostId: hostId, networkId: n.id, allowOnly: _allowOnly),
+        },
+      ).network.id;
+    } on HostUnreachableException {
+      return null;
+    }
+  }
+
   // ── Build ───────────────────────────────────────────────────────
 
   @override
@@ -449,10 +482,13 @@ class HostNetworkOverridesSectionState
       );
     }
 
-    // The matched network + WHY it matched (the winning trigger), so a
-    // matched row can explain itself ("on subnet 10.0.0.0/24").
-    final match = ref.watch(detectedNetworkMatchProvider).valueOrNull;
-    final matchedId = match?.network.id;
+    // Every network in use (several can be at once) + WHY each matched (the
+    // winning trigger), so a row in use can explain itself ("on subnet
+    // 192.168.10.0/24"), and the one of them this host goes by now.
+    final active = networksInUse(ref);
+    final inUseIds = {for (final n in active) n.id};
+    final reasons = networksInUseReasons(ref);
+    final goesById = _goesBy(active);
 
     // Whether any non-fallback (user-defined) network exists. When none do,
     // the per-network editor only offers the Default row, so we surface a
@@ -501,8 +537,9 @@ class HostNetworkOverridesSectionState
               network: net,
               draft: _drafts[net.id]!,
               allowOnly: _allowOnly,
-              isMatched: matchedId == net.id,
-              matchedReason: matchedId == net.id ? match?.reason : null,
+              isMatched: inUseIds.contains(net.id),
+              matchedReason: inUseIds.contains(net.id) ? reasons[net.id] : null,
+              goesByThis: goesById == net.id,
               baseAddress: widget.baseAddress,
               basePort: widget.basePort,
               baseUsername: widget.baseUsername,
@@ -794,6 +831,7 @@ class _OverrideRow extends ConsumerStatefulWidget {
     required this.allowOnly,
     required this.isMatched,
     required this.matchedReason,
+    required this.goesByThis,
     required this.baseAddress,
     required this.basePort,
     required this.baseUsername,
@@ -809,14 +847,19 @@ class _OverrideRow extends ConsumerStatefulWidget {
   final Network network;
   final _OverrideDraft draft;
   final bool allowOnly;
+
+  /// Whether this network is in use now (several can be at once).
   final bool isMatched;
 
   /// The fields the host's protocol follows ([RuleFields]).
   final RuleFields fields;
 
-  /// The winning trigger that made this network the current match, or null
-  /// when this row isn't the matched one. Drives the "why" caption.
+  /// The winning trigger that made this network match, or null when this
+  /// row's network is not in use. Drives the "why" caption.
   final NetworkTrigger? matchedReason;
+
+  /// Whether, of the networks in use, this is the one the host goes by now.
+  final bool goesByThis;
   final String baseAddress;
   final int basePort;
   final String baseUsername;
@@ -937,15 +980,43 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                           color: AppColors.v3TextPrimary,
                         ),
                       ),
-                      if (whyLabel != null)
+                      // In use now, and why it matched: under the name, where
+                      // a long translation has the row's width (beside the
+                      // mode's menu it ran over a phone's row).
+                      if (widget.isMatched)
                         Padding(
-                          padding: const EdgeInsets.only(top: 1),
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _CurrentPill(
+                                key: ValueKey('host-network-in-use-${widget.network.id}'),
+                                label: l10n.netInUse,
+                              ),
+                              if (whyLabel != null)
+                                Text(
+                                  whyLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.v3AccentInk,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      // Of the networks in use, the one this host goes by.
+                      if (widget.goesByThis)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
                           child: Text(
-                            whyLabel,
-                            overflow: TextOverflow.ellipsis,
+                            l10n.hostNetworksGoesByThis,
+                            key: ValueKey('host-network-goes-by-${widget.network.id}'),
                             style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
                               color: AppColors.v3AccentInk,
                             ),
                           ),
@@ -953,10 +1024,6 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                     ],
                   ),
                 ),
-                if (widget.isMatched) ...[
-                  _CurrentPill(label: l10n.networksMatchedNow),
-                  const SizedBox(width: 8),
-                ],
                 _ModeDropdown(
                   mode: draft.mode,
                   allowOnly: widget.allowOnly,
@@ -1237,7 +1304,7 @@ class _ProxyOverride extends ConsumerWidget {
 }
 
 class _CurrentPill extends StatelessWidget {
-  const _CurrentPill({required this.label});
+  const _CurrentPill({super.key, required this.label});
 
   final String label;
 

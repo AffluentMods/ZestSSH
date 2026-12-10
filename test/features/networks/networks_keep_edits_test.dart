@@ -78,6 +78,8 @@ void main() {
           ),
         ),
         detectedNetworkProvider.overrideWith((ref) => Stream.value(fallback)),
+        activeNetworkMatchesProvider
+            .overrideWith((ref) => Stream.value([NetworkMatch(network: fallback, reason: const AlwaysTrigger())])),
         detectedNetworkMatchProvider.overrideWith(
           (ref) => Stream.value(
             NetworkMatch(network: fallback, reason: const AlwaysTrigger()),

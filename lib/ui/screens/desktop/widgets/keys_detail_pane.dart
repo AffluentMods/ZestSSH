@@ -60,6 +60,11 @@ import 'package:zestssh/ui/widgets/host_row.dart';
 /// vertical rule.
 const double _kKeysFieldLabelWidth = 120;
 
+/// The widest the editor's fields stand: the pane beside the list on a wide
+/// window is up to 1600 wide, and a field, a switch and its words that far
+/// apart no longer read as one.
+const double kKeysEditorBodyMax = 720;
+
 class KeysDetailPane extends ConsumerWidget {
   const KeysDetailPane({
     super.key,
@@ -239,6 +244,9 @@ class KeysDetailPane extends ConsumerWidget {
     return ZestDetailScaffold(
       title: title,
       icon: LucideIcons.keyRound,
+      // Beside the list on a wide window the pane is far wider than a form
+      // reads: its fields keep about the width they had in the old pane.
+      bodyMaxWidth: kKeysEditorBodyMax,
       badge: ZestDetailBadge(
         label: typeLabel,
         // Algorithm badges (Ed25519 / RSA / …) are neutral, as the list's tag

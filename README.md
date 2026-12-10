@@ -38,6 +38,10 @@ does it.
 - **Hosts on chosen networks only.** A host can be set to Only chosen networks: on every other network, and where
   ZestSSH cannot read which network the device is on, nothing is dialled, not a session, a test, a monitor, a script
   or a jump through that host. A network can also need all of its rules at once.
+- **Several networks at once.** Every network whose rules match is in use, in the order of your list, and each host
+  goes by the first one that has a rule for it: at home with Tailscale up, the homelab goes direct and the remote
+  servers go over Tailscale. Two switches cover a VPN that takes all your traffic and an overlay that keeps working
+  through it.
 - **What the AI may do, in words.** ZestSSH AI is set to Ask before everything, Read on its own and ask before
   changes, or Only read, never change. A command it proposes can be run, pasted into the terminal without Enter for
   you to read and run yourself, or turned down.
@@ -144,8 +148,8 @@ and pull request.
 ZestSSH is free to download and use, with no account. Two paid parts help pay for it, each a one-time purchase,
 not a subscription:
 
-- **Squeezed** unlocks more of the app: custom themes, scripting, your own AI apps through the MCP server, saved
-  AI profiles and more.
+- **Squeezed** unlocks more of the app: custom themes, scripting, more than one AI app through the MCP server,
+  saved AI profiles and more.
 - **Juiced** is ZestSSH Cloud hosting your encrypted sync, so you do not need storage of your own.
 
 Sync itself is free: point it at your own WebDAV, S3-compatible storage or Google Drive. The checks that decide

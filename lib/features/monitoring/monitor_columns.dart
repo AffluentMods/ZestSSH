@@ -51,12 +51,15 @@ extension MonitorColumnInfo on MonitorColumn {
       };
 
   /// Column pixel width in the fixed-layout, horizontally-scrolling table.
+  /// A gauge's column holds its figure over a bar of about 100 (88 left a bar
+  /// of 70, too short to read a warning tick on, so the room a wide window
+  /// gave went to the gauges and drew bars of 400).
   double get width => switch (this) {
         MonitorColumn.cpu ||
         MonitorColumn.ram ||
         MonitorColumn.swap ||
         MonitorColumn.disk =>
-          88,
+          120,
         MonitorColumn.load ||
         MonitorColumn.temp ||
         MonitorColumn.ping ||

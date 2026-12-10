@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/features/mcp/widgets/mcp_app_mark.dart';
 import 'package:zestssh/features/ai/ai_conversation.dart' show aiConversationProvider;
 import 'package:zestssh/features/ai/ai_profiles.dart';
 import 'package:zestssh/features/ai/ai_provider.dart';
@@ -209,11 +210,12 @@ class AiProviderChooser extends ConsumerWidget {
               width: width,
               child: _ProviderCard(
                 key: ValueKey('ai-provider-card-${card.name}'),
-                icon: switch (card) {
-                  AiProviderCard.anthropic => LucideIcons.sparkles,
-                  AiProviderCard.openai => LucideIcons.bot,
-                  AiProviderCard.local => LucideIcons.cpu,
-                  AiProviderCard.custom => LucideIcons.globe,
+                // The provider's mark where the set has it (OpenAI's is not in it: initials).
+                mark: switch (card) {
+                  AiProviderCard.anthropic => const McpAppMark(markId: 'anthropic', size: 28),
+                  AiProviderCard.openai => const McpAppMark(initials: 'Op', size: 28),
+                  AiProviderCard.local => const McpAppMark(icon: LucideIcons.cpu, size: 28),
+                  AiProviderCard.custom => const McpAppMark(icon: LucideIcons.globe, size: 28),
                 },
                 title: switch (card) {
                   AiProviderCard.anthropic => l10n.aiProviderAnthropic,
@@ -247,14 +249,14 @@ class AiProviderChooser extends ConsumerWidget {
 class _ProviderCard extends StatelessWidget {
   const _ProviderCard({
     super.key,
-    required this.icon,
+    required this.mark,
     required this.title,
     required this.note,
     required this.selected,
     required this.onTap,
   });
 
-  final IconData icon;
+  final Widget mark;
   final String title;
   final String note;
   final bool selected;
@@ -281,7 +283,7 @@ class _ProviderCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(icon, size: 16, color: selected ? AppColors.accentInk : AppColors.v3TextSecondary),
+                  mark,
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

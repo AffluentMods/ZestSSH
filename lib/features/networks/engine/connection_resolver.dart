@@ -37,8 +37,10 @@ class ResolvedConnection {
   /// Stable id of the originating host (Connection row id).
   final String hostId;
 
-  /// The network this resolution is scoped to. The connect flow uses this
-  /// for telemetry and the "connected via Home" labels.
+  /// The network this resolution is scoped to: of the networks in use, the
+  /// first that has a rule for the host, else the first of them
+  /// ([ConnectionResolver.pickForHost]). The connect flow uses this for the
+  /// "connected via Home" labels.
   final Network network;
 
   /// Hostname or IP to connect to. Override wins, else base host.
@@ -134,13 +136,16 @@ class HostUnreachableException implements Exception, HasTypeName {
   String get typeName => 'HostUnreachableException';
 }
 
-/// Resolves a host id + the device's current network into a single
+/// Resolves a host id + the networks the device is on into a single
 /// [ResolvedConnection]. Pure pipeline:
 ///
-///   1. Determine the effective network: manual override (if set) wins;
-///      otherwise ask the detector.
-///   2. Look up the per-(host, network) override row, if any.
-///   3. If `skipHost == true`, throw [HostUnreachableException].
+///   1. Determine the networks in use, in order of priority: the manual
+///      override (if set) alone; otherwise what the detector says (several
+///      can match at once, 5.5).
+///   2. Look up the host's rule for each of them and take the first network
+///      that has one ([pickForHost]); with none, the first network.
+///   3. Where no network gives the host a way and one denies it, or the host
+///      is on chosen networks only, throw [HostUnreachableException].
 ///   4. Merge base host fields with the override fields.
 ///   5. Look up the identity for the username when not overridden.
 ///   6. Compute the jump chain with the explicit-empty-list semantics
@@ -193,18 +198,28 @@ class ConnectionResolver {
   /// this host as unreachable on the current network.
   Future<ResolvedConnection> resolve(String hostId) => _resolve(hostId, null);
 
-  /// [resolve] on a [network] that was looked up already ([currentNetwork]),
-  /// for whoever resolves several hosts in one go: finding the network asks
-  /// the system (its interfaces, the name of its Wi-Fi), once is enough.
-  Future<ResolvedConnection> resolveOn(Network network, String hostId) => _resolve(hostId, network);
+  /// [resolve] on one [network] alone, whatever the device is on: what the
+  /// host would do there.
+  Future<ResolvedConnection> resolveOn(Network network, String hostId) => _resolve(hostId, [network]);
 
-  Future<ResolvedConnection> _resolve(String hostId, Network? known) async {
+  /// [resolve] among [networks] that were looked up already
+  /// ([currentNetworks]), for whoever resolves several hosts in one go:
+  /// finding the networks asks the system (its interfaces, the name of its
+  /// Wi-Fi), once is enough.
+  Future<ResolvedConnection> resolveAmong(List<Network> networks, String hostId) => _resolve(hostId, networks);
+
+  Future<ResolvedConnection> _resolve(String hostId, List<Network>? known) async {
     final host = await _connections.getById(hostId);
     if (host == null) {
       throw StateError('No connection found with id "$hostId"');
     }
 
-    var network = known ?? await currentNetwork();
+    final active = known ?? await currentNetworks();
+    final rules = <String, HostNetworkOverride?>{
+      for (final n in active) n.id: await _overrides.getForHostAndNetwork(hostId: hostId, networkId: n.id),
+    };
+    final picked = pickForHost(host: host, active: active, rules: rules);
+    var network = picked.network;
     // A "Reach via" host that was deleted is none, as its field shows it:
     // the hosts connect as they would without it.
     final via = network.bringUpVpn;
@@ -212,10 +227,7 @@ class ConnectionResolver {
       network = network.copyWith(bringUpVpn: null);
     }
 
-    final override = await _overrides.getForHostAndNetwork(
-      hostId: hostId,
-      networkId: network.id,
-    );
+    final override = picked.rule;
 
     return mergeFromInputs(
       host: host,
@@ -241,18 +253,62 @@ class ConnectionResolver {
         vault == await placement.placedIn('host', via);
   }
 
-  /// Decide which network to evaluate against. Manual override wins when
-  /// it points at a network that still exists; otherwise the detector
-  /// runs. The detector is also the safety net when the manual override's
-  /// referenced network has been deleted.
-  Future<Network> currentNetwork() async {
+  /// The network of highest priority among those in use ([currentNetworks]).
+  Future<Network> currentNetwork() async => (await currentNetworks()).first;
+
+  /// The networks to evaluate against, in order of priority; never empty.
+  /// The manual override alone when it points at a network that still
+  /// exists; otherwise every network the detector finds the device on. The
+  /// detector is also the safety net when the manual override's referenced
+  /// network has been deleted.
+  Future<List<Network>> currentNetworks() async {
     final manual = _manualOverride.value;
     if (manual != null) {
       final picked = await _networks.get(manual);
-      if (picked != null) return picked;
+      if (picked != null) return [picked];
       // Manual id stale (network was deleted). Fall through to detection.
     }
-    return _detector.detect(useSsid: true);
+    return [for (final m in await _detector.detectActive(useSsid: true)) m.network];
+  }
+
+  /// Which of the networks in use ([active], in order of priority, not
+  /// empty) the host goes by, with its rule there ([rules], by network id).
+  ///
+  ///  * The first network that gives the host a way wins: a rule that
+  ///    changes something, or, for a host on chosen networks only, an Allow.
+  ///  * A network that denies the host is not a way: the next one is asked.
+  ///    At home with Tailscale up, a host denied at home and set up for
+  ///    Tailscale goes through Tailscale.
+  ///  * With no way on any of them, the host is refused where one of them
+  ///    denies it, or where it is on chosen networks only; else it connects
+  ///    by its own settings, on the first network (whose "Reach via" host
+  ///    then carries it, as with one network).
+  ///
+  /// With one network this is what [isReachable] says of it.
+  static ({Network network, HostNetworkOverride? rule}) pickForHost({
+    required Connection host,
+    required List<Network> active,
+    required Map<String, HostNetworkOverride?> rules,
+  }) {
+    Network? denied;
+    for (final network in active) {
+      final rule = rules[network.id];
+      if (rule == null || rule.isEmpty) continue;
+      if (rule.skipHost == true) {
+        denied ??= network;
+        continue;
+      }
+      // An Allow with nothing else on a host that is on any network changes
+      // nothing: not a way of its own.
+      if (rule.isExplicitAllow && host.networksAllowOnly != true) continue;
+      return (network: network, rule: rule);
+    }
+    if (denied != null) throw HostUnreachableException(host.label, denied.name);
+    final first = active.first;
+    if (host.networksAllowOnly == true) {
+      throw HostUnreachableException(host.label, first.name, notChosen: true);
+    }
+    return (network: first, rule: rules[first.id]);
   }
 
   /// Look up only the identity we actually need to read the username from.

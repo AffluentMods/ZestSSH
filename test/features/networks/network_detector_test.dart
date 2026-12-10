@@ -31,6 +31,8 @@ Network _net({
   required List<NetworkTrigger> triggers,
   bool matchAll = false,
   bool isFallback = false,
+  bool exclusive = false,
+  bool overlay = false,
 }) {
   return Network(
     id: id,
@@ -39,6 +41,8 @@ Network _net({
     icon: LucideIcons.globe,
     triggers: triggers,
     matchAll: matchAll,
+    exclusive: exclusive,
+    overlay: overlay,
     isFallback: isFallback,
   );
 }
@@ -270,11 +274,57 @@ void main() {
   });
 
   group('NetworkDetector.shadowedNetworkIds with matchAll', () {
+    // From 5.5 every network that matches is in use at once, so a broader
+    // network takes a narrower one's place only where it is set to be the
+    // only one while it is on.
+    test('an OR network before an AND network does not shadow it: both are in use', () {
+      final shadowed = shadowedNetworkIds([
+        _net(id: 'any-vpn', name: 'Any VPN', triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)]),
+        _net(
+          id: 'corp-vpn',
+          name: 'Corp VPN',
+          matchAll: true,
+          triggers: const [ConnectivityTrigger(ConnectivityKind.vpn), SubnetTrigger('10.90.0.0/16')],
+        ),
+        Network.systemDefault(),
+      ]);
+      expect(shadowed, isEmpty);
+    });
+
+    test('a network that keeps working through a full-tunnel VPN is never shadowed by one', () {
+      final shadowed = shadowedNetworkIds([
+        _net(
+          id: 'tailnet',
+          name: 'Tailnet',
+          overlay: true,
+          matchAll: true,
+          triggers: const [ConnectivityTrigger(ConnectivityKind.vpn), SubnetTrigger('10.90.0.0/16')],
+        ),
+        _net(id: 'any-vpn', name: 'Any VPN', exclusive: true, triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)]),
+        Network.systemDefault(),
+      ]);
+      expect(shadowed, isEmpty);
+    });
+
+    test('an only-this network shadows a narrower one, below it or above it', () {
+      Network narrow() => _net(
+            id: 'corp-vpn',
+            name: 'Corp VPN',
+            matchAll: true,
+            triggers: const [ConnectivityTrigger(ConnectivityKind.vpn), SubnetTrigger('10.90.0.0/16')],
+          );
+      Network only() =>
+          _net(id: 'any-vpn', name: 'Any VPN', exclusive: true, triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)]);
+      expect(shadowedNetworkIds([only(), narrow(), Network.systemDefault()]), {'corp-vpn'});
+      expect(shadowedNetworkIds([narrow(), only(), Network.systemDefault()]), {'corp-vpn'});
+    });
+
     test('OR network before AND network shadows the narrower AND network', () {
       final shadowed = shadowedNetworkIds([
         _net(
           id: 'any-vpn',
           name: 'Any VPN',
+          exclusive: true,
           triggers: const [ConnectivityTrigger(ConnectivityKind.vpn)],
         ),
         _net(
@@ -319,6 +369,7 @@ void main() {
         _net(
           id: 'vpn-10',
           name: 'VPN 10/8',
+          exclusive: true,
           matchAll: true,
           triggers: const [
             ConnectivityTrigger(ConnectivityKind.vpn),

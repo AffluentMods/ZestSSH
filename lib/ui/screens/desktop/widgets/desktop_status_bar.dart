@@ -21,7 +21,7 @@ import 'package:zestssh/services/update_check_service.dart';
 import 'package:zestssh/ui/screens/profile/profile_screen.dart';
 import 'package:zestssh/ui/widgets/update_check_now.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
-import 'package:zestssh/providers/network_providers.dart' show effectiveNetworkProvider;
+import 'package:zestssh/features/networks/widgets/networks_in_use.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
@@ -571,17 +571,31 @@ class _DesktopStatusBarState extends ConsumerState<DesktopStatusBar> {
           ),
         ];
       case NavSection.networks:
-        // The network in use, its name in its display form (recording mode).
-        final network = ref.watch(effectiveNetworkProvider).valueOrNull;
-        if (network == null) return const [];
-        return [
-          _HoverableItem(
-            child: Text(
-              l10n.netStatusNetwork(Redactable.network(network.name).displayIn(ref)),
-              key: const ValueKey('status-network'),
-              style: style,
-            ),
+        // The networks in use (several can be at once), their names in
+        // their display form (recording mode). Two are named in full; with
+        // more, the first and how many more, and all of them in the tooltip.
+        final names = [for (final n in networksInUse(ref)) Redactable.network(n.name).displayIn(ref)];
+        if (names.isEmpty) return const [];
+        final item = _HoverableItem(
+          child: Text(
+            names.length == 1
+                ? l10n.netStatusNetwork(names.first)
+                : l10n.netStatusNetworks(networkNamesShown(l10n, names)),
+            key: const ValueKey('status-network'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
           ),
+        );
+        return [
+          if (names.length > 1)
+            Tooltip(
+              key: const ValueKey('status-network-tooltip'),
+              message: l10n.netStatusNetworks(names.join(' + ')),
+              child: item,
+            )
+          else
+            item,
         ];
       // (The Server monitor said its warning limits here too, beside the
       // table's own footer, twice on one page. The

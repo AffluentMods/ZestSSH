@@ -21,12 +21,16 @@ void main() {
   const tokenB = 'zmcp_another-app-456';
   // The person's AI apps as they are now: the server asks at every request.
   var apps = <McpAppToken>[];
+  // The plan as it is now (Squeezed or a team seat: every app; else the free plan's one): asked at
+  // every request too.
+  var squeezed = true;
   final used = <String>[];
   late McpServer server;
   late HttpClient client;
 
   setUp(() async {
     apps = [appToken(kTokenA, token)];
+    squeezed = true;
     used.clear();
     server = McpServer(
       protocol: McpProtocol(
@@ -44,6 +48,7 @@ void main() {
         ],
       ),
       tokens: () => apps,
+      everyApp: () => squeezed,
       onUsed: (app) => used.add(app.id),
       port: 0,
     );
@@ -138,6 +143,55 @@ void main() {
     expect(server.isRunning, isTrue);
   });
 
+  test('the free plan has one AI app, the first: its token is served; another app\'s token is refused (403) with '
+      'why, never as a wrong token, and its call is not run', () async {
+    apps = [appToken(kTokenA, token), appToken(kTokenB, tokenB, label: 'Cursor on this PC')];
+    squeezed = false;
+    expect(await who('Bearer $token'), (200, '$kTokenA|Claude Code|Claude Code'));
+    final refused = await send(
+      auth: 'Bearer $tokenB',
+      headers: {'mcp-protocol-version': kMcpStatelessVersion, 'mcp-method': 'tools/call', 'mcp-name': 'who'},
+      body: jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {'name': 'who', 'arguments': <String, Object?>{}},
+      }),
+    );
+    expect(refused.$1, 403);
+    final error = (jsonDecode(refused.$2) as Map)['error'] as Map;
+    expect(error['message'], kMcpNeedsSqueezedMessage);
+    expect(
+        kMcpNeedsSqueezedMessage,
+        allOf(contains('free ZestSSH plan has one AI app'), contains('ZestSSH Squeezed'), contains('Nothing was done'),
+            isNot(contains('web page')), isNot(contains('Unauthorized'))));
+    expect(refused.$2, isNot(contains('Claude Code')), reason: 'which app the free one is, is not said');
+    expect(refused.$2, isNot(contains('Cursor')));
+    expect(used, [kTokenA], reason: 'the refused app\'s call was not run and its token not counted as used');
+    // A token that is nobody's is still a wrong token.
+    expect((await who('Bearer zmcp_nobody')).$1, 401);
+    // What refuses a web page comes first, as on any plan.
+    expect((await send(auth: 'Bearer $tokenB', headers: {'origin': 'https://evil.example'})).$1, 403);
+  });
+
+  test('the plan is asked at every request: one that starts or ends changes the answer with no restart; with the '
+      'first app removed the next oldest is the free plan\'s', () async {
+    apps = [appToken(kTokenA, token), appToken(kTokenB, tokenB, label: 'Cursor')];
+    squeezed = false;
+    expect((await who('Bearer $tokenB')).$1, 403);
+    squeezed = true;
+    expect(await who('Bearer $tokenB'), (200, '$kTokenB|Cursor|Claude Code'));
+    expect((await who('Bearer $token')).$1, 200);
+    squeezed = false;
+    expect((await who('Bearer $tokenB')).$1, 403);
+    expect((await who('Bearer $token')).$1, 200);
+    // The first app removed: the second is the oldest now.
+    apps = [apps.last];
+    expect((await who('Bearer $token')).$1, 401);
+    expect((await who('Bearer $tokenB')).$1, 200);
+    expect(server.isRunning, isTrue);
+  });
+
   test('with no AI app added, nothing is served', () async {
     apps = [];
     expect((await send()).$1, 401);
@@ -213,6 +267,7 @@ void main() {
     final slow = McpServer(
       protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
       tokens: () => apps,
+      everyApp: () => true,
       port: 0,
       bodyTimeout: const Duration(milliseconds: 300),
     );
@@ -250,6 +305,7 @@ void main() {
         ],
       ),
       tokens: () => apps,
+      everyApp: () => true,
       port: 0,
       maxRequests: 2,
     );
@@ -290,6 +346,7 @@ void main() {
     final held = McpServer(
       protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
       tokens: () => apps,
+      everyApp: () => true,
       port: 0,
       maxRequests: 2,
       bodyTimeout: const Duration(seconds: 4),
@@ -390,6 +447,7 @@ void main() {
     final other = McpServer(
       protocol: McpProtocol(serverName: 'x', serverVersion: 'x', instructions: '', tools: () => const []),
       tokens: () => apps,
+      everyApp: () => true,
       port: server.boundPort!,
     );
     await expectLater(other.start(), throwsA(isA<SocketException>()));

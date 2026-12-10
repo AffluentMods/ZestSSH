@@ -530,6 +530,9 @@ class _NoDetector extends NetworkDetector {
   _NoDetector(super.repo);
 
   @override
+  Future<List<NetworkMatch>> detectActive({bool useSsid = false}) async => throw StateError('the network state cannot be read');
+
+  @override
   Future<Network> detect({bool useSsid = false}) async => throw StateError('the network state could not be read');
 }
 

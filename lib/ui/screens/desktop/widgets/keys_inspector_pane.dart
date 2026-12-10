@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,7 +53,7 @@ class KeysInspectorPane extends ConsumerStatefulWidget {
     super.key,
     required this.identityId,
     required this.onEdit,
-    required this.onClose,
+    this.onClose,
     required this.onCopyPublicKey,
     required this.onOpenHost,
     this.onInstallOnHosts,
@@ -72,7 +74,10 @@ class KeysInspectorPane extends ConsumerStatefulWidget {
 
   /// Opens the editor, which loads the private details.
   final VoidCallback onEdit;
-  final VoidCallback onClose;
+
+  /// Closes the details; null where they stand beside the list for good (a
+  /// wide window), where a close would only bring another key's.
+  final VoidCallback? onClose;
 
   /// Copies the key's public line (made from its private key where none was
   /// kept).
@@ -116,6 +121,14 @@ class KeysInspectorPane extends ConsumerStatefulWidget {
 
 /// How many hosts USED BY lists before Show all.
 const int kKeysUsedByShown = 6;
+
+/// From this width the details' body stands in two columns (IDENTITY and
+/// PROTECTION, then USED BY beside them), each at most
+/// [kKeysInspectorColumnMax] wide: a label and its value further apart than
+/// that no longer read as one line.
+const double kKeysInspectorTwoColumnsFrom = 900;
+const double kKeysInspectorColumnMax = 640;
+const double _kColumnGap = 40;
 
 class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
   bool _allHosts = false;
@@ -177,7 +190,8 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
         _Field(
           key: const ValueKey('keys-inspector-fingerprint'),
           label: l10n.keysUiColFingerprint,
-          value: RedactedText(Redactable.fingerprint(fp), maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono),
+          // Whole: on a second line where the pane is narrower than it.
+          value: RedactedText(Redactable.fingerprint(fp), maxLines: 2, overflow: TextOverflow.ellipsis, style: _mono),
           onCopy: () => _copyFingerprint(fp),
         ),
       if (publicLine.isNotEmpty)
@@ -332,12 +346,13 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
                     },
                     itemBuilder: (_) => more,
                   ),
-                IconButton(
-                  key: const ValueKey('keys-inspector-close'),
-                  tooltip: l10n.close,
-                  icon: Icon(LucideIcons.x, size: 18, color: ZestTokens.textSecondary),
-                  onPressed: widget.onClose,
-                ),
+                if (widget.onClose != null)
+                  IconButton(
+                    key: const ValueKey('keys-inspector-close'),
+                    tooltip: l10n.close,
+                    icon: Icon(LucideIcons.x, size: 18, color: ZestTokens.textSecondary),
+                    onPressed: widget.onClose,
+                  ),
               ],
             ),
           ),
@@ -385,14 +400,15 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
             child: ZestScrollFade(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                child: LayoutBuilder(builder: (context, box) {
+                  final identityPart = [
                     if (identityFields.isNotEmpty) ...[
                       ZestSectionHeader(label: l10n.keysUiSectionIdentity),
                       for (final f in identityFields) Padding(padding: const EdgeInsets.only(bottom: 8), child: f),
                       const SizedBox(height: 14),
                     ],
+                  ];
+                  final usedByPart = [
                     ZestSectionHeader(
                       key: const ValueKey('keys-inspector-used-by'),
                       label: l10n.keysUiColUsedBy,
@@ -419,7 +435,8 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
                           user: identity.username,
                           onTap: () => widget.onOpenHost(h),
                         ),
-                    const SizedBox(height: 18),
+                  ];
+                  final protectionPart = [
                     ZestSectionHeader(label: l10n.keysUiSectionProtection),
                     _Fact(
                       key: const ValueKey('keys-inspector-secret'),
@@ -474,8 +491,43 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
                               ? l10n.keysUiAllowed
                               : l10n.keysUiNotAllowed,
                     ),
-                  ],
-                ),
+                  ];
+                  // A wide pane (the details beside the list on a wide
+                  // window): what the key is and how it is kept at the
+                  // start, the hosts that use it beside them, each column
+                  // no wider than reads as one.
+                  if (box.maxWidth >= kKeysInspectorTwoColumnsFrom) {
+                    final column = math.min(kKeysInspectorColumnMax, (box.maxWidth - _kColumnGap) / 2);
+                    return Row(
+                      key: const ValueKey('keys-inspector-columns'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: column,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [...identityPart, ...protectionPart],
+                          ),
+                        ),
+                        const SizedBox(width: _kColumnGap),
+                        SizedBox(
+                          width: column,
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: usedByPart),
+                        ),
+                      ],
+                    );
+                  }
+                  return Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: kKeysInspectorColumnMax),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [...identityPart, ...usedByPart, const SizedBox(height: 18), ...protectionPart],
+                      ),
+                    ),
+                  );
+                }),
               ),
             ),
           ),

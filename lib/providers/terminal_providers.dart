@@ -73,6 +73,8 @@ import 'package:zestssh/config/feature_flags.dart';
 import 'package:zestssh/services/worker/worker_protocol.dart';
 import 'package:zestssh/services/worker/worker_ssh_service.dart';
 import 'package:zestssh/services/foreground_service.dart';
+import 'package:zestssh/services/session_notification_ask.dart';
+import 'package:zestssh/features/notifications/notification_permission_provider.dart';
 import 'package:zestssh/features/command_history/command_capture.dart';
 import 'package:zestssh/features/command_history/history_suggester.dart';
 import 'package:zestssh/features/command_history/autocomplete_sources.dart';
@@ -4944,11 +4946,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // detected-network provider non-blocking - if detection
       // hasn't completed yet, treat the active network as null,
       // which the DAO interprets as "only fire un-pinned rules".
-      final detected = _ref.read(detectedNetworkProvider).valueOrNull;
-      final activeNetworkId = detected?.id;
+      // Every network in use, in order of priority (5.5): the one chosen by
+      // hand alone, else all that match.
+      final active = _ref.read(effectiveNetworksProvider).valueOrNull ?? const [];
 
-      final rules = await dao.getAutoStartRulesForNetwork(
-          connectionId, activeNetworkId);
+      final rules = await dao.getAutoStartRulesForNetworks(
+          connectionId, [for (final n in active) n.id]);
       if (rules.isEmpty) return;
 
       final pfService = getPortForwardService(sessionId);
@@ -5627,9 +5630,32 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         sessionNames: notificationSessionLines(
             state.values.where((s) => s.status == SessionStatus.connected).map((s) => s.connectionLabel)),
       );
+      _askForSessionNotification();
     } else {
       ForegroundService.stop();
     }
+  }
+
+  /// Android 13 and later show the service's "active SSH session"
+  /// notification only once their person allows notifications: the system
+  /// asks, once, as the first session connects
+  /// (lib/services/session_notification_ask.dart). The session is connected
+  /// by now and waits for nothing; a yes brings the notification up.
+  void _askForSessionNotification() {
+    if (!NotificationService.onAndroid) return;
+    final SessionNotificationAsk ask;
+    try {
+      ask = _ref.read(sessionNotificationAskProvider);
+    } catch (e) {
+      // (No settings store here: a test's scope. Nothing to ask then.)
+      AppLogger.info('Notification permission not considered: $e');
+      return;
+    }
+    unawaited(ask.sessionConnected().then((allowed) {
+      if (!allowed || !mounted) return;
+      _ref.invalidate(notificationsEnabledProvider);
+      if (_connectedSessionCount > 0) _syncForegroundService();
+    }));
   }
 
   /// A test's own shell for a connection (one that drops without a word, for

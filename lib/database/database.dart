@@ -297,7 +297,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// This app's schema version, for what must know it before a database opens
   /// (whether opening one will upgrade it: [MigrationBackupService]).
-  static const int currentSchemaVersion = 68;
+  static const int currentSchemaVersion = 69;
 
   /// What every connection to the app's own database file is set to as it
   /// opens: write-ahead logging, and a wait of up to five seconds for a lock
@@ -986,6 +986,16 @@ class AppDatabase extends _$AppDatabase {
         // Schema 67 is the sign-in cards' column above.
         await _addColumnIfAbsent(m, networks, networks.matchAll);
         await _addColumnIfAbsent(m, connections, connections.networksAllowOnly);
+      }
+      if (from < 69) {
+        // Several networks in use at once (5.5): a network that is the only
+        // one while it is on, and a network that keeps working beside such a
+        // one. Nullable and additive, null for existing rows (reads as
+        // false), and left out of what syncs and of a team's record while
+        // null; the triggers that carry a record's columns are made again
+        // when the database opens.
+        await _addColumnIfAbsent(m, networks, networks.exclusive);
+        await _addColumnIfAbsent(m, networks, networks.overlay);
       }
 
       // Verify migration didn't corrupt data.

@@ -125,6 +125,8 @@ void main() {
       currentNetworkStateProvider.overrideWith((ref) async => const NetworkState(
           localAddresses: ['10.0.1.37'], connectivityKind: ConnectivityKind.wifi, ssid: 'Cafe-Guest')),
       detectedNetworkProvider.overrideWith((ref) => Stream.value(fallback)),
+      activeNetworkMatchesProvider
+          .overrideWith((ref) => Stream.value([NetworkMatch(network: fallback, reason: const AlwaysTrigger())])),
       detectedNetworkMatchProvider
           .overrideWith((ref) => Stream.value(NetworkMatch(network: fallback, reason: const AlwaysTrigger()))),
       activeForwardIdsProvider.overrideWith((ref) => {'pf-graf'}),

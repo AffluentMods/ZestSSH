@@ -2,8 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../models/os_descriptor.dart';
+import 'ai_app_marks.dart';
 import 'host_icon_svgs.dart';
 import 'os_logos.dart';
+
+/// The ids of the AI apps' icons start so (`ai_claude`): never the id of a host's icon of before.
+const String kAiAppIconPrefix = 'ai_';
+
+/// The AI apps of the catalog shown by their initials, their logos not being in the set.
+const Map<String, String> kAiAppIconLetters = {
+  'ai_codex': 'Co',
+  'ai_chatgpt': 'Ch',
+  'ai_vscode': 'VS',
+  'ai_lmstudio': 'LM',
+};
 
 /// Catalog of the host-card icons, keyed by lower-case id. [OsCatalog.get]
 /// always returns a valid descriptor ('unknown' as fallback).
@@ -123,7 +135,66 @@ class OsCatalog {
         HostIconCategory.security => 0xFFEF4444,
         HostIconCategory.places => 0xFF14B8A6,
         HostIconCategory.tags => 0xFFF97316,
+        HostIconCategory.aiApps => 0xFF71717A,
       };
+
+  /// An AI app's mark ([kAiAppMarkSvgs], key [mark]) as an icon to pick, its id `ai_<mark>`.
+  static OsDescriptor _ai(String mark, String name, {List<String> keywords = const []}) {
+    final svg = kAiAppMarkSvgs[mark]!;
+    return OsDescriptor(
+      id: '$kAiAppIconPrefix$mark',
+      displayName: name,
+      brandColor: Color(0xFF000000 | kAiAppMarkColors[mark]!),
+      category: HostIconCategory.aiApps,
+      keywords: ['ai', ...keywords],
+      iconBuilder: (size, color) => _svg(svg, size, color),
+    );
+  }
+
+  /// An AI app whose logo is not in the set (OpenAI's, Microsoft's, LM Studio's), as its
+  /// initials ([kAiAppIconLetters]): its logo is never drawn.
+  static OsDescriptor _aiLetters(String id, String name, {List<String> keywords = const []}) {
+    final letters = kAiAppIconLetters[id]!;
+    return OsDescriptor(
+      id: id,
+      displayName: name,
+      brandColor: const Color(0xFF71717A),
+      category: HostIconCategory.aiApps,
+      keywords: ['ai', ...keywords],
+      iconBuilder: (size, color) => SizedBox(
+        width: size,
+        height: size,
+        child: Center(
+          child: Text(
+            letters,
+            maxLines: 1,
+            softWrap: false,
+            // A sign, not words: it keeps its size in the tile whatever the text size.
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              fontFamily: 'GeistSans',
+              fontSize: size * 0.6,
+              height: 1,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+              color: color,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The mark key of [kAiAppMarkSvgs] that the catalog icon [id] draws, or null where it is no
+  /// AI app's mark.
+  static String? aiMarkOf(String? id) {
+    if (id == null || !id.startsWith(kAiAppIconPrefix)) return null;
+    final mark = id.substring(kAiAppIconPrefix.length);
+    return kAiAppMarkSvgs.containsKey(mark) ? mark : null;
+  }
+
+  /// Whether [id] is an icon of the catalog (not the fallback a stranger id gets).
+  static bool has(String? id) => id != null && id != 'unknown' && _map.containsKey(id.toLowerCase());
 
   // ---------------------------------------------------------------------------
   // The catalog
@@ -305,6 +376,25 @@ class OsCatalog {
     _line('sun', 'Sun', HostIconCategory.tags, keywords: const ['day']),
     _line('coffee', 'Coffee', HostIconCategory.tags, keywords: const ['break']),
     _line('ghost', 'Ghost', HostIconCategory.tags, keywords: const ['hidden', 'stealth']),
+
+    // ── AI apps (5.5): first where the picker is opened for an AI app ──
+    _ai('claude', 'Claude', keywords: const ['anthropic', 'claude code']),
+    _ai('anthropic', 'Anthropic'),
+    _ai('gemini', 'Gemini', keywords: const ['google']),
+    _ai('cursor', 'Cursor'),
+    _ai('copilot', 'GitHub Copilot', keywords: const ['microsoft']),
+    _ai('windsurf', 'Windsurf', keywords: const ['codeium']),
+    _ai('cline', 'Cline'),
+    _ai('zed', 'Zed'),
+    _ai('jetbrains', 'JetBrains', keywords: const ['intellij', 'pycharm', 'webstorm', 'goland']),
+    _ai('ollama', 'Ollama', keywords: const ['local', 'llm']),
+    _ai('openrouter', 'OpenRouter'),
+    _ai('mistral', 'Mistral AI'),
+    _ai('perplexity', 'Perplexity'),
+    _aiLetters('ai_codex', 'Codex', keywords: const ['openai']),
+    _aiLetters('ai_chatgpt', 'ChatGPT', keywords: const ['openai', 'gpt']),
+    _aiLetters('ai_vscode', 'VS Code', keywords: const ['visual studio code', 'microsoft']),
+    _aiLetters('ai_lmstudio', 'LM Studio', keywords: const ['local', 'llm']),
 
     // ── Fallback ──────────────────────────────────────────────────────
     OsDescriptor(

@@ -44,6 +44,18 @@ class ForegroundService {
     }
   }
 
+  /// Android's API level (33 is Android 13), asked of the app's own side
+  /// there; null where it does not say. The caller says when it is Android.
+  static Future<int?> androidSdk() async {
+    try {
+      return await _channel.invokeMethod<int>('sdkInt');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// Sends the app to the background as Home does, its sessions running on
   /// (4.2: Back on the first page with sessions open). Android's; the caller
   /// says when. True where the system did.

@@ -18,8 +18,9 @@ import 'package:zestssh/ui/widgets/phone_list.dart' show kPhonePageMaxWidth;
 const String kNewNetworkRouteId = 'new';
 
 /// Mobile Networks screen (Doc-3 A2). A thin, full-screen host around the
-/// shared [NetworksListView]: the same evaluation-order list, reorder,
-/// first-match ordinals, pinned-last Default and override-count disclosure
+/// shared [NetworksListView]: the same list in order of priority, reorder,
+/// ordinals, the networks in use marked, pinned-last Default and
+/// override-count disclosure
 /// the desktop page uses - but editing/creating pushes the editor as a full
 /// route (`/networks/edit/:id`) instead of opening a side pane.
 class NetworksMobileScreen extends ConsumerWidget {

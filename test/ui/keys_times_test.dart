@@ -71,7 +71,9 @@ void main() {
         await loader.load();
       }
     });
-    tester.view.physicalSize = const Size(1400, 1000);
+    // A narrow window: the table with its LAST USED and ADDED cells (a wide
+    // one has the list beside a key's details, which say both).
+    tester.view.physicalSize = const Size(990, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(

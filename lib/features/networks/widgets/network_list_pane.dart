@@ -13,6 +13,7 @@ import '../engine/network_detector.dart';
 import '../models/network.dart';
 import '../state/network_controller.dart';
 import 'network_rule_words.dart';
+import 'networks_in_use.dart';
 import 'trigger_summary.dart';
 import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
@@ -21,9 +22,9 @@ import 'package:zestssh/ui/widgets/zest_pressable.dart';
 /// The left-hand side of the computer's Networks page:
 /// the page's header (title, New network, the
 /// filter); ACTIVE NOW, with why and a way to make a network for where this
-/// device is; then the networks in the order they are checked, numbered,
-/// to drag, a network being made marked "Not saved yet", and Default pinned
-/// last.
+/// device is; then the networks in their order, which is their priority,
+/// numbered, to drag, every one in use marked (several can be at once), a
+/// network being made marked "Not saved yet", and Default pinned last.
 class NetworkListPane extends ConsumerStatefulWidget {
   const NetworkListPane({
     super.key,
@@ -70,7 +71,9 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final networksAsync = ref.watch(allNetworksProvider);
-    final matchedId = ref.watch(detectedNetworkProvider).valueOrNull?.id;
+    // Every network in use, each with its place among them (several can
+    // be in use at once).
+    final inUse = networksInUseRanks(ref);
     final counts = ref.watch(overrideCountsByNetworkProvider).valueOrNull ?? const {};
 
     return Container(
@@ -104,7 +107,7 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
                   child: Text(l10n.networksOverrideListLoadError, style: TextStyle(color: ZestTokens.statusCritical)),
                 ),
               ),
-              data: (networks) => _list(context, networks, matchedId, counts),
+              data: (networks) => _list(context, networks, inUse, counts),
             ),
           ),
         ],
@@ -112,7 +115,7 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
     );
   }
 
-  Widget _list(BuildContext context, List<Network> networks, String? matchedId, Map<String, int> counts) {
+  Widget _list(BuildContext context, List<Network> networks, Map<String, int> inUse, Map<String, int> counts) {
     final l10n = AppLocalizations.of(context)!;
     final q = _query.trim().toLowerCase();
     bool shown(Network n) =>
@@ -151,6 +154,27 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
             ],
           ),
         ),
+        if (inUse.length >= 2)
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(LucideIcons.layers, size: 13, color: ZestTokens.textSecondary),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    l10n.netSeveralInUse,
+                    key: const ValueKey('network-several-in-use'),
+                    style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (reorderable.isNotEmpty)
           ReorderableListView.builder(
             shrinkWrap: true,
@@ -170,7 +194,7 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
                 network: net,
                 order: index + 1,
                 selected: widget.selectedId == net.id,
-                matched: matchedId == net.id,
+                inUseLabel: inUse.containsKey(net.id) ? networkInUseLabel(l10n, inUse[net.id]!, inUse.length) : null,
                 dead: dead.contains(net.id),
                 overrideCount: counts[net.id] ?? 0,
                 onTap: () => widget.onSelect(net.id),
@@ -197,7 +221,7 @@ class _NetworkListPaneState extends ConsumerState<NetworkListPane> {
             network: net,
             order: null,
             selected: widget.selectedId == net.id,
-            matched: matchedId == net.id,
+            inUseLabel: null,
             dead: false,
             overrideCount: counts[net.id] ?? 0,
             onTap: () => widget.onSelect(net.id),
@@ -275,9 +299,10 @@ class _Header extends StatelessWidget {
 // Active now
 // ══════════════════════════════════════════════════════════════════
 
-/// The network in use, why, and where this device is (the Wi-Fi's name
-/// where it is read, and the subnet); a way to make a network for it where
-/// nothing else matched, and to detect again.
+/// The networks in use (several can be at once: "Home + Tailscale"), why
+/// each, and where this device is (the Wi-Fi's name where it is read, and
+/// the subnet); a way to make a network for it where nothing else matched,
+/// and to detect again.
 class _ActiveNow extends ConsumerWidget {
   const _ActiveNow({required this.onMakeFor});
 
@@ -287,20 +312,30 @@ class _ActiveNow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final networks = ref.watch(allNetworksProvider).valueOrNull;
-    final effective = ref.watch(effectiveNetworkProvider).valueOrNull;
-    if (networks == null || effective == null) return const SizedBox.shrink();
+    final active = networksInUse(ref);
+    if (networks == null || active.isEmpty) return const SizedBox.shrink();
+    // The first is the one of highest priority: its icon stands for them.
+    final effective = active.first;
 
     final overrideId = ref.watch(manualNetworkOverrideIdProvider);
     final isForced = overrideId != null && networks.any((n) => n.id == overrideId);
-    final reason = ref.watch(detectedNetworkMatchProvider).valueOrNull?.reason;
+    final reasons = networksInUseReasons(ref);
+    final reason = reasons[effective.id];
     final state = ref.watch(currentNetworkStateProvider).valueOrNull;
     final here = state == null ? null : suggestCurrentNetwork(state);
 
     final why = isForced
         ? l10n.networkBannerForcedReason
-        : effective.isFallback || reason == null
-            ? l10n.netPageWhyDefault
-            : l10n.netPageWhyMatched(networkRuleWords(l10n, reason, ref: ref));
+        : active.length > 1
+            // Several in use: each by its name, with the rule that matched.
+            ? [
+                for (final n in active)
+                  if (reasons[n.id] case final r?)
+                    l10n.netInUseWhy(Redactable.network(n.name).displayIn(ref), networkRuleWords(l10n, r, ref: ref)),
+              ].join(' ')
+            : effective.isFallback || reason == null
+                ? l10n.netPageWhyDefault
+                : l10n.netPageWhyMatched(networkRuleWords(l10n, reason, ref: ref));
     final where = here == null
         ? null
         : here.hasSsid && here.hasSubnet
@@ -390,8 +425,14 @@ class _ActiveNow extends ConsumerWidget {
                   Row(
                     children: [
                       Flexible(
-                        child: RedactedText(
-                          Redactable.network(effective.name),
+                        child: Text(
+                          // Every network in use, in order of priority.
+                          networkNamesShown(
+                            l10n,
+                            [for (final n in active) Redactable.network(n.name).displayIn(ref)],
+                            full: 4,
+                          ),
+                          key: const ValueKey('network-active-names'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
@@ -407,7 +448,7 @@ class _ActiveNow extends ConsumerWidget {
                   Text(
                     [why, ?where].join(' '),
                     key: const ValueKey('network-active-why'),
-                    maxLines: 2,
+                    maxLines: active.length > 1 ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textSecondary),
                   ),
@@ -432,6 +473,7 @@ class _ActiveNow extends ConsumerWidget {
               onPressed: () {
                 ref.invalidate(detectedNetworkProvider);
                 ref.invalidate(detectedNetworkMatchProvider);
+                ref.invalidate(activeNetworkMatchesProvider);
                 ref.invalidate(currentNetworkStateProvider);
               },
             ),
@@ -451,7 +493,7 @@ class _NetworkCard extends ConsumerStatefulWidget {
     super.key,
     required this.network,
     required this.selected,
-    required this.matched,
+    required this.inUseLabel,
     required this.dead,
     required this.overrideCount,
     required this.onTap,
@@ -461,7 +503,10 @@ class _NetworkCard extends ConsumerStatefulWidget {
 
   final Network network;
   final bool selected;
-  final bool matched;
+
+  /// What it is marked with while it is in use ("In use", or its place
+  /// among several: "In use, priority 2"); null while it is not.
+  final String? inUseLabel;
   final bool dead;
   final int overrideCount;
   final VoidCallback onTap;
@@ -560,9 +605,9 @@ class _NetworkCardState extends ConsumerState<_NetworkCard> {
                 if (widget.dead) ...[
                   const SizedBox(width: 8),
                   _NeverMatchesBadge(hint: l10n.zestNetworkNeverMatchesHint),
-                ] else if (widget.matched && !net.isFallback) ...[
+                ] else if (widget.inUseLabel != null && !net.isFallback) ...[
                   const SizedBox(width: 8),
-                  _MatchedPill(label: l10n.networksMatchedNow),
+                  _MatchedPill(label: widget.inUseLabel!),
                 ],
                 if (net.isFallback) ...[
                   const SizedBox(width: 8),
@@ -677,7 +722,7 @@ class _DraftCard extends ConsumerWidget {
   }
 }
 
-/// The network that matches now: the app's status pill.
+/// A network in use now: the app's status pill.
 class _MatchedPill extends StatelessWidget {
   const _MatchedPill({required this.label});
 
@@ -687,8 +732,9 @@ class _MatchedPill extends StatelessWidget {
   Widget build(BuildContext context) => ZestStatusPill(kind: ZestStatusKind.healthy, label: label);
 }
 
-/// The dead-config badge (§3.5): a network that can never match because a
-/// broader rule above it always wins first (or it has no trigger at all).
+/// The dead-config badge (§3.5): a network that can never be in use, because
+/// whenever it matches a network set to be the only one while it is on
+/// matches too (or it has no trigger at all).
 class _NeverMatchesBadge extends StatelessWidget {
   const _NeverMatchesBadge({required this.hint});
 

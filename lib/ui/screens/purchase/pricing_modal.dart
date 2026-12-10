@@ -177,6 +177,7 @@ class PricingModal extends ConsumerWidget {
           priceSubtitle: l10n.pricingOneTime,
           features: [
             l10n.pricingFeatureAiProfiles,
+            l10n.pricingFeatureMcpApps,
             l10n.pricingFeatureSnippetsLibrary,
             l10n.pricingFeatureAutomationEngine,
             l10n.pricingFeatureSftpBrowser,

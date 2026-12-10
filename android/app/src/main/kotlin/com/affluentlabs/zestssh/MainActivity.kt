@@ -183,6 +183,9 @@ class MainActivity : FlutterFragmentActivity() {
                 // goes to the background as Home sends it there, its
                 // sessions running on. It was finished, and they ended.
                 "moveToBack" -> result.success(moveTaskToBack(true))
+                // Android's API level (33 is Android 13, the first that asks
+                // its person before an app posts notifications).
+                "sdkInt" -> result.success(android.os.Build.VERSION.SDK_INT)
                 else -> result.notImplemented()
             }
         }

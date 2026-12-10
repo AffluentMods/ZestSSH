@@ -70,6 +70,8 @@ const _hostIcon = <String, String>{
   'lib/features/hosts/widgets/host_grid_area.dart': 'a dragged card, from what the card holds',
   'lib/features/hosts/widgets/host_panel.dart': "a host's own panel, its head",
   'lib/features/hosts/widgets/hosts_table.dart': "the Hosts page's table, a column of its own",
+  'lib/features/mcp/widgets/mcp_question_dialog.dart':
+      "an AI app's question about a host the list does not hold (a saved one shows HostGlyph)",
   'lib/ui/screens/connection/connection_edit_screen.dart': "a host's own editor, its preview",
   'lib/ui/screens/connection/widgets/host_icon_picker.dart': 'the icons to pick from',
   'lib/ui/screens/desktop/widgets/monitor_detail_pane.dart': "a host's own panel, its head",

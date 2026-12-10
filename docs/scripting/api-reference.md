@@ -250,7 +250,7 @@ Asks you: once for each session and AI app. Reads only: yes. As a script calls i
 
 ### `run_command`: Run a command
 
-Types one command line into a session's terminal and returns what it printed. The person must allow this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes means nothing was typed. Waits for the output to settle, up to wait_seconds.
+Types one command line into a session's terminal and returns what it printed. The person must allow this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes means nothing was typed. Waits for the output to settle, up to wait_seconds. The person approves the exact text and cannot see what $NAME or $(...) become on the host, so send literal values, and read a value first with a command of its own.
 
 - `session_id` (text): The session's id.
 - `command` (text): One command line, no line breaks.

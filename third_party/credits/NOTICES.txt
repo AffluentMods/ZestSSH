@@ -9,6 +9,14 @@ trademarks or registered trademarks of their owners. The app draws simplified pi
 (lib/core/data/os_logos.dart) only to show which system a host runs. They are not covered by the app's licence,
 and their use implies no endorsement by, or connection with, their owners.
 
+The names and marks of the AI apps and AI services the app shows beside a question an AI app asks, in the AI apps
+list, on the AI provider cards and in the icon picker (Claude, Anthropic, Google Gemini, Cursor, GitHub Copilot,
+Windsurf, Cline, Zed, JetBrains, Ollama, OpenRouter, Mistral AI, Perplexity; Codex, ChatGPT, VS Code and LM Studio
+by name and initials only) are trademarks or registered trademarks of their owners. The marks are path data from
+Simple Icons (https://simpleicons.org, released under CC0 1.0), kept in lib/core/data/ai_app_marks.dart. The app
+shows one only to identify an app the person named or chose themselves, and their use implies no endorsement by, or
+connection with, their owners.
+
 The names of the fonts (Cascadia Code, Fira Code, Geist, Hack, JetBrains Mono, Source Code Pro, Symbols Nerd Font)
 and of the colour schemes below are their owners' as well; each font's licence is given under its own name.
 

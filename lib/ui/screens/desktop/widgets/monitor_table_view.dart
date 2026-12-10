@@ -206,39 +206,30 @@ const double _kLeadGutter = 14;
 const double _kRowHPad = 16;
 const double _kRowHeight = 54;
 
-/// How wide each column of the table is, by its [_Column.key], in a table
-/// [available] wide: the width its person set, else Host as wide as its
-/// content, else the column's own. What is left over goes to the metric columns
-/// no width was set for (Host took far too much of
-/// it), so the table reaches the toolbar's right edge; with none of those,
-/// to Host unless its width was set, and otherwise it stays empty on the right.
+/// How wide each column of the table is, by its [_Column.key]: the width its
+/// person set, else Host as wide as its content, else the column's own. The
+/// table is as wide as its columns and no wider: on a wide window the room
+/// left over went to the metric columns, and on a 2560 wide window a host's
+/// name, its bars and its numbers drifted hundreds of pixels apart (the
+/// owner, December 2026). That room is the detail pane's now.
 @visibleForTesting
 Map<String, double> monitorColumnWidths({
   required List<({String key, double width, bool isMetric, bool isHost})> columns,
   required Map<String, double> set,
   required double hostContent,
-  required double available,
-}) {
-  final widths = <String, double>{
-    for (final c in columns) c.key: set[c.key] ?? (c.isHost ? hostContent : c.width),
-  };
-  final extra = available - widths.values.fold(0.0, (sum, w) => sum + w);
-  if (extra <= 0) return widths;
-  final growing = [
-    for (final c in columns)
-      if (c.isMetric && !set.containsKey(c.key)) c.key,
-  ];
-  if (growing.isNotEmpty) {
-    for (final k in growing) {
-      widths[k] = widths[k]! + extra / growing.length;
-    }
-  } else {
-    for (final c in columns) {
-      if (c.isHost && !set.containsKey(c.key)) widths[c.key] = widths[c.key]! + extra;
-    }
-  }
-  return widths;
-}
+}) =>
+    {
+      for (final c in columns) c.key: set[c.key] ?? (c.isHost ? hostContent : c.width),
+    };
+
+/// The table's width at [widths]: its columns, the leading gutter and the
+/// rows' padding.
+double _tableWidth(Map<String, double> widths) =>
+    widths.values.fold(0.0, (sum, w) => sum + w) + _kLeadGutter + _kRowHPad * 2;
+
+/// The longest a gauge's bar is drawn, however wide its column is set: a bar
+/// of 100 to 120 reads as a measure; one of 400 does not.
+const double kMonitorBarMax = 120;
 
 /// The columns of [monitorColumnWidths], from the table's.
 List<({String key, double width, bool isMetric, bool isHost})> _widthInputs(List<_Column> cols) => [
@@ -660,6 +651,12 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
                     }
 
                     final rows = _sortAndFilter(sshOnly, viewMap, statsMap);
+                    final widths = monitorColumnWidths(
+                      columns: _widthInputs(columns),
+                      set: ref.watch(monitorColumnWidthsProvider),
+                      hostContent: _hostContentWidth(context, sshOnly),
+                    );
+                    final tableWidth = _tableWidth(widths);
                     // What Broadcast to these hands on: not a host that is SFTP
                     // only, which it cannot tick. Run snippet on these, what Run
                     // on hosts can run on, and each counts its own: the others
@@ -694,7 +691,8 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
                       }
                     }
 
-                    final content = Column(
+                    // [shownId]: the host whose details stand beside the table.
+                    Widget contentFor(String? shownId) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
@@ -709,8 +707,8 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
                                     _factFilter = null;
                                   }),
                                 )
-                              : _buildTable(l10n, columns, rows, sshOnly, viewMap,
-                                  statsMap, sessions, selId, canWatchMore, monitorStatuses),
+                              : _buildTable(l10n, columns, widths, rows, sshOnly, viewMap,
+                                  statsMap, sessions, shownId, canWatchMore, monitorStatuses),
                         ),
                         // The rows a filter leaves, to act
                         // on at once.
@@ -726,34 +724,53 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
                       ],
                     );
 
-                    final sel = selDetails;
-                    if (sel == null) return content;
-                    // Table and detail pane are separate traversal units so
-                    // Tab inside the pane never lands on a table row that
-                    // shares its horizontal band.
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: FocusTraversalGroup(child: content)),
-                        SizedBox(
-                          width: kMonitorDetailPaneWidth,
-                          child: FocusScope(
-                            debugLabel: 'MonitorDetailPane',
-                            child: MonitorDetailPane(
-                              key: ValueKey(sel.connection.id),
-                              details: sel,
-                              view: viewMap[sel.connection.id]!,
-                              stats: statsMap[sel.connection.id],
-                              onClose: () =>
-                                  setState(() => _selectedId = null),
-                              onRefresh: () => _refreshHost(sel.connection.id),
-                              onViewFailedUnits: () =>
-                                  _viewFailedUnits(sel.connection.id),
-                            ),
-                          ),
+                    // The table at its columns' width; where the window
+                    // leaves room beside it for the detail pane, the pane
+                    // stands there for good, with the picked host's details,
+                    // else the first row's (problems first, as the table is
+                    // sorted at first), as the Keys page shows a key's.
+                    return LayoutBuilder(builder: (context, box) {
+                      final beside = rows.isNotEmpty && box.maxWidth - tableWidth >= kMonitorDetailPaneWidth;
+                      final sel = selDetails ?? (beside ? rows.first : null);
+                      final content = contentFor(sel?.connection.id);
+                      if (sel == null) return content;
+                      final pane = FocusScope(
+                        debugLabel: 'MonitorDetailPane',
+                        child: MonitorDetailPane(
+                          key: ValueKey('monitor-detail-${sel.connection.id}'),
+                          details: sel,
+                          view: viewMap[sel.connection.id]!,
+                          stats: statsMap[sel.connection.id],
+                          // Beside the table for good: no close.
+                          onClose: beside ? null : () => setState(() => _selectedId = null),
+                          onRefresh: () => _refreshHost(sel.connection.id),
+                          onViewFailedUnits: () => _viewFailedUnits(sel.connection.id),
                         ),
-                      ],
-                    );
+                      );
+                      // Table and detail pane are separate traversal units so
+                      // Tab inside the pane never lands on a table row that
+                      // shares its horizontal band.
+                      if (beside) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              key: const ValueKey('monitor-table-beside'),
+                              width: tableWidth,
+                              child: FocusTraversalGroup(child: content),
+                            ),
+                            Expanded(child: pane),
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: FocusTraversalGroup(child: content)),
+                          SizedBox(width: kMonitorDetailPaneWidth, child: pane),
+                        ],
+                      );
+                    });
                   },
                 ),
         ),
@@ -858,6 +875,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
   Widget _buildTable(
     AppLocalizations l10n,
     List<_Column> columns,
+    Map<String, double> widths,
     List<ConnectionWithDetails> rows,
     List<ConnectionWithDetails> allRows,
     Map<String, MonitorHostView> viewMap,
@@ -867,15 +885,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     bool canWatchMore,
     Map<String, MonitorHostStatus> monitorStatuses,
   ) {
-    final set = ref.watch(monitorColumnWidthsProvider);
-    return LayoutBuilder(builder: (context, box) {
-    final widths = monitorColumnWidths(
-      columns: _widthInputs(columns),
-      set: set,
-      hostContent: _hostContentWidth(context, allRows),
-      available: box.maxWidth.isFinite ? box.maxWidth - _kLeadGutter - _kRowHPad * 2 : 0,
-    );
-    final width = widths.values.fold(0.0, (sum, w) => sum + w) + _kLeadGutter + _kRowHPad * 2;
+    final width = _tableWidth(widths);
     return Scrollbar(
       controller: _hController,
       thumbVisibility: true,
@@ -939,7 +949,6 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
         ),
       ),
     );
-    });
   }
 
   /// How wide the Host column's content is: the widest of the hosts' names and
@@ -1878,6 +1887,20 @@ class _MonitorRowState extends ConsumerState<_MonitorRow> {
       return _MetricValueCell(column: column, stats: stats, view: view);
     }
 
+    // The cells and their widths. A host with no figures to show ("Not
+    // watched yet", "This host is a remote screen...") has its status run on
+    // over the empty figure columns after it: in the Status column alone the
+    // sentence was cut with an ellipsis, the room beside it empty.
+    final cells = <(_Column, double)>[];
+    for (final c in widget.columns) {
+      final width = widget.widths[c.key] ?? c.width;
+      if (!live && c.metric != null && cells.isNotEmpty && cells.last.$1.fixed == _FixedCol.status) {
+        cells[cells.length - 1] = (cells.last.$1, cells.last.$2 + width);
+        continue;
+      }
+      cells.add((c, width));
+    }
+
     // §2 identity invariant: the 3px left rule encodes IDENTITY (the host's
     // own colour label → its group's colour → nothing), NEVER health. Health
     // stays in the status chip, the gauge colours and the row background.
@@ -1937,9 +1960,9 @@ class _MonitorRowState extends ConsumerState<_MonitorRow> {
                         ),
                       ),
               ),
-              for (final c in widget.columns)
+              for (final (c, width) in cells)
                 SizedBox(
-                  width: widget.widths[c.key] ?? c.width,
+                  width: width,
                   child: Padding(padding: _cellPadding(c), child: cellFor(c)),
                 ),
             ],
@@ -2610,7 +2633,8 @@ class _MetricGaugeCellState extends ConsumerState<_MetricGaugeCell> {
         const SizedBox(height: 4),
         LayoutBuilder(
           builder: (context, cns) {
-            final w = cns.maxWidth;
+            // No longer than reads as a measure, however wide the column.
+            final w = math.min(cns.maxWidth, kMonitorBarMax);
             return SizedBox(
               // Reserve a stable height so the row doesn't jump on hover.
               height: 12,

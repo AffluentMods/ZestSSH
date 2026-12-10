@@ -37,6 +37,10 @@ const int _kCustomIconMaxBytes = 96 * 1024;
 /// [labelColor] is the colour of the host's label (its own, else its
 /// group's), for an icon that follows it; [labelSource] and [groupName] say
 /// where that colour comes from.
+///
+/// [forAiApp]: the same picker for an AI app's icon (5.5, Settings, AI apps):
+/// its marks first, Auto being the mark its name gives, no colour to choose
+/// (a mark keeps its own), [preview] drawing the choice as the app's tile.
 Future<HostIconChoice?> showHostIconPicker(
   BuildContext context, {
   required String? currentIconId,
@@ -47,11 +51,10 @@ Future<HostIconChoice?> showHostIconPicker(
   String? groupName,
   String? detectedOs,
   String? autoIconId,
+  bool forAiApp = false,
+  Widget Function(String? iconId, String? customIcon)? preview,
 }) {
-  return showZestModal<HostIconChoice>(
-    context: context,
-    size: ZestModalSize.standard,
-    child: _HostIconPickerDialog(
+  Widget picker() => _HostIconPickerDialog(
       detectedOs: detectedOs,
       autoIconId: autoIconId,
       currentIconId: currentIconId,
@@ -60,7 +63,19 @@ Future<HostIconChoice?> showHostIconPicker(
       labelColor: labelColor,
       labelSource: labelSource,
       groupName: groupName,
-    ),
+      forAiApp: forAiApp,
+      preview: preview,
+    );
+  // An AI app's is opened from its own dialog too (Add an AI app): in that dialog's place, which
+  // comes back as it was (no dialog over a dialog). A host's opens as it always has.
+  if (forAiApp) {
+    return showZestInPlace<HostIconChoice>(
+        context: context, size: ZestModalSize.standard, builder: (_) => picker());
+  }
+  return showZestModal<HostIconChoice>(
+    context: context,
+    size: ZestModalSize.standard,
+    child: picker(),
   );
 }
 
@@ -98,6 +113,7 @@ String hostIconCategoryLabel(AppLocalizations l10n, HostIconCategory c) =>
       HostIconCategory.security => l10n.hostIconCatSecurity,
       HostIconCategory.places => l10n.hostIconCatPlaces,
       HostIconCategory.tags => l10n.hostIconCatTags,
+      HostIconCategory.aiApps => l10n.hostIconCatAiApps,
     };
 
 class _HostIconPickerDialog extends StatefulWidget {
@@ -110,7 +126,15 @@ class _HostIconPickerDialog extends StatefulWidget {
     required this.groupName,
     this.detectedOs,
     this.autoIconId,
+    this.forAiApp = false,
+    this.preview,
   });
+
+  /// Opened for an AI app ([showHostIconPicker]).
+  final bool forAiApp;
+
+  /// What the choice is drawn as, above the icons; null: a host's tile.
+  final Widget Function(String? iconId, String? customIcon)? preview;
 
   /// The built-in icon Auto shows for this kind of host whatever runs on it
   /// (a remote screen's), named by [detectedOs]; null where Auto follows the
@@ -195,8 +219,12 @@ class _HostIconPickerDialogState extends State<_HostIconPickerDialog> {
     final matches = OsCatalog.search(_query, nameOf: (d) => hostIconName(d, l10n));
     // One section per category, in catalog order, empty ones dropped so a
     // search collapses to just the sections that still have hits.
+    // (For an AI app its marks come first, the others after as for a host.)
+    final order = widget.forAiApp
+        ? [HostIconCategory.aiApps, ...HostIconCategory.values.where((c) => c != HostIconCategory.aiApps)]
+        : HostIconCategory.values;
     final sections = [
-      for (final c in HostIconCategory.values)
+      for (final c in order)
         (
           category: c,
           icons: matches.where((d) => d.category == c).toList(growable: false),
@@ -221,13 +249,14 @@ class _HostIconPickerDialogState extends State<_HostIconPickerDialog> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Row(
               children: [
-                HostIcon(
-                  iconId: _iconId ?? widget.autoIconId,
-                  customIcon: _customIcon,
-                  size: 40,
-                  iconColor: _iconColor,
-                  labelColor: widget.labelColor,
-                ),
+                widget.preview?.call(_iconId, _customIcon) ??
+                    HostIcon(
+                      iconId: _iconId ?? widget.autoIconId,
+                      customIcon: _customIcon,
+                      size: 40,
+                      iconColor: _iconColor,
+                      labelColor: widget.labelColor,
+                    ),
                 const SizedBox(width: 14),
                 // Auto in use says what it shows (the system seen, or that
                 // none is yet); a chosen icon offers to go back to it (it
@@ -238,6 +267,9 @@ class _HostIconPickerDialogState extends State<_HostIconPickerDialog> {
                     icon: _isAuto ? LucideIcons.sparkles : LucideIcons.rotateCcw,
                     label: !_isAuto
                         ? l10n.hostIconResetAuto
+                        // (An AI app's Auto is the mark its name gives.)
+                        : widget.forAiApp
+                            ? l10n.phoneUiFormIconAuto
                         : widget.detectedOs == null
                             ? l10n.hostIconAutoNotYet
                             : l10n.hostIconAutoDetected(widget.detectedOs!),
@@ -253,7 +285,8 @@ class _HostIconPickerDialogState extends State<_HostIconPickerDialog> {
               ],
             ),
           ),
-          Padding(
+          // (A mark keeps its own colour: an AI app's icon has none to choose.)
+          if (!widget.forAiApp) Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: HostIconColorField(
               value: _iconColor,
@@ -336,12 +369,13 @@ class _HostIconPickerDialogState extends State<_HostIconPickerDialog> {
       // A picture of one's own: the system's file picker opens.
       tertiaryKey: const ValueKey('host-icon-upload'),
       tertiaryAction: (label: l10n.hostIconUpload, onPressed: _uploading ? null : _upload),
-      secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
+      // (zestDialogPop: as Navigator.pop, but shown in another dialog's place it goes back to it.)
+      secondaryAction: (label: l10n.cancel, onPressed: () => zestDialogPop(context)),
       primaryAction: (
         label: l10n.hostIconApply,
         icon: null,
-        onPressed: () => Navigator.of(context).pop(
-            (iconId: _iconId, customIcon: _customIcon, iconColor: _iconColor)),
+        onPressed: () => zestDialogPop<HostIconChoice>(
+            context, (iconId: _iconId, customIcon: _customIcon, iconColor: _iconColor)),
       ),
     );
   }

@@ -41,6 +41,32 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "5.5.0",
+    date: "December 2026",
+    tag: "Several networks at once",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Several networks in use at once: every network whose rules match is in use, and the order of the Networks list is their priority. Each host goes by the first network in use that has a rule for it; a network that denies a host is passed over for the next; a host with no rule on any of them connects by its own settings. At home with Tailscale up, the homelab goes direct and the remote servers go over Tailscale. The list marks each network In use with its priority, and a host's Networks says which one that host uses now"),
+        ChangelogNote("Only this network while it's on: a switch in a network's editor, for a VPN that takes all your traffic. While that network is on, your other networks are not used, even if the device still has an address on them"),
+        ChangelogNote("Keeps working through a full-tunnel VPN: a second switch, for an overlay such as Tailscale. It stays in use beside a network that is set to be the only one"),
+        ChangelogNote("AI apps (MCP) on the free plan: Let AI apps use ZestSSH turns on without a plan, and one AI app is free, with everything it could do before (the hosts you choose for it, read only, every command waiting for you). More than one AI app comes with Squeezed. Running your saved scripts from an AI app stays with Squeezed, as scripts do"),
+        ChangelogNote("AI app questions, redesigned: when an AI app asks to open a session, read a terminal, run a command or read a script, the question says who is asking, what it wants and where, in that order, with the host's own icon and address. It names the app by the name you gave it, never by the name the app gives itself. In a command, the parts the host fills in as it runs (\$NAME, \$(...), backticks, eval) are marked, and a command with a part produced on the host warns before you read it. Enter still allows nothing"),
+        ChangelogNote("An icon for each AI app: in Settings > AI apps every AI app has an icon you can change, from the marks of common AI apps or a picture of your own. It shows on the app's questions too, and the host icon picker has the same marks. The icon stays on this computer: it is not synced and not in a backup"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("If you had several networks that matched at once: until now only the first in the list was used. From 5.5 a host with a rule on a lower one that matches gets that rule. Setups where one network matches at a time are as they were, and the Default network is still used only where nothing else matches"),
+        ChangelogNote("Forwards that start by themselves follow the same priority: a forward pinned to a network starts where that network is one of those in use, and a host's On or Off for a forward goes by the first network in use that has one"),
+        ChangelogNote("Never matches is shown only for a network that a network set to be the only one always takes the place of. A network behind a broader one is in use together with it"),
+        ChangelogNote("Android 13 and later: ZestSSH asks to show notifications once, as your first session connects, so the notification of a session kept running in the background is there. A no is not asked about again; Settings > Notifications turns them on later"),
+        ChangelogNote("Android: a smaller app, with more of its code optimised"),
+        ChangelogNote("Keys and Server monitor on a wide window: the Keys list keeps a readable width with a key's details always beside it, and the Server monitor's table is as wide as its columns and no wider, with a host's details beside it. A key's name, its fingerprint and its hosts, or a host's name, bars and numbers, now read as one row instead of spreading over the window"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("A phone's Automation settings: External automation is no longer greyed out with nothing said on the free plan. The row opens the plans"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.4.2",
     date: "December 2026",
     tag: "Host form fixes",

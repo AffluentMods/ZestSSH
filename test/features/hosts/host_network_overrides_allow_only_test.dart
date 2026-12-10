@@ -58,6 +58,8 @@ void main() {
         allNetworksProvider.overrideWith((ref) => Stream.value([vpnA, vpnB, fallback])),
         hostNetworkOverridesProvider('h1')
             .overrideWith((ref) async => existingOverrides),
+        activeNetworkMatchesProvider
+            .overrideWith((ref) => Stream.value([NetworkMatch(network: fallback, reason: const AlwaysTrigger())])),
         detectedNetworkMatchProvider.overrideWith(
           (ref) => Stream.value(NetworkMatch(network: fallback, reason: const AlwaysTrigger())),
         ),

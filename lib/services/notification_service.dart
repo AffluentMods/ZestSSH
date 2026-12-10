@@ -66,6 +66,9 @@ class NotificationService {
   static bool get _phone => _os == 'android' || _os == 'ios';
   static bool get _computer => _os == 'windows' || _os == 'macos' || _os == 'linux';
 
+  /// Whether the app runs on Android.
+  static bool get onAndroid => _os == 'android';
+
   /// FNV-1a hash for stable notification IDs across platforms.
   static int _notificationId(String label, [int offset = 0]) {
     var hash = 0x811c9dc5;
@@ -274,7 +277,7 @@ class NotificationService {
 
   /// Request notification permissions (iOS/Android 13+).
   static Future<bool> requestPermission() async {
-    if (Platform.isIOS) {
+    if (_os == 'ios') {
       final iosPlugin = _plugin.resolvePlatformSpecificImplementation<
           IOSFlutterLocalNotificationsPlugin>();
       return await iosPlugin?.requestPermissions(
@@ -285,7 +288,7 @@ class NotificationService {
           false;
     }
 
-    if (Platform.isAndroid) {
+    if (onAndroid) {
       final androidPlugin =
           _plugin.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
@@ -299,12 +302,12 @@ class NotificationService {
   /// permission-denied banner. Defaults to true when the state is unknown or on
   /// desktop (no OS gate), so the banner only ever shows on a REAL denial.
   static Future<bool> areEnabled() async {
-    if (Platform.isAndroid) {
+    if (onAndroid) {
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       return await androidPlugin?.areNotificationsEnabled() ?? true;
     }
-    if (Platform.isIOS) {
+    if (_os == 'ios') {
       final iosPlugin = _plugin.resolvePlatformSpecificImplementation<
           IOSFlutterLocalNotificationsPlugin>();
       final options = await iosPlugin?.checkPermissions();

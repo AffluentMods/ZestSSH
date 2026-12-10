@@ -65,11 +65,22 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
   Future<List<PortForwardRule>> getAutoStartRulesForNetwork(
     String connectionId,
     String? networkId,
+  ) =>
+      getAutoStartRulesForNetworks(connectionId, [if (networkId != null) networkId]);
+
+  /// [getAutoStartRulesForNetwork] for every network in use at once
+  /// ([networkIds], in order of priority; 5.5). A forward pinned to a
+  /// network starts where that network is one of them. A host's own choice
+  /// for a forward goes by the first of the networks that has one (On or
+  /// Off), as the host's own route does; Inherit on all of them is as above.
+  Future<List<PortForwardRule>> getAutoStartRulesForNetworks(
+    String connectionId,
+    List<String> networkIds,
   ) async {
     final query = select(portForwardRules)
       ..where((t) =>
           t.connectionId.equals(connectionId) & t.autoStart.equals(true));
-    if (networkId == null) {
+    if (networkIds.isEmpty) {
       // No active network resolved - only fire rules pinned to "all
       // networks" (networkId IS NULL).  Defensive: prevents an
       // un-pinned rule from accidentally running before the network
@@ -78,19 +89,27 @@ class PortForwardRulesDao extends DatabaseAccessor<AppDatabase>
       return query.get();
     }
     query.where(
-        (t) => t.networkId.isNull() | t.networkId.equals(networkId));
+        (t) => t.networkId.isNull() | t.networkId.isIn(networkIds));
     final base = await query.get();
 
     final rules = await getByConnection(connectionId);
     if (rules.isEmpty) return base;
-    final states = {
-      for (final row in await (select(portForwardNetworkOverrides)
-            ..where((t) =>
-                t.networkId.equals(networkId) &
-                t.ruleId.isIn(rules.map((r) => r.id))))
-          .get())
-        row.ruleId: PortForwardNetworkState.fromDb(row.state),
-    };
+    final rows = await (select(portForwardNetworkOverrides)
+          ..where((t) =>
+              t.networkId.isIn(networkIds) &
+              t.ruleId.isIn(rules.map((r) => r.id))))
+        .get();
+    if (rows.isEmpty) return base;
+    // Per forward, the choice on the first network in use that has one.
+    final states = <String, PortForwardNetworkState>{};
+    for (final networkId in networkIds) {
+      for (final row in rows) {
+        if (row.networkId != networkId) continue;
+        final state = PortForwardNetworkState.fromDb(row.state);
+        if (state == PortForwardNetworkState.inherit) continue;
+        states.putIfAbsent(row.ruleId, () => state);
+      }
+    }
     if (states.isEmpty) return base;
     final baseIds = base.map((r) => r.id).toSet();
     // In a team's space, "On" for a network travels in a teammate's record, and

@@ -67,6 +67,8 @@ class NetworkRepository {
       network,
       forInsert: false,
       existingMatchAll: existing?.matchAll,
+      existingExclusive: existing?.exclusive,
+      existingOverlay: existing?.overlay,
     );
     await _dao.updateNetwork(companion);
   }
@@ -138,6 +140,8 @@ class NetworkRepository {
       icon: iconForCodePoint(row.iconCodePoint),
       triggers: Network.parseTriggersJson(row.triggersJson),
       matchAll: !row.isFallback && (row.matchAll ?? false),
+      exclusive: !row.isFallback && (row.exclusive ?? false),
+      overlay: !row.isFallback && (row.overlay ?? false),
       isFallback: row.isFallback,
       bringUpVpn: row.bringUpVpn,
     );
@@ -147,6 +151,8 @@ class NetworkRepository {
     Network network, {
     required bool forInsert,
     bool? existingMatchAll,
+    bool? existingExclusive,
+    bool? existingOverlay,
   }) {
     final sortOrder = network.isFallback
         ? _defaultNetworkSortOrder
@@ -159,6 +165,16 @@ class NetworkRepository {
         : network.matchAll
             ? true
             : (existingMatchAll != null ? false : null);
+    // The two flags of 5.5 by the same rule: null while never switched on, so
+    // an untouched row stays what 5.4 wrote; an explicit false once switched
+    // back off, so that travels. Never set on the Default network.
+    bool? flagCol(bool value, bool? existing) => network.isFallback
+        ? null
+        : value
+            ? true
+            : (existing != null ? false : null);
+    final exclusiveCol = flagCol(network.exclusive, existingExclusive);
+    final overlayCol = flagCol(network.overlay, existingOverlay);
     return NetworksCompanion(
       id: Value(network.id),
       name: Value(network.name),
@@ -171,6 +187,8 @@ class NetworkRepository {
       iconFontPackage: Value(network.icon.fontPackage),
       triggersJson: Value(network.triggersJson()),
       matchAll: Value(matchAllCol),
+      exclusive: Value(exclusiveCol),
+      overlay: Value(overlayCol),
       isFallback: Value(network.isFallback),
       bringUpVpn: Value(network.bringUpVpn),
       sortOrder: sortOrder == null

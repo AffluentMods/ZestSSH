@@ -78,6 +78,32 @@ final detectedNetworkMatchProvider = StreamProvider<NetworkMatch>((ref) {
   return detector.watchMatch(useSsid: true);
 });
 
+/// Every network in use as the detector reports it, in order of priority,
+/// each with why it matched (5.5: several can match at once; a network set
+/// to be the only one while it is on stands alone). Live-updates when
+/// connectivity changes. Does NOT consider the manual override: see
+/// [effectiveNetworksProvider].
+final activeNetworkMatchesProvider = StreamProvider<List<NetworkMatch>>((ref) {
+  final detector = ref.watch(networkDetectorProvider);
+  return detector.watchActive(useSsid: true);
+});
+
+/// The networks the resolver goes by, in order of priority: the manual
+/// override alone where one is set and still names a network, else every
+/// network of [activeNetworkMatchesProvider]. Never an empty list.
+final effectiveNetworksProvider = Provider<AsyncValue<List<Network>>>((ref) {
+  final overrideId = ref.watch(manualNetworkOverrideIdProvider);
+  if (overrideId != null) {
+    final networks = ref.watch(allNetworksProvider).valueOrNull;
+    if (networks != null) {
+      for (final n in networks) {
+        if (n.id == overrideId) return AsyncData([n]);
+      }
+    }
+  }
+  return ref.watch(activeNetworkMatchesProvider).whenData((matches) => [for (final m in matches) m.network]);
+});
+
 /// Composed view: the network the resolver should actually use, taking
 /// the manual override into account. Defined here so callers don't have
 /// to touch both providers.
@@ -182,8 +208,8 @@ ConnectionResolver connectionResolverOver(Ref ref, AppDatabase db) => Connection
 final sessionRouteProvider =
     FutureProvider.autoDispose.family<ResolvedConnection?, String>(
         (ref, hostId) async {
-  // Re-resolve when the effective network changes.
-  ref.watch(effectiveNetworkProvider);
+  // Re-resolve when the networks in use change.
+  ref.watch(effectiveNetworksProvider);
   try {
     return await ref
         .read(connectionResolverProvider)

@@ -13,6 +13,7 @@ import '../../../ui/widgets/zest_dialog.dart';
 import '../../../ui/widgets/zest_empty_state.dart';
 import '../models/network.dart';
 import 'network_list_tile.dart';
+import 'networks_in_use.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 
 /// Presentation-only Networks list shared by BOTH the desktop
@@ -21,8 +22,10 @@ import 'package:zestssh/ui/widgets/host_row.dart';
 ///
 /// Renders the evaluation-order list: user-defined networks are
 /// reorderable, the system Default is pinned last (non-reorderable,
-/// non-deletable), each row carries its first-match ordinal, the live
-/// "Matched now" pill, and the A3 override-count disclosure. Editing and
+/// non-deletable), each row carries its place in the order, which is its
+/// priority, the live "In use" words on every network in use (several can be
+/// at once, each then with its place among them), and the A3 override-count
+/// disclosure. Editing and
 /// creating are delegated to [onEdit] so each host decides whether that
 /// opens a split pane (desktop) or pushes a route (mobile).
 class NetworksListView extends ConsumerWidget {
@@ -60,8 +63,10 @@ class NetworksListView extends ConsumerWidget {
         networks.where((n) => !n.isFallback).toList(growable: false);
     final pinned = networks.where((n) => n.isFallback).toList(growable: false);
 
-    final detected = ref.watch(detectedNetworkProvider).valueOrNull;
-    final matchedId = detected?.id;
+    // Every network in use, each with its place among them.
+    final inUse = networksInUseRanks(ref);
+    String? inUseLabel(Network n) =>
+        inUse.containsKey(n.id) ? networkInUseLabel(l10n, inUse[n.id]!, inUse.length) : null;
 
     // The Default fallback is always evaluated last, so it continues the
     // 1-based ordinal after the reorderable networks.
@@ -96,6 +101,27 @@ class NetworksListView extends ConsumerWidget {
                 ],
               ),
             ),
+            if (inUse.length >= 2)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(LucideIcons.layers, size: 13, color: AppColors.v3TextSecondary),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        l10n.netSeveralInUse,
+                        key: const ValueKey('network-several-in-use'),
+                        style: TextStyle(fontSize: 11.5, color: AppColors.v3TextSecondary, height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (reorderable.isNotEmpty)
               ReorderableListView.builder(
                 shrinkWrap: true,
@@ -110,7 +136,7 @@ class NetworksListView extends ConsumerWidget {
                     child: _NetworkRow(
                       network: net,
                       order: index + 1,
-                      isMatched: matchedId == net.id,
+                      inUseLabel: inUseLabel(net),
                       onTap: () => onEdit(net.id),
                       onDelete: () => _confirmDelete(context, ref, net),
                       dragHandle: ReorderableDragStartListener(
@@ -142,7 +168,7 @@ class NetworksListView extends ConsumerWidget {
                   child: _NetworkRow(
                     network: pinned[i],
                     order: pinnedStart + i + 1,
-                    isMatched: matchedId == pinned[i].id,
+                    inUseLabel: inUseLabel(pinned[i]),
                     onTap: () => onEdit(pinned[i].id),
                     showDragHandle: false,
                     // No onDelete on Default - the repository would refuse
@@ -221,7 +247,7 @@ class NetworksEmptyState extends StatelessWidget {
 class _NetworkRow extends ConsumerStatefulWidget {
   const _NetworkRow({
     required this.network,
-    required this.isMatched,
+    required this.inUseLabel,
     required this.onTap,
     this.order,
     this.showDragHandle = true,
@@ -231,7 +257,7 @@ class _NetworkRow extends ConsumerStatefulWidget {
 
   final Network network;
   final int? order;
-  final bool isMatched;
+  final String? inUseLabel;
   final VoidCallback onTap;
   final bool showDragHandle;
   final VoidCallback? onDelete;
@@ -262,7 +288,7 @@ class _NetworkRowState extends ConsumerState<_NetworkRow> {
         NetworkListTile(
           network: widget.network,
           order: widget.order,
-          isMatched: widget.isMatched,
+          inUseLabel: widget.inUseLabel,
           onTap: widget.onTap,
           showDragHandle: widget.showDragHandle,
           onDelete: widget.onDelete,

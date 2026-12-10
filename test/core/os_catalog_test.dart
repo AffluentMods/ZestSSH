@@ -64,7 +64,9 @@ void main() {
     });
 
     test('every generated line icon is offered by some descriptor', () {
-      final offered = OsCatalog.pickable.map(_svgOf).toSet();
+      // (The AI apps drawn by their initials are text, not a glyph.)
+      final offered =
+          OsCatalog.pickable.where((d) => !kAiAppIconLetters.containsKey(d.id)).map(_svgOf).toSet();
       for (final entry in kHostLineIconSvgs.entries) {
         // The generic container glyph shares its id with the Docker brand
         // mark, which wins; the Containers icon covers the generic case.

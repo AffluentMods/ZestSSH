@@ -135,6 +135,12 @@ class Networks implements ConnectionResolver {
   }
 
   @override
+  Future<List<Network>> currentNetworks() async => [await currentNetwork()];
+
+  @override
+  Future<ResolvedConnection> resolveAmong(List<Network> networks, String hostId) => resolveOn(networks.first, hostId);
+
+  @override
   Future<ResolvedConnection> resolveOn(Network network, String hostId) async {
     final c = hosts[hostId]!;
     if (skipped.contains(hostId)) throw HostUnreachableException(c.label, network.name);

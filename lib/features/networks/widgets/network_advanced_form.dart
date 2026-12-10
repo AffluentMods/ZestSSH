@@ -96,9 +96,20 @@ class _BehaviorColumn extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _TriggersSection(controller: controller),
-        // Where this network sits in first-match-wins order (§3.2). Self-spaces
+        // Where this network sits in the order, its priority (§3.2). Self-spaces
         // when shown; renders nothing for an unsaved or fallback network.
         _MatchOrderRow(controller: controller),
+        // How it stands beside the other networks that match with it.
+        if (!controller.isFallback) ...[
+          const SizedBox(height: 20),
+          ZestSectionHeader(label: AppLocalizations.of(context)!.netEdAmongOthers),
+          NetworkAmongOthersSwitches(
+            exclusive: controller.exclusive,
+            overlay: controller.overlay,
+            onExclusiveChanged: controller.setExclusive,
+            onOverlayChanged: controller.setOverlay,
+          ),
+        ],
         const SizedBox(height: 16),
         NetworkVpnField(controller: controller),
       ],

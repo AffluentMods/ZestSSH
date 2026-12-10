@@ -595,7 +595,9 @@ const List<ScriptMcpTool> kMcpTools = [
     call: 'session.run',
     about: "Types one command line into a session's terminal and returns what it printed. The person must allow "
         'this exact command in ZestSSH first, every time; a refusal or no answer in 2 minutes means nothing was '
-        'typed. Waits for the output to settle, up to wait_seconds.',
+        'typed. Waits for the output to settle, up to wait_seconds. The person approves the exact text and cannot '
+        r'see what $NAME or $(...) become on the host, so send literal values, and read a value first with a '
+        'command of its own.',
     params: [
       ScriptParam('session_id', ScriptParamType.string, "The session's id."),
       ScriptParam('command', ScriptParamType.string, 'One command line, no line breaks.'),

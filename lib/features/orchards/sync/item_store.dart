@@ -78,8 +78,9 @@ class OrchardItemStore {
     // Logon actions (5.0) as well, a host's own user name, its other
     // sign-ins with the users they name, and network allow-list mode (5.4).
     'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions', 'username', 'sign_ins', 'networks_allow_only'},
-    // A network's AND/OR match mode (5.4).
-    'networks': {'match_all'},
+    // A network's AND/OR match mode (5.4); only this network while it is on,
+    // and keeps working through such a network (5.5).
+    'networks': {'match_all', 'exclusive', 'overlay'},
     // A network rule's proxy (5.0).
     'host_network_overrides': {'proxy'},
   };

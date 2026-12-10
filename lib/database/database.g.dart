@@ -10318,6 +10318,34 @@ class $NetworksTable extends Networks
       'CHECK ("match_all" IN (0, 1))',
     ),
   );
+  static const VerificationMeta _exclusiveMeta = const VerificationMeta(
+    'exclusive',
+  );
+  @override
+  late final GeneratedColumn<bool> exclusive = GeneratedColumn<bool>(
+    'exclusive',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("exclusive" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _overlayMeta = const VerificationMeta(
+    'overlay',
+  );
+  @override
+  late final GeneratedColumn<bool> overlay = GeneratedColumn<bool>(
+    'overlay',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("overlay" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _isFallbackMeta = const VerificationMeta(
     'isFallback',
   );
@@ -10389,6 +10417,8 @@ class $NetworksTable extends Networks
     iconFontPackage,
     triggersJson,
     matchAll,
+    exclusive,
+    overlay,
     isFallback,
     bringUpVpn,
     sortOrder,
@@ -10476,6 +10506,18 @@ class $NetworksTable extends Networks
         matchAll.isAcceptableOrUnknown(data['match_all']!, _matchAllMeta),
       );
     }
+    if (data.containsKey('exclusive')) {
+      context.handle(
+        _exclusiveMeta,
+        exclusive.isAcceptableOrUnknown(data['exclusive']!, _exclusiveMeta),
+      );
+    }
+    if (data.containsKey('overlay')) {
+      context.handle(
+        _overlayMeta,
+        overlay.isAcceptableOrUnknown(data['overlay']!, _overlayMeta),
+      );
+    }
     if (data.containsKey('is_fallback')) {
       context.handle(
         _isFallbackMeta,
@@ -10556,6 +10598,14 @@ class $NetworksTable extends Networks
         DriftSqlType.bool,
         data['${effectivePrefix}match_all'],
       ),
+      exclusive: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}exclusive'],
+      ),
+      overlay: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}overlay'],
+      ),
       isFallback: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_fallback'],
@@ -10615,6 +10665,20 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
   /// AND to OR so the change travels in personal sync. Nullable and additive.
   final bool? matchAll;
 
+  /// Whether this network is the only one in use while it matches (a VPN that
+  /// takes all traffic). NULL on networks created before schema v69 (reads as
+  /// false) and left out of sync/team records while null. Set to false when
+  /// switched back off so the change travels in personal sync. Nullable and
+  /// additive.
+  final bool? exclusive;
+
+  /// Whether this network stays in use beside one that is [exclusive] (an
+  /// overlay that keeps working through a full-tunnel VPN). NULL on networks
+  /// created before schema v69 (reads as false) and left out of sync/team
+  /// records while null. Set to false when switched back off so the change
+  /// travels in personal sync. Nullable and additive.
+  final bool? overlay;
+
   /// True only for the single system Default network.
   final bool isFallback;
 
@@ -10643,6 +10707,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     this.iconFontPackage,
     required this.triggersJson,
     this.matchAll,
+    this.exclusive,
+    this.overlay,
     required this.isFallback,
     this.bringUpVpn,
     required this.sortOrder,
@@ -10668,6 +10734,12 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     map['triggers_json'] = Variable<String>(triggersJson);
     if (!nullToAbsent || matchAll != null) {
       map['match_all'] = Variable<bool>(matchAll);
+    }
+    if (!nullToAbsent || exclusive != null) {
+      map['exclusive'] = Variable<bool>(exclusive);
+    }
+    if (!nullToAbsent || overlay != null) {
+      map['overlay'] = Variable<bool>(overlay);
     }
     map['is_fallback'] = Variable<bool>(isFallback);
     if (!nullToAbsent || bringUpVpn != null) {
@@ -10700,6 +10772,12 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       matchAll: matchAll == null && nullToAbsent
           ? const Value.absent()
           : Value(matchAll),
+      exclusive: exclusive == null && nullToAbsent
+          ? const Value.absent()
+          : Value(exclusive),
+      overlay: overlay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(overlay),
       isFallback: Value(isFallback),
       bringUpVpn: bringUpVpn == null && nullToAbsent
           ? const Value.absent()
@@ -10727,6 +10805,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       iconFontPackage: serializer.fromJson<String?>(json['iconFontPackage']),
       triggersJson: serializer.fromJson<String>(json['triggersJson']),
       matchAll: serializer.fromJson<bool?>(json['matchAll']),
+      exclusive: serializer.fromJson<bool?>(json['exclusive']),
+      overlay: serializer.fromJson<bool?>(json['overlay']),
       isFallback: serializer.fromJson<bool>(json['isFallback']),
       bringUpVpn: serializer.fromJson<String?>(json['bringUpVpn']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
@@ -10747,6 +10827,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
       'iconFontPackage': serializer.toJson<String?>(iconFontPackage),
       'triggersJson': serializer.toJson<String>(triggersJson),
       'matchAll': serializer.toJson<bool?>(matchAll),
+      'exclusive': serializer.toJson<bool?>(exclusive),
+      'overlay': serializer.toJson<bool?>(overlay),
       'isFallback': serializer.toJson<bool>(isFallback),
       'bringUpVpn': serializer.toJson<String?>(bringUpVpn),
       'sortOrder': serializer.toJson<int>(sortOrder),
@@ -10765,6 +10847,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     Value<String?> iconFontPackage = const Value.absent(),
     String? triggersJson,
     Value<bool?> matchAll = const Value.absent(),
+    Value<bool?> exclusive = const Value.absent(),
+    Value<bool?> overlay = const Value.absent(),
     bool? isFallback,
     Value<String?> bringUpVpn = const Value.absent(),
     int? sortOrder,
@@ -10784,6 +10868,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
         : this.iconFontPackage,
     triggersJson: triggersJson ?? this.triggersJson,
     matchAll: matchAll.present ? matchAll.value : this.matchAll,
+    exclusive: exclusive.present ? exclusive.value : this.exclusive,
+    overlay: overlay.present ? overlay.value : this.overlay,
     isFallback: isFallback ?? this.isFallback,
     bringUpVpn: bringUpVpn.present ? bringUpVpn.value : this.bringUpVpn,
     sortOrder: sortOrder ?? this.sortOrder,
@@ -10813,6 +10899,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           ? data.triggersJson.value
           : this.triggersJson,
       matchAll: data.matchAll.present ? data.matchAll.value : this.matchAll,
+      exclusive: data.exclusive.present ? data.exclusive.value : this.exclusive,
+      overlay: data.overlay.present ? data.overlay.value : this.overlay,
       isFallback: data.isFallback.present
           ? data.isFallback.value
           : this.isFallback,
@@ -10837,6 +10925,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           ..write('iconFontPackage: $iconFontPackage, ')
           ..write('triggersJson: $triggersJson, ')
           ..write('matchAll: $matchAll, ')
+          ..write('exclusive: $exclusive, ')
+          ..write('overlay: $overlay, ')
           ..write('isFallback: $isFallback, ')
           ..write('bringUpVpn: $bringUpVpn, ')
           ..write('sortOrder: $sortOrder, ')
@@ -10857,6 +10947,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
     iconFontPackage,
     triggersJson,
     matchAll,
+    exclusive,
+    overlay,
     isFallback,
     bringUpVpn,
     sortOrder,
@@ -10876,6 +10968,8 @@ class NetworkRow extends DataClass implements Insertable<NetworkRow> {
           other.iconFontPackage == this.iconFontPackage &&
           other.triggersJson == this.triggersJson &&
           other.matchAll == this.matchAll &&
+          other.exclusive == this.exclusive &&
+          other.overlay == this.overlay &&
           other.isFallback == this.isFallback &&
           other.bringUpVpn == this.bringUpVpn &&
           other.sortOrder == this.sortOrder &&
@@ -10893,6 +10987,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
   final Value<String?> iconFontPackage;
   final Value<String> triggersJson;
   final Value<bool?> matchAll;
+  final Value<bool?> exclusive;
+  final Value<bool?> overlay;
   final Value<bool> isFallback;
   final Value<String?> bringUpVpn;
   final Value<int> sortOrder;
@@ -10909,6 +11005,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     this.iconFontPackage = const Value.absent(),
     this.triggersJson = const Value.absent(),
     this.matchAll = const Value.absent(),
+    this.exclusive = const Value.absent(),
+    this.overlay = const Value.absent(),
     this.isFallback = const Value.absent(),
     this.bringUpVpn = const Value.absent(),
     this.sortOrder = const Value.absent(),
@@ -10926,6 +11024,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     this.iconFontPackage = const Value.absent(),
     this.triggersJson = const Value.absent(),
     this.matchAll = const Value.absent(),
+    this.exclusive = const Value.absent(),
+    this.overlay = const Value.absent(),
     this.isFallback = const Value.absent(),
     this.bringUpVpn = const Value.absent(),
     this.sortOrder = const Value.absent(),
@@ -10946,6 +11046,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     Expression<String>? iconFontPackage,
     Expression<String>? triggersJson,
     Expression<bool>? matchAll,
+    Expression<bool>? exclusive,
+    Expression<bool>? overlay,
     Expression<bool>? isFallback,
     Expression<String>? bringUpVpn,
     Expression<int>? sortOrder,
@@ -10963,6 +11065,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
       if (iconFontPackage != null) 'icon_font_package': iconFontPackage,
       if (triggersJson != null) 'triggers_json': triggersJson,
       if (matchAll != null) 'match_all': matchAll,
+      if (exclusive != null) 'exclusive': exclusive,
+      if (overlay != null) 'overlay': overlay,
       if (isFallback != null) 'is_fallback': isFallback,
       if (bringUpVpn != null) 'bring_up_vpn': bringUpVpn,
       if (sortOrder != null) 'sort_order': sortOrder,
@@ -10982,6 +11086,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     Value<String?>? iconFontPackage,
     Value<String>? triggersJson,
     Value<bool?>? matchAll,
+    Value<bool?>? exclusive,
+    Value<bool?>? overlay,
     Value<bool>? isFallback,
     Value<String?>? bringUpVpn,
     Value<int>? sortOrder,
@@ -10999,6 +11105,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
       iconFontPackage: iconFontPackage ?? this.iconFontPackage,
       triggersJson: triggersJson ?? this.triggersJson,
       matchAll: matchAll ?? this.matchAll,
+      exclusive: exclusive ?? this.exclusive,
+      overlay: overlay ?? this.overlay,
       isFallback: isFallback ?? this.isFallback,
       bringUpVpn: bringUpVpn ?? this.bringUpVpn,
       sortOrder: sortOrder ?? this.sortOrder,
@@ -11038,6 +11146,12 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
     if (matchAll.present) {
       map['match_all'] = Variable<bool>(matchAll.value);
     }
+    if (exclusive.present) {
+      map['exclusive'] = Variable<bool>(exclusive.value);
+    }
+    if (overlay.present) {
+      map['overlay'] = Variable<bool>(overlay.value);
+    }
     if (isFallback.present) {
       map['is_fallback'] = Variable<bool>(isFallback.value);
     }
@@ -11071,6 +11185,8 @@ class NetworksCompanion extends UpdateCompanion<NetworkRow> {
           ..write('iconFontPackage: $iconFontPackage, ')
           ..write('triggersJson: $triggersJson, ')
           ..write('matchAll: $matchAll, ')
+          ..write('exclusive: $exclusive, ')
+          ..write('overlay: $overlay, ')
           ..write('isFallback: $isFallback, ')
           ..write('bringUpVpn: $bringUpVpn, ')
           ..write('sortOrder: $sortOrder, ')
@@ -32595,6 +32711,8 @@ typedef $$NetworksTableCreateCompanionBuilder =
       Value<String?> iconFontPackage,
       Value<String> triggersJson,
       Value<bool?> matchAll,
+      Value<bool?> exclusive,
+      Value<bool?> overlay,
       Value<bool> isFallback,
       Value<String?> bringUpVpn,
       Value<int> sortOrder,
@@ -32613,6 +32731,8 @@ typedef $$NetworksTableUpdateCompanionBuilder =
       Value<String?> iconFontPackage,
       Value<String> triggersJson,
       Value<bool?> matchAll,
+      Value<bool?> exclusive,
+      Value<bool?> overlay,
       Value<bool> isFallback,
       Value<String?> bringUpVpn,
       Value<int> sortOrder,
@@ -32672,6 +32792,16 @@ class $$NetworksTableFilterComposer
 
   ColumnFilters<bool> get matchAll => $composableBuilder(
     column: $table.matchAll,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get exclusive => $composableBuilder(
+    column: $table.exclusive,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get overlay => $composableBuilder(
+    column: $table.overlay,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -32755,6 +32885,16 @@ class $$NetworksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get exclusive => $composableBuilder(
+    column: $table.exclusive,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get overlay => $composableBuilder(
+    column: $table.overlay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isFallback => $composableBuilder(
     column: $table.isFallback,
     builder: (column) => ColumnOrderings(column),
@@ -32829,6 +32969,12 @@ class $$NetworksTableAnnotationComposer
   GeneratedColumn<bool> get matchAll =>
       $composableBuilder(column: $table.matchAll, builder: (column) => column);
 
+  GeneratedColumn<bool> get exclusive =>
+      $composableBuilder(column: $table.exclusive, builder: (column) => column);
+
+  GeneratedColumn<bool> get overlay =>
+      $composableBuilder(column: $table.overlay, builder: (column) => column);
+
   GeneratedColumn<bool> get isFallback => $composableBuilder(
     column: $table.isFallback,
     builder: (column) => column,
@@ -32889,6 +33035,8 @@ class $$NetworksTableTableManager
                 Value<String?> iconFontPackage = const Value.absent(),
                 Value<String> triggersJson = const Value.absent(),
                 Value<bool?> matchAll = const Value.absent(),
+                Value<bool?> exclusive = const Value.absent(),
+                Value<bool?> overlay = const Value.absent(),
                 Value<bool> isFallback = const Value.absent(),
                 Value<String?> bringUpVpn = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
@@ -32905,6 +33053,8 @@ class $$NetworksTableTableManager
                 iconFontPackage: iconFontPackage,
                 triggersJson: triggersJson,
                 matchAll: matchAll,
+                exclusive: exclusive,
+                overlay: overlay,
                 isFallback: isFallback,
                 bringUpVpn: bringUpVpn,
                 sortOrder: sortOrder,
@@ -32923,6 +33073,8 @@ class $$NetworksTableTableManager
                 Value<String?> iconFontPackage = const Value.absent(),
                 Value<String> triggersJson = const Value.absent(),
                 Value<bool?> matchAll = const Value.absent(),
+                Value<bool?> exclusive = const Value.absent(),
+                Value<bool?> overlay = const Value.absent(),
                 Value<bool> isFallback = const Value.absent(),
                 Value<String?> bringUpVpn = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
@@ -32939,6 +33091,8 @@ class $$NetworksTableTableManager
                 iconFontPackage: iconFontPackage,
                 triggersJson: triggersJson,
                 matchAll: matchAll,
+                exclusive: exclusive,
+                overlay: overlay,
                 isFallback: isFallback,
                 bringUpVpn: bringUpVpn,
                 sortOrder: sortOrder,

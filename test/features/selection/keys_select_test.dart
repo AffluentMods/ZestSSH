@@ -167,10 +167,14 @@ void main() {
     await click(tester, row('k2'));
     expect(selected(), {'k1', 'k2'});
     expect(find.text(l10n.hostBulkActionSelectedCount(2)), findsOneWidget);
-    // A click on a selected one takes it out; the details never opened.
+    // A click on a selected one takes it out; no clicked key's details
+    // opened (a wide window shows the first key's, k1, from the start).
     await click(tester, row('k1'));
     expect(selected(), {'k2'});
-    expect(find.byKey(const ValueKey('keys-inspector-k1')), findsNothing);
+    expect(find.byKey(const ValueKey('keys-inspector-k2')), findsNothing);
+    await click(tester, row('k3'));
+    expect(find.byKey(const ValueKey('keys-inspector-k3')), findsNothing);
+    await click(tester, row('k3'));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(container.read(keySelectionProvider).active, isFalse);

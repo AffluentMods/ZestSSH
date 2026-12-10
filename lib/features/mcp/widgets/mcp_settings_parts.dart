@@ -4,19 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/core/data/os_catalog.dart';
+import 'package:zestssh/core/models/host_icon_limits.dart' show hostIconBytes;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/activity/activity_log.dart' show ActivityActor;
 import 'package:zestssh/features/mcp/mcp_scopes.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart';
 import 'package:zestssh/features/mcp/mcp_tokens.dart';
+import 'package:zestssh/features/mcp/widgets/mcp_app_mark.dart';
 import 'package:zestssh/features/scripting/host_scope.dart';
 import 'package:zestssh/ui/widgets/zest_modal.dart' show ZestModalSize;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/l10n/host_icon_names.dart' show hostIconName;
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/purchase_providers.dart' show AccountPlan, isProProvider;
 import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/ui/screens/connection/widgets/host_icon_picker.dart' show HostIconChoice, showHostIconPicker;
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/screens/purchase/plan_popover.dart' show PlanChip;
+import 'package:zestssh/ui/screens/purchase/pricing_modal.dart' show PricingModal;
 import 'package:zestssh/ui/widgets/redacted_text.dart' show RedactableDisplay;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
@@ -81,6 +89,12 @@ class _McpSurfaceCard extends StatelessWidget {
 /// The person's AI apps (5.0, a token per app): each with the name they gave it, when it last
 /// called, the hosts it may use with Choose hosts, and Remove; then Add an AI app. An app is its
 /// token: nothing here goes by the name an app gives itself.
+///
+/// The free plan has [kMcpFreeApps] AI app, more are Squeezed's (a team seat has the full app). On
+/// the free plan with its app there already, Add an AI app shows a lock and opens the plans; and
+/// where more are kept from a paid plan before, the first works and the others say that they need
+/// Squeezed, each still with its hosts, Read only and Remove (removing the first makes the next one
+/// the free plan's).
 /// Below this width an AI app's card puts its hosts and buttons under its name.
 const double kMcpAppCardNarrow = 520;
 
@@ -93,6 +107,9 @@ class McpAppsList extends ConsumerWidget {
     final read = ref.watch(mcpTokensProvider);
     final apps = read.valueOrNull;
     final scopes = ref.watch(mcpScopesProvider);
+    final squeezed = ref.watch(isProProvider);
+    // The free plan with its AI app there already: one more is Squeezed's.
+    final locked = !squeezed && apps != null && apps.length >= kMcpFreeApps;
     final loc = MaterialLocalizations.of(context);
     final quiet = TextStyle(fontSize: 12, color: AppColors.v3TextSecondary);
     String used(McpAppToken app) {
@@ -149,17 +166,39 @@ class McpAppsList extends ConsumerWidget {
                   // Where the card is narrow (the AI room's dock), the hosts and the buttons go under the name.
                   LayoutBuilder(builder: (context, box) {
                     final narrow = box.maxWidth < kMcpAppCardNarrow;
+                    // Not one the free plan has: refused until Squeezed, said here in words.
+                    final works = mcpAppWorks(app.id, apps ?? const [], everyApp: squeezed);
+                    final title = Text(mcpAppName(l10n, app),
+                        key: ValueKey('mcp-app-${app.id}'),
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.v3TextPrimary),
+                        overflow: TextOverflow.ellipsis);
                     final name = Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(mcpAppName(l10n, app),
-                            key: ValueKey('mcp-app-${app.id}'),
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.v3TextPrimary),
-                            overflow: TextOverflow.ellipsis),
+                        if (works)
+                          title
+                        else
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(child: title),
+                              const SizedBox(width: 8),
+                              const PlanChip(plan: AccountPlan.squeezed),
+                            ],
+                          ),
                         const SizedBox(height: 2),
                         Text(used(app), key: ValueKey('mcp-app-used-${app.id}'), style: quiet),
+                        if (!works) ...[
+                          const SizedBox(height: 2),
+                          Text(l10n.mcpAppNeedsSqueezed,
+                              key: ValueKey('mcp-app-needs-squeezed-${app.id}'),
+                              style: TextStyle(fontSize: 12, color: AppColors.v3Warning)),
+                        ],
                       ],
                     );
+                    // The app's mark: the icon the person chose for it, else its name's.
+                    final mark = ExcludeSemantics(
+                        child: McpAppMark.forToken(app, key: ValueKey('mcp-app-mark-${app.id}'), size: 36));
                     final actions = [
                       Text(mcpScopeWords(l10n, scopes[mcpTokenScopeKey(app.id)] ?? const HostScope.none()),
                           key: ValueKey('mcp-scope-words-${app.id}'), style: quiet),
@@ -178,12 +217,22 @@ class McpAppsList extends ConsumerWidget {
                     if (narrow) {
                       return Padding(
                         padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                        child: Column(
+                        // The mark beside the name; the hosts and the buttons start under the name.
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            name,
-                            const SizedBox(height: 4),
-                            Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+                            mark,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  name,
+                                  const SizedBox(height: 4),
+                                  Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       );
@@ -192,6 +241,8 @@ class McpAppsList extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                       child: Row(
                         children: [
+                          mark,
+                          const SizedBox(width: 12),
                           Expanded(child: name),
                           const SizedBox(width: 12),
                           actions[0],
@@ -202,6 +253,22 @@ class McpAppsList extends ConsumerWidget {
                       ),
                     );
                   }),
+                  // Its icon (5.5), chosen as a host's is: the same picker, the same words.
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: ZestTokens.borderSubtle)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                      child: McpAppIconField(
+                        key: ValueKey('mcp-app-icon-${app.id}'),
+                        changeKey: ValueKey('mcp-app-icon-change-${app.id}'),
+                        iconId: app.iconId,
+                        customIcon: app.customIcon,
+                        onChange: () => _changeIcon(context, ref, app),
+                      ),
+                    ),
+                  ),
                   // Read only (5.1.0): offered only the tools that change nothing; the others refused.
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -254,15 +321,27 @@ class McpAppsList extends ConsumerWidget {
         SizedBox(height: (apps != null && apps.isNotEmpty) ? 2 : 10),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: ZestButton(
-            key: const ValueKey('mcp-app-add'),
-            label: l10n.mcpAppAdd,
-            icon: LucideIcons.plus,
-            size: ZestButtonSize.medium,
-            variant: ZestButtonVariant.secondary,
-            onPressed: apps == null ? null : () => showMcpAddAppDialog(context, ref),
+          child: Tooltip(
+            message: locked ? l10n.mcpAppsSqueezed : '',
+            child: ZestButton(
+              key: const ValueKey('mcp-app-add'),
+              label: l10n.mcpAppAdd,
+              icon: locked ? LucideIcons.lock : LucideIcons.plus,
+              size: ZestButtonSize.medium,
+              variant: ZestButtonVariant.secondary,
+              onPressed: apps == null
+                  ? null
+                  : locked
+                      ? () => PricingModal.show(context)
+                      : () => showMcpAddAppDialog(context, ref),
+            ),
           ),
         ),
+        if (locked)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(l10n.mcpAppsSqueezed, key: const ValueKey('mcp-apps-squeezed'), style: quiet),
+          ),
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(l10n.mcpAppsNote, key: const ValueKey('mcp-apps-note'), style: quiet),
@@ -301,6 +380,96 @@ Future<void> _setReadOnly(BuildContext context, WidgetRef ref, McpAppToken app, 
   }
 }
 
+/// The icon picker of a host's, opened for an AI app the person calls [label] (5.5): the AI apps'
+/// marks first, a picture of one's own, Auto for the mark [label] gives. Null where it was closed
+/// without a choice.
+Future<HostIconChoice?> showMcpAppIconPicker(
+  BuildContext context, {
+  required String label,
+  String? iconId,
+  String? customIcon,
+}) =>
+    showHostIconPicker(
+      context,
+      currentIconId: iconId,
+      currentCustomIcon: customIcon,
+      forAiApp: true,
+      preview: (id, picture) => McpAppMark(
+        key: const ValueKey('mcp-app-icon-preview'),
+        markId: aiAppMarkIdForLabel(label),
+        initials: aiAppInitials(label),
+        iconId: id,
+        customIcon: picture,
+        size: 40,
+      ),
+    );
+
+Future<void> _changeIcon(BuildContext context, WidgetRef ref, McpAppToken app) async {
+  final l10n = AppLocalizations.of(context)!;
+  final choice = await showMcpAppIconPicker(context, label: app.label, iconId: app.iconId, customIcon: app.customIcon);
+  if (choice == null || !context.mounted) return;
+  try {
+    await ref.read(mcpTokensProvider.notifier).setIcon(app.id, iconId: choice.iconId, customIcon: choice.customIcon);
+  } catch (e) {
+    if (context.mounted) _notKept(context, l10n, e);
+  }
+}
+
+/// An AI app's Icon, as a host's editor has it: what it is (Auto, the icon's name, Custom image)
+/// and Change, which opens the picker ([onChange]). [preview]: the mark drawn before it, where
+/// nothing else on screen shows it (Add an AI app).
+class McpAppIconField extends StatelessWidget {
+  const McpAppIconField({
+    super.key,
+    required this.iconId,
+    required this.customIcon,
+    required this.onChange,
+    this.changeKey,
+    this.preview,
+  });
+
+  final String? iconId;
+  final String? customIcon;
+  final VoidCallback onChange;
+  final Key? changeKey;
+  final Widget? preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final value = hostIconBytes(customIcon) != null
+        ? l10n.hostIconCustomSubtitle
+        : OsCatalog.has(iconId)
+            ? hostIconName(OsCatalog.get(iconId), l10n)
+            : l10n.phoneUiFormIconAuto;
+    return Row(
+      children: [
+        if (preview != null) ...[ExcludeSemantics(child: preview!), const SizedBox(width: 12)],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.hostIconLabel, style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary)),
+              const SizedBox(height: 2),
+              Text(value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: AppColors.v3TextSecondary)),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton(
+          key: changeKey,
+          onPressed: onChange,
+          child: Text(l10n.hostIconChange),
+        ),
+      ],
+    );
+  }
+}
+
 /// The keychain did not take a change to the AI apps: nothing was changed, and the person is told.
 void _notKept(BuildContext context, AppLocalizations l10n, Object error) {
   AppLogger.warning('MCP: the AI apps were not kept (${errorKind(error)})');
@@ -313,6 +482,8 @@ void _notKept(BuildContext context, AppLocalizations l10n, Object error) {
 Future<void> showMcpAddAppDialog(BuildContext context, WidgetRef ref) async {
   final l10n = AppLocalizations.of(context)!;
   var typed = '';
+  // The icon chosen for it as it is added, if any (5.5).
+  HostIconChoice? icon;
   void submit() {
     final label = cleanMcpTokenLabel(typed);
     if (label.isNotEmpty) Navigator.of(context, rootNavigator: true).pop(label);
@@ -324,7 +495,7 @@ Future<void> showMcpAddAppDialog(BuildContext context, WidgetRef ref) async {
     tone: ZestDialogTone.neutral,
     icon: LucideIcons.bot,
     title: l10n.mcpAppAdd,
-    body: _McpAppNameField(onChanged: (v) => typed = v, onSubmit: submit),
+    body: _McpAppNameField(onChanged: (v) => typed = v, onSubmit: submit, onIcon: (v) => icon = v),
     onSubmit: submit,
     primaryAction: (label: l10n.mcpAppAdd, onPressed: submit, icon: LucideIcons.plus),
     secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context, rootNavigator: true).pop()),
@@ -332,7 +503,13 @@ Future<void> showMcpAddAppDialog(BuildContext context, WidgetRef ref) async {
   if (label == null) return;
   final ({McpAppToken app, String token})? made;
   try {
-    made = await ref.read(mcpTokensProvider.notifier).add(label);
+    made = await ref
+        .read(mcpTokensProvider.notifier)
+        .add(label, iconId: icon?.iconId, customIcon: icon?.customIcon);
+  } on McpAppsNeedSqueezed {
+    // The plan ended while the dialog was open: nothing was added, and the plans say why.
+    if (context.mounted) PricingModal.show(context);
+    return;
   } catch (e) {
     if (context.mounted) _notKept(context, l10n, e);
     return;
@@ -390,10 +567,13 @@ Future<void> showMcpAddAppDialog(BuildContext context, WidgetRef ref) async {
 /// The name field of Add an AI app, which keeps its own controller (the dialog is still drawn as it
 /// closes).
 class _McpAppNameField extends StatefulWidget {
-  const _McpAppNameField({required this.onChanged, required this.onSubmit});
+  const _McpAppNameField({required this.onChanged, required this.onSubmit, required this.onIcon});
 
   final ValueChanged<String> onChanged;
   final VoidCallback onSubmit;
+
+  /// The icon chosen for the app, each time it changes.
+  final ValueChanged<HostIconChoice> onIcon;
 
   @override
   State<_McpAppNameField> createState() => _McpAppNameFieldState();
@@ -401,11 +581,23 @@ class _McpAppNameField extends StatefulWidget {
 
 class _McpAppNameFieldState extends State<_McpAppNameField> {
   final _name = TextEditingController();
+  String? _iconId;
+  String? _customIcon;
 
   @override
   void dispose() {
     _name.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickIcon() async {
+    final choice = await showMcpAppIconPicker(context, label: _name.text, iconId: _iconId, customIcon: _customIcon);
+    if (choice == null || !mounted) return;
+    setState(() {
+      _iconId = choice.iconId;
+      _customIcon = choice.customIcon;
+    });
+    widget.onIcon(choice);
   }
 
   @override
@@ -422,8 +614,27 @@ class _McpAppNameFieldState extends State<_McpAppNameField> {
           controller: _name,
           label: l10n.mcpAppNameLabel,
           maxLength: kMcpTokenLabelMax,
-          onChanged: widget.onChanged,
+          onChanged: (v) {
+            // (The mark beside Icon follows the name as it is typed.)
+            setState(() {});
+            widget.onChanged(v);
+          },
           onSubmit: widget.onSubmit,
+        ),
+        const SizedBox(height: 8),
+        McpAppIconField(
+          key: const ValueKey('mcp-app-add-icon'),
+          changeKey: const ValueKey('mcp-app-add-icon-change'),
+          iconId: _iconId,
+          customIcon: _customIcon,
+          onChange: _pickIcon,
+          preview: McpAppMark(
+            markId: aiAppMarkIdForLabel(_name.text),
+            initials: aiAppInitials(_name.text),
+            iconId: _iconId,
+            customIcon: _customIcon,
+            size: 36,
+          ),
         ),
       ],
     );

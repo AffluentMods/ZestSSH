@@ -104,6 +104,8 @@ void main() {
       sharedPreferencesProvider.overrideWithValue(prefs),
       databaseProvider.overrideWithValue(db),
       treeDatabaseProvider.overrideWithValue(db),
+      activeNetworkMatchesProvider
+          .overrideWith((ref) => Stream.value([NetworkMatch(network: fallback, reason: const AlwaysTrigger())])),
       detectedNetworkMatchProvider.overrideWith(
         (ref) => Stream.value(NetworkMatch(network: fallback, reason: const AlwaysTrigger())),
       ),

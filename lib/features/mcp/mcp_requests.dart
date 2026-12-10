@@ -16,13 +16,17 @@ import 'package:zestssh/utils/type_name.dart';
 
 /// A question for the person, answered once with yes or no.
 sealed class McpRequest {
-  McpRequest({required this.caller, required this.hostName});
+  McpRequest({required this.caller, required this.hostName, this.connectionId});
 
   /// The AI app: its token, the person's label for it and what it named itself.
   final McpCaller caller;
 
   /// The host the question is about, as the host list shows it.
   final String hostName;
+
+  /// That host's id, where the question is about one host of the person's list: its question
+  /// draws the host's own icon beside its name (5.5). Null: its name alone.
+  final String? connectionId;
 
   final _answer = Completer<bool>();
 
@@ -41,20 +45,26 @@ sealed class McpRequest {
 /// until ZestSSH locks, AI apps are turned off or that app is removed. A
 /// session already open is not asked about.
 class McpOpenRequest extends McpRequest {
-  McpOpenRequest({required super.caller, required super.hostName});
+  McpOpenRequest({required super.caller, required super.hostName, super.connectionId});
 }
 
 /// May the AI app read what this session's terminal shows, while it stays
 /// open? Asked once for each session.
 class McpReadRequest extends McpRequest {
-  McpReadRequest({required super.caller, required super.hostName});
+  McpReadRequest({required super.caller, required super.hostName, super.connectionId});
 }
 
 /// May the AI app type [command] into this session's terminal and read what
 /// it prints? Asked for every command. [dangers] say what the dangerous
 /// command check found in it (empty: nothing).
 class McpRunRequest extends McpRequest {
-  McpRunRequest({required super.caller, required super.hostName, required this.command, this.dangers = const []});
+  McpRunRequest({
+    required super.caller,
+    required super.hostName,
+    required this.command,
+    this.dangers = const [],
+    super.connectionId,
+  });
 
   final String command;
   final List<String> dangers;

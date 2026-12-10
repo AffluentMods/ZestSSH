@@ -22,8 +22,9 @@ void main() {
   /// as written.
   const asWritten = {'vps', 'nvme', 'cpu', 'gpu', 'ups', 'tv', 'vpn', 'dns', 'cdn', 'hpc', 'api', 'cms', 'wifi', 'ethernet'};
 
-  /// The icons named by a word (a brand's icon is of the category of systems).
-  bool isWord(OsDescriptor d) => d.category != HostIconCategory.os && !asWritten.contains(d.id);
+  /// The icons named by a word (a brand's icon is of the category of systems, or of the AI apps').
+  bool isWord(OsDescriptor d) =>
+      d.category != HostIconCategory.os && d.category != HostIconCategory.aiApps && !asWritten.contains(d.id);
 
   test("every icon has a name in every language: a thing's in that language, a brand's as it is written", () {
     for (final d in OsCatalog.pickable) {

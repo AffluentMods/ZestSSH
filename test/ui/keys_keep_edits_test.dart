@@ -211,7 +211,8 @@ void main() {
     'over it, unsaved; Cancel and Discard leave nothing kept',
     (tester) async {
       final (container, pageShown) = await open(tester);
-      await tester.tap(find.text('Cluster nodes'));
+      // Its row (the details beside the list show its name too).
+      await tester.tap(find.text('Cluster nodes').first);
       await settle(tester);
       await tester.tap(find.byKey(const ValueKey('keys-inspector-edit')));
       await settle(tester);

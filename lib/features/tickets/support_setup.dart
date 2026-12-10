@@ -461,6 +461,7 @@ const Set<String> kSetupNeverKeys = {
   'acked_policy_version', 'ios_port_forward_intro_shown', 'onboarding_complete', 'pins_migrated_to_db',
   'tmux_intro_seen', 'screen_hints_seen', 'update_dismissed_version', 'update_pill_hidden_on', 'sync_turn_on_asked',
   'app_lock_offered', 'passkey_offered', 'recovery_proof_ask_dismissed', 'review_first_seen', 'review_good_sessions',
+  'session_notification_asked',
   'review_asked_version', 'report_vote_device_votes', 'mac_keychain_told_build', 'store_handover_remove_tried',
   'store_handover_older_told',
   // What the app keeps for its own work.

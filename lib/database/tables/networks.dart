@@ -43,6 +43,20 @@ class Networks extends Table {
   /// AND to OR so the change travels in personal sync. Nullable and additive.
   BoolColumn get matchAll => boolean().nullable()();
 
+  /// Whether this network is the only one in use while it matches (a VPN that
+  /// takes all traffic). NULL on networks created before schema v69 (reads as
+  /// false) and left out of sync/team records while null. Set to false when
+  /// switched back off so the change travels in personal sync. Nullable and
+  /// additive.
+  BoolColumn get exclusive => boolean().nullable()();
+
+  /// Whether this network stays in use beside one that is [exclusive] (an
+  /// overlay that keeps working through a full-tunnel VPN). NULL on networks
+  /// created before schema v69 (reads as false) and left out of sync/team
+  /// records while null. Set to false when switched back off so the change
+  /// travels in personal sync. Nullable and additive.
+  BoolColumn get overlay => boolean().nullable()();
+
   /// True only for the single system Default network.
   BoolColumn get isFallback => boolean().withDefault(const Constant(false))();
 

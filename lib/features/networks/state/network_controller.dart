@@ -364,6 +364,12 @@ class NetworkEditController extends ChangeNotifier {
   IconData icon = defaultNetworkIcon;
   final List<TriggerDraft> triggers = [];
   bool matchAll = false;
+
+  /// "Only this network while it's on" ([Network.exclusive]).
+  bool exclusive = false;
+
+  /// "Keeps working through a full-tunnel VPN" ([Network.overlay]).
+  bool overlay = false;
   String? bringUpVpn;
   final List<HostOverrideDraft> overrides = [];
 
@@ -406,6 +412,8 @@ class NetworkEditController extends ChangeNotifier {
       ..clear()
       ..addAll(_editableDrafts(network?.triggers ?? const []));
     matchAll = network?.matchAll ?? false;
+    exclusive = network?.exclusive ?? false;
+    overlay = network?.overlay ?? false;
     bringUpVpn = network?.bringUpVpn;
     overrides
       ..clear()
@@ -523,6 +531,18 @@ class NetworkEditController extends ChangeNotifier {
   void setMatchAll(bool value) {
     if (matchAll == value) return;
     matchAll = value;
+    markDirty();
+  }
+
+  void setExclusive(bool value) {
+    if (exclusive == value) return;
+    exclusive = value;
+    markDirty();
+  }
+
+  void setOverlay(bool value) {
+    if (overlay == value) return;
+    overlay = value;
     markDirty();
   }
 
@@ -664,6 +684,8 @@ class NetworkEditController extends ChangeNotifier {
           ? const [AlwaysTrigger()]
           : triggers.map((d) => d.toTrigger()).toList(growable: false),
       matchAll: fallback ? false : matchAll,
+      exclusive: fallback ? false : exclusive,
+      overlay: fallback ? false : overlay,
       isFallback: fallback,
       bringUpVpn: bringUpVpn,
     );

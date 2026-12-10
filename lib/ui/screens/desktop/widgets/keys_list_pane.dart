@@ -65,13 +65,21 @@ class KeysListPane extends ConsumerWidget {
   const KeysListPane({
     super.key,
     required this.selectedId,
+    this.openId,
     required this.onSelect,
     required this.onNew,
     this.onRowMenu,
     this.beforeChange,
     this.onImportKey,
     this.takesKeyDrops = false,
+    this.listForm = false,
   });
+
+  /// The list stands beside a key's details (a wide window): each key on two
+  /// lines (its name and tag, its fingerprint or where its secret is under
+  /// them, its hosts at the end), with no column heads; when it was last used
+  /// and added are in the details. Else the table with its columns.
+  final bool listForm;
 
   /// The page with nothing saved, Import a key file: the key setup's Import
   /// in the new key's editor (4.0). Null: the editor as New key's Import or
@@ -91,6 +99,11 @@ class KeysListPane extends ConsumerWidget {
 
   /// Currently-open identity id, for row highlight.
   final String? selectedId;
+
+  /// The key the person opened, which a Ctrl-click that starts selecting
+  /// takes in with the one clicked; null where none was (a wide window shows
+  /// a key's details by itself, which is no choice of theirs).
+  final String? openId;
 
   /// Select an identity row.
   final ValueChanged<String> onSelect;
@@ -119,7 +132,7 @@ class KeysListPane extends ConsumerWidget {
     // A click on a row: a selection click where it is one (Ctrl or Cmd,
     // Shift, or any click while selecting), else it opens the key's details.
     void tap(String id) {
-      if (!itemSelectionClick(ref, TransferKinds.key, id, openId: selectedId)) onSelect(id);
+      if (!itemSelectionClick(ref, TransferKinds.key, id, openId: openId)) onSelect(id);
     }
 
     final list = Container(
@@ -130,6 +143,7 @@ class KeysListPane extends ConsumerWidget {
           ZestPageBand(
             child: _PageLine(
               onNew: onNew,
+              listForm: listForm,
               all: all,
               usageCounts: usageCounts,
               duplicateCount: duplicateIds.length,
@@ -189,6 +203,7 @@ class KeysListPane extends ConsumerWidget {
                   filterActive: activeFilter != KeysSummaryFilter.all,
                   selecting: selection.active,
                   checked: selection.selected,
+                  listForm: listForm,
                 );
               },
               ),
@@ -251,7 +266,11 @@ class _PageLine extends StatelessWidget {
     required this.activeFilter,
     required this.onSelectFilter,
     this.inSystemAgent = const {},
+    this.listForm = false,
   });
+
+  /// The list stands beside a key's details ([KeysListPane.listForm]).
+  final bool listForm;
 
   final ValueChanged<AuthMethod> onNew;
   final List<Identity> all;
@@ -307,8 +326,37 @@ class _PageLine extends StatelessWidget {
           ],
         );
         // On a narrow list the filters go under the line rather than squeeze
-        // the filter box.
+        // the filter box; beside a key's details the filter box goes under
+        // it with them, where it has room to be read (beside the title and
+        // the buttons it was cut to "Schlüssel ..." in German).
         if (filters == null) return head;
+        if (listForm) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(child: title),
+                  const SizedBox(width: 16),
+                  _NewIdentityMenu(onNew: onNew),
+                  if (all.isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    const ItemSelectToggle(kind: TransferKinds.key),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Expanded(child: _FilterField()),
+                  const SizedBox(width: 12),
+                  filters,
+                ],
+              ),
+            ],
+          );
+        }
         if (box.maxWidth < 720) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -749,12 +797,16 @@ class _Table extends StatelessWidget {
     this.onRowMenu,
     this.selecting = false,
     this.checked = const {},
+    this.listForm = false,
   });
 
   /// The keys are being selected (3.4): each row has its box, and the heads
   /// the box over them; [checked] are the selected ones.
   final bool selecting;
   final Set<String> checked;
+
+  /// Each key on two lines with no column heads ([KeysListPane.listForm]).
+  final bool listForm;
 
   final void Function(Identity identity, Offset position)? onRowMenu;
   final List<Identity> identities;
@@ -798,8 +850,12 @@ class _Table extends StatelessWidget {
           // Room for the selection's bar under the last row while selecting.
           padding: EdgeInsets.fromLTRB(24, 14, 24, selecting ? 140 : 28),
           children: [
-            _ColumnHeads(selecting: selecting),
-            const SizedBox(height: 14),
+            // The list form has no columns to head: only the selection's box
+            // and count while selecting.
+            if (!listForm || selecting) ...[
+              _ColumnHeads(selecting: selecting, listForm: listForm),
+              const SizedBox(height: 14),
+            ],
             ..._section(
               key: 'ssh',
               label: l10n.zestKeysSectionSshKeys,
@@ -870,6 +926,7 @@ class _Table extends StatelessWidget {
       usedBy: usageCounts[id.id] ?? 0,
       lastUsedAt: lastUsed[id.id],
       isDuplicate: duplicateIds.contains(id.id),
+      listForm: listForm,
     );
     final menu = onRowMenu;
     if (menu == null) return row;
@@ -899,16 +956,25 @@ const int _kNameFlex = 5;
 const int _kFingerprintFlex = 4;
 
 class _ColumnHeads extends StatelessWidget {
-  const _ColumnHeads({this.selecting = false});
+  const _ColumnHeads({this.selecting = false, this.listForm = false});
 
   /// While the keys are selected: the box over the rows' boxes, how many are
   /// selected and Clear selection, where NAME stands (3.4).
   final bool selecting;
 
+  /// The list form: the selection's head alone, over the rows' boxes.
+  final bool listForm;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final c = _ColumnsScope.of(context);
+    if (listForm) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: _kRowPadX + 1),
+        child: Align(alignment: AlignmentDirectional.centerStart, child: ItemSelectionHead(kind: TransferKinds.key)),
+      );
+    }
     Widget head(String text) => Text(
           text.toUpperCase(),
           maxLines: 1,
@@ -1001,7 +1067,11 @@ class _KeyRow extends ConsumerStatefulWidget {
     required this.lastUsedAt,
     required this.isDuplicate,
     this.selecting = false,
+    this.listForm = false,
   });
+
+  /// On two lines, with its hosts at the end ([KeysListPane.listForm]).
+  final bool listForm;
 
   final Identity identity;
 
@@ -1039,8 +1109,8 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
     final cellStyle = _kCell.copyWith(color: ZestTokens.textSecondary);
     final dimStyle = _kCell.copyWith(color: ZestTokens.textTertiary);
 
-    final name = Row(
-      children: [
+    // Its box while selecting, and its icon.
+    final leading = <Widget>[
         if (widget.selecting) ...[
           SelectBox(key: ValueKey('key-row-box-${id.id}'), checked: selected, size: 16),
           const SizedBox(width: 10),
@@ -1061,6 +1131,11 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
           ),
         ),
         const SizedBox(width: _kLeadingGap),
+    ];
+    // Its name, and its tag (or user), marks after it; the tag at most half
+    // the room, cut where the row has no room for it whole (a narrow window
+    // in German at 1.3 times the text ran it over).
+    Widget title() => LayoutBuilder(builder: (context, box) => Row(children: [
         Flexible(
           child: RedactedText(
             Redactable.keyName(id.label),
@@ -1071,7 +1146,7 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
         ),
         const SizedBox(width: 8),
         if (tag != null)
-          _Tag(label: tag)
+          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth / 2), child: _Tag(label: tag))
         else if (id.username.isNotEmpty)
           Flexible(
             child: RedactedText(
@@ -1092,8 +1167,8 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
             child: Icon(LucideIcons.shield, size: 13, color: ZestTokens.brandInk),
           ),
         ],
-      ],
-    );
+    ]));
+    final name = Row(children: [...leading, Expanded(child: title())]);
 
     final fpStyle = TextStyle(fontSize: 12, fontFamily: 'JetBrainsMono', color: ZestTokens.textSecondary);
     final Widget fingerprint = where != null
@@ -1115,6 +1190,45 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
               style: fpStyle,
             );
           });
+
+    // The list form (beside a key's details): the name and its tag, under
+    // them its fingerprint (cut in its middle, whole in its tooltip and the
+    // details) or where its secret is, and its hosts at the end. When it was
+    // last used and added are in the details.
+    Widget listBody() => Row(
+          children: [
+            ...leading,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  title(),
+                  const SizedBox(height: 3),
+                  if (where != null || fp.isEmpty)
+                    fingerprint
+                  else
+                    Tooltip(
+                      message: recording ? Redactor.fingerprint(fp) : fp,
+                      excludeFromSemantics: true,
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: fingerprint,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Tooltip(
+              message: l10n.zestKeysMetricUsedBy(widget.usedBy),
+              excludeFromSemantics: true,
+              waitDuration: const Duration(milliseconds: 400),
+              child: Text(l10n.keysUiHosts(widget.usedBy),
+                  key: ValueKey('keys-row-used-by-${id.id}'),
+                  maxLines: 1,
+                  style: widget.usedBy == 0 ? dimStyle : cellStyle),
+            ),
+          ],
+        );
 
     // One stop to a screen reader, its cells read as one sentence ("Ops
     // laptop, ED25519, SHA256:..., 15 hosts, 2 hours ago, 1 Sep"), a button,
@@ -1148,7 +1262,7 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
                   color: _focusRing ? ZestTokens.brand : (selected ? ZestTokens.brandBorder : ZestTokens.borderSubtle),
                   width: _focusRing ? 2 : 1),
             ),
-            child: Row(
+            child: widget.listForm ? listBody() : Row(
               children: [
                 Expanded(flex: _kNameFlex, child: Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: name)),
                 if (c.fingerprint)

@@ -15,6 +15,7 @@ import '../../../ui/widgets/recording_reveal_gate.dart';
 import '../../../ui/widgets/redacted_text.dart';
 import '../../../ui/widgets/zest_color_picker.dart';
 import '../../../ui/widgets/zest_field.dart';
+import '../../../ui/widgets/zest_switch.dart';
 import '../data/network_icon_catalog.dart';
 import '../state/network_controller.dart';
 import 'network_rule_words.dart';
@@ -455,6 +456,84 @@ class NetworkMatchModeToggle extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The two switches on how a network stands beside the others that match at
+/// the same time: "Only this network while it's on" ([exclusive], a VPN that
+/// takes all traffic) and "Keeps working through a full-tunnel VPN"
+/// ([overlay], Tailscale), each with one line under it. Reused by the
+/// Simple, Advanced and mobile network editors; never shown for the Default
+/// network, which is in use only where nothing else matches.
+class NetworkAmongOthersSwitches extends StatelessWidget {
+  const NetworkAmongOthersSwitches({
+    super.key,
+    required this.exclusive,
+    required this.overlay,
+    required this.onExclusiveChanged,
+    required this.onOverlayChanged,
+  });
+
+  final bool exclusive;
+  final bool overlay;
+  final ValueChanged<bool> onExclusiveChanged;
+  final ValueChanged<bool> onOverlayChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    Widget row({
+      required Key key,
+      required String title,
+      required String help,
+      required bool value,
+      required ValueChanged<bool> onChanged,
+    }) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w500, color: ZestTokens.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(help, style: TextStyle(fontSize: 12, height: 1.4, color: ZestTokens.textTertiary)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          ZestSwitch(key: key, value: value, onChanged: onChanged, semanticLabel: title),
+        ],
+      );
+    }
+
+    return Column(
+      key: const ValueKey('network-among-others'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        row(
+          key: const ValueKey('network-exclusive-switch'),
+          title: l10n.netEdExclusive,
+          help: l10n.netEdExclusiveHelp,
+          value: exclusive,
+          onChanged: onExclusiveChanged,
+        ),
+        const SizedBox(height: 12),
+        row(
+          key: const ValueKey('network-overlay-switch'),
+          title: l10n.netEdOverlay,
+          help: l10n.netEdOverlayHelp,
+          value: overlay,
+          onChanged: onOverlayChanged,
+        ),
+      ],
     );
   }
 }

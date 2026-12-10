@@ -40,9 +40,12 @@ class _Plan extends StateNotifier<bool> implements ProStatusNotifier {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
-  test('without Squeezed it does not run, the switch on or not', () async {
+  test('on the free plan it runs, off until its switch is on as on any plan', () async {
+    final free = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = free.port;
+    await free.close();
     FlutterSecureStorage.setMockInitialValues({});
-    SharedPreferences.setMockInitialValues({'mcp_enabled': true, 'mcp_port': 1});
+    SharedPreferences.setMockInitialValues({'mcp_port': port});
     final prefs = await SharedPreferences.getInstance();
     final tree = AppDatabase.forTesting(NativeDatabase.memory());
     final container = ProviderContainer(overrides: [
@@ -55,9 +58,137 @@ void main() {
     });
     container.read(databaseSessionProvider.notifier).seed(tree);
     final sub = container.listen(mcpServerProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
     await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(container.read(mcpServerProvider), isA<McpOff>(), reason: 'the switch is off');
+    await container.read(mcpEnabledProvider.notifier).set(true);
+    for (var i = 0; i < 100 && container.read(mcpServerProvider) is! McpListening; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(container.read(mcpServerProvider), isA<McpListening>());
+    await container.read(mcpEnabledProvider.notifier).set(false);
     expect(container.read(mcpServerProvider), isA<McpOff>());
-    sub.close();
+  });
+
+  test('the free plan has one AI app: the first app\'s tool call is answered, the second app is refused with why and '
+      'nothing of it is asked, run or noted; the plan starting or ending counts from the next request with no '
+      'restart, and ending takes back the question of an app it no longer has; with the first removed the second is '
+      'the free plan\'s', () async {
+    final free = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = free.port;
+    await free.close();
+    L10nGlobal.update(lookupAppLocalizations(const Locale('en')));
+    // Two AI apps kept from a paid plan that ended, each with every host.
+    const tokenA = 'zmcp_first-app', tokenB = 'zmcp_second-app';
+    FlutterSecureStorage.setMockInitialValues({
+      kMcpTokensKey: keptTokens([appToken(kTokenA, tokenA), appToken(kTokenB, tokenB, label: 'Cursor')]),
+    });
+    SharedPreferences.setMockInitialValues({
+      'mcp_port': port,
+      'mcp_enabled': true,
+      kMcpScopesKey: '{"${mcpTokenScopeKey(kTokenA)}":{"kind":"all"},"${mcpTokenScopeKey(kTokenB)}":{"kind":"all"}}',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final tree = AppDatabase.forTesting(NativeDatabase.memory());
+    late _Plan plan;
+    final container = ProviderContainer(overrides: [
+      currentUserProvider.overrideWithValue(const UserProfile(uid: 'uid-me', email: 'me@example.com')),
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      isProProvider.overrideWith((ref) => plan = _Plan(false)),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await tree.close();
+    });
+    container.read(databaseSessionProvider.notifier).seed(tree);
+    container.read(isAppLockedProvider.notifier).state = false;
+    final at = DateTime(2026, 11, 1);
+    await tree.into(tree.connections).insert(
+        ConnectionsCompanion.insert(id: 'h1', label: 'web-01', host: '10.50.0.1', createdAt: at, updatedAt: at));
+    final sub = container.listen(mcpServerProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    for (var i = 0; i < 100 && container.read(mcpServerProvider) is! McpListening; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(container.read(mcpServerProvider), isA<McpListening>(), reason: 'it runs on the free plan');
+    final states = <McpStatus>[];
+    final watching = container.listen(mcpServerProvider, (_, s) => states.add(s));
+    addTearDown(watching.close);
+    McpRequest? question;
+    final questions = container.listen<McpRequest?>(mcpRequestProvider, (_, r) => question = r ?? question);
+    addTearDown(questions.close);
+
+    /// A call of the tool [tool] with [token]: the status and the answer's text.
+    Future<String> call(String token, String tool, [Map<String, Object?> arguments = const {}]) async {
+      final client = HttpClient();
+      try {
+        final req = await client.postUrl(Uri.parse(mcpUrl(port)));
+        req.headers
+          ..set('authorization', 'Bearer $token')
+          ..contentType = ContentType.json;
+        req.write(jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 7,
+          'method': 'tools/call',
+          'params': {'name': tool, 'arguments': arguments},
+        }));
+        final res = await req.close();
+        return '${res.statusCode} ${await res.transform(utf8.decoder).join()}';
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    Future<int> noted() async => (await tree.select(tree.automationHistory).get()).length;
+
+    // The first app: a tool call, end to end.
+    final listed = await call(tokenA, 'list_hosts');
+    expect(listed, allOf(startsWith('200 '), contains('web-01'), isNot(contains('"isError":true'))));
+
+    // The second: refused as an app the free plan does not have, and nothing of it is done.
+    final notedBefore = await noted();
+    final refused = await call(tokenB, 'open_session', {'host_id': 'h1'});
+    expect(refused, startsWith('403 '));
+    expect(refused, contains('free ZestSSH plan has one AI app'));
+    expect(refused, contains('Nothing was done'));
+    expect(refused, isNot(contains('Claude Code')), reason: 'the free app is not named to the caller');
+    expect(refused, isNot(contains('web-01')));
+    expect((await call(tokenB, 'list_hosts')), startsWith('403 '));
+    expect(question, isNull, reason: 'nothing was asked');
+    expect(container.read(activeSessionsProvider), isEmpty);
+    expect(await noted(), notedBefore, reason: 'noted like a request with a wrong token: not at all');
+    final apps = container.read(mcpTokensProvider).value!;
+    expect(apps.last.lastUsedAt, isNull, reason: 'a refused request used no token');
+
+    // Squeezed starts: the second app is served at its next request.
+    plan.state = true;
+    expect(await call(tokenB, 'list_hosts'), allOf(startsWith('200 '), contains('web-01')));
+
+    // Its question is on screen when the plan ends: taken back, its call ends with nothing done, and
+    // it is refused again; the first app goes on.
+    final waiting = call(tokenB, 'open_session', {'host_id': 'h1'});
+    for (var i = 0; i < 100 && question == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(question, isA<McpOpenRequest>());
+    expect(question!.caller.tokenId, kTokenB);
+    expect(question!.isOpen, isTrue);
+    plan.state = false;
+    final answered = await waiting.timeout(const Duration(seconds: 10));
+    expect(question!.isOpen, isFalse, reason: 'taken back: nothing is left to allow');
+    expect(answered, allOf(startsWith('200 '), contains('"isError":true')));
+    expect(container.read(activeSessionsProvider), isEmpty);
+    expect(await call(tokenB, 'list_hosts'), startsWith('403 '));
+    expect(await call(tokenA, 'list_hosts'), startsWith('200 '));
+
+    // The first app removed: the second is the oldest, so the free plan's.
+    await container.read(mcpTokensProvider.notifier).remove(kTokenA);
+    expect(await call(tokenA, 'list_hosts'), startsWith('401 '));
+    expect(await call(tokenB, 'list_hosts'), allOf(startsWith('200 '), contains('web-01')));
+    await expectLater(container.read(mcpTokensProvider.notifier).add('Codex'), throwsA(isA<McpAppsNeedSqueezed>()));
+
+    expect(states, isEmpty, reason: 'the plan changing and an app removed never restarted the server');
+    expect(container.read(mcpServerProvider), isA<McpListening>());
   });
 
   test('with AI apps off no token is made or kept', () async {
