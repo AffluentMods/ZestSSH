@@ -41,6 +41,18 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "5.5.3",
+    date: "December 2026",
+    tag: "Fixes for Azure AI and sign-in",
+    sections: [
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("ZestSSH AI with Azure OpenAI: a reasoning model such as gpt-6.2-sol now answers. ZestSSH asks it through Azure's Responses API, the one Azure runs its tools in, instead of ending with ZS-1972. Other services are asked as before"),
+        ChangelogNote("Windows: clicking or dragging on the sign-in code in the Check your browser window no longer closes ZestSSH. You can select the code and copy it"),
+        ChangelogNote("Crash reports kept on this PC now say how long ZestSSH had been running: the first report of a run said 0"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.5.2",
     date: "December 2026",
     tag: "Fixes across the app",

@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/services/browser_sign_in_code.dart';
 import 'package:zestssh/services/desktop_auth_server.dart';
@@ -114,6 +117,69 @@ void main() {
       expect(find.text(l10n.signInBrowserTitle), findsOneWidget);
       expect(find.byKey(codeKey), findsNothing);
       expect(find.text(l10n.signInBrowserCode), findsNothing);
+    });
+  });
+
+  // 5.5.2+339 on Windows: the app closed the moment someone clicked the code.
+  // The popup sits in MaterialApp.router's builder, above the Navigator and its
+  // Overlay, so the code's SelectableText found no Overlay for its selection
+  // (a TypeError at Overlay.of in a release build). The popup brings its own.
+  group('the code where the popup sits above the Navigator, as app.dart mounts it', () {
+    const codeKey = ValueKey('browser-sign-in-code');
+    final withCode = Uri.parse(
+        'https://zestssh.com/auth?platform=desktop&state=s&code=1&challenge=0123456789abcdef0123456789abcdef01234567');
+
+    Future<void> pumpAsApp(WidgetTester tester) async {
+      final router = GoRouter(routes: [
+        GoRoute(path: '/', builder: (context, state) => const Scaffold(body: Text('the app'))),
+      ]);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        routerConfig: router,
+        // Above child (the Navigator), as app.dart does: nothing of the app's
+        // Overlay is over the popup.
+        builder: (context, child) => BrowserSignInPopup(onCancel: () {}, child: child ?? const SizedBox.shrink()),
+      ));
+    }
+
+    testWidgets('a click and a drag with the mouse select the code, and the right-click menu copies it',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      await pumpAsApp(tester);
+      DesktopBrowserSignIn.pending.value = BrowserSignInPage(withCode);
+      await tester.pump();
+      final code = tester.widget<SelectableText>(find.byKey(codeKey)).data!;
+      expect(code, matches(RegExp(r'^[0-9A-Z]{3} [0-9A-Z]{3}$')));
+
+      await tester.tap(find.byKey(codeKey), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'a click on the code');
+
+      final box = tester.getRect(find.byKey(codeKey));
+      final drag = await tester.startGesture(Offset(box.left + 1, box.center.dy), kind: PointerDeviceKind.mouse);
+      await drag.moveTo(Offset(box.right - 1, box.center.dy));
+      await drag.up();
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'a drag over the code');
+      final selection = tester.state<EditableTextState>(find.byType(EditableText)).textEditingValue.selection;
+      expect(selection.textInside(code), code, reason: 'the drag selected the whole code');
+
+      await tester.tap(find.byKey(codeKey), kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'a right-click on the code');
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copied, code);
+      expect(find.text('the app'), findsOneWidget, reason: 'over the app, as before');
     });
   });
 }

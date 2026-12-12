@@ -41,6 +41,9 @@ abstract final class DartCrashCapture {
   static void install(CrashReportStore to, {required String appVersion}) {
     store = to;
     app = appVersion;
+    // The watch is started here: a static is made on first use, and the first
+    // use was the first report, which then said 0 ms of uptime (5.5.2).
+    if (!_running.isRunning) _running.start();
   }
 
   /// For tests: back to nothing written.

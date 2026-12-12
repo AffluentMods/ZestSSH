@@ -30,11 +30,27 @@ class BrowserSignInPopup extends StatelessWidget {
           valueListenable: DesktopBrowserSignIn.pending,
           builder: (context, page, _) => page == null
               ? const SizedBox.shrink()
-              : Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 24,
-                  child: Center(child: _Card(page: page, onCancel: onCancel ?? DesktopBrowserSignIn.cancel)),
+              // The popup sits in MaterialApp's builder, above the Navigator
+              // and its Overlay, so it brings its own while a page is shown:
+              // the code's selection and its right-click menu go into it.
+              // (Without one, a click on the code closed the app: Overlay.of
+              // found nothing, 5.5.2.) The whole window, so the menu is placed
+              // where the click was; beside the card, clicks fall through to
+              // the app as before. No Navigator, so focus and Tab stay as
+              // they were.
+              : Positioned.fill(
+                  child: Overlay.wrap(
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom: 24,
+                          child: Center(child: _Card(page: page, onCancel: onCancel ?? DesktopBrowserSignIn.cancel)),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
         ),
       ],
