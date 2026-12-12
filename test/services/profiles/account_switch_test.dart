@@ -1555,6 +1555,14 @@ void main() {
 /// what a test sets, what is kept per database or client object and goes with it, a cache
 /// of a fixed computation, or a device's own state.
 const _nobodys = <String>{
+  // ZestSSH AI (5.5.2): the AI services and models that refused tools while reasoning, so the next
+  // question to them is asked with reasoning off. Keyed by service address and model name only:
+  // no key, no question, nothing of a person.
+  'features/ai/ai_openai.dart _withoutReasoning',
+  // Windows graphics (5.5.1): the device's own folder for the software drawing marker, and the one log
+  // line of the graphics device this run started with. Nothing of a person: the device's, beside the profiles.
+  'services/windows_graphics.dart current',
+  'services/windows_graphics.dart lastSummaryLine',
   // One device key prompt at a time (5.3): the prompt before, until it is answered; it holds no
   // key, no host and nothing of a person.
   'services/device_keys/device_keys.dart _lastPrompt',

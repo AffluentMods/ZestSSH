@@ -1,6 +1,7 @@
 // The Windows runner's d3d11_driver_threads.cpp (Direct3D 11 devices of the
-// engine on an AMD card made without the driver's worker threads), built with
-// the C++ compiler of the PC's Visual Studio beside a harness of its own
+// engine on an AMD card made without the driver's worker threads, plus opt-in
+// WARP software graphics fallback and actual created-device diagnostics), built
+// with the C++ compiler of the PC's Visual Studio beside a harness of its own
 // (d3d11_driver_threads_harness.cpp) and a stand-in engine DLL
 // (d3d11_driver_threads_engine.cpp) that finds D3D11CreateDevice as ANGLE
 // does, and run. The wiring in main.cpp is read too.
@@ -14,16 +15,21 @@ import 'package:path/path.dart' as p;
 const _vswhere = r'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe';
 
 void main() {
-  test('main.cpp installs it in flutter_windows.dll for AMD cards, before the first engine', () {
+  test('main.cpp resolves startup graphics mode and installs the hook before the first engine', () {
     final main = File('windows/runner/main.cpp').readAsStringSync();
-    const install = 'd3d11_driver_threads::Install(L"flutter_windows.dll", d3d11_driver_threads::Cards::amd);';
-    expect(main, contains(install));
-    expect(main.indexOf(install), lessThan(main.indexOf('FlutterWindow window(project);')));
+    expect(main, contains('d3d11_driver_threads::ResolveStartupMode(command_line_arguments)'));
+    expect(main, contains('d3d11_driver_threads::Install(L"flutter_windows.dll",'));
+    expect(main, contains('d3d11_driver_threads::Cards::amd,'));
+    expect(main, contains('graphics_mode)'));
+    expect(
+      main.indexOf('d3d11_driver_threads::Install'),
+      lessThan(main.indexOf('FlutterWindow window(project);')),
+    );
     expect(File('windows/runner/CMakeLists.txt').readAsStringSync(), contains('"d3d11_driver_threads.cpp"'));
   });
 
   test(
-    'a device the engine makes gets the flag where it applies, every other lookup is as it was',
+    'D3D11 hook applies AMD flag, WARP rewrite, startup recovery, and actual device diagnostics',
     () async {
       if (!Platform.isWindows) {
         markTestSkipped('Windows only');
@@ -72,14 +78,22 @@ void main() {
       for (final line in const [
         'ok: an AMD card: the flag added, the rest kept',
         'ok: an NVIDIA card: as asked',
+        'ok: startup mode: default is hardware',
+        'ok: startup mode: --software-graphics enables WARP without writing marker',
+        'ok: startup mode: marker file selects software',
+        'ok: startup mode: --hardware-graphics forces hardware and removes marker',
         'ok: a module not loaded: not installed',
         'ok: before: a WARP device as asked',
         'ok: installed in the engine',
         'ok: Cards::amd: a WARP device as asked',
+        'ok: failed device creation is not counted',
         'ok: Cards::amd: a hardware device on a card not AMD\'s as asked',
         'ok: Cards::amd: devices made through the wrapper, none changed',
         'ok: Cards::all: the WARP device made without driver threads',
         'ok: Cards::all: one device changed',
+        'ok: diagnostics record actual vendor and GetCreationFlags() on succeeded WARP device',
+        'ok: Mode::software rewrites explicit adapter to D3D_DRIVER_TYPE_WARP with null adapter',
+        'ok: switching back to Mode::hardware restores non-WARP device creation',
         'ok: any other name: what kernel32 has',
         'ok: a name not there: none',
         'all held',

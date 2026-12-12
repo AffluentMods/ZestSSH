@@ -55,6 +55,7 @@ class SessionLogFields extends StatefulWidget {
     this.team = false,
     this.folder,
     this.onFolderChanged,
+    this.templateFocus,
   });
 
   final HostLogSetting value;
@@ -72,6 +73,10 @@ class SessionLogFields extends StatefulWidget {
 
   /// Null where no folder is chosen here (a phone).
   final ValueChanged<String?>? onFolderChanged;
+
+  /// The file name field's focus, for a form that takes the cursor to it
+  /// when Save finds a problem there.
+  final FocusNode? templateFocus;
 
   @override
   State<SessionLogFields> createState() => _SessionLogFieldsState();
@@ -169,6 +174,7 @@ class _SessionLogFieldsState extends State<SessionLogFields> {
           ZestTextField(
             key: const ValueKey('session-log-template'),
             controller: _template,
+            focusNode: widget.templateFocus,
             label: l10n.sessionLogFileName,
             hintText: HostLogSetting.defaultTemplate,
             helperText: l10n.sessionLogFileNameHelp(_names(HostLogSetting.namePlaceholders)),

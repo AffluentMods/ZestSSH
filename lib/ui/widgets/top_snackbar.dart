@@ -24,8 +24,8 @@ import 'package:zestssh/ui/widgets/zest_a11y.dart';
 class SnackBarHandle {
   SnackBarHandle(this.closed);
 
-  /// Resolves when the toast / notification has dismissed for any
-  /// reason - auto-dismiss, manual swipe, or action tap.  We don't
+  /// Resolves when the toast / notification has actually gone, for any
+  /// reason (never while it still waits behind others to be shown) - auto-dismiss, manual swipe, or action tap.  We don't
   /// distinguish reasons because no current caller cares; the old
   /// `SnackBarClosedReason` enum was always treated as "it's gone now,
   /// run the cleanup".
@@ -237,6 +237,7 @@ SnackBarHandle _showDesktopNotification({
     severity: severity,
     actionLabel: actionLabel,
     onAction: wrappedAction,
+    onClosed: resolveOnce,
     secondaryActionLabel: onSecondaryAction == null ? null : secondaryActionLabel,
     onSecondaryAction: secondaryActionLabel == null ? null : onSecondaryAction,
     dismissAfter: dismissAfter,
@@ -244,14 +245,6 @@ SnackBarHandle _showDesktopNotification({
     // A plain message: said again while it still stands, it is counted on
     // the one that stands (the same button pressed four times).
   ), countRepeats: true);
-
-  // Auto-resolve the closed future when the toast would naturally
-  // auto-dismiss.  We add a small slack so the notification center's
-  // own dismissal timer fires first - keeps the "click Undo, then
-  // expect the cleanup to run" sequence well-ordered.
-  if (dismissAfter > Duration.zero) {
-    Timer(dismissAfter + const Duration(milliseconds: 50), resolveOnce);
-  }
 
   return SnackBarHandle(completer.future);
 }

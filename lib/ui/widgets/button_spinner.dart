@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+/// How long a button works before it shows its spinner: a quick operation
+/// does not flash one. The button is turned off at once, whatever this is.
+const Duration kBusySpinnerDelay = Duration(milliseconds: 200);
+
 /// The spinner a button shows while it works, in the button's own ink at
 /// full strength. Where the button is turned off while it works, that is the
 /// theme's text, which reads on the button's grey on every theme (a fixed

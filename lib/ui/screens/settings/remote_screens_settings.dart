@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -5,6 +6,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenS
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/services/windows_graphics.dart' show SoftwareGraphicsSwitch;
 import 'package:zestssh/theme/desktop_dimensions.dart';
 import 'package:zestssh/ui/screens/settings/widgets/setting_control_tile.dart';
 import 'package:zestssh/ui/screens/settings/widgets/settings_section.dart';
@@ -75,6 +77,19 @@ class RemoteScreensSettingsScreen extends ConsumerWidget {
                   value: ref.watch(screenEngineTextureProvider),
                   onChanged: (v) => ref.read(screenEngineTextureProvider.notifier).set(on: v),
                 ),
+                if (defaultTargetPlatform == TargetPlatform.windows)
+                  SoftwareGraphicsSwitch(
+                    key: const ValueKey('settings-windows-software-graphics'),
+                    builder: (value, onChanged) => SwitchListTile(
+                      secondary: const PhoneIconTile(LucideIcons.monitor),
+                      title: FoldedHelpTitle(
+                        setting: l10n.settingsWindowsSoftwareGraphics,
+                        help: l10n.settingsWindowsSoftwareGraphicsDesc,
+                      ),
+                      value: value,
+                      onChanged: onChanged,
+                    ),
+                  ),
               ],
             ),
           ),

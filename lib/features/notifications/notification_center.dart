@@ -80,6 +80,14 @@ class NotificationCenter extends Notifier<NotificationsState> {
   /// when the user manually dismisses, or on widget teardown.
   final Map<String, Timer> _timers = {};
 
+  /// Toasts whose auto-dismiss timer is paused (the pointer is over them or
+  /// they hold keyboard focus), so they restart in full when it is let go.
+  final Set<String> _paused = {};
+
+  /// What to tell the caller when a toast has actually gone ([AppNotification.
+  /// onClosed]); each is called once.
+  final Map<String, VoidCallback> _closedCallbacks = {};
+
   /// Pending notifications waiting for a toast slot. We never drop -
   /// they're shown in arrival order as slots free up.
   final Queue<String> _toastQueue = Queue();
@@ -197,6 +205,7 @@ class NotificationCenter extends Notifier<NotificationsState> {
           .toList(),
     );
     final id = notification.id;
+    if (notification.onClosed != null) _closedCallbacks[id] = notification.onClosed!;
 
     // The same thing said again while it still stands on screen is the same
     // notice: it is counted there, not stood under it a second time. (A
@@ -377,6 +386,7 @@ class NotificationCenter extends Notifier<NotificationsState> {
   /// the user can find it in the bell) but marks it read.
   void dismissToast(String id) {
     _timers.remove(id)?.cancel();
+    _paused.remove(id);
     // A transient notification (e.g. a "Testing…" progress toast) leaves no
     // bell-history trace - dropping its toast drops the entry entirely instead
     // of keeping it as a read row.
@@ -392,6 +402,7 @@ class NotificationCenter extends Notifier<NotificationsState> {
       final newVisible = {...state.visibleToastIds}..remove(id);
       state = state.copyWith(visibleToastIds: newVisible);
       _markRead(id);
+      _fireClosed(id);
       _drainQueue();
     }
   }
@@ -399,6 +410,8 @@ class NotificationCenter extends Notifier<NotificationsState> {
   /// Drop the entry from history entirely (toast + bell row gone).
   void remove(String id) {
     _timers.remove(id)?.cancel();
+    _paused.remove(id);
+    _fireClosed(id);
     _countable.remove(id);
     final newHistory =
         state.history.where((n) => n.id != id).toList(growable: false);
@@ -446,6 +459,12 @@ class NotificationCenter extends Notifier<NotificationsState> {
       t.cancel();
     }
     _timers.clear();
+    _paused.clear();
+    final closed = _closedCallbacks.values.toList();
+    _closedCallbacks.clear();
+    for (final cb in closed) {
+      _tell(cb);
+    }
     _toastQueue.clear();
     _countable.clear();
     state = const NotificationsState();
@@ -469,6 +488,35 @@ class NotificationCenter extends Notifier<NotificationsState> {
       ],
     );
     _persist();
+  }
+
+  void _tell(VoidCallback cb) {
+    try {
+      cb();
+    } catch (_) {/* a stale closure must not break the notices */}
+  }
+
+  void _fireClosed(String id) {
+    final cb = _closedCallbacks.remove(id);
+    if (cb != null) _tell(cb);
+  }
+
+  /// Holds a toast's auto-dismiss timer while the pointer is over it or it
+  /// has keyboard focus (WCAG time limits): it is not taken away while
+  /// being read or used.
+  void pauseToast(String id) {
+    if (!state.visibleToastIds.contains(id)) return;
+    _paused.add(id);
+    _timers.remove(id)?.cancel();
+  }
+
+  /// Lets a held toast's timer run again, in full, from now.
+  void resumeToast(String id) {
+    if (!_paused.remove(id) || !state.visibleToastIds.contains(id)) return;
+    final n = state.history.where((h) => h.id == id).firstOrNull;
+    if (n == null) return;
+    final dur = n.effectiveDismissDuration;
+    if (dur > Duration.zero) _timers[id] = Timer(dur, () => dismissToast(id));
   }
 
   void _showToast(AppNotification n) {

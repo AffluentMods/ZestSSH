@@ -20,6 +20,7 @@ import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_mirror_preview_dialog.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_pane.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_pane_source.dart';
+import 'package:zestssh/ui/screens/sftp/widgets/sftp_breadcrumb_bar.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_search_results_dialog.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_tail_viewer.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
@@ -166,6 +167,103 @@ void main() {
       expect(fs.homeAsked, 1);
       expect(fs.listed, ['/srv/demo', '/srv/demo']);
       expect(find.byType(CopyDetailsButton), findsNothing);
+    });
+
+    // OpenSSH's server answers "no such file" for a path that is a file and not a folder (ENOTDIR), and for one
+    // that has gone: a file path typed in the path bar, or a config file replaced while it was open, ended in a
+    // dead end that said "The server no longer has prometheus.yml" with a Retry that could never help.
+    SftpStatusError noSuchFile() => SftpStatusError(SftpStatusCode.noSuchFile, 'No such file');
+
+    Future<void> typePath(WidgetTester tester, String path) async {
+      final bar = find.byType(SftpBreadcrumbBar);
+      await tester.tap(bar);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(bar);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, path);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      // (A double tap's timer is let run out.)
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    SftpPaneState paneOf(WidgetTester tester) => tester.state<SftpPaneState>(find.byType(SftpPane));
+
+    testWidgets('a file path typed in the path bar goes up to its folder and picks the file out', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('prometheus.yml'), _file('alert.rules.yml')]
+        ..listErrors['/srv/demo/prometheus.yml'] = [noSuchFile()];
+      await open(tester, fs);
+      await typePath(tester, '/srv/demo/prometheus.yml');
+      expect(fs.listed, ['/srv/demo', '/srv/demo/prometheus.yml', '/srv/demo']);
+      expect(paneOf(tester).currentPath, '/srv/demo');
+      expect(paneOf(tester).selectedPaths, {'/srv/demo/prometheus.yml'});
+      expect(find.text('Retry'), findsNothing);
+      expect(find.textContaining('no longer has'), findsNothing, reason: 'the file is there: nothing is wrong');
+      expect(find.text('prometheus.yml'), findsOneWidget);
+    });
+
+    testWidgets('the same where the server says it is not a directory', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('prometheus.yml')]
+        ..listErrors['/srv/demo/prometheus.yml'] = [SftpStatusError(SftpStatusCode.failure, 'Not a directory')];
+      await open(tester, fs);
+      await typePath(tester, '/srv/demo/prometheus.yml');
+      expect(paneOf(tester).currentPath, '/srv/demo');
+      expect(paneOf(tester).selectedPaths, {'/srv/demo/prometheus.yml'});
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('a path that is not there at all goes up to the folder that is, and says so', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('a.txt')]
+        ..listErrors['/srv/demo/gone'] = [noSuchFile()]
+        ..listErrors['/srv/demo/gone/deeper'] = [noSuchFile()];
+      await open(tester, fs);
+      await typePath(tester, '/srv/demo/gone/deeper');
+      expect(fs.listed, ['/srv/demo', '/srv/demo/gone/deeper', '/srv/demo/gone', '/srv/demo']);
+      expect(paneOf(tester).currentPath, '/srv/demo');
+      expect(paneOf(tester).selectedPaths, isEmpty);
+      expect(find.text('The server no longer has deeper.'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('a folder removed under the pane, seen on refresh, goes up to its parent and says so', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv'] = [PaneFileEntry(name: 'other', path: '/srv/other', isDirectory: true, size: 0)]
+        ..dirs['/srv/demo'] = [_file('a.txt')];
+      await open(tester, fs);
+      fs.listErrors['/srv/demo'] = [noSuchFile()];
+      await tester.tap(find.byTooltip(en.refresh));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(paneOf(tester).currentPath, '/srv');
+      expect(find.text('The server no longer has demo.'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('a folder that is the root is not left: the error and Retry stay', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('a.txt')]
+        ..listErrors['/'] = [noSuchFile()];
+      await open(tester, fs);
+      await typePath(tester, '/');
+      expect(paneOf(tester).currentPath, '/');
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('a refusal is not a gone path: it stays an error with Retry', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('a.txt')]
+        ..listErrors['/srv/demo/private'] = [denied()];
+      await open(tester, fs);
+      await typePath(tester, '/srv/demo/private');
+      expect(paneOf(tester).currentPath, '/srv/demo/private');
+      expect(find.text('Retry'), findsOneWidget);
     });
 
     testWidgets('a name with what hides or moves text in it reads as what it is', (tester) async {

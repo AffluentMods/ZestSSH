@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "ZestSSH AI से पूछें",
   "aiPanelSend": "भेजें",
   "aiPanelStop": "रोकें",
+  "aiPanelJumpToLatest": "नवीनतम पर जाएँ",
   "aiPanelNew": "नई बातचीत",
   "aiPopOut": "अलग विंडो में खोलें",
   "aiDockBack": "वापस पैनल में लाएँ",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "अनुमति दें",
   "hostNetworksRowDeny": "अस्वीकार करें",
   "hostNetworksStatusDenied": "इस नेटवर्क पर अनुमति नहीं है",
-  "connectHostNotOnChosenNetwork": "{host} \"केवल चुने गए नेटवर्क\" पर सेट है, और {network} उनमें से नहीं है। होस्ट के नेटवर्क टैब में इसे इस नेटवर्क पर अनुमति दें।"
+  "connectHostNotOnChosenNetwork": "{host} \"केवल चुने गए नेटवर्क\" पर सेट है, और {network} उनमें से नहीं है। होस्ट के नेटवर्क टैब में इसे इस नेटवर्क पर अनुमति दें।",
+  "settingsWindowsSoftwareGraphics": "सॉफ्टवेयर से ड्रॉ करें (ग्राफिक्स ड्राइवर क्रैश के लिए)",
+  "settingsWindowsSoftwareGraphicsDesc": "आपके ग्राफिक्स ड्राइवर के बजाय Windows सॉफ्टवेयर रेंडरिंग (WARP) का उपयोग करता है। ZestSSH को पुनः प्रारंभ करने के बाद लागू होता है। सेटिंग्स खोले बिना वापस जाने के लिए ZestSSH को --hardware-graphics के साथ शुरू करें।",
+  "settingsWindowsSoftwareGraphicsRestart": "ग्राफिक्स बदलाव लागू करने के लिए ZestSSH को पुनः प्रारंभ करें।",
+  "settingsWindowsSoftwareGraphicsFailed": "सॉफ्टवेयर ग्राफिक्स सेटिंग बदली नहीं जा सकी"
 }

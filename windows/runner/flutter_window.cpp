@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "d3d11_driver_threads.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "injected_key_fix.h"
 #include "screen_texture.h"
@@ -35,6 +36,8 @@ constexpr char kKeyGrabEvents[] = "zestssh/key_grab/events";
 constexpr char kMonitorSpanChannel[] = "zestssh/monitor_span";
 // The starting window's steps, as lib/services/starting_window.dart names it.
 constexpr char kStartingChannel[] = "zestssh/starting";
+// Windows D3D11 graphics mode and actual device summary (lib/services/windows_graphics.dart).
+constexpr char kGraphicsChannel[] = "zestssh/windows_graphics";
 
 std::wstring WideFromUtf8(const std::string& text) {
   if (text.empty()) return std::wstring();
@@ -149,6 +152,48 @@ bool FlutterWindow::OnCreate() {
         } else if (call.method_name() == "done") {
           starting_window::End();
           result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
+  // Local diagnostics for the Windows D3D11 hook (actual created adapter,
+  // creation flags, and hardware vs WARP software mode).
+  graphics_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), kGraphicsChannel,
+          &flutter::StandardMethodCodec::GetInstance());
+  graphics_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "summary") {
+          const auto last = d3d11_driver_threads::LastCreatedDevice();
+          flutter::EncodableMap map{
+              {flutter::EncodableValue("mode"),
+               flutter::EncodableValue(
+                   d3d11_driver_threads::ActiveMode() ==
+                           d3d11_driver_threads::Mode::software
+                       ? "software"
+                       : "hardware")},
+              {flutter::EncodableValue("devices"),
+               flutter::EncodableValue(d3d11_driver_threads::DevicesMade())},
+              {flutter::EncodableValue("changed"),
+               flutter::EncodableValue(d3d11_driver_threads::DevicesChanged())},
+              {flutter::EncodableValue("softwareDevices"),
+               flutter::EncodableValue(
+                   d3d11_driver_threads::SoftwareDevicesMade())},
+              {flutter::EncodableValue("vendorId"),
+               flutter::EncodableValue(static_cast<int32_t>(last.vendor_id))},
+              {flutter::EncodableValue("creationFlags"),
+               flutter::EncodableValue(
+                   static_cast<int32_t>(last.creation_flags))},
+              {flutter::EncodableValue("adapter"),
+               flutter::EncodableValue(last.adapter_name)},
+              {flutter::EncodableValue("line"),
+               flutter::EncodableValue(d3d11_driver_threads::SummaryLine())},
+          };
+          result->Success(flutter::EncodableValue(std::move(map)));
         } else {
           result->NotImplemented();
         }
@@ -406,6 +451,7 @@ void FlutterWindow::OnDestroy() {
   key_channel_ = nullptr;
   deep_link_channel_ = nullptr;
   starting_channel_ = nullptr;
+  graphics_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

@@ -153,7 +153,7 @@ void main() {
     test(name, () async {
       final held = <String>[];
       final protocol = _RecordingProtocol(tools: () => _tools(held));
-      final server = McpServer(protocol: protocol, tokens: () => [_app], port: 0);
+      final server = McpServer(protocol: protocol, tokens: () => [_app], everyApp: () => true, port: 0);
       await server.start();
       try {
         final url = 'http://127.0.0.1:${server.boundPort}$kMcpPath';

@@ -38,6 +38,7 @@ class AppNotification {
     this.onAction,
     this.secondaryActionLabel,
     this.onSecondaryAction,
+    this.onClosed,
     this.isRead = false,
     this.dismissAfter,
     this.transient = false,
@@ -77,6 +78,11 @@ class AppNotification {
   /// only, like [onAction]; the bell shows only the first action.
   final String? secondaryActionLabel;
   final VoidCallback? onSecondaryAction;
+
+  /// Called once when the toast has actually gone: dismissed, closed, its
+  /// action pressed, removed or cleared. Not when it is created or while it
+  /// waits for room. Kept in memory only, like [onAction].
+  final VoidCallback? onClosed;
 
   /// Whether the user has seen this notification in the bell history.
   /// Toasts that appear briefly are also marked read on dismissal.
@@ -170,6 +176,7 @@ class AppNotification {
     VoidCallback? onAction,
     String? secondaryActionLabel,
     VoidCallback? onSecondaryAction,
+    VoidCallback? onClosed,
     Duration? dismissAfter,
     bool? transient,
     String? details,
@@ -188,6 +195,7 @@ class AppNotification {
       onAction: onAction ?? this.onAction,
       secondaryActionLabel: secondaryActionLabel ?? this.secondaryActionLabel,
       onSecondaryAction: onSecondaryAction ?? this.onSecondaryAction,
+      onClosed: onClosed ?? this.onClosed,
       isRead: isRead ?? this.isRead,
       dismissAfter: dismissAfter ?? this.dismissAfter,
       transient: transient ?? this.transient,

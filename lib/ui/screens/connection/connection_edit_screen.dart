@@ -725,6 +725,12 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   int _keepAliveSeconds = 0; // 0 = use the global keepalive setting
   bool _isLoading = false;
 
+  /// Whether Save shows its spinner: only once the save has taken longer than
+  /// [kBusySpinnerDelay], so a quick one does not flash it. [_isLoading] (the
+  /// button off, a second press refused) is set at once, before any await.
+  bool _saveSpinner = false;
+  Timer? _saveSpinnerTimer;
+
   /// Where a new host is saved ("Save in", 3.4); null: where new items of
   /// the space on screen go.
   SavePlace? _saveIn;
@@ -920,6 +926,11 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// Whether the advanced options section is expanded (mobile/full-screen
   /// path only - the desktop docked inspector uses [_inspectorTab] instead).
   bool _showAdvanced = false;
+
+  /// The logon actions section and the session log's file name field, which
+  /// a failed Save is taken to ([_revealAdvanced]).
+  final _logonSectionKey = GlobalKey();
+  final _sessionLogTemplateFocus = FocusNode();
 
   /// Whether a phone's More options (group, colour, icon, tags and note) is
   /// open; null until it is opened or closed, while it is open for a saved
@@ -1256,7 +1267,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
 
   @override
   void dispose() {
+    _saveSpinnerTimer?.cancel();
     if (ConnectionEditScreen._dockedClose == _askToClose) ConnectionEditScreen._dockedClose = null;
+    _sessionLogTemplateFocus.dispose();
     _labelController.dispose();
     _usernameController.dispose();
     _hostUsernameController.dispose();
@@ -1918,8 +1931,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     return ZestPaneFooter(
       leading: group == null ? null : ZestButtonGroup(items: group),
       onSave: _maySave ? _save : null,
-      saveEnabled: _dirty && _maySave,
-      saveBusy: _isLoading,
+      saveEnabled: _dirty && _maySave && !_isLoading,
+      saveBusy: _saveSpinner,
       saveLabel: isEditing
           ? l10n.connectionSaveChanges
           : l10n.connectionSaveConnection,
@@ -3964,7 +3977,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             key: const ValueKey('host-form-save'),
             onPressed: (_isLoading || !_dirty || !_maySave || missing) ? null : _save,
             style: phoneBarButtonStyle(primary: true),
-            icon: _isLoading
+            icon: _saveSpinner
                 ? const SizedBox(width: 16, height: 16, child: ButtonSpinner())
                 : const Icon(LucideIcons.check, size: 18),
             label: Text(saveLabel),
@@ -5066,7 +5079,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     final save = FilledButton.icon(
       key: const ValueKey('host-form-save'),
       onPressed: (_isLoading || !_dirty || !_maySave) ? null : _save,
-      icon: _isLoading
+      icon: _saveSpinner
           ? const SizedBox(
               width: 16,
               height: 16,
@@ -5714,6 +5727,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         const SizedBox(height: 10),
         SessionLogFields(
           value: _sessionLog,
+          templateFocus: _sessionLogTemplateFocus,
           team: ref.watch(databaseProvider).isOrchard,
           folder: _sessionLogFolder,
           onChanged: (v) {
@@ -5767,6 +5781,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       final textField = TextFormField(
         key: ValueKey('logon-step-text-${d.key}'),
         controller: d.text,
+        focusNode: d.textFocus,
         style: _kValMonoStyle,
         decoration: _fieldDecoration(
             hintText: d.kind == LogonStepKind.wait ? l10n.logonStepWaitHint : l10n.logonStepSendHint),
@@ -5842,6 +5857,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                 child: TextFormField(
                   key: ValueKey('logon-step-timeout-${d.key}'),
                   controller: d.timeout,
+                  focusNode: d.timeoutFocus,
                   style: _kValMonoStyle,
                   decoration: _fieldDecoration(hintText: '$kLogonDefaultTimeout'),
                   keyboardType: TextInputType.number,
@@ -5901,7 +5917,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     }
 
     final typesPasswords = _logonSteps.any((d) => d.kind == LogonStepKind.password);
-    return _withSecondaryLabels(Column(
+    return KeyedSubtree(
+      key: _logonSectionKey,
+      child: _withSecondaryLabels(Column(
       key: const ValueKey('host-edit-logon-actions'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -5925,7 +5943,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             onChanged: (v) => changed(() => _logonTelnetPasswords = v),
           ),
       ],
-    ));
+    )));
   }
 
   /// Environment Variables section - key-value pairs exported on shell start.
@@ -6236,7 +6254,30 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     _dirty = false;
   }
 
+  /// A failed Save names a field under Advanced (a logon step, the session
+  /// log's file name): Advanced is opened (the docked inspector's tab, or a
+  /// phone's and a narrow window's fold), the field is scrolled into view
+  /// with no animation (so reduced motion needs no check) and given the
+  /// cursor. [section] is the one to show when [focus] has no field drawn
+  /// (a step that is a saved password with none chosen).
+  void _revealAdvanced({required FocusNode focus, GlobalKey? section}) {
+    if (widget.inDialog) {
+      if (_inspectorTab != 4) setState(() => _inspectorTab = 4);
+    } else if (!_showAdvanced) {
+      setState(() => _showAdvanced = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = focus.context ?? section?.currentContext;
+      if (target != null && target.mounted) Scrollable.ensureVisible(target, alignment: 0.3);
+      if (focus.context != null) focus.requestFocus();
+    });
+  }
+
   Future<void> _save() async {
+    // One save at a time, also for a second press before the button was drawn
+    // off (Enter twice, a double tap).
+    if (_isLoading) return;
     if (!_mayWrite(watch: false)) return;
     // A remote screen through its carrier with no address is on the carrier
     // itself.
@@ -6277,18 +6318,27 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     // alert rules' checks refuse is said, and nothing is saved.
     if (_logonOffered && !_logonUnreadable && _logonActionsOfForm.firstProblem != null) {
       if (mounted) {
+        final first = _logonActionsOfForm.firstProblem;
         setState(() {
           for (final d in _logonSteps) {
             d.touched = true;
           }
         });
         showTopSnackBar(context, AppLocalizations.of(context)!.logonActionsFix, isError: true);
+        if (first != null && first.index < _logonSteps.length) {
+          final d = _logonSteps[first.index];
+          _revealAdvanced(
+              focus: first.problem == LogonStepProblem.timeout ? d.timeoutFocus : d.textFocus, section: _logonSectionKey);
+        }
       }
       return;
     }
     // A session log's file name with a problem (5.0) is said, and nothing is saved.
     if (_sessionLogOffered && _sessionLog.mode == HostLogMode.on && HostLogSetting.templateProblem(_sessionLog.template) != null) {
-      if (mounted) showTopSnackBar(context, AppLocalizations.of(context)!.sessionLogFileNameProblem, isError: true);
+      if (mounted) {
+        showTopSnackBar(context, AppLocalizations.of(context)!.sessionLogFileNameProblem, isError: true);
+        _revealAdvanced(focus: _sessionLogTemplateFocus);
+      }
       return;
     }
     // An RD Gateway chosen with an address or port that is none (its field not drawn in this
@@ -6304,6 +6354,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     }
 
     setState(() => _isLoading = true);
+    _saveSpinnerTimer?.cancel();
+    _saveSpinnerTimer = Timer(kBusySpinnerDelay, () {
+      if (mounted && _isLoading) setState(() => _saveSpinner = true);
+    });
 
     try {
       final crud = ref.read(connectionCrudProvider);
@@ -6559,7 +6613,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      _saveSpinnerTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _saveSpinner = false;
+        });
+      }
     }
   }
 
@@ -6854,6 +6914,11 @@ class _LogonStepDraft {
   /// problem.
   bool touched;
 
+  /// Its text field's and its timeout field's, so a failed Save can put the
+  /// cursor on the one with the problem.
+  final FocusNode textFocus = FocusNode();
+  final FocusNode timeoutFocus = FocusNode();
+
   LogonStep toStep() {
     if (text.text.isNotEmpty) touched = true;
     return switch (kind) {
@@ -6866,6 +6931,8 @@ class _LogonStepDraft {
   }
 
   void dispose() {
+    textFocus.dispose();
+    timeoutFocus.dispose();
     text.dispose();
     timeout.dispose();
   }

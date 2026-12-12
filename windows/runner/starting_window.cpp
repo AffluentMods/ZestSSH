@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -51,6 +52,9 @@ constexpr int kFadeOutMs = 170;
 // Once on screen: at least this long, and the last line seen done this long.
 constexpr int kMinShownMs = 650;
 constexpr int kDoneHoldMs = 220;
+// The window looks for the app's own window this often, and gives up waiting for the app's word after this long.
+constexpr int kLookMs = 250;
+constexpr int kGiveUpMs = 120000;
 
 // kStopped: a step that did not finish, no mark (the failure follows it).
 enum class LineState { kRunning, kDone, kStopped, kFailed };
@@ -113,6 +117,7 @@ struct View {
   bool ending = false;
   ULONGLONG all_done_at = 0;        // when every line was typed out after End()
   ULONGLONG last_tick = 0;
+  ULONGLONG last_look = 0;
   HFONT title_font = nullptr;
   HFONT mono_font = nullptr;
   HFONT corner_font = nullptr;
@@ -355,10 +360,41 @@ void Show() {
   ::SetTimer(g_view.hwnd, kTickTimer, kTickMs, nullptr);
 }
 
+// Whether the app's own window (the runner's, in this process) is on screen. The runner tells the
+// window so when it shows (End), and the app says so when it has its window; this is the third way,
+// for the day neither word arrives: a window that stays up with the app running behind it is worse
+// than one that goes a moment early.
+bool AppWindowIsUp() {
+  struct Look {
+    DWORD pid;
+    bool found;
+  } look = {::GetCurrentProcessId(), false};
+  ::EnumWindows(
+      [](HWND hwnd, LPARAM param) -> BOOL {
+        auto* look = reinterpret_cast<Look*>(param);
+        DWORD pid = 0;
+        ::GetWindowThreadProcessId(hwnd, &pid);
+        if (pid != look->pid || !::IsWindowVisible(hwnd)) return TRUE;
+        wchar_t name[64] = {};
+        if (::GetClassNameW(hwnd, name, 64) > 0 && wcscmp(name, L"FLUTTER_RUNNER_WIN32_WINDOW") == 0) {
+          look->found = true;
+          return FALSE;
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&look));
+  return look.found;
+}
+
 void Tick() {
   const ULONGLONG now = ::GetTickCount64();
   const double dt = static_cast<double>(now - g_view.last_tick);
   g_view.last_tick = now;
+
+  if (!g_view.ending && now - g_view.last_look >= kLookMs) {
+    g_view.last_look = now;
+    if (AppWindowIsUp() || (!g_options.progress_bar && now - g_view.shown_at >= kGiveUpMs)) End();
+  }
 
   if (g_view.fade == 1) {
     const double t = std::min(1.0, (now - g_view.fade_from) / static_cast<double>(kFadeInMs));

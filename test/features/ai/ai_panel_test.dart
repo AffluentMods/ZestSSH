@@ -968,4 +968,92 @@ void main() {
     expect(save.right, lessThanOrEqualTo(360));
     await finish(tester);
   });
+
+  // Streaming (5.6): the view follows an answer only while it is at the bottom; scrolled up to read,
+  // it stays where it is and offers Jump to latest, which goes down and follows again.
+  group('the conversation follows a streaming answer only near the bottom', () {
+    late AiAnswerItem answer;
+
+    /// One more chunk of the streamed answer, as the conversation delivers it.
+    Future<void> chunk(WidgetTester tester) async {
+      answer.text.write('A line of the answer that is streamed in. ' * 12);
+      final n = container.read(aiConversationProvider.notifier);
+      n.state = n.state.copyWith();
+      // A few frames: a long list measures its last items once it has got there.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    ScrollPosition position(WidgetTester tester) =>
+        tester.state<ScrollableState>(find.descendant(of: find.byKey(const ValueKey('ai-conversation')), matching: find.byType(Scrollable))).position;
+
+    Future<void> streaming(WidgetTester tester) async {
+      await start(tester, squeezed: true);
+      answer = AiAnswerItem()..text.write('Start. ');
+      final n = container.read(aiConversationProvider.notifier);
+      n.state = n.state.copyWith(items: [
+        for (var i = 0; i < 12; i++) AiUserItem('Question number $i about web-01'),
+        answer,
+      ], running: true);
+      await settle(tester);
+      for (var i = 0; i < 6; i++) {
+        await chunk(tester);
+      }
+    }
+
+    testWidgets('at the bottom it keeps following, with no button', (tester) async {
+      await streaming(tester);
+      for (var i = 0; i < 5; i++) {
+        await chunk(tester);
+        final p = position(tester);
+        expect(p.pixels, p.maxScrollExtent, reason: 'chunk $i followed');
+      }
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('scrolled up it stays put and offers Jump to latest; the button goes down and follows again',
+        (tester) async {
+      await streaming(tester);
+      final p = position(tester);
+      expect(p.maxScrollExtent, greaterThan(300), reason: 'there is something to scroll');
+      p.jumpTo(p.maxScrollExtent - 200);
+      await tester.pump();
+      final where = p.pixels;
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await chunk(tester);
+      }
+      expect(p.pixels, where, reason: 'the view did not move');
+      expect(p.maxScrollExtent, greaterThan(where + 48), reason: 'the answer did grow');
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const ValueKey('ai-jump-latest'))).height, greaterThanOrEqualTo(44));
+      expect(find.bySemanticsLabel('Jump to latest'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ai-jump-latest')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(p.pixels, p.maxScrollExtent);
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsNothing);
+      await chunk(tester);
+      expect(p.pixels, p.maxScrollExtent, reason: 'following again');
+      await finish(tester);
+    });
+
+    testWidgets('scrolling back to the bottom by hand follows again; reduced motion jumps without animating',
+        (tester) async {
+      await streaming(tester);
+      final p = position(tester);
+      p.jumpTo(p.maxScrollExtent - 300);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsOneWidget);
+      p.jumpTo(p.maxScrollExtent - 10);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('ai-jump-latest')), findsNothing);
+      await chunk(tester);
+      expect(p.pixels, p.maxScrollExtent);
+      await finish(tester);
+    });
+  });
 }

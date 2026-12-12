@@ -27181,6 +27181,8 @@
   "@aiPanelSend": {"description": "Button: send the message."},
   "aiPanelStop": "Stop",
   "@aiPanelStop": {"description": "Button: stop the AI."},
+  "aiPanelJumpToLatest": "Jump to latest",
+  "@aiPanelJumpToLatest": {"description": "Button over the AI conversation, shown when the person has scrolled up while an answer streams: scrolls to the newest text and follows it again."},
   "aiPanelNew": "New conversation",
   "@aiPanelNew": {"description": "Button: start a new conversation."},
   "aiPopOut": "Pop out",
@@ -28534,5 +28536,13 @@
   "hostNetworksStatusDenied": "Not allowed on this network",
   "@hostNetworksStatusDenied": {"description": "Collapsed status label for an unlisted or denied network when Only chosen networks mode is active on a host."},
   "connectHostNotOnChosenNetwork": "{host} is set to Only chosen networks, and {network} is not one of them. Allow it on this network in the host's Network tab.",
-  "@connectHostNotOnChosenNetwork": {"description": "Shown where a host is not connected to because its Networks section is set to Only chosen networks (hostNetworksAllowChosen: use that string's words) and the network the device is on is not allowed for it. {host} is a host (its name or address). {network} is a network's name. The last sentence says where to allow it: the host editor's Network tab.", "placeholders": {"host": {"type": "String"}, "network": {"type": "String"}}}
+  "@connectHostNotOnChosenNetwork": {"description": "Shown where a host is not connected to because its Networks section is set to Only chosen networks (hostNetworksAllowChosen: use that string's words) and the network the device is on is not allowed for it. {host} is a host (its name or address). {network} is a network's name. The last sentence says where to allow it: the host editor's Network tab.", "placeholders": {"host": {"type": "String"}, "network": {"type": "String"}}},
+  "settingsWindowsSoftwareGraphics": "Draw with software (for graphics driver crashes)",
+  "@settingsWindowsSoftwareGraphics": {"description": "Settings, Remote screens (Windows only): opt-in switch that uses Windows software graphics (WARP) instead of the graphics card driver."},
+  "settingsWindowsSoftwareGraphicsDesc": "Uses Windows software rendering (WARP) instead of your graphics driver. Takes effect after you restart ZestSSH. To revert without opening Settings, start ZestSSH with --hardware-graphics.",
+  "@settingsWindowsSoftwareGraphicsDesc": {"description": "Under settingsWindowsSoftwareGraphics: explains Windows WARP software rendering, that a restart is needed, and the --hardware-graphics command-line recovery flag."},
+  "settingsWindowsSoftwareGraphicsRestart": "Restart ZestSSH for the graphics change to take effect.",
+  "@settingsWindowsSoftwareGraphicsRestart": {"description": "Brief notice shown after toggling settingsWindowsSoftwareGraphics: tells the person to restart ZestSSH."},
+  "settingsWindowsSoftwareGraphicsFailed": "The software graphics setting could not be changed",
+  "@settingsWindowsSoftwareGraphicsFailed": {"description": "Error notice when the local software-graphics marker file on Windows could not be created or removed."}
 }

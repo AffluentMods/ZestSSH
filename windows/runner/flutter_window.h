@@ -61,6 +61,8 @@ class FlutterWindow : public Win32Window {
       deep_link_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       starting_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      graphics_channel_;
 
   // Links handed over before Dart listened (the app was starting), in order.
   std::vector<std::string> pending_links_;

@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "Demander à ZestSSH AI",
   "aiPanelSend": "Envoyer",
   "aiPanelStop": "Arrêter",
+  "aiPanelJumpToLatest": "Aller au plus récent",
   "aiPanelNew": "Nouvelle conversation",
   "aiPopOut": "Détacher",
   "aiDockBack": "Rattacher",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "Autoriser",
   "hostNetworksRowDeny": "Refuser",
   "hostNetworksStatusDenied": "Non autorisé sur ce réseau",
-  "connectHostNotOnChosenNetwork": "{host} est réglé sur « Réseaux choisis uniquement », et {network} n'en fait pas partie. Autorisez-le sur ce réseau dans l'onglet Réseau de l'hôte."
+  "connectHostNotOnChosenNetwork": "{host} est réglé sur « Réseaux choisis uniquement », et {network} n'en fait pas partie. Autorisez-le sur ce réseau dans l'onglet Réseau de l'hôte.",
+  "settingsWindowsSoftwareGraphics": "Dessiner par logiciel (en cas de plantage du pilote graphique)",
+  "settingsWindowsSoftwareGraphicsDesc": "Utilise le rendu logiciel Windows (WARP) à la place de votre pilote graphique. Prend effet après redémarrage de ZestSSH. Pour revenir en arrière sans ouvrir les Paramètres, lancez ZestSSH avec --hardware-graphics.",
+  "settingsWindowsSoftwareGraphicsRestart": "Redémarrez ZestSSH pour appliquer le changement graphique.",
+  "settingsWindowsSoftwareGraphicsFailed": "Impossible de modifier le paramètre de rendu logiciel"
 }

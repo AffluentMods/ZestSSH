@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -45,6 +46,10 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
   final _focus = FocusNode();
   bool _isConnecting = false;
 
+  /// The spinner shows only after [kBusySpinnerDelay]; the button is off at once.
+  bool _spinner = false;
+  Timer? _spinnerTimer;
+
   @override
   void initState() {
     super.initState();
@@ -86,6 +91,7 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
   void dispose() {
     quickConnectLinkText.removeListener(_takeLinkText);
     quickConnectFocusWanted.removeListener(_takeFocusAsk);
+    _spinnerTimer?.cancel();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -126,7 +132,7 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
             tooltip: l10n.commonConnect,
             onPressed: _isConnecting ? null : _quickConnect,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            icon: _isConnecting
+            icon: _spinner
                 ? const SizedBox(width: 16, height: 16, child: ButtonSpinner())
                 : Icon(LucideIcons.arrowRight, size: 18, color: ZestTokens.brandInk),
           ),
@@ -152,7 +158,29 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     return savedHostNamedAs(hosts, input)?.connection;
   }
 
+  /// One connect at a time: busy at once (before the first await), so a
+  /// second tap or Enter while the first still works starts nothing.
   Future<void> _quickConnect() async {
+    if (_isConnecting || _controller.text.trim().isEmpty) return;
+    setState(() => _isConnecting = true);
+    _spinnerTimer?.cancel();
+    _spinnerTimer = Timer(kBusySpinnerDelay, () {
+      if (mounted && _isConnecting) setState(() => _spinner = true);
+    });
+    try {
+      await _connectToTyped();
+    } finally {
+      _spinnerTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _isConnecting = false;
+          _spinner = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _connectToTyped() async {
     final input = _controller.text.trim();
     if (input.isEmpty) return;
     final l10n = AppLocalizations.of(context)!;
@@ -179,7 +207,6 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
     }
     final user = target.user;
 
-    setState(() => _isConnecting = true);
     try {
       // A key whose user is the one typed, where there is one that sends no
       // password: a password key is for the server it was saved for, and
@@ -246,8 +273,6 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
       if (mounted) {
         showTopSnackBar(context, l10n.quickConnectNotStarted, isError: true, details: '$e');
       }
-    } finally {
-      if (mounted) setState(() => _isConnecting = false);
     }
   }
 

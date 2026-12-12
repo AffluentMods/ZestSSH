@@ -515,4 +515,47 @@ MC4CAQAwBQYDK2VuBCIEIJAsA6YyV+PCYWnbxYGC7NplYO1BC01IBrr/WIblRedL
       );
     });
   });
+
+  group('a damaged legacy or OpenSSH key is an SSHKeyDecodeError, never another error type (5.5.1)', () {
+    // The encrypted RSA fixture with its DEK-Info IV replaced, as a person's file might be damaged.
+    String withIv(String iv) => rsaPrivateEncrypted.replaceFirst(RegExp(r'DEK-Info: AES-128-CBC,[0-9A-Fa-f]*'), 'DEK-Info: AES-128-CBC,$iv');
+
+    for (final iv in const ['', '00', 'FB1AD0F158BF11', 'FB1AD0F158BF11B3E14A5331C6D14A6D00', 'ZZ', 'ABC']) {
+      test('an RSA key whose DEK-Info IV is "$iv"', () {
+        final pem = withIv(iv);
+        expect(() => SSHKeyPair.fromPem(pem, rsaPassphrase), throwsA(isA<SSHKeyDecodeError>()));
+        // Asking only whether it is encrypted reads the header: a bad hex IV is already damage there.
+        if (iv == 'ZZ' || iv == 'ABC') {
+          expect(() => SSHKeyPair.isEncryptedPem(pem), throwsA(isA<SSHKeyDecodeError>()));
+        }
+      });
+    }
+
+    test('an EC key whose DEK-Info IV is not hex', () {
+      final pem = legacyEcPrivateKeyEncrypted.replaceFirst('74E0BC77BE064544', 'ZZ');
+      expect(() => SSHKeyPair.isEncryptedPem(pem), throwsA(isA<SSHKeyDecodeError>()));
+      expect(() => SSHKeyPair.fromPem(pem, 'x'), throwsA(isA<SSHKeyDecodeError>()));
+    });
+
+    test('an encrypted RSA key cut short (not a whole number of blocks)', () {
+      final pem = SSHPem.decode(rsaPrivateEncrypted);
+      final cut = SSHPem(pem.type, pem.headers, Uint8List.sublistView(pem.content, 0, pem.content.length - 5)).encode();
+      expect(() => SSHKeyPair.fromPem(cut, rsaPassphrase), throwsA(isA<SSHKeyDecodeError>()));
+    });
+
+    test('an OpenSSH key cut short', () {
+      final pem = SSHPem.decode(ed25519Private);
+      final cut = SSHPem(pem.type, pem.headers, Uint8List.sublistView(pem.content, 0, pem.content.length ~/ 2)).encode();
+      expect(() => SSHKeyPair.fromPem(cut), throwsA(isA<SSHKeyDecodeError>()));
+      expect(() => SSHKeyPair.isEncryptedPem(cut), throwsA(isA<SSHKeyDecodeError>()));
+    });
+
+    test('what was already told apart still is: a wrong passphrase, a missing one, a good key', () {
+      expect(() => SSHKeyPair.fromPem(rsaPrivateEncrypted), throwsA(isA<ArgumentError>()));
+      expect(() => SSHKeyPair.fromPem(rsaPrivateEncrypted, 'wrong'), throwsA(isA<SSHKeyDecodeError>()));
+      expect(() => SSHKeyPair.fromPem(ed25519PrivateEncrypted, 'wrong'), throwsA(isA<SSHKeyDecryptError>()));
+      expect(SSHKeyPair.fromPem(rsaPrivateEncrypted, rsaPassphrase).single, isA<RsaPrivateKey>());
+    });
+  });
+
 }

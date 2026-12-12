@@ -218,6 +218,7 @@ void main() {
             ),
           ],
         ),
+        everyApp: () => true,
         tokens: () => [
           McpAppToken(
               id: '00000000000000bb', label: 'Stand-in', hash: mcpTokenHash(token), createdAt: DateTime.utc(2026, 11, 25)),

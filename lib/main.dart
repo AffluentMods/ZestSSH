@@ -70,6 +70,7 @@ import 'package:zestssh/ui/screens/error/mac_keychain_update_screen.dart';
 import 'package:zestssh/ui/screens/error/moving_data_screen.dart';
 import 'package:zestssh/services/app_instance_lock.dart';
 import 'package:zestssh/services/crash_reports/crash_reports_start.dart';
+import 'package:zestssh/services/windows_graphics.dart';
 import 'package:zestssh/services/crash_reports/dart_crash_capture.dart';
 
 /// Global [ProviderContainer] shared between the main window and all
@@ -161,6 +162,7 @@ void _runMainWindow() {
     // own errors that nothing caught, are written on this device from now on,
     // and never sent. Errors are logged and shown as before.
     await startCrashReports();
+    await startWindowsGraphics();
     PlatformDispatcher.instance.onError = (error, stack) {
       DartCrashCapture.uncaught(error, stack);
       // (Not handled here: the engine goes on as it did without this.)
@@ -516,6 +518,9 @@ void _runMainWindow() {
     if (isDesktopPlatform) {
       await WindowService.init(prefs);
       await TrayService.init();
+      // The app's window is up: the starting window's work is done. The runner closes it as that
+      // window shows as well; this is the app saying so too, for a start where that word did not reach it.
+      StartingWindow.done();
     }
 
     // Initialise RevenueCat for in-app purchases (mobile only)

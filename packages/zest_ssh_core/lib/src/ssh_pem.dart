@@ -90,8 +90,9 @@ class SSHPem {
         if (pemBodyLines.isNotEmpty) {
           throw FormatException('Unexpected header line: $line');
         } else {
-          final parts = line.split(':');
-          pemHeader[parts[0].trim()] = parts[1].trim();
+          // At the first colon only: a header's value may hold colons itself.
+          final colon = line.indexOf(':');
+          pemHeader[line.substring(0, colon).trim()] = line.substring(colon + 1).trim();
           continue;
         }
       }
@@ -110,6 +111,13 @@ class SSHPem {
     final encoded = base64.encode(content);
     final builder = StringBuffer();
     builder.writeln('-----BEGIN $type-----');
+    if (headers.isNotEmpty) {
+      // RFC 1421 headers (an encrypted legacy key's Proc-Type and DEK-Info), then an empty line.
+      for (final entry in headers.entries) {
+        builder.writeln('${entry.key}: ${entry.value}');
+      }
+      builder.writeln();
+    }
     for (var i = 0; i < encoded.length; i += lineLength) {
       final chunk = encoded.substring(i, min(i + lineLength, encoded.length));
       builder.writeln(chunk);

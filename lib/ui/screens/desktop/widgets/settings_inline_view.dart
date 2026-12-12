@@ -6,6 +6,7 @@ import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenS
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart' show moshSystemClientOffered;
+import 'package:zestssh/services/windows_graphics.dart' show SoftwareGraphicsSwitch;
 import 'package:zestssh/ui/widgets/crash_reports_view.dart' show KeepDumpsSwitch, openCrashReports;
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -1447,6 +1448,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenRecording, (l) => l.settingsScreenRecordingDesc),
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenClipboardDefault, (l) => l.settingsScreenClipboardDefaultDesc),
   _SettingSearchSpec(_SettingsSection.screens, (l) => l.settingsScreenGpuDrawing, (l) => l.settingsScreenGpuDrawingDesc),
+  _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.settingsWindowsSoftwareGraphics, (l) => l.settingsWindowsSoftwareGraphicsDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.screenSystemKeys, (l) => l.screenSystemKeysDesc),
   _SettingSearchSpec.windowsOnly(_SettingsSection.screens, (l) => l.thisPcLabel, (l) => l.thisPcDesc),
   _SettingSearchSpec(_SettingsSection.assistant, (l) => l.aiProfileLabel, (l) => l.aiProfileDesc),
@@ -2047,6 +2049,19 @@ class _ContentArea extends ConsumerWidget {
           onChanged: (v) => ref.read(screenEngineTextureProvider.notifier).set(on: v),
         ),
       ),
+      // Opt-in Windows software rendering (WARP) for graphics driver crashes
+      // (windows/runner/d3d11_driver_threads.cpp): read before the Flutter
+      // engine starts; --hardware-graphics clears it without opening Settings.
+      if (defaultTargetPlatform == TargetPlatform.windows)
+        _SettingRow(
+          label: l10n.settingsWindowsSoftwareGraphics,
+          subtitle: l10n.settingsWindowsSoftwareGraphicsDesc,
+          alwaysShowSubtitle: true,
+          child: SoftwareGraphicsSwitch(
+            key: const ValueKey('settings-windows-software-graphics'),
+            builder: (value, onChanged) => _Toggle(value: value, onChanged: onChanged),
+          ),
+        ),
       // The system keys to the remote in full screen (4.1, Windows' keyboard hook).
       if (defaultTargetPlatform == TargetPlatform.windows && !isTouchLayout)
         _SettingRow(

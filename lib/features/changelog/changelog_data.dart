@@ -41,6 +41,32 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "5.5.2",
+    date: "December 2026",
+    tag: "Fixes across the app",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Windows: a switch to draw with Windows' own software renderer instead of your graphics driver, for graphics driver crashes (Settings > Remote screens > Draw with software). It takes effect when ZestSSH restarts. To undo it without opening Settings, start ZestSSH with --hardware-graphics"),
+        ChangelogNote("ZestSSH AI: the chat follows a streamed answer only while you are at the bottom. Scroll up to read and it stays where you are, with a Jump to latest button to come back"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("Windows: ZestSSH writes the graphics device it started with (the adapter's name, and whether it is the software renderer) to its log on this PC, so a graphics problem can be traced. Nothing is sent"),
+        ChangelogNote("The remote screen toolbar on a narrow window fades where it is cut off, with Disconnect and Menu always in view, and on a touch screen they take a tap in their whole 48 pixel area"),
+        ChangelogNote("The command palette builds its rows as they come into view, so it stays quick with a long list of hosts"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Files: typing the path of a file in the path bar, or a folder removed while you were in it, no longer ends in “The server no longer has it” with only Retry. The pane goes to the folder that holds it, and picks the file out where it is there"),
+        ChangelogNote("Windows: the small start-up window no longer stays on the screen while ZestSSH has opened on another monitor"),
+        ChangelogNote("ZestSSH AI with Azure OpenAI and other services that refuse tools while a model is reasoning: ZestSSH asks again once with reasoning turned off, so a reasoning model such as gpt-6.2-sol now answers instead of ending with ZS-1972. Other refusals are shown as before"),
+        ChangelogNote("A private key file that is damaged (an older encrypted key whose header is broken, an encrypted part that is cut short, an OpenSSH key cut short) is now said to be damaged when you import or open it, instead of failing with an unclear error"),
+        ChangelogNote("The Undo of a notice on a computer (merging tabs, for one) no longer runs out while the notice waits behind others: its time starts when it is shown, and stops while you hover over it"),
+        ChangelogNote("Save and Quick Connect: a double press no longer saves or connects twice. The button turns off at once, and its spinner shows only after a moment"),
+        ChangelogNote("A Save that is refused for a bad Logon Action or Session Log file name opens Advanced and puts the cursor in that field"),
+        ChangelogNote("The command palette: End, Page Down and the other keys scroll the chosen item into view, so Enter no longer runs an item you cannot see"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.5.0",
     date: "December 2026",
     tag: "Several networks at once",

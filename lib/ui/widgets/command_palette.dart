@@ -25,6 +25,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -146,6 +147,21 @@ String paletteSplitKeyLabel({TargetPlatform? platform}) {
 }
 
 // ── Palette row model (palette-only) ────────────────────────────
+
+/// The heights the list is drawn with (a row's is its own padding and its two
+/// lines at the person's text size, 52 at the usual one), so that the place
+/// of a row not built yet is known.
+const double _kRowExtent = 52;
+const double _kHeaderPad = 21;
+const double _kHeaderFont = 11;
+const double _kListTopPad = 4;
+
+double _rowExtentFor(TextScaler scaler) {
+  // Two lines of text (14 at 1.3, 12.5 at 1.35, 2 apart) in 7 and 7 of padding
+  // and 1 of border each side.
+  final lines = scaler.scale(14) * 1.3 + 2 + scaler.scale(12.5) * 1.35 + 14 + 2;
+  return math.max(_kRowExtent, lines.ceilToDouble());
+}
 
 /// What a row is: a host connected to lately (with nothing typed), a host, an
 /// action or a snippet. Each has its section.
@@ -277,6 +293,11 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   // Attached to the currently-selected tile so we can scroll it into view via
   // Scrollable.ensureVisible instead of guessing a fixed row height.
   final _selectedTileKey = GlobalKey();
+  // Where each row of the list drawn last starts, from the top of the list,
+  // and how tall a row and a heading are (the list is drawn with those exact
+  // heights, so a row not built yet has a known place: [_ensureSelectedVisible]).
+  List<double> _rowTops = const [];
+  double _rowExtent = _kRowExtent;
   // Whatever held focus when the palette opened - restored on dismiss so the
   // shell / terminal regains focus.
   FocusNode? _previousFocus;
@@ -299,6 +320,16 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       curve: Curves.easeOut,
     );
     _animController.forward();
+  }
+
+  bool _animationsOff = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduced motion: the palette appears at once and the list jumps.
+    _animationsOff = MediaQuery.disableAnimationsOf(context);
+    if (_animationsOff) _animController.value = 1;
   }
 
   @override
@@ -880,19 +911,56 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     unawaited(SemanticsService.sendAnnouncement(View.of(context), _spoken(row), Directionality.of(context)));
   }
 
-  void _ensureSelectedVisible() {
-    // Scroll the actual selected tile into view (measured via its GlobalKey,
-    // not a guessed row height). Deferred to post-frame because the newly
-    // selected tile may not be laid out yet.
+  void _ensureSelectedVisible({int tries = 0}) {
+    // The row's place is known from the heights the list is drawn with, so
+    // a row not built yet (End or Page Down in a long list) is scrolled to
+    // by its index; the row itself is measured once it is there.
+    final scroll = _scrollController;
+    if (scroll.hasClients && _selectedIndex < _rowTops.length) {
+      final position = scroll.position;
+      final top = _rowTops[_selectedIndex];
+      var target = top - (position.viewportDimension - _rowExtent) / 2;
+      // The list's end is only known as far as it has been laid out (the
+      // rest is estimated), so it is not clamped to it here: the position
+      // stops at the end it has, and the check below goes on from there.
+      if (target < position.minScrollExtent) target = position.minScrollExtent;
+      if ((target - position.pixels).abs() > 0.5) {
+        if (_animationsOff || tries > 0) {
+          scroll.jumpTo(target);
+        } else {
+          scroll
+              .animateTo(target, duration: const Duration(milliseconds: 120), curve: Curves.easeOut)
+              .whenComplete(() => _checkSelectedVisible(1));
+          return;
+        }
+      }
+    }
+    _checkSelectedVisible(tries);
+  }
+
+  void _checkSelectedVisible(int tries) {
+    final scroll = _scrollController;
+    // Then the built row itself: where it is not built yet or is not all in
+    // view (the end was estimated, or a height is not what was drawn), go on
+    // from where the scroll stopped.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
       final ctx = _selectedTileKey.currentContext;
-      if (ctx == null) return;
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.5,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-      );
+      final box = ctx != null && ctx.mounted ? ctx.findRenderObject() as RenderBox? : null;
+      final viewport = box == null ? null : RenderAbstractViewport.maybeOf(box);
+      if (box == null || viewport == null) {
+        if (tries < 8) _ensureSelectedVisible(tries: tries + 1);
+        return;
+      }
+      final reveal = viewport.getOffsetToReveal(box, 0).offset;
+      final position = scroll.position;
+      final visible = reveal >= position.pixels - 1 && reveal + box.size.height <= position.pixels + position.viewportDimension + 1;
+      if (visible) return;
+      if (tries < 8) {
+        _ensureSelectedVisible(tries: tries + 1);
+      } else {
+        Scrollable.ensureVisible(ctx!, alignment: 0.5);
+      }
     });
   }
 
@@ -1105,47 +1173,69 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   /// across section boundaries and skip headings.
   Widget _buildGroupedList(List<_Row> rows, String query) {
     final l10n = AppLocalizations.of(context)!;
-    final widgets = <Widget>[];
-    String? lastHeader;
     final timeSlot = _timeSlotWidth(context, rows);
+    final scaler = MediaQuery.textScalerOf(context);
+    final headerExtent = _kHeaderPad + scaler.scale(_kHeaderFont);
+    final rowExtent = _rowExtentFor(scaler);
+    _rowExtent = rowExtent;
 
+    // The flat list: a heading wherever the section changes, then its rows,
+    // in the order the rows came. An entry is a row (its index) or a heading.
+    final entries = <({int row, String? header})>[];
+    final tops = List<double>.filled(rows.length, 0);
+    var y = _kListTopPad;
+    String? lastHeader;
     for (var i = 0; i < rows.length; i++) {
-      final row = rows[i];
-      final header = _headerFor(row, l10n);
+      final header = _headerFor(rows[i], l10n);
       if (header != lastHeader) {
         lastHeader = header;
-        widgets.add(_SectionHeader(label: header));
+        entries.add((row: -1, header: header));
+        y += headerExtent;
       }
-
-      final isSelected = i == _selectedIndex;
-      widgets.add(_PaletteResultTile(
-        key: isSelected ? _selectedTileKey : null,
-        row: row,
-        isSelected: isSelected,
-        query: query,
-        timeSlotWidth: timeSlot,
-        onTap: () {
-          // Ctrl+click (Cmd+click on a Mac) on a host: in a split, as the keys.
-          if (_splitHeld && row.onSplit != null) {
-            _split(row);
-          } else {
-            _select(row);
-          }
-        },
-        onSplit: row.onSplit == null ? null : () => _split(row),
-        onHover: () {
-          if (_selectedIndex != i) {
-            setState(() => _selectedIndex = i);
-          }
-        },
-      ));
+      entries.add((row: i, header: null));
+      tops[i] = y;
+      y += rowExtent;
     }
+    _rowTops = tops;
 
-    return ListView(
+    // Built as they come into view (only the rows near the window), each at
+    // the exact height the list was measured with.
+    return ListView.builder(
       controller: _scrollController,
       shrinkWrap: true,
-      padding: const EdgeInsets.only(top: 4, bottom: 8),
-      children: widgets,
+      padding: const EdgeInsets.only(top: _kListTopPad, bottom: 8),
+      itemCount: entries.length,
+      itemExtentBuilder: (index, _) => entries[index].row < 0 ? headerExtent : rowExtent,
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        final header = entry.header;
+        if (header != null) return _SectionHeader(label: header);
+        final i = entry.row;
+        final row = rows[i];
+        final isSelected = i == _selectedIndex;
+        return _PaletteResultTile(
+          key: isSelected ? _selectedTileKey : ValueKey('palette-entry-${row.id}'),
+          row: row,
+          isSelected: isSelected,
+          query: query,
+          timeSlotWidth: timeSlot,
+          height: rowExtent,
+          onTap: () {
+            // Ctrl+click (Cmd+click on a Mac) on a host: in a split, as the keys.
+            if (_splitHeld && row.onSplit != null) {
+              _split(row);
+            } else {
+              _select(row);
+            }
+          },
+          onSplit: row.onSplit == null ? null : () => _split(row),
+          onHover: () {
+            if (_selectedIndex != i) {
+              setState(() => _selectedIndex = i);
+            }
+          },
+        );
+      },
     );
   }
 
@@ -1204,6 +1294,9 @@ class _PaletteResultTile extends StatelessWidget {
   /// How wide the time slot is, the same on every host's row
   /// ([_timeSlotWidth]).
   final double timeSlotWidth;
+
+  /// The row's height, which the list is drawn with.
+  final double height;
   final VoidCallback onTap;
   final VoidCallback? onSplit;
   final VoidCallback onHover;
@@ -1214,6 +1307,7 @@ class _PaletteResultTile extends StatelessWidget {
     required this.isSelected,
     required this.query,
     required this.timeSlotWidth,
+    required this.height,
     required this.onTap,
     required this.onSplit,
     required this.onHover,
@@ -1300,7 +1394,8 @@ class _PaletteResultTile extends StatelessWidget {
               child: Container(
                 key: ValueKey('palette-row-${row.id}'),
                 margin: const EdgeInsets.symmetric(horizontal: 8),
-                constraints: const BoxConstraints(minHeight: 52),
+                height: height,
+                alignment: AlignmentDirectional.centerStart,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                   color: isSelected ? ZestTokens.brandFill : Colors.transparent,

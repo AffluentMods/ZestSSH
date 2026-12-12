@@ -113,6 +113,7 @@ The record so far, last audited 2026-08-19 against upstream 3.3.0:
 | Upstream change | Status here |
 | --- | --- |
 | SFTP short read causing silent data loss | Merged |
+| Damaged legacy and OpenSSH keys reported as `SSHKeyDecodeError`, PEM headers with colons (4.2 to 4.3.0) | Merged (as ZestSSH 5.5.1 ships it) |
 | P-521 ECDH scalar generated one byte short | Merged |
 | Per-handshake `Isolate.run` offload for key exchange (2.20.0+) | Not taken. It costs several times more than the curve operation it hides and can lose a race against a server's handshake timeout (upstream issue #226). This fork has always computed X25519 and the NIST curves synchronously, which is what upstream reverted to. |
 | 3.0.0 API changes (`SSHClient.identities`, `close()`) | Not applicable, this fork has its own surface |

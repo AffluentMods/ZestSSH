@@ -2063,6 +2063,15 @@ void main() {
       await settle(tester);
       await tester.pump(const Duration(seconds: 3));
       await settle(tester);
+      // A notice waits for room behind the one still standing (its Undo is
+      // timed from when it is shown), so the time runs on until none stands.
+      for (var i = 0; i < 12 && c.read(notificationCenterProvider).visibleToastIds.isNotEmpty; i++) {
+        await tester.pump(const Duration(seconds: 2));
+        await settle(tester);
+      }
+      // The close that was left to run ends its sessions a moment after the notice has gone.
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
     }
 
     // Ctrl+Tab: the next of the strip, from the last round to the first;
@@ -2330,6 +2339,9 @@ void main() {
 
     await press(LogicalKeyboardKey.keyW, shift: true);
     await tester.pump(const Duration(seconds: 7));
+    await settle(tester);
+    // (The close ends its sessions a moment after the notice has gone.)
+    await tester.pump(const Duration(seconds: 3));
     await settle(tester);
     expect(c.read(recentlyClosedTabsProvider), ['c0']);
     live.opened = [];
@@ -3631,6 +3643,8 @@ void main() {
       await tester.pump(const Duration(seconds: 7));
       await settle(tester);
       await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 1));
       await settle(tester);
     }
 

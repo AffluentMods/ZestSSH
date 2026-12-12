@@ -3,6 +3,13 @@
 This is the changelog for `zest_ssh_core`. For the history of dartssh2 up to the fork point, see
 `CHANGELOG-dartssh2.md`.
 
+## Unreleased (as ZestSSH 5.5.1 ships it)
+
+### Fixed
+
+- A key damaged inside its own format is an `SSHKeyDecodeError`, as upstream 4.3.0 made it, and never a `RangeError`, `ArgumentError` or `FormatException` from deeper in the reader: an encrypted legacy PEM key (`RSA PRIVATE KEY`, `EC PRIVATE KEY`) whose `DEK-Info` header is not valid (not hex, an IV of the wrong length for its cipher), whose encrypted part is not a whole number of blocks, and an OpenSSH key cut short. A wrong passphrase is still an `SSHKeyDecryptError` and a key that needs a passphrase still asks for one with an `ArgumentError`.
+- `SSHPem.decode` keeps a header value that holds colons (it cut it at the second one), and `SSHPem.encode` writes the headers back, so an encrypted legacy key keeps its `Proc-Type` and `DEK-Info` through a round trip.
+
 ## 0.5.0 - 2026-12-08
 
 As ZestSSH 5.4.0 ships it. The client ident is `SSH-2.0-zest_ssh_core_0.5.0`. What ZestSSH 5.1.0 to 5.3.0

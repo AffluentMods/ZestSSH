@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "ZestSSH AI에게 묻기",
   "aiPanelSend": "보내기",
   "aiPanelStop": "중지",
+  "aiPanelJumpToLatest": "최신으로 이동",
   "aiPanelNew": "새 대화",
   "aiPopOut": "새 창으로 분리",
   "aiDockBack": "패널로 되돌리기",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "허용",
   "hostNetworksRowDeny": "거부",
   "hostNetworksStatusDenied": "이 네트워크에서 허용되지 않음",
-  "connectHostNotOnChosenNetwork": "{host}은(는) \"선택한 네트워크만\"으로 설정되어 있고, {network}은(는) 그중 하나가 아닙니다. 호스트의 네트워크 탭에서 이 네트워크를 허용하세요."
+  "connectHostNotOnChosenNetwork": "{host}은(는) \"선택한 네트워크만\"으로 설정되어 있고, {network}은(는) 그중 하나가 아닙니다. 호스트의 네트워크 탭에서 이 네트워크를 허용하세요.",
+  "settingsWindowsSoftwareGraphics": "소프트웨어로 그리기 (그래픽 드라이버 충돌용)",
+  "settingsWindowsSoftwareGraphicsDesc": "그래픽 드라이버 대신 Windows 소프트웨어 렌더링(WARP)을 사용합니다. ZestSSH를 다시 시작하면 적용됩니다. 설정을 열지 않고 되돌리려면 --hardware-graphics 옵션으로 시작하세요.",
+  "settingsWindowsSoftwareGraphicsRestart": "그래픽 변경 사항을 적용하려면 ZestSSH를 다시 시작하세요.",
+  "settingsWindowsSoftwareGraphicsFailed": "소프트웨어 그래픽 설정을 변경할 수 없습니다"
 }

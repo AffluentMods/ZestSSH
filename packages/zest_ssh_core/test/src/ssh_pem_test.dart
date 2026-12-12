@@ -48,4 +48,17 @@ g1O5wsVZjzX9a6/Zo4ikAAAAGWpmb3V0dHNAVVNBSkZPVVRUU00ubG9jYWwBAgME
   test('SSHPem.decode throws on invalid PEM', () {
     expect(() => SSHPem.decode(''), throwsA(isA<FormatException>()));
   });
+
+  test('SSHPem.decode keeps a header value that holds colons, and encode writes the headers back', () {
+    final text = ['-----BEGIN RSA PRIVATE KEY-----', 'Proc-Type: 4,ENCRYPTED', 'Comment: made at 12:30:45 on host: db-01',
+      'DEK-Info: AES-128-CBC,FB1AD0F158BF11B3E14A5331C6D14A6D', '', 'AAECAwQFBgcICQoLDA0ODw==', '-----END RSA PRIVATE KEY-----', ''].join(String.fromCharCode(10));
+    final pem = SSHPem.decode(text);
+    expect(pem.headers['Comment'], 'made at 12:30:45 on host: db-01');
+    expect(pem.headers['DEK-Info'], 'AES-128-CBC,FB1AD0F158BF11B3E14A5331C6D14A6D');
+    final again = SSHPem.decode(pem.encode());
+    expect(again.headers, pem.headers, reason: 'an encrypted legacy key keeps its headers through a round trip');
+    expect(again.content, pem.content);
+    expect(again.type, 'RSA PRIVATE KEY');
+  });
+
 }

@@ -19,6 +19,22 @@ class OpenAiClient implements AiClient {
   final String _base;
   final AiTransport transport;
 
+  /// The models (by address and name) a service has said it will not run with tools while it reasons,
+  /// for as long as the app runs: they are asked again with `reasoning_effort` set to `none`. Azure
+  /// OpenAI answers a Chat Completions request that has tools, for a reasoning model with its own
+  /// default effort, with a 400 that says so; most services never send one.
+  static final Set<String> _withoutReasoning = {};
+
+  String _reasoningKey(String model) => '$_base $model';
+
+  /// Whether [failure] is a service saying tools do not go with reasoning on this endpoint, and that
+  /// `reasoning_effort` set to `none` does: the one refusal the request is made again after.
+  static bool asksForNoReasoning(AiFailure failure) {
+    if (failure.kind != AiFailureKind.badRequest) return false;
+    final said = (failure.providerMessage ?? '').toLowerCase();
+    return said.contains('reasoning_effort') && said.contains('none');
+  }
+
   @override
   final AiProviderKind kind;
 
@@ -34,6 +50,7 @@ class OpenAiClient implements AiClient {
     required String system,
     required List<AiMessage> messages,
     required List<AiToolSpec> tools,
+    bool withoutReasoning = false,
   }) =>
       {
         'model': model,
@@ -52,6 +69,8 @@ class OpenAiClient implements AiClient {
               },
           ],
         if (tools.isNotEmpty) 'tool_choice': 'auto',
+        // Only where the service said it must be (see [asksForNoReasoning]): never to one that did not.
+        if (withoutReasoning) 'reasoning_effort': 'none',
       };
 
   static List<Map<String, Object?>> _messages(AiMessage m) {
@@ -94,7 +113,9 @@ class OpenAiClient implements AiClient {
     required List<AiMessage> messages,
     required List<AiToolSpec> tools,
   }) {
-    final payload = jsonEncode(body(model: model, system: system, messages: messages, tools: tools));
+    String payloadFor({required bool withoutReasoning}) =>
+        jsonEncode(body(model: model, system: system, messages: messages, tools: tools, withoutReasoning: withoutReasoning));
+    var payload = payloadFor(withoutReasoning: _withoutReasoning.contains(_reasoningKey(model)));
     late final StreamController<AiEvent> out;
     http.Client? client;
     StreamSubscription<SseEvent>? sub;
@@ -102,13 +123,26 @@ class OpenAiClient implements AiClient {
       onListen: () async {
         client = transport.newClient();
         try {
-          final response = await transport.send(
-            client!,
-            () => http.Request('POST', Uri.parse('$_base/chat/completions'))
-              ..headers.addAll({..._headers, 'accept': 'text/event-stream'})
-              ..body = payload,
-            key: _key,
-          );
+          Future<http.StreamedResponse> post() => transport.send(
+                client!,
+                () => http.Request('POST', Uri.parse('$_base/chat/completions'))
+                  ..headers.addAll({..._headers, 'accept': 'text/event-stream'})
+                  ..body = payload,
+                key: _key,
+              );
+          http.StreamedResponse response;
+          try {
+            response = await post();
+          } on AiFailure catch (failure) {
+            // A service that will not run tools while it reasons (Azure OpenAI, for a reasoning model):
+            // asked again, once, with reasoning off, and remembered for this model while the app runs.
+            if (payload.contains('"reasoning_effort"') || !asksForNoReasoning(failure)) rethrow;
+            _withoutReasoning.add(_reasoningKey(model));
+            payload = payloadFor(withoutReasoning: true);
+            client?.close();
+            client = transport.newClient();
+            response = await post();
+          }
           if (out.isClosed) return;
           final reader = OpenAiStreamReader(key: _key);
           sub = parseSse(aiIdleLimited(response.stream, transport.idleTimeout)).listen(

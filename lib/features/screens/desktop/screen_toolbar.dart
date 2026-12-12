@@ -17,6 +17,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:zestssh/ui/widgets/hit_area.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
+import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 
 import 'screen_menu.dart';
 
@@ -131,7 +132,13 @@ class ScreenToolbar extends StatelessWidget {
           Expanded(
             child: SizedBox(
               height: double.infinity,
-              child: SingleChildScrollView(
+              // Faded at the edge where more of the bar waits beyond it (the
+              // end, the left in a language read from right to left), so a
+              // button is never cut hard at the frame.
+              child: ZestScrollFade(
+                key: const ValueKey('screen-toolbar-fade'),
+                axis: Axis.horizontal,
+                child: SingleChildScrollView(
               key: const ValueKey('screen-toolbar-scroll'),
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -232,6 +239,7 @@ class ScreenToolbar extends StatelessWidget {
                 ],
               ),
               ),
+              ),
             ),
           ),
           if (security != null)
@@ -310,10 +318,13 @@ class _ToolButton extends StatelessWidget {
     // it, where the toolbar has nothing of its own.
     final target = minTapTarget(context);
     final high = target > 32 ? 40.0 : 26.0;
-    return Tooltip(
-      message: tooltip,
-      child: HitArea(
-        grow: EdgeInsets.symmetric(vertical: (target - high) / 2),
+    // The margin's HitArea is outside the Tooltip: the Tooltip's own pointer
+    // listener only passes presses on inside its own box, which would leave
+    // the margin above and below the button unpressable.
+    return HitArea(
+      grow: EdgeInsets.symmetric(vertical: (target - high) / 2),
+      child: Tooltip(
+        message: tooltip,
         child: Semantics(
           button: true,
           enabled: enabled,
@@ -369,10 +380,11 @@ class _PanelButtonState extends State<_PanelButton> {
     final high = target > 32 ? 40.0 : 26.0;
     final label = widget.label;
     final ink = _hovered ? AppColors.accentInk : ZestColors.textPrimary;
-    return Tooltip(
-      message: widget.tooltip,
-      child: HitArea(
-        grow: EdgeInsets.symmetric(vertical: (target - high) / 2),
+    // The margin's HitArea is outside the Tooltip, as in _ToolButton.
+    return HitArea(
+      grow: EdgeInsets.symmetric(vertical: (target - high) / 2),
+      child: Tooltip(
+        message: widget.tooltip,
         child: Semantics(
           button: true,
           label: widget.tooltip,

@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "ZestSSH AI に質問",
   "aiPanelSend": "送信",
   "aiPanelStop": "停止",
+  "aiPanelJumpToLatest": "最新へ移動",
   "aiPanelNew": "新しい会話",
   "aiPopOut": "別ウィンドウで開く",
   "aiDockBack": "パネルに戻す",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "許可",
   "hostNetworksRowDeny": "拒否",
   "hostNetworksStatusDenied": "このネットワークでは許可されていません",
-  "connectHostNotOnChosenNetwork": "{host} は「選択したネットワークのみ」に設定されており、{network} はその中にありません。ホストの「ネットワーク」タブでこのネットワークを許可してください。"
+  "connectHostNotOnChosenNetwork": "{host} は「選択したネットワークのみ」に設定されており、{network} はその中にありません。ホストの「ネットワーク」タブでこのネットワークを許可してください。",
+  "settingsWindowsSoftwareGraphics": "ソフトウェアで描画する (グラフィックドライバのクラッシュ対策)",
+  "settingsWindowsSoftwareGraphicsDesc": "グラフィックドライバの代わりに Windows ソフトウェアレンダリング (WARP) を使用します。ZestSSH の再起動後に有効になります。設定を開かずに戻すには、--hardware-graphics を付けて起動してください。",
+  "settingsWindowsSoftwareGraphicsRestart": "グラフィック設定を反映するには ZestSSH を再起動してください。",
+  "settingsWindowsSoftwareGraphicsFailed": "ソフトウェア描画の設定を変更できませんでした"
 }

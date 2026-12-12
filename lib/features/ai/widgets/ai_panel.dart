@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -316,10 +317,60 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     super.dispose();
   }
 
-  void _toEnd() {
+  /// How close to the bottom (logical pixels) the view still counts as at the bottom.
+  static const _followWithin = 48.0;
+
+  /// Whether the view follows the answer as it streams: true while it is at (or within
+  /// [_followWithin] of) the bottom; false once the person scrolls up to read, until they come back
+  /// down or press Jump to latest.
+  bool _follow = true;
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    final near = p.maxScrollExtent - p.pixels <= _followWithin;
+    if (near == _follow) return;
+    // A notification can come while the list is laid out: the change is made once the frame is done.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScroll();
+      });
+    } else {
+      setState(() => _follow = near);
+    }
+  }
+
+  /// Follows the end of the conversation, but only while the person has not scrolled away from it.
+  /// [force] (their own message sent, Jump to latest) goes down and follows again.
+  void _toEnd({bool force = false, int again = 6}) {
+    if (force) _follow = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      if (!_follow || !_scroll.hasClients) return;
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      // A long list only measures its last items once it is there: the end moved (or was
+      // guessed too far), go again.
+      if (again > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_follow && _scroll.hasClients && (_scroll.position.maxScrollExtent - _scroll.position.pixels).abs() > 0.5) {
+            _toEnd(again: again - 1);
+          }
+        });
+      }
     });
+  }
+
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    final end = _scroll.position.maxScrollExtent;
+    setState(() => _follow = true);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(end);
+    } else {
+      // Then settled on the real end (the one aimed at was a guess while the list measured itself).
+      _scroll.animateTo(end, duration: const Duration(milliseconds: 200), curve: Curves.easeOut).then((_) {
+        if (mounted) _toEnd();
+      });
+    }
   }
 
   ({String id, String label, Redactable host})? _front() {
@@ -358,7 +409,8 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     // a selection was that text, sent once.
     setState(() => _attachSelection = false);
     if (attached.any((a) => a is AiSelectionAttachment)) ref.read(aiPendingSelectionProvider.notifier).state = null;
-    _toEnd();
+    // Their own message: down to it, following again.
+    _toEnd(force: true);
     await chat.send(text, attached: attached);
     _toEnd();
   }
@@ -395,7 +447,8 @@ class _AiPanelState extends ConsumerState<AiPanel> {
           Expanded(
             child: chat.items.isEmpty
                 ? _Empty(setUp: setUp, front: front, onStarter: front == null ? null : (words) => _start(words, front))
-                : ListView.builder(
+                : Stack(children: [
+                    Positioned.fill(child: NotificationListener<ScrollNotification>(onNotification: (n) {if (n.depth == 0) _onScroll();return false;}, child: ListView.builder(
                     key: const ValueKey('ai-conversation'),
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -413,7 +466,42 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                         child: _item(context, l10n, chat, chat.items[i], front),
                       );
                     },
-                  ),
+                  ))),
+                    if (!_follow)
+                      Positioned(
+                        bottom: 8,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Semantics(
+                            button: true,
+                            label: l10n.aiPanelJumpToLatest,
+                            excludeSemantics: true,
+                            child: Material(
+                              color: AppColors.v3Elevated,
+                              shape: StadiumBorder(side: BorderSide(color: AppColors.v3BorderDefault)),
+                              child: InkWell(
+                                key: const ValueKey('ai-jump-latest'),
+                                customBorder: const StadiumBorder(),
+                                onTap: _jumpToLatest,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      Icon(LucideIcons.arrowDown, size: 14, color: AppColors.v3TextPrimary),
+                                      const SizedBox(width: 6),
+                                      Text(l10n.aiPanelJumpToLatest,
+                                          style: TextStyle(fontSize: 12, color: AppColors.v3TextPrimary)),
+                                    ]),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
           ),
           _composer(context, l10n, chat, setUp, front, selection),
         ],

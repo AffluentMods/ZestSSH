@@ -93,6 +93,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  // Resolve opt-in Windows software graphics mode (or clear it via
+  // --hardware-graphics) before single-instance handoff so external recovery
+  // still clears the marker even if another instance is open.
+  const auto graphics_mode =
+      d3d11_driver_threads::ResolveStartupMode(command_line_arguments);
+
   // One ZestSSH per Windows session: a second start (a zestssh:// link
   // clicked in a browser, the Start menu again) hands its link to the one
   // running, which comes to the front, and ends here. Where the running one
@@ -175,9 +181,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // the app's own (packages/desktop_multi_window) is set the same.
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   // On an AMD card the engine's Direct3D 11 devices are made without the
-  // driver's worker threads (d3d11_driver_threads.h): before the first
-  // engine, so every device is.
-  d3d11_driver_threads::Install(L"flutter_windows.dll", d3d11_driver_threads::Cards::amd);
+  // driver's worker threads (d3d11_driver_threads.h), or in opt-in software
+  // mode (WARP) when resolved above: before the first engine, so every device
+  // is covered.
+  d3d11_driver_threads::Install(L"flutter_windows.dll",
+                                d3d11_driver_threads::Cards::amd,
+                                graphics_mode);
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

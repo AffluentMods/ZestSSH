@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "ZestSSH AI fragen",
   "aiPanelSend": "Senden",
   "aiPanelStop": "Stoppen",
+  "aiPanelJumpToLatest": "Zum Neuesten springen",
   "aiPanelNew": "Neue Unterhaltung",
   "aiPopOut": "Abdocken",
   "aiDockBack": "Wieder andocken",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "Erlauben",
   "hostNetworksRowDeny": "Verweigern",
   "hostNetworksStatusDenied": "In diesem Netzwerk nicht erlaubt",
-  "connectHostNotOnChosenNetwork": "Für {host} gilt „Nur gewählte Netzwerke“, und {network} gehört nicht dazu. Erlauben Sie es für dieses Netzwerk auf dem Tab „Netzwerk“ des Hosts."
+  "connectHostNotOnChosenNetwork": "Für {host} gilt „Nur gewählte Netzwerke“, und {network} gehört nicht dazu. Erlauben Sie es für dieses Netzwerk auf dem Tab „Netzwerk“ des Hosts.",
+  "settingsWindowsSoftwareGraphics": "Per Software zeichnen (bei Grafiktreiber-Abstürzen)",
+  "settingsWindowsSoftwareGraphicsDesc": "Verwendet das Windows-Software-Rendering (WARP) statt Ihres Grafiktreibers. Wird nach einem Neustart von ZestSSH wirksam. Zum Zurücksetzen ohne Einstellungen starten Sie ZestSSH mit --hardware-graphics.",
+  "settingsWindowsSoftwareGraphicsRestart": "Starten Sie ZestSSH neu, damit die Grafikänderung wirksam wird.",
+  "settingsWindowsSoftwareGraphicsFailed": "Die Einstellung für Software-Grafik konnte nicht geändert werden"
 }

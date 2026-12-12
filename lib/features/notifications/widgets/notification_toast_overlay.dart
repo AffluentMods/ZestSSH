@@ -83,6 +83,8 @@ class _NotificationToastOverlayState
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _Toast(
                           notification: n,
+                          onHold: () => ref.read(notificationCenterProvider.notifier).pauseToast(n.id),
+                          onRelease: () => ref.read(notificationCenterProvider.notifier).resumeToast(n.id),
                           onDismiss: () => ref
                               .read(notificationCenterProvider.notifier)
                               .dismissToast(n.id),
@@ -102,10 +104,15 @@ class _NotificationToastOverlayState
 /// Single toast card. Renders with a slide-from-right animation on
 /// first build and an opacity fade on dismiss.
 class _Toast extends StatefulWidget {
-  const _Toast({required this.notification, required this.onDismiss});
+  const _Toast({required this.notification, required this.onDismiss, required this.onHold, required this.onRelease});
 
   final AppNotification notification;
   final VoidCallback onDismiss;
+
+  /// The pointer is over the toast or it has keyboard focus: its time stops;
+  /// [onRelease] when neither is so any more.
+  final VoidCallback onHold;
+  final VoidCallback onRelease;
 
   @override
   State<_Toast> createState() => _ToastState();
@@ -116,6 +123,16 @@ class _ToastState extends State<_Toast>
   late final AnimationController _ctrl;
   late final Animation<Offset> _slide;
   late final Animation<double> _opacity;
+  bool _hovered = false;
+  bool _focused = false;
+
+  void _holdChanged() {
+    if (_hovered || _focused) {
+      widget.onHold();
+    } else {
+      widget.onRelease();
+    }
+  }
 
   @override
   void initState() {
@@ -180,15 +197,35 @@ class _ToastState extends State<_Toast>
 
   @override
   Widget build(BuildContext context) {
-    return SlideTransition(
-      // In from the edge it stands at, on either side.
-      textDirection: Directionality.of(context),
-      position: _slide,
-      child: FadeTransition(
-        opacity: _opacity,
-        child: _ToastBody(
-          notification: widget.notification,
-          onDismiss: _animateOut,
+    return MouseRegion(
+      onEnter: (_) {
+        _hovered = true;
+        _holdChanged();
+      },
+      onExit: (_) {
+        _hovered = false;
+        _holdChanged();
+      },
+      child: Focus(
+        // Only watches where focus is inside the card: it adds nothing to what a screen reader hears.
+        includeSemantics: false,
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (has) {
+          _focused = has;
+          _holdChanged();
+        },
+        child: SlideTransition(
+          // In from the edge it stands at, on either side.
+          textDirection: Directionality.of(context),
+          position: _slide,
+          child: FadeTransition(
+            opacity: _opacity,
+            child: _ToastBody(
+              notification: widget.notification,
+              onDismiss: _animateOut,
+            ),
+          ),
         ),
       ),
     );

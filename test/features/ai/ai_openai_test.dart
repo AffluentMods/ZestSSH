@@ -190,4 +190,85 @@ void main() {
     expect(failure, isA<AiFailure>());
     expect(failure.toString(), isNot(contains(_key)));
   });
+
+  group('a service that will not run tools while it reasons (Azure OpenAI, for a reasoning model)', () {
+    const azure400 = "Function tools with reasoning_effort are not supported for gpt-reason in /chat/completions. "
+        "To use function tools, use /responses or set reasoning_effort to 'none'.";
+
+    // Answers each request in turn: [first] a 400 with [azure400] (or [message]), then the stream.
+    OpenAiClient asking(List<http.StreamedResponse Function()> answers) {
+      requests = [];
+      bodies = [];
+      var n = 0;
+      final mock = MockClient.streaming((request, body) async {
+        requests.add(request);
+        bodies.add(await body.bytesToString());
+        return answers[n++ < answers.length ? n - 1 : answers.length - 1]();
+      });
+      return OpenAiClient(
+        key: _key,
+        base: 'https://example-resource.openai.azure.test/openai/v1',
+        kind: AiProviderKind.compatible,
+        transport: AiTransport(newClient: () => mock, sleep: (_) async {}),
+      );
+    }
+
+    http.StreamedResponse refused(String message) => http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode({'error': {'message': message, 'type': 'invalid_request_error'}}))),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+
+    http.StreamedResponse answered() => http.StreamedResponse(_chunks(_answer, 7), 200);
+
+    const tool = AiToolSpec(name: 'list_hosts', description: 'd', inputSchema: {'type': 'object'});
+
+    test('asked again once with reasoning off, and remembered for that model while the app runs', () async {
+      final c = asking([() => refused(azure400), answered]);
+      final first = await c.send(model: 'gpt-reason-a', system: '', messages: [AiMessage.userText('hi')], tools: [tool]).toList();
+      expect(first.whereType<AiReplyDone>(), isNotEmpty, reason: 'the second request was answered');
+      expect(requests, hasLength(2));
+      expect(jsonDecode(bodies[0]) as Map, isNot(contains('reasoning_effort')), reason: 'never sent unasked');
+      expect((jsonDecode(bodies[1]) as Map)['reasoning_effort'], 'none');
+
+      // The next message to that model goes with it from the start: one request.
+      final again = asking([answered]);
+      await again.send(model: 'gpt-reason-a', system: '', messages: [AiMessage.userText('and')], tools: [tool]).toList();
+      expect(requests, hasLength(1));
+      expect((jsonDecode(bodies[0]) as Map)['reasoning_effort'], 'none');
+
+      // Another model of the same service is not changed.
+      final other = asking([answered]);
+      await other.send(model: 'gpt-other', system: '', messages: [AiMessage.userText('x')], tools: [tool]).toList();
+      expect(jsonDecode(bodies[0]) as Map, isNot(contains('reasoning_effort')));
+    });
+
+    test('any other refusal is not asked again, and is the failure the person sees', () async {
+      final c = asking([() => refused('The model does not exist')]);
+      final failure = await c
+          .send(model: 'gpt-reason-b', system: '', messages: [AiMessage.userText('hi')], tools: [tool])
+          .toList()
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      expect(failure, isA<AiFailure>());
+      expect(requests, hasLength(1));
+    });
+
+    test('a service that still refuses with reasoning off is asked no third time', () async {
+      final c = asking([() => refused(azure400)]);
+      final failure = await c
+          .send(model: 'gpt-reason-c', system: '', messages: [AiMessage.userText('hi')], tools: [tool])
+          .toList()
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      expect(failure, isA<AiFailure>());
+      expect(requests, hasLength(2));
+    });
+
+    test('asksForNoReasoning reads only the refusal that names reasoning_effort and none', () {
+      expect(OpenAiClient.asksForNoReasoning(const AiFailure(AiFailureKind.badRequest, providerMessage: azure400)), isTrue);
+      expect(OpenAiClient.asksForNoReasoning(const AiFailure(AiFailureKind.badRequest, providerMessage: 'bad json')), isFalse);
+      expect(OpenAiClient.asksForNoReasoning(const AiFailure(AiFailureKind.busy, providerMessage: azure400)), isFalse);
+      expect(OpenAiClient.asksForNoReasoning(const AiFailure(AiFailureKind.badRequest)), isFalse);
+    });
+  });
+
 }

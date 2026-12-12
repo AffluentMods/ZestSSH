@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException, PathNotFoundException;
 import 'dart:math';
 
 import 'package:flutter/gestures.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zest_ssh_core/dartssh2.dart' show SftpStatusCode, SftpStatusError;
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -801,10 +803,16 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   ///
   /// [quiet]: the list stays on screen while it is listed again (a pull to
   /// refresh, which shows its own spinner).
+  ///
+  /// [selectName]: the name of what the pane was asked for and found gone (a file replaced while
+  /// it was open, a folder removed): see [_pathIsGone]. [upSteps] counts the folders the pane went up
+  /// to find one that is there.
   Future<void> _loadDirectory({
     bool record = false,
     bool forceFreeSpace = false,
     bool quiet = false,
+    String? selectName,
+    int upSteps = 0,
   }) async {
     if (mounted) {
       setState(() {
@@ -830,6 +838,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         _typeAheadChar = null;
         _typeAheadIndex = -1;
       });
+      // What was asked for and was not there: where it is in this folder, it is picked out (a file
+      // the server replaced while it was open); where it is not, the folder says so.
+      if (selectName != null) _pickOutAfterGone(selectName);
       // Fill the footer free-space readout without blocking the listing - it's
       // a statvfs round-trip remotely / a platform query locally.
       unawaited(_refreshFreeSpace(force: forceFreeSpace));
@@ -841,6 +852,24 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       // And tell the parent, which persists it (debounced, realpath form).
       widget.onPathSettled?.call(_path);
     } catch (e, stack) {
+      // A path the server no longer has, or that is a file and no folder: the pane goes up to the folder
+      // that holds it and lists that at once, with no dead end to press Retry on (a config file replaced
+      // by a new one while it was open said "The server no longer has it" and stopped).
+      if (mounted && upSteps < 12 && _pathIsGone(e)) {
+        final parent = widget.source.parentOf(_path);
+        if (parent != _path && parent.isNotEmpty) {
+          final leaf = _lastSegment(_path);
+          _path = parent;
+          await _loadDirectory(
+            record: record,
+            quiet: quiet,
+            forceFreeSpace: forceFreeSpace,
+            selectName: selectName ?? leaf,
+            upSteps: upSteps + 1,
+          );
+          return;
+        }
+      }
       if (mounted) {
         setState(() {
           _error = sftpErrorMessage(e, name: _lastSegment(_path), op: SftpOp.list);
@@ -853,6 +882,42 @@ class SftpPaneState extends ConsumerState<SftpPane> {
           _loading = false;
         });
       }
+    }
+  }
+
+  /// Whether [e] says the path listed is not there any more, or is a file and not a folder.
+  static bool _pathIsGone(Object e) {
+    if (e is SftpStatusError) {
+      if (e.code == SftpStatusCode.noSuchFile) return true;
+      return e.code == SftpStatusCode.failure && e.message.toLowerCase().contains('not a directory');
+    }
+    if (e is PathNotFoundException) return true;
+    if (e is FileSystemException) {
+      final code = e.osError?.errorCode;
+      // ENOTDIR on a Mac or Linux, ERROR_DIRECTORY on Windows.
+      return code == 20 || code == 267;
+    }
+    return false;
+  }
+
+  /// After the pane went up from [name], which was not there: [name] picked out and scrolled into view where
+  /// this folder holds it, else a line saying the server no longer has it.
+  void _pickOutAfterGone(String name) {
+    final index = _entries.indexWhere((e) => e.name == name);
+    if (index < 0) {
+      _notice = AppLocalizations.of(context)!.sftpErrGoneOnServer(name);
+      return;
+    }
+    _notice = null;
+    _selected
+      ..clear()
+      ..add(_entries[index].path);
+    _lastSelectedIndex = index;
+    final row = _entries.where((e) => !e.isHidden).toList().indexWhere((e) => e.name == name);
+    if (row >= 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollRowIntoView(row);
+      });
     }
   }
 
@@ -1114,6 +1179,10 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   /// Public path getter for the parent (used as drop target's destination
   /// path when files are dropped between panes).
   String get currentPath => _path;
+
+  /// The paths picked out now (for tests).
+  @visibleForTesting
+  Set<String> get selectedPaths => {..._selected};
 
   /// Navigate this pane to [path] (used by the locations rail).
   Future<void> navigateTo(String path) => _navigateTo(path);

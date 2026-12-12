@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "Спросить ZestSSH AI",
   "aiPanelSend": "Отправить",
   "aiPanelStop": "Остановить",
+  "aiPanelJumpToLatest": "К последнему",
   "aiPanelNew": "Новый разговор",
   "aiPopOut": "Открепить",
   "aiDockBack": "Вернуть в панель",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "Разрешить",
   "hostNetworksRowDeny": "Запретить",
   "hostNetworksStatusDenied": "Не разрешён в этой сети",
-  "connectHostNotOnChosenNetwork": "Для {host} выбрано «Только выбранные сети», и {network} к ним не относится. Разрешите его в этой сети на вкладке «Сеть» хоста."
+  "connectHostNotOnChosenNetwork": "Для {host} выбрано «Только выбранные сети», и {network} к ним не относится. Разрешите его в этой сети на вкладке «Сеть» хоста.",
+  "settingsWindowsSoftwareGraphics": "Отрисовка программно (при сбоях графического драйвера)",
+  "settingsWindowsSoftwareGraphicsDesc": "Использует программный рендеринг Windows (WARP) вместо драйвера видеокарты. Вступает в силу после перезапуска ZestSSH. Чтобы вернуть обратно без открытия Настроек, запустите ZestSSH с --hardware-graphics.",
+  "settingsWindowsSoftwareGraphicsRestart": "Перезапустите ZestSSH, чтобы применить изменение графики.",
+  "settingsWindowsSoftwareGraphicsFailed": "Не удалось изменить настройку программной графики"
 }

@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "اسأل ZestSSH AI",
   "aiPanelSend": "إرسال",
   "aiPanelStop": "إيقاف",
+  "aiPanelJumpToLatest": "الانتقال إلى الأحدث",
   "aiPanelNew": "محادثة جديدة",
   "aiPopOut": "فتح في نافذة منفصلة",
   "aiDockBack": "إعادته إلى اللوحة",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "سماح",
   "hostNetworksRowDeny": "رفض",
   "hostNetworksStatusDenied": "غير مسموح به على هذه الشبكة",
-  "connectHostNotOnChosenNetwork": "{host} مضبوط على «الشبكات المختارة فقط»، و{network} ليست منها. اسمح به على هذه الشبكة من تبويب الشبكة للمضيف."
+  "connectHostNotOnChosenNetwork": "{host} مضبوط على «الشبكات المختارة فقط»، و{network} ليست منها. اسمح به على هذه الشبكة من تبويب الشبكة للمضيف.",
+  "settingsWindowsSoftwareGraphics": "الرسم عبر البرمجيات (لأعطال تعريف الرسوميات)",
+  "settingsWindowsSoftwareGraphicsDesc": "يستخدم الرسم البرمجي في Windows (WARP) بدلا من تعريف بطاقة الرسوميات. يسري بعد إعادة تشغيل ZestSSH. للعودة دون فتح الإعدادات، شغّل ZestSSH بالخيار --hardware-graphics.",
+  "settingsWindowsSoftwareGraphicsRestart": "أعد تشغيل ZestSSH لتطبيق تغيير الرسوميات.",
+  "settingsWindowsSoftwareGraphicsFailed": "تعذر تغيير إعداد الرسوميات البرمجية"
 }

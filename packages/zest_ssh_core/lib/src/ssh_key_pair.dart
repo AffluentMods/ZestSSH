@@ -48,13 +48,28 @@ abstract class SSHRsaSignatureChoice implements SSHKeyPair {
   SSHKeyPair signingAsRsa(String type);
 }
 
+/// A key cut short or damaged inside its own format reads past its end: that is an [SSHKeyDecodeError]
+/// (the key is damaged), not whatever the reader threw. Anything else passes: a wrong passphrase is
+/// still an [SSHKeyDecryptError], a key that asks for a passphrase still an [ArgumentError].
+T _damagedKeyIsDecodeError<T>(T Function() read) {
+  try {
+    return read();
+  } on SSHPacketError catch (e) {
+    throw SSHKeyDecodeError('The key is damaged or cut short', e);
+  } on RangeError catch (e) {
+    throw SSHKeyDecodeError('The key is damaged or cut short', e);
+  }
+}
+
 abstract class SSHKeyPair {
   static List<SSHKeyPair> fromPem(String pemText, [String? passphrase]) {
     final pem = SSHPem.decode(pemText);
     switch (pem.type) {
       case 'OPENSSH PRIVATE KEY':
-        final pairs = OpenSSHKeyPairs.decode(pem.content);
-        return pairs.getPrivateKeys(passphrase);
+        return _damagedKeyIsDecodeError(() {
+          final pairs = OpenSSHKeyPairs.decode(pem.content);
+          return pairs.getPrivateKeys(passphrase);
+        });
       case 'RSA PRIVATE KEY':
         final pair = RsaKeyPair.decode(pem);
         return [pair.getPrivateKeys(passphrase)];
@@ -73,8 +88,7 @@ abstract class SSHKeyPair {
     final pem = SSHPem.decode(pemText);
     switch (pem.type) {
       case 'OPENSSH PRIVATE KEY':
-        final pairs = OpenSSHKeyPairs.decode(pem.content);
-        return pairs.isEncrypted;
+        return _damagedKeyIsDecodeError(() => OpenSSHKeyPairs.decode(pem.content).isEncrypted);
       case 'RSA PRIVATE KEY':
         final pair = RsaKeyPair.decode(pem);
         return pair.isEncrypted;
@@ -802,8 +816,12 @@ class RsaKeyPair {
   factory RsaKeyPair.decode(SSHPem pem) {
     final dekInfoHeader = pem.headers['DEK-Info'];
 
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    RsaKeyPairDEKInfo? dekInfo;
+    try {
+      dekInfo = dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    } on FormatException catch (e) {
+      throw SSHKeyDecodeError('The DEK-Info header of the key is not valid', e);
+    }
 
     final keyBlob = pem.content;
 
@@ -837,6 +855,12 @@ class RsaKeyPair {
       throw UnsupportedError('Unsupported cipher: ${dekInfo!.algorithm}');
     }
 
+    // The IV is the cipher's own size (the salt is its first 8 bytes): another length is a damaged header,
+    // not something to read past.
+    if (dekInfo!.iv.length != cipher.ivSize) {
+      throw SSHKeyDecodeError('The DEK-Info IV of the key has the wrong length (${dekInfo!.iv.length} bytes, ${cipher.ivSize} expected)');
+    }
+
     final kdfHash = _deriveKey(
       Uint8List.sublistView(dekInfo!.iv, 0, 8),
       passphrase,
@@ -848,7 +872,14 @@ class RsaKeyPair {
     final decryptCipher =
         cipher.createCipher(key, dekInfo!.iv, forEncryption: false);
 
-    return decryptCipher.processAll(keyBlob);
+    try {
+      return decryptCipher.processAll(keyBlob);
+    } on FormatException catch (e) {
+      // Not a whole number of blocks: the encrypted part is cut short.
+      throw SSHKeyDecodeError('The encrypted key is damaged or cut short', e);
+    } on ArgumentError catch (e) {
+      throw SSHKeyDecodeError('The encrypted key is damaged or cut short', e);
+    }
   }
 
   static SSHCipherType? _getCipher(String name) {
@@ -1031,8 +1062,12 @@ class EcKeyPair {
   factory EcKeyPair.decode(SSHPem pem) {
     final dekInfoHeader = pem.headers['DEK-Info'];
 
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    RsaKeyPairDEKInfo? dekInfo;
+    try {
+      dekInfo = dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    } on FormatException catch (e) {
+      throw SSHKeyDecodeError('The DEK-Info header of the key is not valid', e);
+    }
 
     final keyBlob = pem.content;
 

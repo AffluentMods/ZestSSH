@@ -11681,6 +11681,7 @@
   "aiPanelInputHint": "问 ZestSSH AI",
   "aiPanelSend": "发送",
   "aiPanelStop": "停止",
+  "aiPanelJumpToLatest": "跳到最新",
   "aiPanelNew": "新对话",
   "aiPopOut": "弹出",
   "aiDockBack": "停靠回去",
@@ -12357,5 +12358,9 @@
   "hostNetworksRowAllow": "允许",
   "hostNetworksRowDeny": "拒绝",
   "hostNetworksStatusDenied": "此网络上不允许连接",
-  "connectHostNotOnChosenNetwork": "{host} 已设置为“仅所选网络”，而 {network} 不在其中。请在主机的“网络”选项卡中允许它在此网络上连接。"
+  "connectHostNotOnChosenNetwork": "{host} 已设置为“仅所选网络”，而 {network} 不在其中。请在主机的“网络”选项卡中允许它在此网络上连接。",
+  "settingsWindowsSoftwareGraphics": "使用软件绘制 (用于显卡驱动崩溃)",
+  "settingsWindowsSoftwareGraphicsDesc": "使用 Windows 软件渲染 (WARP) 代替显卡驱动。重启 ZestSSH 后生效。如需不打开设置恢复，请使用 --hardware-graphics 启动 ZestSSH。",
+  "settingsWindowsSoftwareGraphicsRestart": "请重启 ZestSSH 以使图形更改生效。",
+  "settingsWindowsSoftwareGraphicsFailed": "无法更改软件图形设置"
 }
