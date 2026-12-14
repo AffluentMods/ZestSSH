@@ -225,7 +225,7 @@ class _KeyGenerationScreenState extends ConsumerState<KeyGenerationScreen> {
         // ── Key Name ─────────────────────────────────────────
         _SectionLabel(l10n.keyGenKeyName),
         const SizedBox(height: 8),
-        TextField(
+        Semantics(label: l10n.keyGenKeyNameHint, child: TextField(
           controller: _nameController,
           decoration: InputDecoration(
             hintText: l10n.keyGenKeyNameHint,
@@ -235,7 +235,7 @@ class _KeyGenerationScreenState extends ConsumerState<KeyGenerationScreen> {
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           ),
           textInputAction: TextInputAction.next,
-        ),
+        )),
 
         const SizedBox(height: 24),
 
@@ -293,7 +293,7 @@ class _KeyGenerationScreenState extends ConsumerState<KeyGenerationScreen> {
         // ── Comment ──────────────────────────────────────────
         _SectionLabel(l10n.keyGenComment),
         const SizedBox(height: 8),
-        TextField(
+        Semantics(label: l10n.keyGenCommentHint, child: TextField(
           controller: _commentController,
           decoration: InputDecoration(
             hintText: l10n.keyGenCommentHint,
@@ -303,7 +303,7 @@ class _KeyGenerationScreenState extends ConsumerState<KeyGenerationScreen> {
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           ),
           textInputAction: TextInputAction.next,
-        ),
+        )),
 
         const SizedBox(height: 32),
 

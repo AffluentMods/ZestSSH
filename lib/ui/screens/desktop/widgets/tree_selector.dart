@@ -165,8 +165,9 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
         // name, and under it what is in it and how it syncs.
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          // A finger's 48 where the controls are touch sized (4.0).
-          height: touchSizedAt(context) ? 48 : 36,
+          // A finger's 48 where the controls are touch sized (4.0); 32 to a
+          // pointer, the title bar's one height (5.5.4: it was 36).
+          height: touchSizedAt(context) ? 48 : 32,
           padding: const EdgeInsets.only(left: 5, right: 10),
           decoration: BoxDecoration(
             color: _hovering
@@ -206,7 +207,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color: AppColors.v3TextPrimary,
-                      height: 1.2,
+                      height: 1.1,
                     ),
                   ),
                   Row(
@@ -220,9 +221,9 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                             ? l10n.treeSelectorHostCount(widget.hostCount)
                             : l10n.treeSelectorCrateHostSummary(widget.crateName, widget.hostCount),
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: AppColors.v3TextTertiary,
-                          height: 1.2,
+                          height: 1.1,
                         ),
                       ),
                       if (widget.sync case final sync?) ...[
@@ -316,7 +317,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                     ? l10n.orchardSpaceDescription
                     : l10n.containerTreeDescription,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 11,
                   height: 1.25,
                   color: AppColors.v3TextTertiary,
                 ),
@@ -353,7 +354,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                     Text(
                       l10n.containerCrateDescription,
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 11,
                         height: 1.25,
                         color: AppColors.v3TextTertiary,
                       ),
@@ -466,7 +467,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      style: TextStyle(fontSize: 10, height: 1.25, color: AppColors.v3TextTertiary),
+                      style: TextStyle(fontSize: 11, height: 1.25, color: AppColors.v3TextTertiary),
                     ),
                   ],
                 ),

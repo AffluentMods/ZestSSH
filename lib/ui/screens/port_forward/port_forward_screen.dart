@@ -1265,7 +1265,9 @@ void _showPortForwardHelp(BuildContext context) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: const Color(0xFF1A1A1A),
+    // The theme's sheet (5.5.4): a fixed near-black sheet put the theme's
+    // dark words on near-black in Daylight.
+    backgroundColor: AppColors.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),

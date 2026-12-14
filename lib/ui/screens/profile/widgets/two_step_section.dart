@@ -19,6 +19,7 @@ import 'package:zestssh/services/account/two_step_api.dart';
 import 'package:zestssh/services/auth_service.dart';
 import 'package:zestssh/services/passkeys/passkey_platform.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:zestssh/ui/screens/profile/widgets/lockout_recovery_dialog.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_confirm.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_dialogs.dart';
@@ -1083,10 +1084,14 @@ class _TwoStepSectionState extends ConsumerState<TwoStepSection> {
                   onPressed: _busy ? null : _notMe,
                   style: FilledButton.styleFrom(
                     backgroundColor: color,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(0, 32),
+                    // Dark or white, whichever reads on the error colour
+                    // (white on Ember's #F0736B was 2.85:1).
+                    foregroundColor: AppColors.onBrand(color),
+                    // A finger's 48 where the app is touch sized (it was
+                    // 32 on a phone too), a mouse's 32 otherwise.
+                    minimumSize: Size(0, touchSizedAt(context) ? 48 : 32),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    tapTargetSize: touchSizedAt(context) ? MaterialTapTargetSize.padded : MaterialTapTargetSize.shrinkWrap,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   child: Text(l10n.lockoutNotMe),

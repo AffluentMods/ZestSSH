@@ -13,11 +13,13 @@ import 'package:zestssh/features/workspaces/models/workspace_view.dart';
 import 'package:zestssh/features/workspaces/state/workspaces_provider.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/providers/desktop_providers.dart' show hostPanelWidthProvider;
+import 'package:zestssh/providers/desktop_providers.dart' show hostPanelWidthProvider, kHostPanelDefaultWidth;
 import 'package:zestssh/providers/pinned_hosts_provider.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/host_slide_out_panel.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 
 /// The Hosts drawer (Ctrl+Shift+H): hosts can be
 /// dragged from it into groups, and selected and bulk edited from
@@ -146,6 +148,36 @@ void main() {
     // review).
     final drawn = tester.renderObject<RenderParagraph>(find.descendant(of: name, matching: find.byType(RichText)));
     expect(drawn.didExceedMaxLines, isFalse);
+    await finish(tester);
+  });
+
+  testWidgets('5.5.4: with no workspace saved, Save current layout is a secondary button, not a solid orange one '
+      'over the host list', (tester) async {
+    await pump(tester);
+    final save = find.byKey(const ValueKey('workspace-drawer-save-layout'));
+    expect(save, findsOneWidget);
+    expect(tester.widget<ZestButton>(save).variant, ZestButtonVariant.secondary);
+    expect(find.descendant(of: find.byType(HostSlideOutPanel), matching: find.byType(FilledButton)), findsNothing);
+    // No session open: nothing to save yet.
+    expect(tester.widget<ZestButton>(save).onPressed, isNull);
+    await finish(tester);
+  });
+
+  testWidgets("5.5.4: the drawer's edge is the app's split handle: a double click puts its width back, kept",
+      (tester) async {
+    await pump(tester);
+    final edge = find.byKey(const ValueKey('host-panel-resize'));
+    expect(tester.widget<ZestSplitHandle>(edge).onReset, isNotNull);
+    expect(container.read(hostPanelWidthProvider), 440, reason: 'dragged wider before');
+    await tester.tap(edge, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(edge, kind: PointerDeviceKind.mouse);
+    // (Read before a frame is drawn: at 260 the drawer's header does not fit
+    // the test's square letters.)
+    expect(container.read(hostPanelWidthProvider), kHostPanelDefaultWidth);
+    expect(container.read(sharedPreferencesProvider).getDouble('desktop_host_panel_width'), kHostPanelDefaultWidth);
+    container.read(hostPanelWidthProvider.notifier).state = 440;
+    await tester.pump(kDoubleTapTimeout);
     await finish(tester);
   });
 

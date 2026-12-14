@@ -1063,7 +1063,7 @@ class _PinBox extends StatelessWidget {
                         // size, so the box keeps its height.
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 3.6),
-                          child: TextField(
+                          child: Semantics(label: l10n.lockPinPlaceholder, child: TextField(
                             key: const ValueKey('lock-pin'),
                             controller: s._pin,
                             focusNode: s._pinFocus,
@@ -1112,7 +1112,7 @@ class _PinBox extends StatelessWidget {
                             // Enter tries the PIN and the box keeps the keyboard.
                             onEditingComplete: () {},
                             onSubmitted: (_) => unawaited(s._verifyPin()),
-                          ),
+                          )),
                         ),
                       ),
                     ),

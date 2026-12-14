@@ -257,6 +257,11 @@ void main() {
         expect(tops, hasLength(rows), reason: '$width wide');
         final perRow = {for (final t in tops) rects.where((r) => r.top == t).length};
         expect(perRow, hasLength(1), reason: '$width wide: every row holds as many cards');
+        // 5.5.4: the cards of a row are as tall as each other (a Wrap gave them a jagged bottom edge).
+        for (final t in tops) {
+          final heights = {for (final r in rects.where((r) => r.top == t)) r.height};
+          expect(heights, hasLength(1), reason: '$width wide: one height a row');
+        }
         for (final r in rects) {
           expect(r.right, lessThanOrEqualTo(width + 0.01), reason: '$width wide');
         }

@@ -19,7 +19,8 @@ Future<bool> confirmCloseWithSessions(BuildContext context, int activeCount) asy
     tone: ZestDialogTone.neutral,
     title: l10n.desktopCloseZestssh,
     body: l10n.desktopActiveSessionsWillDisconnect(activeCount),
-    confirmLabel: l10n.close,
+    // Verb and object (5.5.4; it was a bare Close).
+    confirmLabel: l10n.desktopCloseZestsshConfirm,
   );
   return close == true;
 }

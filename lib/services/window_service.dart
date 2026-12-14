@@ -178,6 +178,17 @@ class WindowService with WindowListener {
   bool _fullscreenTransition = false;
   Rect? _lastNormalBounds;
   Timer? _saveTimer;
+
+  /// Counts the window's state changes (maximised, unmaximised, full screen
+  /// in or out). A read of the live bounds that spans a change is dropped:
+  /// the rect may already be the maximised one, and the state it read is no
+  /// longer the window's.
+  int _stateGeneration = 0;
+
+  /// A read of the live normal bounds is running ([_trackNormalBounds]), and
+  /// the window moved again meanwhile.
+  bool _trackingNormalBounds = false;
+  bool _trackAgain = false;
   VoidCallback? _onCloseRequested;
 
   /// What closes the window while nothing that set [setOnCloseRequested] is
@@ -431,6 +442,7 @@ class WindowService with WindowListener {
   Future<void> toggleFullscreen() => setFullscreen(!_isFullscreen);
 
   Future<void> setFullscreen(bool value) async {
+    _stateGeneration++;
     _isFullscreen = value;
     fullscreen.value = value;
     if (value) {
@@ -501,29 +513,30 @@ class WindowService with WindowListener {
   @override
   void onWindowResize() {
     if (_isFullscreen || _fullscreenTransition) return;
-    _scheduleBoundsSave();
+    _boundsChanged();
   }
 
   @override
   void onWindowResized() {
     if (_isFullscreen || _fullscreenTransition) return;
-    _scheduleBoundsSave();
+    _boundsChanged();
   }
 
   @override
   void onWindowMove() {
     if (_isFullscreen || _fullscreenTransition) return;
-    _scheduleBoundsSave();
+    _boundsChanged();
   }
 
   @override
   void onWindowMoved() {
     if (_isFullscreen || _fullscreenTransition) return;
-    _scheduleBoundsSave();
+    _boundsChanged();
   }
 
   @override
   void onWindowMaximize() {
+    _stateGeneration++;
     if (_isFullscreen || _fullscreenTransition) return;
     _saveTimer?.cancel();
     _saveTimer = null;
@@ -535,6 +548,7 @@ class WindowService with WindowListener {
 
   @override
   void onWindowUnmaximize() {
+    _stateGeneration++;
     if (_isFullscreen || _fullscreenTransition) return;
     _isMaximized = false;
     _scheduleBoundsSave();
@@ -554,6 +568,7 @@ class WindowService with WindowListener {
 
   @override
   void onWindowEnterFullScreen() {
+    _stateGeneration++;
     _isFullscreen = true;
     fullscreen.value = true;
     _saveTimer?.cancel();
@@ -562,6 +577,7 @@ class WindowService with WindowListener {
 
   @override
   void onWindowLeaveFullScreen() {
+    _stateGeneration++;
     _isFullscreen = false;
     fullscreen.value = false;
   }
@@ -585,6 +601,51 @@ class WindowService with WindowListener {
 
   // ── Bounds persistence ─────────────────────────────────────────
 
+  /// Moved or resized: the new normal bounds are read at once (kept in
+  /// memory), and written after the debounce. A maximise inside the debounce
+  /// cancels the write, but keeps the bounds read here: the window comes back
+  /// on the monitor it was dragged to, not the one it was last saved on.
+  void _boundsChanged() {
+    unawaited(_trackNormalBounds());
+    _scheduleBoundsSave();
+  }
+
+  /// One read at a time; moves while it runs are read once it is done.
+  Future<void> _trackNormalBounds() async {
+    if (_prefs == null) return;
+    if (_trackingNormalBounds) {
+      _trackAgain = true;
+      return;
+    }
+    _trackingNormalBounds = true;
+    try {
+      do {
+        _trackAgain = false;
+        final gen = _stateGeneration;
+        if (_isFullscreen || _fullscreenTransition) return;
+        if (await _adapter.isFullScreen() ||
+            await _adapter.isMinimized() ||
+            await _adapter.isMaximized()) {
+          continue;
+        }
+        final raw = await _adapter.getBounds();
+        if (gen != _stateGeneration || _isFullscreen || _fullscreenTransition) {
+          continue;
+        }
+        final stored = windowRectToStorage(
+          raw,
+          devicePixelRatio: _adapter.getDevicePixelRatio(),
+          usePhysicalPixels: _adapter.usePhysicalPixels,
+        );
+        if (isPlausibleNormalWindowRect(stored)) _lastNormalBounds = stored;
+      } while (_trackAgain);
+    } catch (e) {
+      AppLogger.debug('Window bounds read skipped: $e');
+    } finally {
+      _trackingNormalBounds = false;
+    }
+  }
+
   void _scheduleBoundsSave() {
     if (_prefs == null) return;
     _saveTimer?.cancel();
@@ -596,6 +657,7 @@ class WindowService with WindowListener {
 
   Future<void> _captureAndSaveBounds({required bool captureLiveBounds}) async {
     if (_prefs == null) return;
+    final gen = _stateGeneration;
     try {
       if (_isFullscreen ||
           _fullscreenTransition ||
@@ -616,10 +678,16 @@ class WindowService with WindowListener {
       }
 
       final maximized = await _adapter.isMaximized();
+      // The window changed state while it was asked: what the handler of
+      // that change saved stands, not this older answer.
+      if (gen != _stateGeneration) return;
       _isMaximized = maximized;
 
       if (!maximized && captureLiveBounds) {
         final raw = await _adapter.getBounds();
+        // Maximised (or made full screen) while the rect was read: it may be
+        // the maximised rect, never to be kept as the normal bounds.
+        if (gen != _stateGeneration) return;
         final stored = windowRectToStorage(
           raw,
           devicePixelRatio: _adapter.getDevicePixelRatio(),

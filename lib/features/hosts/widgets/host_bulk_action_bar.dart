@@ -721,7 +721,8 @@ class _GroupPickerDialog extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
               child: Text(
-                l10n.hostBulkActionExistingGroups,
+                l10n.hostBulkActionExistingGroups.toUpperCase(),
+                semanticsLabel: l10n.hostBulkActionExistingGroups,
                 style: TextStyle(
                   color: ZestColors.textTertiary,
                   fontSize: 10,
@@ -817,7 +818,7 @@ class _AddTagDialogState extends State<_AddTagDialog> {
             // read the text without a mirror controller (no per-build listener,
             // no caret reset).
             _fieldController ??= controller;
-            return TextField(
+            return Semantics(label: l10n.hostBulkActionTagHint, child: TextField(
               controller: controller,
               focusNode: focusNode,
               autofocus: true,
@@ -827,7 +828,7 @@ class _AddTagDialogState extends State<_AddTagDialog> {
                 counterText: '',
               ),
               onSubmitted: (_) => _commit(),
-            );
+            ));
           },
         ),
       ),

@@ -421,7 +421,8 @@ class _ShortcutRow extends StatelessWidget {
                           borderRadius: BorderRadius.circular(3),
                         ),
                         child: Text(
-                          l10n.keyboardShortcutsCustomBadge,
+                          l10n.keyboardShortcutsCustomBadge.toUpperCase(),
+                          semanticsLabel: l10n.keyboardShortcutsCustomBadge,
                           style: TextStyle(
                             color: AppColors.accentInk,
                             fontSize: 9,

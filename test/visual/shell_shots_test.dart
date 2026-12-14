@@ -4,7 +4,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
-import 'package:flutter/gestures.dart' show kMiddleMouseButton, kSecondaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,6 +53,7 @@ import 'package:zestssh/features/workspaces/models/workspace_view.dart' as ws_vi
 import 'package:zestssh/features/workspaces/state/workspaces_provider.dart' as ws;
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/ui/widgets/zest_close_button.dart';
 import 'package:zestssh/models/pane_layout.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/providers/auth_providers.dart';
@@ -1259,6 +1260,18 @@ void main() {
       // selection and its bar.
       s.container.read(activeSidebarNavProvider.notifier).state = NavSection.keys;
       s.container.read(hostPanelVisibleProvider.notifier).state = true;
+      await settle(tester);
+      // (5.5.4: no workspace saved yet, Save current layout a secondary
+      // button; its edge lit under the pointer.)
+      await saveShot(tester, s.key, 'hosts-drawer-$themeId');
+      final edge = find.byKey(const ValueKey('host-panel-resize'));
+      if (edge.evaluate().isNotEmpty) {
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: tester.getCenter(edge));
+        await settle(tester);
+        await saveShot(tester, s.key, 'hosts-drawer-edge-$themeId');
+        await mouse.removePointer();
+      }
       s.container.read(hostMultiSelectProvider.notifier).selectAll(['c8', 'c9']);
       await settle(tester);
       await saveShot(tester, s.key, 'hosts-drawer-select-$themeId');
@@ -5040,6 +5053,32 @@ void main() {
       await tearDownShell(tester, s);
     });
 
+    testWidgets("5.5.4: the cross is the app's close button at the end of the pane's header, which stays put "
+        'while the page scrolls under it; the header says the page', (tester) async {
+      final s = await shell(tester);
+      await open(tester, s);
+      await tester.tap(nav('appearance'));
+      await settle(tester);
+      final header = find.byKey(const ValueKey('settings-pane-header'));
+      expect(header, findsOneWidget);
+      expect(find.descendant(of: header, matching: find.textContaining(l10n.settingsInlineSectionAppearance)), findsOneWidget);
+      expect(tester.widget(find.byKey(close)), isA<ZestCloseButton>());
+      final headerRect = tester.getRect(header);
+      final closeRect = tester.getRect(find.byKey(close));
+      expect(headerRect.contains(closeRect.center), isTrue, reason: 'the cross is in the header, not over the cards');
+      final help = find.byKey(const ValueKey('settings-page-help'));
+      final helpTop = tester.getTopLeft(help).dy;
+      await tester.dragFrom(tester.getCenter(help), const Offset(0, -300));
+      await settle(tester);
+      expect(tester.getTopLeft(help).dy, lessThan(helpTop), reason: 'the page scrolled');
+      expect(tester.getRect(header), headerRect, reason: 'the header does not scroll away');
+      expect(tester.getRect(find.byKey(close)), closeRect);
+      await tester.tap(find.byKey(close));
+      await settle(tester);
+      expect(popup(), findsNothing);
+      await tearDownShell(tester, s);
+    });
+
     // Found while comparing the five versions: a scrollback a
     // phone set (any number of lines, 0 for unlimited) that was none of these
     // matched no item (blank, an assertion in a debug build), or showed as 5k.
@@ -5450,7 +5489,8 @@ void main() {
     }, variant: mac);
 
     testWidgets('Quit ends the app as closing its window does: with sessions open it asks first, and Cancel leaves '
-        'everything as it is; Close keeps the sessions for the next start, ends them and closes the window; the '
+        'everything as it is; Close ZestSSH (verb and object, 5.5.4) keeps the sessions for the next start, ends them '
+        'and closes the window; the '
         'system, asking then to end the app while the sessions are still ending, is let through without a second '
         'question', (tester) async {
       final s = await shell(tester);
@@ -5468,7 +5508,7 @@ void main() {
 
       live.holdEnding = Completer<void>();
       await pick(tester, quit());
-      await tester.tap(inQuestion(l10n.close));
+      await tester.tap(inQuestion(l10n.desktopCloseZestsshConfirm));
       await settle(tester);
       expect(window.where((m) => m == 'destroy'), hasLength(1));
       expect(window.where((m) => m == 'destroy' || m == 'close databases'), ['close databases', 'destroy'],
@@ -5515,7 +5555,7 @@ void main() {
 
       final third = tester.binding.handleRequestAppExit();
       await settle(tester);
-      await tester.tap(inQuestion(l10n.close));
+      await tester.tap(inQuestion(l10n.desktopCloseZestsshConfirm));
       await settle(tester);
       expect(await third, AppExitResponse.exit);
       expect({for (final x in c.read(activeSessionsProvider).values) x.status}, {SessionStatus.disconnected});

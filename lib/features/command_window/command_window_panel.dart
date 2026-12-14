@@ -635,7 +635,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
     );
 
     final incognito = ref.watch(keyboardIncognitoProvider);
-    final field = TextField(
+    final field = Semantics(label: l10n.commandWindowHint, child: TextField(
       key: const ValueKey('command-window-field'),
       controller: _text,
       focusNode: _focus,
@@ -672,7 +672,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
           borderSide: BorderSide(color: AppColors.v3AccentPrimary),
         ),
       ),
-    );
+    ));
 
     final status = Text(
       _live

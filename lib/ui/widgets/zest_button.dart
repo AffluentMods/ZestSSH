@@ -18,7 +18,8 @@ enum ZestButtonSize { large, medium }
 /// * Disabled (null [onPressed]) renders at 40% opacity AND blocks pointer
 ///   events - not just a greyed label.
 /// * [isLoading] swaps the leading glyph for a 14px spinner and blocks taps.
-/// * Focus ring: 2px [ZestTokens.brand] outline at 2px offset, shown on
+/// * Focus ring: 2px [ZestTokens.brandInk] outline (the accent's readable
+///   ink, the orange itself on the dark themes) at 2px offset, shown on
 ///   KEYBOARD focus only (never on mouse click), and drawn outside the button
 ///   bounds so it never shifts layout.
 class ZestButton extends StatefulWidget {
@@ -154,7 +155,7 @@ class _ZestButtonState extends State<ZestButton> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: ZestTokens.brand, width: 2),
+                  border: Border.all(color: ZestTokens.brandInk, width: 2),
                 ),
               ),
             ),

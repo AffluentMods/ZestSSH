@@ -172,6 +172,9 @@ class OpenAiClient implements AiClient {
     late final StreamController<AiEvent> out;
     http.Client? client;
     StreamSubscription<SseEvent>? sub;
+    // Completed when the listener goes (Stop): nothing more is sent (not the Responses API either),
+    // and an answer that comes after is not read.
+    final cancel = Completer<void>();
     out = StreamController<AiEvent>(
       onListen: () async {
         client = transport.newClient();
@@ -187,6 +190,8 @@ class OpenAiClient implements AiClient {
                 ..headers.addAll({..._headers, 'accept': 'text/event-stream'})
                 ..body = payload,
               key: _key,
+              isCancelled: () => cancel.isCompleted,
+              whenCancelled: cancel.future,
             );
           }
 
@@ -196,14 +201,17 @@ class OpenAiClient implements AiClient {
           } on AiFailure catch (failure) {
             // A model the service runs with tools only through the Responses API (Azure OpenAI, for a
             // reasoning model): asked there, and from then on while the app runs.
-            if (responses || !asksForResponsesApi(failure)) rethrow;
+            if (cancel.isCompleted || responses || !asksForResponsesApi(failure)) rethrow;
             _onResponses.add(_modelKey(model));
             responses = true;
             client?.close();
             client = transport.newClient();
             response = await post();
           }
-          if (out.isClosed) return;
+          if (cancel.isCompleted || out.isClosed) {
+            client?.close();
+            return;
+          }
           final _OpenAiReader reader = responses ? ResponsesStreamReader(key: _key) : OpenAiStreamReader(key: _key);
           sub = parseSse(aiIdleLimited(response.stream, transport.idleTimeout)).listen(
             (e) {
@@ -246,6 +254,7 @@ class OpenAiClient implements AiClient {
         }
       },
       onCancel: () async {
+        if (!cancel.isCompleted) cancel.complete();
         await sub?.cancel();
         client?.close();
       },

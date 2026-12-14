@@ -63,8 +63,15 @@ class _FakeWindowAdapter implements WindowBoundsAdapter {
     calls.add('waitUntilReadyToShow');
   }
 
+  /// Runs once, inside the next `getBounds` call, before the rect is read:
+  /// models the window changing state while the plugin call is in flight.
+  void Function()? duringNextGetBounds;
+
   @override
   Future<Rect> getBounds() async {
+    final during = duringNextGetBounds;
+    duringNextGetBounds = null;
+    during?.call();
     if (!usePhysicalPixels) return osRect;
     return Rect.fromLTWH(
       osRect.left / currentDpr,
@@ -810,6 +817,66 @@ void main() {
       expect(
         WindowBounds.tryDecode(prefs.getString(kDesktopWindowBoundsKey)),
         const WindowBounds(x: 220, y: 110, width: 1350, height: 880),
+      );
+    });
+
+    // Review 5.5.3 item 8: a drag onto the second monitor followed by a
+    // maximise inside the save debounce cancelled the pending save, and the
+    // normal bounds kept were the ones from the first monitor, so the next
+    // start (and the next unmaximise) put the window back on the wrong one.
+    test('maximising inside the save debounce keeps the normal bounds of the monitor it was dragged to', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final adapter = _FakeWindowAdapter(monitors: dual4k);
+      await WindowService.init(
+        prefs,
+        adapter: adapter,
+        saveDebounce: const Duration(seconds: 10),
+      );
+      // Seeded on the first monitor (default size, centred).
+      expect(adapter.osRect.left, lessThan(3840));
+
+      // Dragged onto the second monitor, then maximised before the debounce.
+      adapter.osRect = const Rect.fromLTWH(4200, 200, 2000, 1200);
+      WindowService.instance!.onWindowMove();
+      WindowService.instance!.onWindowMoved();
+      await Future<void>.delayed(Duration.zero);
+      await adapter.maximize();
+      WindowService.instance!.onWindowMaximize();
+      WindowService.instance!.onWindowResize();
+
+      await WindowService.instance!.saveBoundsNow();
+
+      expect(
+        WindowBounds.tryDecode(prefs.getString(kDesktopWindowBoundsKey)),
+        const WindowBounds(x: 4200, y: 200, width: 2000, height: 1200, maximized: true),
+      );
+    });
+
+    // Review 5.5.3 item 8: a maximise landing between the isMaximized() read
+    // and the getBounds() read stored the maximised rect as the normal
+    // bounds, and the stale "not maximised" over the maximise just saved.
+    test('a maximise while the live bounds are read keeps the normal bounds and the maximised state', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final adapter = _FakeWindowAdapter(monitors: dual4k);
+      await WindowService.init(
+        prefs,
+        adapter: adapter,
+        saveDebounce: const Duration(seconds: 10),
+      );
+      adapter.osRect = const Rect.fromLTWH(300, 150, 1800, 1100);
+      await WindowService.instance!.saveBoundsNow();
+
+      adapter.duringNextGetBounds = () {
+        adapter.maximizedState = true;
+        adapter.osRect = dual4k.first.workArea;
+        WindowService.instance!.onWindowMaximize();
+      };
+      await WindowService.instance!.saveBoundsNow();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        WindowBounds.tryDecode(prefs.getString(kDesktopWindowBoundsKey)),
+        const WindowBounds(x: 300, y: 150, width: 1800, height: 1100, maximized: true),
       );
     });
 

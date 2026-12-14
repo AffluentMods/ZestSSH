@@ -51,7 +51,9 @@ class IdentityListScreen extends ConsumerWidget {
           }
 
           return ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            // The last card clears the + floating over the list's end (5.5.4:
+            // it covered the last key's usage line).
+            padding: EdgeInsets.fromLTRB(0, 8, 0, 8 + 56 + 16 + MediaQuery.paddingOf(context).bottom),
             itemCount: identities.length,
             itemBuilder: (context, index) {
               final identity = identities[index];
@@ -88,8 +90,8 @@ class _IdentityCard extends ConsumerWidget {
     this.lastUsed,
   });
 
-  static const _keyColor = AppColors.identityKey;
-  static const _passwordColor = AppColors.identityPassword;
+  static Color get _keyColor => AppColors.identityKey;
+  static Color get _passwordColor => AppColors.identityPassword;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -224,7 +226,7 @@ class _IdentityCard extends ConsumerWidget {
                                 child: Text(
                                   l10n.identityDefault.toUpperCase(),
                                   style: TextStyle(
-                                    fontSize: 9,
+                                    fontSize: 11,
                                     fontWeight: FontWeight.w700,
                                     color: AppColors.accentInk,
                                     letterSpacing: 0.5,
@@ -272,7 +274,7 @@ class _IdentityCard extends ConsumerWidget {
                                             l10n.identityListKeyLabel)
                                         : l10n.identityPassword,
                                     style: TextStyle(
-                                      fontSize: 10,
+                                      fontSize: 11,
                                       fontWeight: FontWeight.w600,
                                       color: badgeInk,
                                     ),
@@ -288,7 +290,7 @@ class _IdentityCard extends ConsumerWidget {
                               Text(
                                 strengthLabel!,
                                 style: TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   color: strengthColor,
                                   fontWeight: FontWeight.w500,
                                 ),
@@ -306,9 +308,8 @@ class _IdentityCard extends ConsumerWidget {
                                   fingerprint,
                                   style: TextStyle(
                                     fontFamily: 'JetBrainsMono',
-                                    fontSize: 10,
-                                    color: AppColors.textSecondary
-                                        .withValues(alpha: 0.45),
+                                    fontSize: 11,
+                                    color: AppColors.v3TextTertiary,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -318,9 +319,8 @@ class _IdentityCard extends ConsumerWidget {
                                 child: RedactedText(
                                   Redactable.keyComment(keyComment),
                                   style: TextStyle(
-                                    fontSize: 10,
-                                    color: AppColors.textSecondary
-                                        .withValues(alpha: 0.5),
+                                    fontSize: 11,
+                                    color: AppColors.v3TextTertiary,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -331,7 +331,7 @@ class _IdentityCard extends ConsumerWidget {
                             Text(
                               usageLabel,
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 // "Not in use" in the muted grey that reads
                                 // (faded to 0.4 it was 2 to 2.3:1).
                                 color: count == 0
@@ -343,9 +343,8 @@ class _IdentityCard extends ConsumerWidget {
                               Text(
                                 ' · $lastUsedText',
                                 style: TextStyle(
-                                  fontSize: 10,
-                                  color: AppColors.textSecondary
-                                      .withValues(alpha: 0.5),
+                                  fontSize: 11,
+                                  color: AppColors.v3TextTertiary,
                                 ),
                               ),
                           ],

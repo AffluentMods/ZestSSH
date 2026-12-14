@@ -108,7 +108,8 @@ class _MobileSessionTabsState extends ConsumerState<MobileSessionTabs> {
       tone: ZestDialogTone.destructive,
       title: l10n.mobileSessionTabsCloseSession,
       body: l10n.mobileSessionTabsDisconnectConfirm(Redactable.host(sessionState.connectionLabel).display),
-      confirmLabel: l10n.close,
+      // Verb and object, as the title (5.5.4; it was a bare Close).
+      confirmLabel: l10n.mobileSessionTabsCloseSession,
     );
     if (sure == true) widget.onSessionClose(sessionId);
   }

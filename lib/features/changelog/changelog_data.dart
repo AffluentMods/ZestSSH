@@ -41,6 +41,34 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "5.5.4",
+    date: "December 2026",
+    tag: "Easier to read, and steadier",
+    sections: [
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("Easier to read in every theme, Daylight most of all: field and switch outlines you can see, placeholder text you can read, the orange used for text and focus darkened where it was too light, and the colours of key types, snippet categories and the Server monitor's metrics made readable on light backgrounds"),
+        ChangelogNote("Server monitor on a phone: each host is one card with its status, CPU, memory and disk, and its first load shows the cards and rows to come instead of a spinner. The Hosts page, the Hosts drawer and Files load the same way"),
+        ChangelogNote("The title bar has one height, the plan shows as a single tag, tmux and Layout have icons that tell them apart, and the New tab page has one search box that connects, with three quick actions"),
+        ChangelogNote("The host editor on a computer shows its protocols as a grid you can see at once"),
+        ChangelogNote("ZestSSH AI panel, provider cards, Settings header and command palette tidied, with clearer labels"),
+        ChangelogNote("Phone: a host with one open session shows as one card in Sessions, the tab bar marks the tab you are on, Quick connect has a clear button, and the Keys list reads larger"),
+        ChangelogNote("Every divider you can drag (panes, Hosts drawer, Files, the docked host editor) lights up under the pointer, and a double click puts it back to its usual size"),
+        ChangelogNote("Screen readers and keyboards: text fields that only had a hint now have names, the password eye in dialogs is reached with Tab, and buttons say what they do, such as Close session or Close ZestSSH"),
+        ChangelogNote("Calmer wording: headings in sentence case instead of capitals, and fewer exclamation marks"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Windows: ZestSSH no longer closes on some Intel graphics cards (Intel Xe) when the graphics driver crashed on its own worker threads, the same fix AMD cards already had"),
+        ChangelogNote("ZestSSH AI: Stop now really stops the request, including a retry or an answer still on its way, and a new conversation no longer receives the end of the one it replaced"),
+        ChangelogNote("Saving a network no longer wipes a host's own proxy or its No jump choice for that network, and a burst of network changes no longer stops the app from noticing the network"),
+        ChangelogNote("Reconnecting within two seconds of Disconnect no longer leaves the session stuck reconnecting, and a failed or cancelled connect closes its session log and forgets the passwords it was given"),
+        ChangelogNote("Sync: taking the last tag off a host now clears it on your other devices too"),
+        ChangelogNote("The window remembers the right size and place after you maximise it straight after dragging it to another monitor"),
+        ChangelogNote("Remote screens: a picture that fails to decode no longer holds on to graphics memory, a screen moved to its own window no longer keeps the server sending, and on a phone, recording mode no longer resumes the screen while ZestSSH is in the background"),
+        ChangelogNote("A Proxmox console closes its connection to the Proxmox API once the console is open or refused"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.5.3",
     date: "December 2026",
     tag: "Fixes for Azure AI and sign-in",

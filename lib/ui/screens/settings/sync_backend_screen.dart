@@ -533,7 +533,7 @@ class _SyncBackendScreenState extends ConsumerState<SyncBackendScreen> {
           final configColumn = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _sectionLabel(_kind.label.toUpperCase()),
+              _sectionLabel(_kind.label),
               const SizedBox(height: 10),
               _configForm(),
               // Storage of one's own: what still reaches ZestSSH's servers,
@@ -624,7 +624,8 @@ class _SyncBackendScreenState extends ConsumerState<SyncBackendScreen> {
   Widget _sectionLabel(String text) => Padding(
         padding: const EdgeInsets.only(left: 4),
         child: Text(
-          text,
+          text.toUpperCase(),
+          semanticsLabel: text,
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,

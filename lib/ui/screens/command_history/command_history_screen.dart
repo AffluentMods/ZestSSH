@@ -183,7 +183,7 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: TextField(
+          child: Semantics(label: l10n.cmdhSearchCommands, child: TextField(
             controller: _searchController,
             onChanged: (v) => setState(() => _query = v),
             decoration: InputDecoration(
@@ -209,7 +209,7 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
                 borderSide: BorderSide.none,
               ),
             ),
-          ),
+          )),
         ),
         Expanded(
           child: _query.trim().isEmpty ? _recentList() : _searchList(),

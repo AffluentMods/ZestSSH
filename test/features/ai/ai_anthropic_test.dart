@@ -438,4 +438,52 @@ void main() {
     );
     await controller.close();
   });
+
+  test('Stop while the request waits for its headers: the answer that comes after is never read', () async {
+    final headers = Completer<http.StreamedResponse>();
+    final body = StreamController<List<int>>();
+    var sent = 0;
+    final mock = MockClient.streaming((request, b) async {
+      sent++;
+      await b.drain<void>();
+      return headers.future;
+    });
+    final c = AnthropicClient(key: _key, transport: AiTransport(newClient: () => mock, sleep: (_) async {}));
+    final sub = c
+        .send(model: 'claude-opus-5-5', system: 'sys', messages: [AiMessage.userText('hi')], tools: _tools)
+        .listen((_) {}, onError: (Object _) {});
+    await pumpEventQueue();
+    expect(sent, 1);
+    await sub.cancel();
+    headers.complete(http.StreamedResponse(body.stream, 200, headers: {'content-type': 'text/event-stream'}));
+    await pumpEventQueue();
+    expect(body.hasListener, isFalse, reason: 'nobody wants the answer: its stream is not read');
+  });
+
+  test('Stop during a Retry-After wait: no request is sent again after it', () async {
+    var sent = 0;
+    final mock = MockClient.streaming((request, b) async {
+      sent++;
+      await b.drain<void>();
+      return _status(429, headers: {'retry-after': '30'});
+    });
+    final wake = Completer<void>();
+    var waits = 0;
+    final c = AnthropicClient(
+      key: _key,
+      transport: AiTransport(newClient: () => mock, sleep: (_) {
+        waits++;
+        return wake.future;
+      }),
+    );
+    final sub = c
+        .send(model: 'claude-opus-5-5', system: 'sys', messages: [AiMessage.userText('hi')], tools: _tools)
+        .listen((_) {}, onError: (Object _) {});
+    await pumpEventQueue();
+    expect((sent, waits), (1, 1));
+    await sub.cancel();
+    wake.complete();
+    await pumpEventQueue();
+    expect(sent, 1, reason: 'stopped: not tried again');
+  });
 }

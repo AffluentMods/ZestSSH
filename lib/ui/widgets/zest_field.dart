@@ -286,7 +286,7 @@ class _BesideOrAbove extends StatelessWidget {
 }
 
 /// The single-input field shell: ONE bordered, rounded container
-/// ([ZestTokens.surfaceSunken] surface, 0.5px [ZestTokens.border], radius 8,
+/// ([ZestTokens.surfaceSunken] surface, 1px [ZestTokens.borderControl], radius 8,
 /// clipped) that carries EVERYTHING. Inside, a fixed `.cell` label region and a
 /// bare value region sit flush - the value has no fill, border, radius, or
 /// padding of its own beyond the shared 11px, so it is NOT a box nested inside a
@@ -432,13 +432,15 @@ class _ZestFieldShell extends StatelessWidget {
   }
 }
 
-/// A field's edge: the hairline, or the accent's ring while the keyboard is
-/// in it.
+/// A field's edge: a control's outline, 1 wide and 3:1 off its grounds
+/// ([ZestTokens.borderControl]; a 0.5 hairline of the card border was 1.31:1
+/// on Ember and 1.39:1 on Daylight), or the accent's readable ring while the
+/// keyboard is in it ([ZestTokens.brandInk]; the orange is 2.6:1 on white).
 BoxDecoration _fieldEdge(bool focused) => BoxDecoration(
       borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
       border: Border.all(
-        color: focused ? ZestTokens.brand : ZestTokens.border,
-        width: focused ? 1.5 : 0.5,
+        color: focused ? ZestTokens.brandInk : ZestTokens.borderControl,
+        width: focused ? 1.5 : 1,
       ),
     );
 
@@ -540,7 +542,7 @@ class _FocusFirstInsideState extends State<_FocusFirstInside> {
 }
 
 /// The 1.7 field. Adopts the "combined" look promoted from the Hosts editor: ONE
-/// rounded 0.5px border encloses a RAISED label cell on the left and a SUNKEN
+/// rounded 1px control border encloses a RAISED label cell on the left and a SUNKEN
 /// value region on the right, split by a 1px vertical divider. Replaces
 /// Material's notched/floating label entirely.
 ///
@@ -738,16 +740,18 @@ class _ZestFieldState extends State<ZestField> {
     final bool multiline = widget.maxLines > 1;
 
     // Standalone grouped field (no scope): a self-bordered box without a label
-    // cell.
+    // cell, with the ring every field shows while the keyboard is in it (it
+    // had none: its edge was drawn as never focused).
     if (!widget.showLabel) {
-      return _FocusFirstInside(
-        child: Container(
+      return _FieldFocusRing(
+        tapToFocus: true,
+        builder: (focused) => Container(
           constraints: const BoxConstraints(minHeight: _kFieldMinHeight),
           decoration: BoxDecoration(
             color: _kWell,
             borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
           ),
-          foregroundDecoration: _fieldEdge(false),
+          foregroundDecoration: _fieldEdge(focused),
           clipBehavior: Clip.antiAlias,
           alignment: Alignment.centerLeft,
           // The input pads itself top and bottom (its target fills the box).

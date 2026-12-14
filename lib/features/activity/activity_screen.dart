@@ -118,11 +118,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: TextField(
+            child: Semantics(label: l10n.activitySearchHint, child: TextField(
               key: const ValueKey('activity-search'),
               decoration: InputDecoration(hintText: l10n.activitySearchHint, prefixIcon: const Icon(LucideIcons.search, size: 18)),
               onChanged: (v) => setState(() => _search = v),
-            ),
+            )),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

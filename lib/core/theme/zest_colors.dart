@@ -44,13 +44,17 @@ class ZestColors {
   static Color borderDefault = const Color(0xFF2A2A2E); // --border
   static Color borderStrong = const Color(0xFF3A3A3F); // --border-strong
 
+  /// A control's resting outline, 3:1 off its grounds
+  /// ([ZestSurfaces.borderControl]).
+  static Color borderControl = const Color(0xFF696973);
+
   // Text
   static Color textPrimary = const Color(0xFFE6E3DA); // --text
   static Color textSecondary = const Color(0xFFC9C6BD); // --text-2
   static Color textFaint = const Color(0xFFA9A69E); // --text-3 (between text-2 and muted)
   static Color textTertiary = const Color(0xFF918F88); // --muted
   static Color textMuted = const Color(0xFF8F8D86); // --muted-2 (section labels + helper text)
-  static Color textDisabled = const Color(0xFF6D6B64); // --dim
+  static Color textDisabled = const Color(0xFF8A877F); // --dim
 
   /// A turned-off button's fill and its words ([ZestSurfaces.disabledFill]):
   /// one for every kind of button.
@@ -69,8 +73,10 @@ class ZestColors {
 
   /// Text and icons in the accent colour on the theme's surfaces (3.0 UI):
   /// the accent itself wherever it reads well enough, a deeper shade of it
-  /// where it does not (the brand orange on Daylight's light greys). Fills,
-  /// borders and rings keep [accentPrimary].
+  /// where it does not (the brand orange on Daylight's light greys). Fills
+  /// and decorative borders keep [accentPrimary]; a keyboard focus ring
+  /// takes this ink, as it must stand off the page (the brand orange is
+  /// 2.6:1 on white).
   static Color accentInk = const Color(0xFFFF7A1A);
 
   /// Text and icons painted ON a brand fill (a primary button's label, a
@@ -162,6 +168,7 @@ class ZestColors {
     borderSubtle = ladder.line;
     borderDefault = ladder.border;
     borderStrong = ladder.borderStrong;
+    borderControl = ladder.borderControl;
 
     textPrimary = ladder.text;
     textSecondary = ladder.text2;

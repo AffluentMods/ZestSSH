@@ -116,6 +116,7 @@ import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 
 // ══════════════════════════════════════════════════════════════════
 // Hosts Home Page - v3 assembly
@@ -475,7 +476,24 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         child: connectionsAsync.when(
           // A reload (another space) keeps what is shown until its rows come: a spinner here was a flash.
           skipLoadingOnReload: true,
-          loading: () => Center(child: CircularProgressIndicator(color: ZestColors.accentPrimary)),
+          // The first load: the grid's cards as shapes, at their columns and
+          // height (5.5.4; it was a spinner in the middle of the page).
+          loading: () => LayoutBuilder(builder: (context, constraints) {
+            final density = ref.read(hostCardSettingsProvider).density;
+            return ZestSkeletonList(
+              label: AppLocalizations.of(context)!.hostsLoadingList,
+              rows: 8,
+              columns: _responsiveColumns(constraints.maxWidth),
+              columnGap: 12,
+              gap: 12,
+              card: true,
+              rowHeight: density.heightFor(MediaQuery.textScalerOf(context)),
+              leadingSize: density.iconSize,
+              leadingRadius: 9,
+              padding: const EdgeInsets.fromLTRB(24, 64, 24, 0),
+              inset: const EdgeInsets.fromLTRB(12, 0, 14, 0),
+            );
+          }),
           error: (e, st) => _buildErrorState(e, st),
           data: (allConnections) {
         // Where its person turned on the checks of whether hosts can be
@@ -2891,7 +2909,7 @@ class _WorkspaceHostCardState extends ConsumerState<_WorkspaceHostCard> {
                       const SizedBox(height: 5),
                       Text(
                         l10n.workspaceUnreachableCaption(unreachable),
-                        style: TextStyle(color: ZestColors.statusError, fontSize: 10.5),
+                        style: TextStyle(color: ZestColors.statusError, fontSize: 11),
                       ),
                     ],
                   ],

@@ -62,6 +62,7 @@ import 'package:zestssh/features/run/install_key_view.dart';
 import 'package:zestssh/utils/secret_clipboard.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/utils/kept_from_sync.dart';
@@ -1916,7 +1917,7 @@ class _KeySetupDialogState extends State<KeySetupDialog>
           const SizedBox(height: 12),
 
           // Paste text field
-          TextField(
+          Semantics(label: l10n.identityPasteKeyHint, child: TextField(
             controller: _pasteController,
             maxLines: 6,
             style: const TextStyle(
@@ -1934,7 +1935,7 @@ class _KeySetupDialogState extends State<KeySetupDialog>
               border: const OutlineInputBorder(),
               contentPadding: const EdgeInsets.all(12),
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -2443,7 +2444,7 @@ class _ChoicePill extends StatelessWidget {
 
 // ─── Toggle row (unattended) ────────────────────────────────────
 
-/// A 13px label + a 32x18 pill switch, with an optional note below - matching
+/// A 13px label + the app's switch, with an optional note below - matching
 /// the connection editor's `.toggle-row`.
 class _ToggleRow extends StatelessWidget {
   const _ToggleRow({
@@ -2463,23 +2464,33 @@ class _ToggleRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        GestureDetector(
+        // One control to a screen reader and to the keyboard, as the
+        // connection editor's toggle row is: its name, that it is a switch
+        // and whether it is on, reached with Tab and turned with Space.
+        ZestPressable(
           onTap: () => onChanged(!value),
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                        fontSize: 13, color: ZestTokens.textSecondary),
+          semanticLabel: label,
+          toggled: value,
+          button: false,
+          excludeChildSemantics: true,
+          child: ConstrainedBox(
+            // A finger's 48 down where the app is touch sized.
+            constraints: BoxConstraints(minHeight: minTapTarget(context)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                          fontSize: 13, color: ZestTokens.textSecondary),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                _Switch(value: value),
-              ],
+                  const SizedBox(width: 10),
+                  ZestSwitch.drawing(value: value),
+                ],
+              ),
             ),
           ),
         ),
@@ -2496,37 +2507,6 @@ class _ToggleRow extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// The 32x18 pill switch. Off: strong-border track + tertiary knob. On: brand
-/// track + panel-dark knob.
-class _Switch extends StatelessWidget {
-  const _Switch({required this.value});
-  final bool value;
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 130),
-      width: 32,
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-      decoration: BoxDecoration(
-        // As the app's switch (ZestSwitch) draws itself.
-        color: value ? ZestTokens.brand : ZestTokens.surfaceSunken,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: value ? ZestTokens.brand : ZestTokens.border),
-      ),
-      child: Container(
-        width: 12,
-        height: 12,
-        decoration: BoxDecoration(
-          color: value ? Colors.white : ZestTokens.textTertiary,
-          shape: BoxShape.circle,
-        ),
-      ),
     );
   }
 }

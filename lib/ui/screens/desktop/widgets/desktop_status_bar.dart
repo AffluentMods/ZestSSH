@@ -248,9 +248,11 @@ class _DesktopStatusBarState extends ConsumerState<DesktopStatusBar> {
           // Session status dots (one per active session, max 8)
           if (activeSessions.isNotEmpty) ...[
             const SizedBox(width: 8),
-            ...activeSessions.take(8).indexed.map((indexed) {
-              final (i, e) = indexed;
-              final isSelected = i == selectedTab;
+            ...activeSessions.take(8).map((e) {
+              // The session in front, by its id (5.5.4: it was the selected
+              // tab's index into the connected sessions, so in a split the
+              // dot of a neighbour lit, never the pane in focus).
+              final isSelected = e.key == currentSessionId;
               final dotColor = e.value.status == SessionStatus.connected
                   ? AppColors.v3Success
                   : e.value.status == SessionStatus.connecting
@@ -262,6 +264,7 @@ class _DesktopStatusBarState extends ConsumerState<DesktopStatusBar> {
                 child: Padding(
                   padding: const EdgeInsets.only(right: 3),
                   child: Container(
+                    key: ValueKey('status-dot-${e.key}${isSelected ? '-front' : ''}'),
                     width: isSelected ? 8 : 6,
                     height: isSelected ? 8 : 6,
                     decoration: BoxDecoration(
@@ -488,6 +491,7 @@ class _DesktopStatusBarState extends ConsumerState<DesktopStatusBar> {
                   onTap: () =>
                       ref.read(vaultSessionProvider.notifier).lock(),
                   child: _HoverableItem(
+                    interactive: true,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -712,6 +716,7 @@ class StatusBarSyncItem extends ConsumerWidget {
           key: const ValueKey('status-bar-sync'),
           onTap: () => ProfileScreen.openAccount(context, ref),
           child: _HoverableItem(
+            interactive: true,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -792,6 +797,7 @@ class StatusBarCloudItem extends ConsumerWidget {
               key: const ValueKey('status-bar-cloud'),
               onTap: () => checkCloudAgain(context, ref),
               child: _HoverableItem(
+                interactive: true,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -871,6 +877,7 @@ class _StatusBarVersionItemState extends ConsumerState<StatusBarVersionItem> {
             key: const ValueKey('status-bar-version'),
             onTap: () => openUpdate(context, ref, update),
             child: _HoverableItem(
+              interactive: true,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -932,6 +939,7 @@ class _StatusBarVersionItemState extends ConsumerState<StatusBarVersionItem> {
           key: const ValueKey('status-bar-version'),
           onTap: _checking ? null : _check,
           child: _HoverableItem(
+            interactive: !_checking,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -957,10 +965,16 @@ class _StatusBarVersionItemState extends ConsumerState<StatusBarVersionItem> {
   }
 }
 
+/// A readout's padding, and under the pointer a soft box where a click does
+/// something ([interactive]); a readout that only says something draws none
+/// (5.5.4: six of them lit up as if they were buttons).
 class _HoverableItem extends StatefulWidget {
   final Widget child;
 
-  const _HoverableItem({required this.child});
+  /// A click on it does something: lit under the pointer.
+  final bool interactive;
+
+  const _HoverableItem({required this.child, this.interactive = false});
 
   @override
   State<_HoverableItem> createState() => _HoverableItemState();
@@ -971,19 +985,21 @@ class _HoverableItemState extends State<_HoverableItem> {
 
   @override
   Widget build(BuildContext context) {
+    final box = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      decoration: BoxDecoration(
+        color: widget.interactive && _hovering
+            ? AppColors.v3BorderSubtle.withValues(alpha: 0.3)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: widget.child,
+    );
+    if (!widget.interactive) return box;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),
       onExit: (_) => setState(() => _hovering = false),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        decoration: BoxDecoration(
-          color: _hovering
-              ? AppColors.v3BorderSubtle.withValues(alpha: 0.3)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: widget.child,
-      ),
+      child: box,
     );
   }
 }
@@ -1104,7 +1120,9 @@ class _FontStatusButton extends StatelessWidget {
               enabled: false,
               height: 36,
               child: Text(
-                l10n.desktopStatusFontSize,
+                // Capitals from the look; the words said as they are (5.5.4).
+                l10n.desktopStatusFontSize.toUpperCase(),
+                semanticsLabel: l10n.desktopStatusFontSize,
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
@@ -1166,7 +1184,8 @@ class _FontStatusButton extends StatelessWidget {
               enabled: false,
               height: 36,
               child: Text(
-                l10n.desktopStatusFontFamily,
+                l10n.desktopStatusFontFamily.toUpperCase(),
+                semanticsLabel: l10n.desktopStatusFontFamily,
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
@@ -1203,7 +1222,11 @@ class _FontStatusButton extends StatelessWidget {
       },
       child: Tooltip(
         message: l10n.desktopStatusFontTooltip,
-        child: _HoverableItem(
+        child: MouseRegion(
+          key: const ValueKey('status-font-button'),
+          cursor: SystemMouseCursors.click,
+          child: _HoverableItem(
+          interactive: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1221,6 +1244,7 @@ class _FontStatusButton extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

@@ -402,7 +402,7 @@ class _TerminalSearchBarState extends State<TerminalSearchBar> {
               canRequestFocus: false,
               skipTraversal: true,
               onKeyEvent: _onKey,
-              child: TextField(
+              child: Semantics(label: l10n.terminalSearchHint, child: TextField(
               controller: _searchController,
               focusNode: _focusNode,
               style: TextStyle(
@@ -429,7 +429,7 @@ class _TerminalSearchBarState extends State<TerminalSearchBar> {
               ),
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => _nextMatch(),
-            ),
+            )),
             ),
           ),
 

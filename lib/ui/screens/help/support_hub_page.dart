@@ -596,7 +596,7 @@ class _SearchField extends StatelessWidget {
         );
     return SizedBox(
       height: 36,
-      child: TextField(
+      child: Semantics(label: l10n.supportHubSearchAll, child: TextField(
         key: const ValueKey('hub-search'),
         controller: controller,
         focusNode: focusNode,
@@ -620,7 +620,7 @@ class _SearchField extends StatelessWidget {
           enabledBorder: border(AppColors.v3BorderDefault),
           focusedBorder: border(AppColors.brandOrange),
         ),
-      ),
+      )),
     );
   }
 }

@@ -36,6 +36,7 @@ import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse, isDesktopPlatform, isTouchLayout;
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show sessionIdInFront;
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/paste_question.dart' show pasteLineBreaks, showPasteQuestion;
@@ -391,7 +392,13 @@ class _AiPanelState extends ConsumerState<AiPanel> {
   bool _sessionAttached(({String id, String label, Redactable host})? front) =>
       _attachSession && front != null && front.id == _attachSessionId;
 
+  /// Whether Send has something to send: words in the box, or the terminal selection whose chip
+  /// is on. An empty box sends nothing (a host ticked alone is not a question).
+  bool _hasPrompt(String? selection) =>
+      _input.text.trim().isNotEmpty || (_attachSelection && selection != null && selection.trim().isNotEmpty);
+
   Future<void> _send() async {
+    if (!_hasPrompt(ref.read(aiPendingSelectionProvider))) return;
     final chat = ref.read(aiConversationProvider.notifier);
     final attached = <AiAttachment>[];
     final front = _front();
@@ -536,7 +543,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       _count(context, chat.usage.total),
       _count(context, kAiMaxTokensPerConversation),
     );
-    final field = TextField(
+    final field = Semantics(label: l10n.aiPanelInputHint, child: TextField(
       key: const ValueKey('ai-input'),
       controller: _input,
       focusNode: _focus,
@@ -558,7 +565,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
         focusedErrorBorder: InputBorder.none,
         contentPadding: const EdgeInsets.symmetric(vertical: 6),
       ),
-    );
+    ));
     return SafeArea(
       top: false,
       child: Padding(
@@ -622,7 +629,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                 CallbackShortcuts(
                   bindings: {
                     const SingleActivator(LogicalKeyboardKey.enter): () {
-                      if (!chat.running && setUp) unawaited(_send());
+                      if (!chat.running && canType) unawaited(_send());
                     },
                   },
                   child: field,
@@ -632,7 +639,10 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                 children: [
                   // How much of the conversation's room is used, and the tool calls of this message;
                   // the whole of it in words on hover and for a screen reader.
-                  Tooltip(
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Tooltip(
                     message: usage,
                     child: Container(
                       key: const ValueKey('ai-usage'),
@@ -643,13 +653,18 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                         border: Border.all(color: AppColors.v3BorderSubtle),
                       ),
                       child: Text(
-                        '$used% \u00b7 ${chat.toolCallsThisTurn}/$kAiMaxToolCallsPerTurn',
+                        // Plain words, not two bare numbers to guess at (5.5.4).
+                        l10n.aiPanelUsagePill(used, chat.toolCallsThisTurn, kAiMaxToolCallsPerTurn),
                         semanticsLabel: usage,
-                        style: TextStyle(fontSize: 11, color: AppColors.v3TextTertiary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: AppColors.v3TextTertiary),
                       ),
                     ),
                   ),
-                  const Spacer(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   chat.running
                       ? _RoundButton(
                           key: const ValueKey('ai-stop'),
@@ -658,12 +673,16 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                           filled: false,
                           onPressed: () => ref.read(aiConversationProvider.notifier).stop(),
                         )
-                      : _RoundButton(
-                          key: const ValueKey('ai-send'),
-                          icon: LucideIcons.arrowUp,
-                          label: l10n.aiPanelSend,
-                          filled: true,
-                          onPressed: canType ? _send : null,
+                      // Turned off while there is nothing to send (5.5.4): it follows the box.
+                      : ListenableBuilder(
+                          listenable: _input,
+                          builder: (context, _) => _RoundButton(
+                            key: const ValueKey('ai-send'),
+                            icon: LucideIcons.arrowUp,
+                            label: l10n.aiPanelSend,
+                            filled: true,
+                            onPressed: canType && _hasPrompt(selection) ? _send : null,
+                          ),
                         ),
                 ],
               ),
@@ -1205,14 +1224,18 @@ class _RoundButton extends StatelessWidget {
         excludeSemantics: true,
         child: Material(
           shape: CircleBorder(side: filled ? BorderSide.none : BorderSide(color: AppColors.v3BorderSubtle)),
-          color: filled ? (on ? AppColors.brandOrange : AppColors.v3BorderSubtle) : AppColors.v3Background,
+          // The orange carries the dark onBrand ink (white on it was 2.61:1); turned off it rests
+          // in the theme's disabled fill and ink.
+          color: filled ? (on ? ZestTokens.brand : ZestTokens.disabledFill) : AppColors.v3Background,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onPressed,
             child: SizedBox(
               width: 32,
               height: 32,
-              child: Icon(icon, size: 16, color: filled ? Colors.white : AppColors.v3TextPrimary),
+              child: Icon(icon,
+                  size: 16,
+                  color: filled ? (on ? ZestTokens.onBrand : ZestTokens.disabledInk) : AppColors.v3TextPrimary),
             ),
           ),
         ),

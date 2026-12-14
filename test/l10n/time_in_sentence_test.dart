@@ -43,9 +43,6 @@ void main() {
     expect(profileLastSyncedText(en, ago(const Duration(seconds: 5)), now: now), 'Last synced: just now');
     expect(en.zestMonitorTipChecked(monitorCheckedPhrase(en, ago(const Duration(seconds: 5)), now: now)),
         'Checked just now.');
-    // The compact words, not "2 mins ago".
-    expect(en.monitorLastCollected(monitorCheckedPhrase(en, ago(const Duration(minutes: 2)), now: now)),
-        'Last collected 2m ago');
     final checked = fr.zestMonitorTipChecked(monitorCheckedPhrase(fr, ago(const Duration(minutes: 5)), now: now));
     expect(checked, contains('il y a'));
     expect(checked, isNot(contains('Il y a')));

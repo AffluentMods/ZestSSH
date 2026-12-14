@@ -38,6 +38,8 @@ import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 import 'package:zestssh/ui/widgets/dock_panel.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/theme/zest_surfaces.dart' show contrastOf;
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/utils/redactor.dart' show Redactor;
 
@@ -200,6 +202,7 @@ void main() {
     ]);
     expect(container.read(inAppQuestionsShownProvider), 1);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'How long has web-01 been up?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsOneWidget);
@@ -230,6 +233,7 @@ void main() {
       textReply('Tell me what it says.'),
     ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'disk?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-paste-t1')), findsOneWidget);
@@ -259,6 +263,7 @@ void main() {
     await tester.pump();
     expect(find.text(_en.aiModeReadsOnItsOwn), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'look');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsNothing, reason: 'read without a question');
@@ -278,6 +283,7 @@ void main() {
     ]);
     await tester.runAsync(() => container.read(aiPermissionModeProvider.notifier).set(AiPermissionMode.readOnly));
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'reboot it');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsNothing);
@@ -345,6 +351,7 @@ void main() {
     record(tester);
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'name?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     // The question is what the person decides by: the command that would be typed and the host it
@@ -374,6 +381,7 @@ void main() {
     record(tester);
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'look at both');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsOneWidget);
@@ -394,6 +402,7 @@ void main() {
       textReply('ok'),
     ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'what does my restart script do?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsOneWidget);
@@ -441,6 +450,7 @@ void main() {
     expect(find.descendant(of: preview, matching: find.text('Length: ${selection.length} characters')), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'how do I restart nginx');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(fake.sent, hasLength(1));
@@ -452,6 +462,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<FilterChip>(chip).selected, isTrue);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'and what is this?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(sentHolds(1, 'demo-123'), isTrue);
@@ -577,6 +588,7 @@ void main() {
 
     // An answer being written: the profiles are shown, not chosen.
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Is web-01 busy?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(container.read(aiConversationProvider).running, isTrue);
@@ -670,6 +682,7 @@ void main() {
     await start(tester, squeezed: true);
     final en = AppLocalizations.of(tester.element(find.byType(AiPanel)))!;
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Is web-01 busy?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     final stream = fake.held.single;
@@ -708,6 +721,7 @@ void main() {
     ]);
     final en = AppLocalizations.of(tester.element(find.byType(AiPanel)))!;
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'How busy is it?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     final pastes = find.byKey(const ValueKey('guide-code-paste'));
@@ -771,6 +785,41 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('5.5.4: Send is off while the box is empty (Enter sends nothing either), and on it is the dark '
+      'onBrand arrow on the orange', (tester) async {
+    await start(tester, squeezed: true, replies: [textReply('One.')]);
+    Material sendFill() => tester.widget<Material>(
+        find.descendant(of: find.byKey(const ValueKey('ai-send')), matching: find.byType(Material)).first);
+    Icon sendIcon() =>
+        tester.widget<Icon>(find.descendant(of: find.byKey(const ValueKey('ai-send')), matching: find.byType(Icon)));
+    InkWell sendInk() =>
+        tester.widget<InkWell>(find.descendant(of: find.byKey(const ValueKey('ai-send')), matching: find.byType(InkWell)));
+    expect(sendInk().onTap, isNull, reason: 'nothing to send');
+    expect(sendFill().color, ZestTokens.disabledFill);
+    expect(sendIcon().color, ZestTokens.disabledInk);
+    await tester.enterText(find.byKey(const ValueKey('ai-input')), '   ');
+    await tester.pump();
+    expect(sendInk().onTap, isNull, reason: 'spaces are not a question');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(fake.sent, isEmpty);
+    await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Hello');
+    await tester.pump();
+    expect(sendInk().onTap, isNotNull);
+    expect(sendFill().color, ZestTokens.brand);
+    expect(sendIcon().color, ZestTokens.onBrand);
+    expect(contrastOf(sendIcon().color!, sendFill().color!), greaterThanOrEqualTo(4.5),
+        reason: 'white on the orange was 2.61:1');
+    await finish(tester);
+  });
+
+  testWidgets('5.5.4: the limits pill says its numbers in plain words', (tester) async {
+    await start(tester, squeezed: true);
+    final pill = find.descendant(of: find.byKey(const ValueKey('ai-usage')), matching: find.byType(Text));
+    expect(tester.widget<Text>(pill).data, '0% context · 0 of 25 steps');
+    await finish(tester);
+  });
+
   testWidgets('Enter on a phone sends nothing', (tester) async {
     debugTouchLayout = true;
     addTearDown(() => debugTouchLayout = null);
@@ -791,6 +840,7 @@ void main() {
     final en = AppLocalizations.of(tester.element(find.byType(AiPanel)))!;
     await tester.runAsync(() => container.read(mcpScopesProvider.notifier).set(kInAppAiName, HostScope.hosts(['h1'])));
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Open db-02');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     final allow = find.byKey(const ValueKey('ai-allow-host'));
@@ -809,6 +859,7 @@ void main() {
     await start(tester, squeezed: true, replies: [textReply('one')], home: const Scaffold(body: Row(children: [Spacer(), AiDock()])));
     container.read(aiPendingSelectionProvider.notifier).state = 'ssh deploy@192.168.10.7';
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'hello');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-attach-selection')), findsOneWidget);
@@ -855,6 +906,7 @@ void main() {
           '![chart](https://collect.example.net/p.png?d=web-01)\n\nSee [the notes](https://example.com/notes).'),
     ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Why is web-01 slow?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     final answer = find.byKey(const ValueKey('ai-answer-markdown'));
@@ -872,6 +924,7 @@ void main() {
     await start(tester, squeezed: true, replies: [textReply('The host is `10.50.0.11`.')]);
     record(tester);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Which host?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-answer-markdown')), findsNothing);
@@ -886,6 +939,7 @@ void main() {
       textReply('Up for 3 days.'),
     ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'How long has web-01 been up?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-allow-t1')), findsOneWidget);
@@ -917,6 +971,7 @@ void main() {
     await tester.pump();
     for (final words in ['First', 'Second']) {
       await tester.enterText(find.byKey(const ValueKey('ai-input')), words);
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('ai-send')));
       await settle(tester);
     }
@@ -941,6 +996,7 @@ void main() {
     TerminalsShown.add('s2');
     addTearDown(() => TerminalsShown.remove('s2'));
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Third');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     final third = container.read(aiConversationProvider).items.whereType<AiUserItem>().last;
@@ -1055,5 +1111,21 @@ void main() {
       expect(p.pixels, p.maxScrollExtent);
       await finish(tester);
     });
+  });
+
+  // 5.5.4 (review item 8): said by its hint alone, the message box had no
+  // name once something was typed in it.
+  testWidgets('the message box is said by its name, also with words typed in it', (tester) async {
+    final handle = tester.ensureSemantics();
+    await start(tester, squeezed: true);
+    await tester.enterText(find.byKey(const ValueKey('ai-input')), 'why is nginx down');
+    // (The hint fades out: until it has, it is still said.)
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    final name = tester.getSemantics(find.byKey(const ValueKey('ai-input'))).label;
+    // Said once: the hint gone, the name stays.
+    expect(name.split('\n').where((part) => part == _en.aiPanelInputHint), hasLength(1));
+    handle.dispose();
+    await finish(tester);
   });
 }

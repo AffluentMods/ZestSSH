@@ -116,6 +116,32 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  // Review 5.5.3 item 11: recording mode's cover settled while the app was
+  // away resumed the server (it checked the cover only), and the remote
+  // screen streamed to a phone in the background.
+  testWidgets('recording mode turned on and off while the app is away: still paused until the app is back',
+      (tester) async {
+    final (session, engine) = await _connect(tester);
+    await pumpPhone(tester, session: session);
+    final c = controllerOf(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(PhoneScreenView)));
+
+    await away(tester);
+    expect(engine.pauses, 1);
+    container.read(recordingModeProvider.notifier).state = true;
+    await tester.pump();
+    container.read(recordingModeProvider.notifier).state = false;
+    await tester.pump();
+    expect(c.isPaused, isTrue);
+    expect(session.isPaused, isTrue);
+    expect(engine.resumes, 0, reason: 'nothing is sent while the app is in the background');
+
+    await back(tester);
+    expect(c.isPaused, isFalse);
+    expect(engine.resumes, 1);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('connected again (iOS closed it in the background): the same zoom, pan, scaling, view only and mode',
       (tester) async {
     final (first, _) = await _connect(tester);

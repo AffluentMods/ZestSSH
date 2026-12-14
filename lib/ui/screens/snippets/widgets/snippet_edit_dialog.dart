@@ -465,7 +465,9 @@ class _SnippetEditorState extends ConsumerState<SnippetEditor> {
                 const SizedBox(height: 6),
                 Container(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E1E1E),
+                    // The theme's code well (5.5.4; a fixed near-black one
+                    // stayed dark in Daylight).
+                    color: ZestTokens.surfaceSunken,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: AppColors.divider,
@@ -495,10 +497,10 @@ class _SnippetEditorState extends ConsumerState<SnippetEditor> {
                     ),
                     maxLines: _isDesktop ? 12 : 8,
                     minLines: _isDesktop ? 8 : 5,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'JetBrainsMono',
                       fontSize: 13,
-                      color: Color(0xFFD4D4D4),
+                      color: ZestTokens.textPrimary,
                       height: 1.5,
                     ),
                     validator: (v) => v == null || v.trim().isEmpty
@@ -941,7 +943,7 @@ class _CategoryAutocomplete extends StatelessWidget {
       },
       fieldViewBuilder:
           (context, textController, focusNode, onFieldSubmitted) {
-        return TextFormField(
+        return Semantics(label: AppLocalizations.of(context)!.snippetEditCategorySearch, child: TextFormField(
           controller: textController,
           focusNode: focusNode,
           decoration: InputDecoration(
@@ -970,7 +972,7 @@ class _CategoryAutocomplete extends StatelessWidget {
               controller.text = value;
             }
           },
-        );
+        ));
       },
       optionsViewBuilder: (context, onSelected, options) {
         final query = controller.text.trim();

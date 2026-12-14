@@ -14,6 +14,7 @@ import 'package:zestssh/features/triggers/trigger_action.dart';
 import 'package:zestssh/features/triggers/trigger_engine.dart';
 import 'package:zestssh/features/triggers/trigger_runtime.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 
 /// Preset highlight colours (ARGB). `null` in the model means "feature default"
@@ -337,9 +338,22 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
     // The first preset represents "default" (stored as null).
     final selected =
         isDefault ? _highlightColor == null : _highlightColor == argb;
-    return GestureDetector(
+    // The app's pressable (5.5.4): reached with Tab, picked with Enter or
+    // Space, said as one of a group by its name (it was a GestureDetector a
+    // keyboard could not reach and a screen reader did not hear).
+    final label = isDefault
+        ? AppLocalizations.of(context)!.trgStyleDefault
+        : '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    return Tooltip(
+      message: label,
+      child: ZestPressable(
       onTap: () =>
           setState(() => _highlightColor = isDefault ? null : argb),
+      semanticLabel: label,
+      selected: selected,
+      inGroup: true,
+      minSize: 0,
+      borderRadius: 15,
       child: Container(
         width: 30,
         height: 30,
@@ -354,6 +368,7 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
         child: selected
             ? const Icon(LucideIcons.check, size: 16, color: Colors.white)
             : null,
+      ),
       ),
     );
   }

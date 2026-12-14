@@ -49,6 +49,7 @@ import 'package:zestssh/ui/widgets/menu_dots_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 import 'package:zestssh/ui/widgets/button_box.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
 import 'package:zestssh/ui/widgets/load_error_state.dart';
@@ -205,6 +206,93 @@ int monitorProblemRank(MonitorBucket bucket, {bool needsReboot = false}) => swit
 const double _kLeadGutter = 14;
 const double _kRowHPad = 16;
 const double _kRowHeight = 54;
+
+/// One row of the table as shapes while the hosts load ([ZestSkeletonList]):
+/// in each column, at its width, what its cell will hold. The host's icon
+/// beside its name over its address, the status pill, a gauge's
+/// number over its bar, a short value, the last 24 checks, when it was seen,
+/// and the row's two buttons.
+Widget _monitorRowShapes(List<_Column> columns, Map<String, double> widths, int i) {
+  final bar = ZestTokens.surfaceChipStrong;
+  final soft = bar.withValues(alpha: 0.7);
+  const names = [0.62, 0.48, 0.7, 0.54, 0.44, 0.66, 0.5, 0.58];
+  final name = names[i % names.length];
+  Widget cell(_Column c, double width) {
+    final inner = math.max(0.0, width - _cellPadding(c).horizontal);
+    switch (c.fixed) {
+      case _FixedCol.host:
+        final text = math.max(0.0, inner - _kHostIconSize - 10);
+        return Row(children: [
+          ZestSkeletonBox(width: _kHostIconSize, height: _kHostIconSize, radius: 6, color: bar),
+          const SizedBox(width: 10),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ZestSkeletonBox(width: text * name, height: 10, color: bar),
+              const SizedBox(height: 7),
+              ZestSkeletonBox(width: text * name * 0.8, height: 8, color: soft),
+            ],
+          ),
+        ]);
+      case _FixedCol.status:
+        // Mostly a mark and a word (OK), now and then a chip.
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: i % 3 == 0
+              ? ZestSkeletonBox(width: math.min(inner, 76), height: 22, radius: 11, color: soft)
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                  ZestSkeletonBox(width: 12, height: 12, radius: 6, color: soft),
+                  const SizedBox(width: 8),
+                  ZestSkeletonBox(width: math.min(inner, 22), height: 8, color: bar),
+                ]),
+        );
+      case _FixedCol.last24:
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ZestSkeletonBox(width: math.min(inner, 24 * 4.5), height: 14, radius: 2, color: soft.withValues(alpha: 0.35)),
+        );
+      case _FixedCol.seen:
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ZestSkeletonBox(width: math.min(inner, 26), height: 8, color: soft),
+        );
+      case _FixedCol.actions:
+        return Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          ZestSkeletonBox(width: 26, height: 26, radius: 6, color: soft),
+          const SizedBox(width: 8),
+          ZestSkeletonBox(width: 26, height: 26, radius: 6, color: soft),
+          const SizedBox(width: 6),
+        ]);
+      case null:
+        if (c.metric!.isPercentGauge) {
+          // Its number over its bar.
+          return Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ZestSkeletonBox(width: math.min(inner, 26), height: 8, color: bar),
+              const SizedBox(height: 8),
+              ZestSkeletonBox(width: math.min(inner, kMonitorBarMax), height: 4, radius: 2, color: soft),
+            ],
+          );
+        }
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ZestSkeletonBox(width: inner * 0.5, height: 8, color: soft),
+        );
+    }
+  }
+
+  return Row(children: [
+    const SizedBox(width: _kLeadGutter),
+    for (final c in columns)
+      SizedBox(
+        width: widths[c.key] ?? c.width,
+        child: Padding(padding: _cellPadding(c), child: cell(c, widths[c.key] ?? c.width)),
+      ),
+  ]);
+}
 
 /// How wide each column of the table is, by its [_Column.key]: the width its
 /// person set, else Host as wide as its content, else the column's own. The
@@ -629,11 +717,52 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
               : connectionsAsync.when(
                   // A reload (another space) keeps what is shown until its rows come: a spinner here was a flash.
                   skipLoadingOnReload: true,
-                  loading: () => Center(
-                    child: CircularProgressIndicator(
-                      color: AppColors.v3AccentPrimary,
-                    ),
-                  ),
+                  // The first load: the table's header, and its rows as
+                  // shapes in its columns at their widths (5.5.4; it was a
+                  // spinner in the middle of the page). The header waits
+                  // with them: nothing to sort or fit yet.
+                  loading: () {
+                    final set = ref.watch(monitorColumnWidthsProvider);
+                    final widths = {for (final c in columns) c.key: set[c.key] ?? c.width};
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: SizedBox(
+                        width: _tableWidth(widths),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            IgnorePointer(
+                              child: ExcludeSemantics(
+                                child: _HeaderRow(
+                                  widths: widths,
+                                  columns: columns,
+                                  sortKey: _sortKey,
+                                  ascending: _ascending,
+                                  onSort: (_) {},
+                                  onResize: (_, _) {},
+                                  onResizeEnd: () {},
+                                  onFit: (_) {},
+                                ),
+                              ),
+                            ),
+                            Divider(height: 1, color: ZestTokens.borderSubtle),
+                            Expanded(
+                              child: ZestSkeletonList(
+                                key: const ValueKey('monitor-table-skeleton'),
+                                label: l10n.hostsLoadingList,
+                                rows: 12,
+                                rowHeight: _kRowHeight,
+                                dividers: true,
+                                inset: const EdgeInsets.symmetric(horizontal: _kRowHPad),
+                                rowBuilder: (context, i) => _monitorRowShapes(columns, widths, i),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                   error: (e, stack) => LoadErrorState(
                     message: l10n.homeUnableToLoadConnections,
                     where: 'Loading the hosts of the server monitor',
@@ -2344,10 +2473,13 @@ class _LinkButton extends StatelessWidget {
       style: TextButton.styleFrom(
         foregroundColor: ZestTokens.brandInk,
         padding: const EdgeInsets.symmetric(horizontal: 2),
-        minimumSize: const Size(0, 20),
-        maximumSize: const Size(double.infinity, 22),
+        // WCAG 2.2's least target, 24 square (it drew 17 high).
+        minimumSize: const Size(24, 24),
+        maximumSize: const Size(double.infinity, 24),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
+        // Standard: the compact density took 8 off the least size, so the
+        // link drew 17 high whatever it was given.
+        visualDensity: VisualDensity.standard,
         // The theme's face, at the size of the words around it.
         textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 12, fontWeight: FontWeight.w600),
       ),

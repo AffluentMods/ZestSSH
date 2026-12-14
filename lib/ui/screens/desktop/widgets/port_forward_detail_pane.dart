@@ -1348,7 +1348,8 @@ class _RadioCardState extends State<_RadioCard> {
               ),
               const SizedBox(width: 10),
               Text(
-                widget.tag,
+                widget.tag.toUpperCase(),
+                semanticsLabel: widget.tag,
                 style: TextStyle(
                   fontSize: 10,
                   fontFamily: 'JetBrainsMono',

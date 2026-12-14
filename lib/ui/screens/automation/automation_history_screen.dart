@@ -113,7 +113,7 @@ class _AutomationHistoryScreenState
               // ── Search bar ─────────────────────────────────
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: TextField(
+                child: Semantics(label: l10n.automationHistorySearchHint, child: TextField(
                   controller: _searchController,
                   style: TextStyle(
                     fontSize: 14,
@@ -167,7 +167,7 @@ class _AutomationHistoryScreenState
                   ),
                   onChanged: (value) =>
                       setState(() => _searchQuery = value.trim()),
-                ),
+                )),
               ),
 
               // ── Filter chips ───────────────────────────────
@@ -556,7 +556,8 @@ class _ActionChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        _actionLabel(l10n),
+        _actionLabel(l10n).toUpperCase(),
+        semanticsLabel: _actionLabel(l10n),
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w600,

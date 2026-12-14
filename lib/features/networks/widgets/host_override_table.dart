@@ -126,7 +126,7 @@ class _OverrideColumnHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(fontSize: 10, color: ZestTokens.textTertiary);
+    final style = TextStyle(fontSize: 11, color: ZestTokens.textTertiary);
     return Padding(
       padding: const EdgeInsets.only(left: _kRowLeadIn),
       child: Row(

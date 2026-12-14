@@ -5,10 +5,12 @@
 #include <vector>
 
 // Direct3D 11 devices the Flutter engine makes (ANGLE, in flutter_windows.dll)
-// on an AMD graphics card are made with
+// on AMD and Intel graphics cards are made with
 // D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS: the driver
-// then does its work on the thread that calls it and starts no worker threads
-// of its own.
+// then does its work on the thread that calls it instead of crashing on
+// internal driver worker threads (seen on AMD amdxx64.dll and Intel Xe
+// igd10umt64xe.DLL while Flutter's GPU threads wait in ANGLE's
+// rx::Renderer11::finish).
 //
 // In opt-in software mode (Mode::software, enabled by the local
 // software-graphics marker file or --software-graphics, and recovered without
@@ -25,14 +27,15 @@
 namespace d3d11_driver_threads {
 
 enum class Cards {
-  // Only a device on an AMD card (PCI vendor 0x1002) is changed: the app.
-  amd,
-  // Every device: the runner's test, which has no AMD card.
+  // Devices on AMD (PCI vendor 0x1002) and Intel (PCI vendor 0x8086) cards are
+  // changed: the app. NVIDIA and other cards stay as asked.
+  amdAndIntel,
+  // Every device: the runner's test, which has no AMD or Intel card.
   all,
 };
 
 enum class Mode {
-  // Normal hardware rendering (with the AMD driver-threads flag on AMD cards).
+  // Normal hardware rendering (with the driver-threads flag on AMD/Intel cards).
   hardware,
   // Opt-in software rendering via Direct3D 11 WARP (Microsoft Basic Render Driver).
   software,

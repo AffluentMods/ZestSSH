@@ -638,7 +638,7 @@ class _SettingsBodyState extends ConsumerState<SettingsBody> {
       ListTile(
         title: Text(l10n.settingsProfileCloudSync),
         subtitle: Text(l10n.settingsProfileCloudSyncDesc),
-        leading: const Icon(LucideIcons.cloudCog, color: AppColors.cloudSync),
+        leading: Icon(LucideIcons.cloudCog, color: AppColors.cloudSync),
         trailing: const Icon(LucideIcons.chevronRight),
         onTap: () => ProfileScreen.showAdaptive(context),
       ),

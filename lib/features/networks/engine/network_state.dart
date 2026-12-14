@@ -275,23 +275,55 @@ Stream<ConnectivityKind> watchConnectivityChanges({
 Stream<ConnectivityKind> _watchConnectivityOnly({
   required Duration debounce,
   required bool vpnCounts,
-}) async* {
-  final controller = Connectivity().onConnectivityChanged;
+}) {
+  late final StreamController<ConnectivityKind> out;
+  StreamSubscription<List<ConnectivityResult>>? connSub;
+  Timer? pending;
   (ConnectivityKind, bool)? lastEmitted;
   DateTime lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
-  await for (final results in controller) {
-    final kind = _mapConnectivityResults(results);
-    final change = (kind, vpnCounts && results.contains(ConnectivityResult.vpn));
-    if (change == lastEmitted) continue;
-    final now = DateTime.now();
-    if (now.difference(lastEmitAt) < debounce) {
-      // Wait out the debounce window then re-check.
-      await Future.delayed(debounce - now.difference(lastEmitAt));
-    }
+
+  void emit((ConnectivityKind, bool) change) {
+    if (out.isClosed) return;
     lastEmitted = change;
     lastEmitAt = DateTime.now();
-    yield kind;
+    out.add(change.$1);
   }
+
+  out = StreamController<ConnectivityKind>(
+    onListen: () {
+      connSub = Connectivity().onConnectivityChanged.listen(
+        (results) {
+          final kind = _mapConnectivityResults(results);
+          final change =
+              (kind, vpnCounts && results.contains(ConnectivityResult.vpn));
+          // Coalesce: only the latest state of a burst is emitted, once the
+          // window since the last emit has passed. (It slept inside the
+          // loop, so the flaps queued and each was emitted a debounce apart,
+          // stale states included.) A burst that settles back on what was
+          // last emitted emits nothing.
+          pending?.cancel();
+          pending = null;
+          if (change == lastEmitted) return;
+          final elapsed = DateTime.now().difference(lastEmitAt);
+          if (elapsed >= debounce) {
+            emit(change);
+          } else {
+            pending = Timer(debounce - elapsed, () => emit(change));
+          }
+        },
+        onError: (Object e) {
+          // A platform error (no network manager, a channel hiccup) must not
+          // end the stream: the network detector's watch would stop for good.
+          AppLogger.warning('[networks] connectivity change stream error: $e');
+        },
+      );
+    },
+    onCancel: () async {
+      pending?.cancel();
+      await connSub?.cancel();
+    },
+  );
+  return out.stream;
 }
 
 /// Merges `connectivity_plus` with macOS `SCDynamicStore` notifications
@@ -332,6 +364,9 @@ Stream<ConnectivityKind> _watchConnectivityWithNativeEvents({
           connTimer?.cancel();
           connTimer = Timer(debounce - elapsed, () => emitKind(kind));
         }
+      }, onError: (Object e) {
+        // Without a handler the error escaped to the zone as uncaught.
+        AppLogger.warning('[networks] connectivity change stream error: $e');
       });
 
       nativeSub = _kNativeNetworkStateEvents.receiveBroadcastStream().listen(

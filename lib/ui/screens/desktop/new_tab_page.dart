@@ -8,6 +8,7 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/features/hosts/local_terminal.dart';
 import 'package:zestssh/features/hosts/quick_target.dart';
+import 'package:zestssh/features/shortcuts/shortcut_key.dart';
 import 'package:zestssh/features/workspaces/models/workspace_view.dart';
 import 'package:zestssh/features/workspaces/state/workspaces_provider.dart';
 import 'package:zestssh/features/workspaces/widgets/workspace_dialog_common.dart';
@@ -187,10 +188,12 @@ class _NavItem {
 /// Computer-only New Tab page shown inside a tab in the desktop shell.
 ///
 /// Opens with a focused search box that searches saved hosts, open session
-/// tabs, and saved workspaces via the command palette's fuzzy search, supports
-/// arrow keys + Enter + Esc, lists recent connections from existing history and
-/// saved workspaces, and offers quick actions (New host, Local terminal, Open
-/// SFTP, and Quick connect `user@host:port`).
+/// tabs, and saved workspaces via the command palette's fuzzy search, and
+/// connects to a `user@host:port` typed in it; supports arrow keys + Enter
+/// (Ctrl+Enter beside the panes in front) + Esc, lists recent connections
+/// from existing history and saved workspaces, and offers quick actions (New
+/// host, Local terminal, Open SFTP) in one row of equal height. (5.5.4: a
+/// Quick connect card under the box asked for the same address again.)
 class NewTabPage extends ConsumerStatefulWidget {
   const NewTabPage({
     super.key,
@@ -222,14 +225,10 @@ class NewTabPage extends ConsumerStatefulWidget {
 class _NewTabPageState extends ConsumerState<NewTabPage> {
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
-  final _quickConnectController = TextEditingController();
-  final _quickConnectFocusNode = FocusNode();
   final _scrollController = ScrollController();
   final _selectedKey = GlobalKey();
 
   int _selectedIndex = 0;
-  bool _quickConnectOpen = false;
-  String? _quickConnectError;
 
   @override
   void initState() {
@@ -241,8 +240,6 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
   void dispose() {
     _searchController.dispose();
     _searchFocusNode.dispose();
-    _quickConnectController.dispose();
-    _quickConnectFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -271,40 +268,6 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
     return defaultTargetPlatform == TargetPlatform.macOS
         ? keys.isMetaPressed || keys.isControlPressed
         : keys.isControlPressed;
-  }
-
-  void _toggleQuickConnectInline() {
-    setState(() {
-      _quickConnectOpen = !_quickConnectOpen;
-      _quickConnectError = null;
-    });
-    if (_quickConnectOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _quickConnectFocusNode.requestFocus();
-      });
-    } else {
-      _focusSearchSoon();
-    }
-  }
-
-  void _submitQuickConnectInline(AppLocalizations l10n) {
-    final input = _quickConnectController.text.trim();
-    if (input.isEmpty) {
-      setState(() => _quickConnectError = l10n.quickConnectV3SpecifyUserHost);
-      return;
-    }
-    final defaultPort = ref.read(defaultPortProvider);
-    final target = parseQuickTarget(input, defaultPort: defaultPort);
-    if (target == null) {
-      setState(() => _quickConnectError = l10n.quickConnectV3InvalidHostFormat);
-      return;
-    }
-    if (target.user == null) {
-      setState(() => _quickConnectError = l10n.quickConnectV3SpecifyUserHost);
-      return;
-    }
-    setState(() => _quickConnectError = null);
-    widget.onQuickConnect(target.typed);
   }
 
   List<_NavItem> _buildNavItems({
@@ -381,22 +344,8 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.escape) {
-      if (_quickConnectOpen && _quickConnectFocusNode.hasFocus) {
-        setState(() {
-          _quickConnectOpen = false;
-          _quickConnectError = null;
-        });
-        _focusSearchSoon();
-        return KeyEventResult.handled;
-      }
       widget.onClose();
       return KeyEventResult.handled;
-    }
-
-    // While typing inside the inline quick-connect field, let Enter/arrows
-    // stay in that input field.
-    if (_quickConnectOpen && _quickConnectFocusNode.hasFocus) {
-      return KeyEventResult.ignored;
     }
 
     final ctrl = HardwareKeyboard.instance.isControlPressed;
@@ -451,6 +400,10 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
       defaultPort: defaultPort,
     );
     final selectedIdx = items.isEmpty ? -1 : _selectedIndex.clamp(0, items.length - 1);
+    // A user@host typed: the box itself says it connects (and on Enter, where
+    // that is the row picked).
+    final direct = query.isEmpty ? null : newTabDirectTarget(query, defaultPort: defaultPort);
+    final directPicked = selectedIdx >= 0 && items[selectedIdx].kind == _ItemKind.quickConnect;
 
     return Focus(
       onKeyEvent: (_, event) => _handleKey(event, items),
@@ -500,6 +453,9 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
                               items[selectedIdx].onActivate();
                             }
                           },
+                          connectLabel: direct == null ? null : l10n.commonConnect,
+                          connectOnEnter: directPicked,
+                          onConnect: direct == null ? null : () => widget.onQuickConnect(direct.typed),
                         ),
 
                         const SizedBox(height: 20),
@@ -618,57 +574,39 @@ class _NewTabPageState extends ConsumerState<NewTabPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // ── Quick actions ────────────────────────────────────────────────
+        // One row of equal width and height (it was a wrap of four of
+        // uneven heights, Quick connect's taller with its second line).
         _SectionHeading(label: l10n.newTabQuickActionsSection),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+        Row(
+          key: const ValueKey('new-tab-actions'),
           children: [
-            _QuickActionCard(
-              key: const ValueKey('new-tab-action-new-host'),
-              icon: LucideIcons.plus,
-              label: l10n.hostsNewHost,
-              onTap: widget.onNewHost,
-            ),
-            if (localTerminalOnThisDevice)
+            for (final (i, card) in [
               _QuickActionCard(
-                key: const ValueKey('new-tab-action-local-terminal'),
-                icon: LucideIcons.terminal,
-                label: l10n.hostsToolbarTerminal,
-                onTap: widget.onLocalTerminal,
+                key: const ValueKey('new-tab-action-new-host'),
+                icon: LucideIcons.plus,
+                label: l10n.hostsNewHost,
+                onTap: widget.onNewHost,
               ),
-            _QuickActionCard(
-              key: const ValueKey('new-tab-action-sftp'),
-              icon: LucideIcons.folderOpen,
-              label: l10n.sftpOpenPickerTitle,
-              onTap: widget.onOpenSftp,
-            ),
-            _QuickActionCard(
-              key: const ValueKey('new-tab-action-quick-connect'),
-              icon: LucideIcons.zap,
-              label: l10n.desktopQuickConnect,
-              subtitle: l10n.newTabQuickConnectHint,
-              active: _quickConnectOpen,
-              onTap: _toggleQuickConnectInline,
-            ),
+              if (localTerminalOnThisDevice)
+                _QuickActionCard(
+                  key: const ValueKey('new-tab-action-local-terminal'),
+                  icon: LucideIcons.terminal,
+                  label: l10n.hostsToolbarTerminal,
+                  onTap: widget.onLocalTerminal,
+                ),
+              _QuickActionCard(
+                key: const ValueKey('new-tab-action-sftp'),
+                icon: LucideIcons.folderOpen,
+                label: l10n.sftpOpenPickerTitle,
+                onTap: widget.onOpenSftp,
+              ),
+            ].indexed) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(child: card),
+            ],
           ],
         ),
-
-        // ── Inline Quick connect (user@host:port) ────────────────────────
-        if (_quickConnectOpen) ...[
-          const SizedBox(height: 12),
-          _InlineQuickConnectBar(
-            controller: _quickConnectController,
-            focusNode: _quickConnectFocusNode,
-            errorText: _quickConnectError,
-            onChanged: (_) {
-              if (_quickConnectError != null) {
-                setState(() => _quickConnectError = null);
-              }
-            },
-            onSubmit: () => _submitQuickConnectInline(l10n),
-          ),
-        ],
 
         // ── Recent connections ───────────────────────────────────────────
         const SizedBox(height: 24),
@@ -936,6 +874,9 @@ class _NewTabSearchBox extends StatefulWidget {
     required this.onChanged,
     required this.onClear,
     required this.onSubmitted,
+    this.connectLabel,
+    this.connectOnEnter = false,
+    this.onConnect,
   });
 
   final TextEditingController controller;
@@ -944,6 +885,14 @@ class _NewTabSearchBox extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
   final VoidCallback onSubmitted;
+
+  /// Where what is typed is an address (user@host:port): a Connect chip at
+  /// the box's end, which connects to it.
+  final String? connectLabel;
+
+  /// Enter does it (connecting is the row picked): the chip shows the key.
+  final bool connectOnEnter;
+  final VoidCallback? onConnect;
 
   @override
   State<_NewTabSearchBox> createState() => _NewTabSearchBoxState();
@@ -994,7 +943,7 @@ class _NewTabSearchBoxState extends State<_NewTabSearchBox> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: TextField(
+            child: Semantics(label: l10n.commonSearch, child: TextField(
               key: const ValueKey('new-tab-search'),
               controller: widget.controller,
               focusNode: widget.focusNode,
@@ -1014,8 +963,17 @@ class _NewTabSearchBoxState extends State<_NewTabSearchBox> {
                 isDense: true,
                 contentPadding: EdgeInsets.zero,
               ),
-            ),
+            )),
           ),
+          if (widget.connectLabel != null && widget.onConnect != null) ...[
+            const SizedBox(width: 8),
+            _ConnectChip(
+              label: widget.connectLabel!,
+              showEnter: widget.connectOnEnter,
+              onTap: widget.onConnect!,
+            ),
+            const SizedBox(width: 4),
+          ],
           if (widget.controller.text.isNotEmpty)
             Tooltip(
               message: l10n.close,
@@ -1040,14 +998,10 @@ class _QuickActionCard extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.subtitle,
-    this.active = false,
   });
 
   final IconData icon;
   final String label;
-  final String? subtitle;
-  final bool active;
   final VoidCallback onTap;
 
   @override
@@ -1070,52 +1024,28 @@ class _QuickActionCardState extends State<_QuickActionCard> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            constraints: const BoxConstraints(minWidth: 162, minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
-              color: widget.active
-                  ? AppColors.v3AccentPrimary.withValues(alpha: 0.14)
-                  : _hover
-                      ? AppColors.v3Hover
-                      : AppColors.v3Surface,
+              color: _hover ? AppColors.v3Hover : AppColors.v3Surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: widget.active
-                    ? AppColors.v3AccentPrimary.withValues(alpha: 0.55)
-                    : AppColors.v3BorderSubtle,
-              ),
+              border: Border.all(color: AppColors.v3BorderSubtle),
             ),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  widget.icon,
-                  size: 16,
-                  color: widget.active ? AppColors.v3AccentInk : AppColors.v3TextSecondary,
-                ),
+                Icon(widget.icon, size: 16, color: AppColors.v3TextSecondary),
                 const SizedBox(width: 10),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.v3TextPrimary,
-                      ),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.v3TextPrimary,
                     ),
-                    if (widget.subtitle != null)
-                      Text(
-                        widget.subtitle!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontFamily: 'JetBrainsMono',
-                          color: AppColors.v3TextSecondary,
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -1126,88 +1056,66 @@ class _QuickActionCardState extends State<_QuickActionCard> {
   }
 }
 
-class _InlineQuickConnectBar extends StatelessWidget {
-  const _InlineQuickConnectBar({
-    required this.controller,
-    required this.focusNode,
-    required this.errorText,
-    required this.onChanged,
-    required this.onSubmit,
-  });
+/// The Connect chip at the search box's end, where what is typed is an
+/// address: in the brand's soft fill, with the Enter key where Enter does it.
+class _ConnectChip extends StatelessWidget {
+  const _ConnectChip({required this.label, required this.showEnter, required this.onTap});
 
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final String? errorText;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onSubmit;
+  final String label;
+  final bool showEnter;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Container(
-      key: const ValueKey('new-tab-quick-connect-bar'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.v3Surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: errorText != null ? AppColors.v3Error : AppColors.v3BorderDefault,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.zap, size: 15, color: AppColors.v3AccentInk),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  key: const ValueKey('new-tab-quick-connect-input'),
-                  controller: controller,
-                  focusNode: focusNode,
-                  onChanged: onChanged,
-                  onSubmitted: (_) => onSubmit(),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontFamily: 'JetBrainsMono',
-                    color: AppColors.v3TextPrimary,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: l10n.newTabQuickConnectHint,
-                    hintStyle: TextStyle(
-                      fontSize: 13.5,
-                      fontFamily: 'JetBrainsMono',
-                      color: AppColors.v3TextTertiary,
-                    ),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    filled: false,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton(
-                key: const ValueKey('new-tab-quick-connect-submit'),
-                onPressed: onSubmit,
-                child: Text(l10n.commonConnect),
-              ),
-            ],
-          ),
-          if (errorText != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              errorText!,
-              style: TextStyle(fontSize: 11.5, color: AppColors.v3Error),
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const ValueKey('new-tab-connect-chip'),
+          onTap: onTap,
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: ZestTokens.brandFill,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: ZestTokens.brandBorder),
             ),
-          ],
-        ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ZestTokens.brandInk),
+                ),
+                if (showEnter) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    key: const ValueKey('new-tab-connect-enter'),
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppColors.v3Background,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: AppColors.v3BorderSubtle),
+                    ),
+                    child: Text(
+                      ShortcutKey(keyId: LogicalKeyboardKey.enter.keyId).displayLabel,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontFamily: 'JetBrainsMono',
+                        color: AppColors.v3TextSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1263,9 +1171,11 @@ class _SelectableRowState extends State<_SelectableRow> {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(8),
-            border: widget.selected
-                ? Border.all(color: AppColors.v3AccentPrimary.withValues(alpha: 0.4))
-                : null,
+            // Always there, clear unless picked: a border that came and went
+            // moved the row's content by a pixel each time the pick moved.
+            border: Border.all(
+              color: widget.selected ? AppColors.v3AccentPrimary.withValues(alpha: 0.4) : Colors.transparent,
+            ),
           ),
           child: Row(
             children: [

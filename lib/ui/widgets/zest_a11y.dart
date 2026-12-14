@@ -96,7 +96,9 @@ class _LiveRegion {
   }
 }
 
-/// The ring a control shows while the keyboard is on it: the accent, 2 wide,
+/// The ring a control shows while the keyboard is on it: the accent's
+/// readable ink ([ZestTokens.brandInk]: the orange on the dark themes, a
+/// deeper shade on Daylight, where the orange is 2.6:1 on white), 2 wide,
 /// [gap] outside the control, so showing it never moves anything.
 class ZestFocusRing extends StatelessWidget {
   const ZestFocusRing({super.key, required this.show, required this.child, this.radius = 8, this.gap = 3});
@@ -129,7 +131,7 @@ class ZestFocusRing extends StatelessWidget {
                 key: ringKey,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(radius + gap),
-                  border: Border.all(color: ZestTokens.brand, width: 2),
+                  border: Border.all(color: ZestTokens.brandInk, width: 2),
                 ),
               ),
             ),

@@ -311,7 +311,8 @@ void main() {
             // its tabs, 4.0).
             matching: find.byKey(const ValueKey('phone-tab-1'))));
         await settleQuickWins(tester);
-        expect(find.byKey(const ValueKey('sessions-group-count')), findsNWidgets(2));
+        // (5.5.4: db-primary's one session is a card of its own, with no group header.)
+        expect(find.byKey(const ValueKey('sessions-group-count')), findsOneWidget);
         expect(tester.widget<Text>(find.text('192.168.10.21')).style?.fontFamily, _mono);
         await unpumpQuickWins(tester);
       });
@@ -510,12 +511,14 @@ void main() {
       await _unpumpToolbar(tester);
     }, touch: false);
 
-    _test('Server monitor: no sections, a pill for every host, via SSH a chip', (tester) async {
+    _test('Server monitor: no sections, a pill for every host, via SSH in the address line', (tester) async {
       await _pumpMonitor(tester, const Size(1440, 1400));
       expect(find.byKey(const ValueKey('monitor-attention-header')), findsNothing);
       expect(find.byKey(const ValueKey('monitor-show-more')), findsNothing);
       expect(find.widgetWithText(ZestStatusPill, 'Healthy'), findsWidgets);
-      expect(find.byKey(const ValueKey('monitor-source-text-logs')), findsNothing);
+      // (5.5.4: a computer's card says it in its address line, no longer in a chip of its own.)
+      expect(find.descendant(of: find.byKey(const ValueKey('monitor-address-line-logs')),
+          matching: find.byKey(const ValueKey('monitor-source-text-logs'))), findsOneWidget);
       expect(_familyOf(tester, '96%'), _mono);
       await _unpumpMonitor(tester);
     }, touch: false);

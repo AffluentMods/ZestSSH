@@ -145,7 +145,8 @@ class _TerminalTabBarState extends State<TerminalTabBar> {
                         size: 14, color: AppColors.accentInk),
                     const SizedBox(width: 4),
                     Text(
-                      l10n.terminalTabBarBroadcast,
+                      l10n.terminalTabBarBroadcast.toUpperCase(),
+                      semanticsLabel: l10n.terminalTabBarBroadcast,
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.bold,

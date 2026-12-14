@@ -157,6 +157,8 @@ class AnthropicClient implements AiClient {
     late final StreamController<AiEvent> out;
     http.Client? client;
     StreamSubscription<SseEvent>? sub;
+    // Completed when the listener goes (Stop): nothing more is sent, and an answer that comes after is not read.
+    final cancel = Completer<void>();
     out = StreamController<AiEvent>(
       onListen: () async {
         client = transport.newClient();
@@ -167,8 +169,13 @@ class AnthropicClient implements AiClient {
               ..headers.addAll(headers)
               ..body = payload,
             key: _key,
+            isCancelled: () => cancel.isCompleted,
+            whenCancelled: cancel.future,
           );
-          if (out.isClosed) return;
+          if (cancel.isCompleted || out.isClosed) {
+            client?.close();
+            return;
+          }
           final reader = AnthropicStreamReader(key: _key);
           sub = parseSse(aiIdleLimited(response.stream, transport.idleTimeout)).listen(
             (e) {
@@ -211,6 +218,7 @@ class AnthropicClient implements AiClient {
         }
       },
       onCancel: () async {
+        if (!cancel.isCompleted) cancel.complete();
         await sub?.cancel();
         client?.close();
       },

@@ -210,11 +210,8 @@ void main() {
     await tap(tester, find.text('Apply'));
     expect(saveOn(tester), isFalse, reason: 'the icon');
 
-    // SSH's pill, tapped again: it put the port back to 22.
-    await tap(
-        tester,
-        find.ancestor(
-            of: find.text('SSH'), matching: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_MChoicePill')));
+    // SSH's tile, tapped again: it put the port back to 22.
+    await tap(tester, find.byKey(const ValueKey('host-form-protocol-ssh')));
     expect(saveOn(tester), isFalse, reason: 'the protocol');
     expect(field(tester, '2222'), isNotNull, reason: 'the port as it was');
 

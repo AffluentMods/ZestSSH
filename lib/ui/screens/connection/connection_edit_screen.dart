@@ -103,6 +103,7 @@ import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 
 export 'package:zestssh/features/hosts/host_tester.dart'
@@ -2020,7 +2021,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// Protocol chooser as segmented pills (one click, active reads at a
   /// glance) instead of a dropdown; on a phone ([phone]) a grid of tiles with
   /// their whole names, its name above it (it cut "Teln..." and "Seri..." in
-  /// one row of pills).
+  /// one row of pills). On a computer a grid of at most five a row, two rows
+  /// for ten (5.5.4: ten in one row of a 460 wide editor were 31 wide each,
+  /// "SF...", "FT...", "Te..."), the one chosen in the brand's soft fill so the
+  /// solid orange stays Save's alone.
   Widget _buildProtocolField(AppLocalizations l10n, {bool phone = false}) {
     // What this device can open: Mosh and Eternal Terminal need their client
     // on a computer, a local shell a computer or an Android phone. (A phone
@@ -2081,20 +2085,18 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             groupFocused: _protocolFocused,
             onSelected: _onProtocolSelected,
           )
-        : Row(
+        : _ProtocolGrid(
+            key: const ValueKey('host-form-protocols'),
             children: [
-              for (var i = 0; i < protocols.length; i++) ...[
-                if (i > 0) const SizedBox(width: 5),
-                Expanded(
-                  child: _MChoicePill(
-                    label: _shortProtocolLabel(protocols[i]),
-                    selected: current == protocols[i],
-                    focused: _protocolFocused && current == protocols[i],
-                    tabStop: false,
-                    onTap: () => _onProtocolSelected(protocols[i]),
-                  ),
+              for (final p in protocols)
+                _ProtocolTile(
+                  key: ValueKey('host-form-protocol-${p.name}'),
+                  label: _shortProtocolLabel(p),
+                  semanticsLabel: p.nameIn(l10n),
+                  selected: current == p,
+                  focused: _protocolFocused && current == p,
+                  onTap: () => _onProtocolSelected(p),
                 ),
-              ],
             ],
           );
     // The six pills are ONE Tab stop (a radio group): Tab focuses the group
@@ -2958,6 +2960,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     _markDirty();
   }
 
+  /// [field] said by [name] on a phone ([phone]), where the name above it
+  /// is a line of its own; a computer's field frame says its name with it.
+  Widget _phoneNamed(bool phone, String name, Widget field) => phone ? Semantics(label: name, child: field) : field;
+
   /// A field of the Organise section: in its shell with its name beside it,
   /// or, on a phone ([phone]), its name above it and the phone's box.
   Widget _organiseField(
@@ -3112,7 +3118,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           SizedBox(
             key: _noteBox,
             height: _noteHeight,
-            child: TextField(
+            child: _phoneNamed(phone, l10n.zestHostFieldNote, TextField(
               key: phone ? const ValueKey('host-form-note') : null,
               controller: _noteController,
               // Starts at the shared 40px height (one line) and grows with
@@ -3125,7 +3131,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               maxLength: 280,
               style: phone ? phoneFormValueStyle().copyWith(height: 1.45) : _kValStyle.copyWith(height: 1.6),
               decoration: (phone ? _phoneDecoration(null) : _fieldDecoration()).copyWith(counterText: ''),
-            ),
+            )),
           ),
         ),
       ],
@@ -3704,9 +3710,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: PhoneFormBox(child: _buildAddressField(l10n, phone: true))),
+            Expanded(child: PhoneFormBox(child: Semantics(label: l10n.zestHostFieldAddress, child: _buildAddressField(l10n, phone: true)))),
             const SizedBox(width: 10),
-            SizedBox(width: portWidth, child: PhoneFormBox(child: _buildPortField(l10n, phone: true))),
+            SizedBox(width: portWidth, child: PhoneFormBox(child: Semantics(label: l10n.zestHostFieldPort, child: _buildPortField(l10n, phone: true)))),
           ],
         ),
       ],
@@ -4631,7 +4637,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     Widget field(String label, String key, TextEditingController controller, String hint, int max) => _organiseField(
           label,
           phone: phone,
-          TextFormField(
+          _phoneNamed(phone, label, TextFormField(
             key: ValueKey(key),
             controller: controller,
             style: style,
@@ -4640,7 +4646,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             enableSuggestions: false,
             onChanged: (_) => _markDirty(),
             validator: (v) => tooLong(v, max),
-          ),
+          )),
         );
     final gap = SizedBox(height: phone ? 18 : 11);
     final windows = LocalProgram.thisSystem == 'windows';
@@ -4710,7 +4716,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   Widget _buildScreenSocketField(AppLocalizations l10n, {bool phone = false}) => _organiseField(
         l10n.connectionEditScreenSocket,
         phone: phone,
-        TextFormField(
+        _phoneNamed(phone, l10n.connectionEditScreenSocket, TextFormField(
           key: const ValueKey('host-edit-screen-socket'),
           controller: _socketController,
           style: phone ? phoneFormValueStyle(mono: true) : _kValMonoStyle,
@@ -4718,7 +4724,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           autocorrect: false,
           onChanged: (_) => _markDirty(),
           validator: (v) => ScreenOptions.socketOk(v) ? null : l10n.connectionEditScreenSocketInvalid,
-        ),
+        )),
       );
 
   /// An RDP host's RD Gateway (4.0): its address and port, its
@@ -5983,7 +5989,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               children: [
                 SizedBox(
                   width: 100,
-                  child: TextFormField(
+                  child: Semantics(label: l10n.connectionEditEnvNameLabel, child: TextFormField(
                     controller: _envVars[i].key,
                     decoration: _fieldDecoration(hintText: 'MY_VAR'),
                     style: TextStyle(
@@ -6005,11 +6011,11 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                       }
                       return null;
                     },
-                  ),
+                  )),
                 ),
                 const SizedBox(width: 9),
                 Expanded(
-                  child: TextFormField(
+                  child: Semantics(label: l10n.connectionEditEnvValueLabel, child: TextFormField(
                     controller: _envVars[i].value,
                     decoration: _fieldDecoration(
                         hintText: l10n.connectionEditEnvValueHint),
@@ -6019,7 +6025,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                       color: ZestTokens.textPrimary,
                     ),
                     autocorrect: false,
-                  ),
+                  )),
                 ),
                 const SizedBox(width: 4),
                 _HeaderIconButton(
@@ -7127,7 +7133,9 @@ class _InlineTagsFieldState extends State<_InlineTagsField> {
                   }
                   return KeyEventResult.ignored;
                 },
-                child: TextField(
+                // Said as Tags, in a node of its own (with tags in it, the frame's
+                // name did not reach the field; without, it did).
+                child: Semantics(label: gl10n.zestHostFieldTags, container: true, child: TextField(
                   controller: controller,
                   focusNode: focusNode,
                   maxLength: ConnectionTagsDao.maxLength,
@@ -7174,7 +7182,7 @@ class _InlineTagsFieldState extends State<_InlineTagsField> {
                     _commit(value);
                     focusNode.requestFocus();
                   },
-                ),
+                )),
               );
             },
             optionsViewBuilder: (context, onSelected, options) {
@@ -7901,6 +7909,107 @@ class _MChoiceLabel extends StatelessWidget {
   }
 }
 
+/// A computer's protocol choices: at most five a row and as few rows as
+/// that takes, each row as full (ten are five and five, eight four and
+/// four), every tile as wide as the others.
+class _ProtocolGrid extends StatelessWidget {
+  const _ProtocolGrid({super.key, required this.children});
+
+  final List<Widget> children;
+
+  static const int maxColumns = 5;
+  static const double gap = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = children.length;
+    if (n == 0) return const SizedBox.shrink();
+    final rows = (n / maxColumns).ceil();
+    final columns = (n / rows).ceil();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var r = 0; r < rows; r++) ...[
+          if (r > 0) const SizedBox(height: gap),
+          Row(
+            children: [
+              for (var c = 0; c < columns; c++) ...[
+                if (c > 0) const SizedBox(width: gap),
+                Expanded(child: r * columns + c < n ? children[r * columns + c] : const SizedBox.shrink()),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// One protocol on a computer: 32 high and 8 cornered on the sunken well;
+/// the one chosen in the brand's soft fill and border with its ink, and a
+/// heavier word, so the solid orange stays the Save button's alone. The
+/// group is one Tab stop of its form's ([focused] rings the chosen one).
+class _ProtocolTile extends StatelessWidget {
+  const _ProtocolTile({
+    super.key,
+    required this.label,
+    required this.semanticsLabel,
+    required this.selected,
+    required this.focused,
+    required this.onTap,
+  });
+
+  final String label;
+  final String semanticsLabel;
+  final bool selected;
+  final bool focused;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      label: semanticsLabel,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? ZestTokens.brandFill : ZestTokens.surfaceSunken,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: focused ? ZestTokens.brandInk : (selected ? ZestTokens.brandBorder : ZestTokens.border),
+                width: focused ? 2 : 1,
+              ),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? ZestTokens.brandInk : ZestTokens.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// `.choice` - one equal-width pill in a full-width choice row. Text only
 /// (11px #c9c6bd on #1a1a1d, 0.5px #3a3a3f border, radius 7, padding 8/0);
 /// ACTIVE = #0d0d0e text on brand fill, transparent border. Caller wraps each
@@ -7912,17 +8021,11 @@ class _MChoicePill extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.focused = false,
-    this.tabStop = true,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
-
-  /// Reached with Tab and picked with Enter or Space, with the keyboard's
-  /// ring. False for the protocol row alone: that group is one Tab stop of
-  /// its own, moved through with the arrow keys, and draws [focused] itself.
-  final bool tabStop;
 
   /// The protocol group has keyboard focus and this is the active pill: draw an
   /// orange focus ring around it (a 2px gap separates the ring from the filled
@@ -7932,32 +8035,19 @@ class _MChoicePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Its name said once (the label and its words were both read: "SSH,
-    // SSH").
-    if (tabStop) {
-      // No least size of its own: the row's pills keep the height they had.
-      return ZestPressable(
-        onTap: onTap,
-        semanticLabel: label,
-        selected: selected,
-        inGroup: true,
-        excludeChildSemantics: true,
-        minSize: 0,
-        borderRadius: _kChipRadius,
-        child: _pill(),
-      );
-    }
-    return Semantics(
-      button: true,
-      selected: selected,
-      inMutuallyExclusiveGroup: true,
-      label: label,
-      excludeSemantics: true,
+    // SSH"). Reached with Tab and picked with Enter or Space, with the
+    // keyboard's ring. (The protocol row, one Tab stop of its own, has its
+    // own tiles: [_ProtocolTile].)
+    // No least size of its own: the row's pills keep the height they had.
+    return ZestPressable(
       onTap: onTap,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: _pill(),
-      ),
+      semanticLabel: label,
+      selected: selected,
+      inGroup: true,
+      excludeChildSemantics: true,
+      minSize: 0,
+      borderRadius: _kChipRadius,
+      child: _pill(),
     );
   }
 
@@ -8000,7 +8090,7 @@ class _MChoicePill extends StatelessWidget {
   }
 }
 
-/// `.toggle-row` - a 13px #c9c6bd label + a 32×18 pill switch, with an optional
+/// `.toggle-row` - a 13px #c9c6bd label + the app's switch, with an optional
 /// `.note` (11px #78766f) below.
 class _MToggleRow extends StatelessWidget {
   const _MToggleRow({
@@ -8055,7 +8145,7 @@ class _MToggleRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Opacity(opacity: onChanged == null ? 0.45 : 1, child: _MSwitch(value: value)),
+                  ZestSwitch.drawing(value: value, enabled: onChanged != null),
                 ],
               ),
             ),
@@ -8078,37 +8168,6 @@ class _MToggleRow extends StatelessWidget {
   }
 }
 
-/// `.tg` - the 32×18 pill switch. Off: #3a3a3f track + #8d8b83 knob. On: brand
-/// track + #0d0d0e knob.
-class _MSwitch extends StatelessWidget {
-  const _MSwitch({required this.value});
-  final bool value;
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 130),
-      width: 32,
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-      decoration: BoxDecoration(
-        // As the app's switch (ZestSwitch) draws itself.
-        color: value ? ZestTokens.brand : ZestTokens.surfaceSunken,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: value ? ZestTokens.brand : ZestTokens.border),
-      ),
-      child: Container(
-        width: 12,
-        height: 12,
-        decoration: BoxDecoration(
-          color: value ? Colors.white : ZestTokens.textTertiary,
-          shape: BoxShape.circle,
-        ),
-      ),
-    );
-  }
-}
-
 /// `.banner` - the Terminal-tab "Override app defaults" strip: title 13px
 /// #c9c6bd + sub 11px #78766f on #1c1c20, radius 8, with a trailing switch.
 class _MBanner extends StatelessWidget {
@@ -8126,9 +8185,15 @@ class _MBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    // One control, as a toggle row is: its name, that it is a switch and
+    // whether it is on, and Tab and Space reach it.
+    return ZestPressable(
       onTap: () => onChanged(!value),
-      behavior: HitTestBehavior.opaque,
+      semanticLabel: title,
+      semanticHint: subtitle,
+      toggled: value,
+      button: false,
+      excludeChildSemantics: true,
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -8154,7 +8219,7 @@ class _MBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            _MSwitch(value: value),
+            ZestSwitch.drawing(value: value),
           ],
         ),
       ),

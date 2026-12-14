@@ -66,11 +66,11 @@ class _UpdateAvailablePillState extends ConsumerState<UpdateAvailablePill> {
               onTap: () => showUpdateDialog(context, update),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
-                height: 28,
+                height: 32,
                 padding: const EdgeInsets.symmetric(horizontal: 11),
                 decoration: BoxDecoration(
                   color: _hover ? Color.lerp(fill, Colors.white, 0.12) : fill,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(8),
                   boxShadow: [
                     BoxShadow(color: fill.withValues(alpha: _hover ? 0.45 : 0.28), blurRadius: _hover ? 12 : 8),
                   ],
@@ -119,11 +119,11 @@ class _UpdateAvailablePillState extends ConsumerState<UpdateAvailablePill> {
               onTap: () => showUpdateDialog(context, ready.info),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
-                height: 28,
+                height: 32,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
                   color: _hover ? AppColors.v3Hover : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppColors.v3BorderSubtle),
                 ),
                 child: Row(

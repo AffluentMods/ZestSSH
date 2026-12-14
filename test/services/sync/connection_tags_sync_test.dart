@@ -163,6 +163,50 @@ void main() {
     expect(await dst.connectionTagsDao.getTagsForConnection('c1'), ['prod']);
   });
 
+  test('removing the last tag of a host clears it on the other device',
+      () async {
+    await _seedConnection(src, 'c1');
+    await src.connectionTagsDao.addTag('c1', 'prod');
+
+    await _service(dst, storage, await settings())
+        .restoreAll(await _service(src, storage, await settings()).gatherAll());
+    expect(await dst.connectionTagsDao.getTagsForConnection('c1'), ['prod']);
+
+    // The host's only tag is taken off on src: the blob then has no entry for
+    // c1 in connection_tags at all (a host with no tags is left out), and the
+    // host's empty set must still reach dst, or dst pushes the tag back.
+    await src.connectionTagsDao.removeTag('c1', 'prod');
+    final blob = await _service(src, storage, await settings()).gatherAll();
+    expect((blob['connection_tags'] as Map).containsKey('c1'), isFalse);
+    await _service(dst, storage, await settings()).restoreAll(blob);
+    expect(await dst.connectionTagsDao.getTagsForConnection('c1'), isEmpty);
+  });
+
+  test('a payload with no connection_tags field keeps the tags that are here',
+      () async {
+    // An older app (before tags travelled) writes no connection_tags at all:
+    // that says nothing about tags, so it must not wipe them.
+    await _seedConnection(src, 'c1');
+    await _seedConnection(dst, 'c1');
+    await dst.connectionTagsDao.addTag('c1', 'prod');
+
+    final blob = await _service(src, storage, await settings()).gatherAll();
+    blob.remove('connection_tags');
+    await _service(dst, storage, await settings()).restoreAll(blob);
+    expect(await dst.connectionTagsDao.getTagsForConnection('c1'), ['prod']);
+  });
+
+  test('a host the payload does not carry keeps its tags', () async {
+    await _seedConnection(src, 'c1');
+    await _seedConnection(dst, 'only-here');
+    await dst.connectionTagsDao.addTag('only-here', 'lab');
+
+    await _service(dst, storage, await settings())
+        .restoreAll(await _service(src, storage, await settings()).gatherAll());
+    expect(
+        await dst.connectionTagsDao.getTagsForConnection('only-here'), ['lab']);
+  });
+
   test('tags for a connection that does not exist locally are ignored',
       () async {
     // A blob referencing a host that isn't in (and won't be restored to) dst.

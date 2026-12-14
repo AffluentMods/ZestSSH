@@ -264,6 +264,7 @@ void main() {
 
     // An answer starts streaming in the dock.
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'How long has web-01 been up?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester);
     expect(fake.held, hasLength(1));
@@ -359,6 +360,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ai-pop-out')));
     await settle(tester);
     await tester.enterText(inWindow(find.byKey(const ValueKey('ai-input'))), 'Is web-01 up?');
+    await tester.pump();
     await tester.tap(inWindow(find.byKey(const ValueKey('ai-send'))));
     await settle(tester);
     expect(inWindow(find.byKey(const ValueKey('ai-allow-t1'))), findsOneWidget);
@@ -467,6 +469,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ai-pop-out')));
     await settle(tester);
     await tester.enterText(inWindow(find.byKey(const ValueKey('ai-input'))), 'Is web-01 up?');
+    await tester.pump();
     await tester.tap(inWindow(find.byKey(const ValueKey('ai-send'))));
     await settle(tester);
     expect(inWindow(find.byKey(const ValueKey('ai-allow-t1'))), findsOneWidget);

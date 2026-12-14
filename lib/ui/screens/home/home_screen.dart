@@ -89,6 +89,7 @@ import 'package:zestssh/ui/screens/identity/key_users.dart';
 import 'package:zestssh/l10n/time_text.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/cert_generate_dialog.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 
 /// Whether Home has a phone's tabs (3.1): Hosts, Sessions, Manage, Monitor
 /// and More, wherever the screen is not a large screen (4.0: below it
@@ -843,7 +844,8 @@ class _SessionsTabState extends ConsumerState<_SessionsTab> {
         tone: ZestDialogTone.destructive,
         title: l10n.sessionsBulkCloseConfirmTitle(ids.length),
         body: l10n.sessionsBulkCloseConfirmBody(liveCount),
-        confirmLabel: l10n.close,
+        // Verb and object, with the count (5.5.4; it was a bare Close).
+        confirmLabel: l10n.sessionsBulkClose(ids.length),
       );
       if (confirmed != true) return;
     }
@@ -910,7 +912,11 @@ class _SessionsTabState extends ConsumerState<_SessionsTab> {
     final children = <Widget>[];
     for (final key in groupOrder) {
       final entries = groups[key]!;
-      children.add(_buildGroupHeader(context, key, entries));
+      // A host with one session is one card, its address on it (5.5.4: a
+      // header said the host's name and a count of 1 over a card that said
+      // the name again). Two or more keep their header.
+      final alone = entries.length == 1;
+      if (!alone) children.add(_buildGroupHeader(context, key, entries));
       for (final (index, entry) in entries.indexed) {
         final sessionId = entry.key;
         final sessionState = entry.value;
@@ -925,6 +931,7 @@ class _SessionsTabState extends ConsumerState<_SessionsTab> {
           // Two or more to one host: each numbered, in the order they were
           // opened, so the rows are told apart (two read "web-01" alike).
           number: entries.length > 1 ? index + 1 : null,
+          showAddress: alone,
           connectionDetails: conn,
           selectionMode: _selectionMode,
           selected: _selected.contains(sessionId),
@@ -956,8 +963,10 @@ class _SessionsTabState extends ConsumerState<_SessionsTab> {
             ),
           Expanded(
             child: ListView(
+              // (A gap under the bar where the list starts with a card, not
+              // a group's header.)
               padding: EdgeInsets.only(
-                  bottom: _HomeScreenState.scrollPaddingBottomFor(context)),
+                  top: 8, bottom: _HomeScreenState.scrollPaddingBottomFor(context)),
               children: children,
             ),
           ),
@@ -1180,6 +1189,10 @@ class _SessionCard extends ConsumerWidget {
   /// Which of its host's sessions it is, in the order they were opened,
   /// where the host has more than one.
   final int? number;
+
+  /// Its host's only session: the card says the address beside the name
+  /// (there is no header over it to say it).
+  final bool showAddress;
   final ConnectionWithDetails? connectionDetails;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -1192,6 +1205,7 @@ class _SessionCard extends ConsumerWidget {
     required this.sessionState,
     required this.host,
     this.number,
+    this.showAddress = false,
     required this.connectionDetails,
     required this.onTap,
     required this.onLongPress,
@@ -1262,7 +1276,7 @@ class _SessionCard extends ConsumerWidget {
         onSecondaryTap: onLongPress,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
               // Selection indicator (bulk mode): several can be picked, so a
@@ -1324,35 +1338,64 @@ class _SessionCard extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              number == null ? name : l10n.sessionsTabNumbered(name, number!),
-                              key: ValueKey('session-title-$sessionId'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    number == null ? name : l10n.sessionsTabNumbered(name, number!),
+                                    key: ValueKey('session-title-$sessionId'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                // A host's only session says its address
+                                // (a host with no name is named by it).
+                                if (showAddress && host.name.isNotEmpty && host.address.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: RedactedText(
+                                      key: ValueKey('session-address-$sessionId'),
+                                      Redactable.address(host.address),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: ZestTokens.textTertiary,
+                                        fontFamily: 'JetBrainsMono',
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (startedAt != null) ...[
+                            // How it is, then when it started, on one line.
+                            if (status != null || startedAt != null) ...[
                               const SizedBox(height: 2),
-                              Text(
-                                plainTimeSpaces(l10n.sessionsTabStarted(startedAt)),
-                                key: ValueKey('session-started-$sessionId'),
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                            if (status != null) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                status.$1,
-                                style: TextStyle(
-                                  color: status.$2,
-                                  fontSize: 11,
-                                ),
+                              Wrap(
+                                children: [
+                                  if (status != null)
+                                    Text(
+                                      status.$1,
+                                      style: TextStyle(color: status.$2, fontSize: 13),
+                                    ),
+                                  if (status != null && startedAt != null)
+                                    Text(' \u00b7 ', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                                  if (startedAt != null)
+                                    Text(
+                                      plainTimeSpaces(l10n.sessionsTabStarted(startedAt)),
+                                      key: ValueKey('session-started-$sessionId'),
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ],
                           ],
@@ -1569,7 +1612,25 @@ class _ConnectionsList extends ConsumerWidget {
           ],
         );
       },
-      loading: () => const Center(child: CircularProgressIndicator()),
+      // The first load: the list's grouped rows as shapes (5.5.4; it was a
+      // spinner in the middle of the tab).
+      loading: () => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kPhonePageMaxWidth),
+          child: ZestSkeletonList(
+            label: AppLocalizations.of(context)!.hostsLoadingList,
+            rows: 7,
+            rowHeight: 56,
+            grouped: true,
+            cardRadius: 14,
+            leadingSize: 38,
+            leadingRadius: 10,
+            padding: const EdgeInsets.fromLTRB(16, 40, 16, 0),
+            inset: const EdgeInsets.fromLTRB(12, 0, 16, 0),
+          ),
+        ),
+      ),
       // What could not be loaded says so with Try again and its details
       // (3.0: it said only that something went wrong).
       error: (error, stack) => LoadErrorState(
@@ -2807,7 +2868,7 @@ class _SearchScreenState extends ConsumerState<_SearchScreen> {
           : null,
       appBar: selecting ? PhoneItemSelectionAppBar(kind: kind) : AppBar(
         title: _searching
-            ? TextField(
+            ? Semantics(label: l10n.homeSearchHint, child: TextField(
                 controller: _controller,
                 autofocus: true,
                 // Plain text in the bar: no well and no box in any state (the
@@ -2823,7 +2884,7 @@ class _SearchScreenState extends ConsumerState<_SearchScreen> {
                   focusedErrorBorder: InputBorder.none,
                 ),
                 onChanged: (q) => _query.state = q,
-              )
+              ))
             // The guide's "?" just after the title, as on every page: beside
             // Help & support's on the right, the two read as one button twice.
             : widget.guide != null

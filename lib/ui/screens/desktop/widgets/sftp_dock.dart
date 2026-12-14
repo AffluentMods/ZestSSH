@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:xterm/xterm.dart' show TerminalResizeHold;
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/pane_tree.dart';
@@ -23,6 +21,7 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/terminal_folder_help.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
 /// Where the SFTP dock sits in a session tab.
@@ -311,32 +310,24 @@ class SftpDockFrame extends ConsumerWidget {
     final shown = (bottom ? prefs.height : prefs.width)
         .clamp(0.0, maxSize)
         .toDouble();
-    final grip = MouseRegion(
-      cursor: bottom
-          ? SystemMouseCursors.resizeRow
-          : SystemMouseCursors.resizeColumn,
-      child: _DockGrip(
-        key: const ValueKey('sftp-dock-grip'),
-        bottom: bottom,
-        size: shown,
-        onSize: (s) => bottom
-            ? notifier.setHeight(s, max: maxSize)
-            : notifier.setWidth(s, max: maxSize),
-        onEnd: notifier.persist,
-        // A 1px hairline in a 6px hit area, as the dividers between panes
-        // (it was a 5px grey band).
-        child: SizedBox(
-          width: bottom ? double.infinity : 6,
-          height: bottom ? 6 : double.infinity,
-          child: Center(
-            child: Container(
-              width: bottom ? double.infinity : 1,
-              height: bottom ? 1 : double.infinity,
-              color: ZestColors.borderDefault,
-            ),
-          ),
-        ),
-      ),
+    // A 1px hairline in a 6px hit area, as the dividers between panes (it
+    // was a 5px grey band): the app's split handle (5.5.4), which lights up
+    // under the pointer and goes back to the size it opens at on a double
+    // click.
+    final grip = _DockGrip(
+      key: const ValueKey('sftp-dock-grip'),
+      bottom: bottom,
+      size: shown,
+      onSize: (s) => bottom
+          ? notifier.setHeight(s, max: maxSize)
+          : notifier.setWidth(s, max: maxSize),
+      onEnd: notifier.persist,
+      onReset: () {
+        bottom
+            ? notifier.setHeight(SftpDockPrefs.defaultHeight, max: maxSize)
+            : notifier.setWidth(SftpDockPrefs.defaultWidth, max: maxSize);
+        notifier.persist();
+      },
     );
 
     // With the whole pane there is no edge to drag.
@@ -356,14 +347,14 @@ class _DockGrip extends StatefulWidget {
     required this.size,
     required this.onSize,
     required this.onEnd,
-    required this.child,
+    required this.onReset,
   });
 
   final bool bottom;
   final double size;
   final ValueChanged<double> onSize;
   final VoidCallback onEnd;
-  final Widget child;
+  final VoidCallback onReset;
 
   @override
   State<_DockGrip> createState() => _DockGripState();
@@ -376,7 +367,6 @@ class _DockGripState extends State<_DockGrip> {
   double _along(Offset p) => widget.bottom ? p.dy : p.dx;
 
   void _start(DragStartDetails d) {
-    if (_fromPos == null) TerminalResizeHold.hold();
     _fromPos = _along(d.globalPosition);
     _fromSize = widget.size;
   }
@@ -391,29 +381,19 @@ class _DockGripState extends State<_DockGrip> {
   void _end() {
     if (_fromPos == null) return;
     _fromPos = null;
-    TerminalResizeHold.release();
     widget.onEnd();
   }
 
+  // (The handle holds the terminals' rows and columns while it is dragged.)
   @override
-  void dispose() {
-    if (_fromPos != null) TerminalResizeHold.release();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        dragStartBehavior: DragStartBehavior.down,
-        onVerticalDragStart: widget.bottom ? _start : null,
-        onVerticalDragUpdate: widget.bottom ? _update : null,
-        onVerticalDragEnd: widget.bottom ? (_) => _end() : null,
-        onVerticalDragCancel: widget.bottom ? _end : null,
-        onHorizontalDragStart: widget.bottom ? null : _start,
-        onHorizontalDragUpdate: widget.bottom ? null : _update,
-        onHorizontalDragEnd: widget.bottom ? null : (_) => _end(),
-        onHorizontalDragCancel: widget.bottom ? null : _end,
-        child: widget.child,
+  Widget build(BuildContext context) => ZestSplitHandle(
+        axis: widget.bottom ? Axis.vertical : Axis.horizontal,
+        holdTerminals: true,
+        restLine: ZestColors.borderDefault,
+        onDragStart: _start,
+        onDragUpdate: _update,
+        onDragEnd: _end,
+        onReset: widget.onReset,
       );
 }
 

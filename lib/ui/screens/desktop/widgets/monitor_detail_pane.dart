@@ -19,6 +19,7 @@ import 'package:zestssh/providers/monitoring_providers.dart';
 import 'package:zestssh/providers/os_detection_providers.dart';
 import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_surfaces.dart' show readableShade;
 import 'package:zestssh/ui/screens/monitoring/monitor_thresholds_dialog.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
@@ -44,7 +45,7 @@ import 'package:zestssh/utils/number_text.dart';
 const double kMonitorDetailPaneWidth = 452;
 
 // The six history series, fixed colour per metric (spec §2.1 - the only
-// mockup-specific colour literals allowed here).
+// mockup-specific colour literals allowed here). Drawn through [_metricInk].
 const Color _cCpu = Color(0xFFF0736B);
 const Color _cRam = Color(0xFFE8C14E);
 const Color _cDisk = Color(0xFF5EB3E4);
@@ -57,6 +58,25 @@ const Color _cTemp = Color(0xFFE8823D);
 const Color _cThresholdDash = Color(0xFF6B322C);
 const Color _cWarnPanel = Color(0xFF1A1712);
 const Color _cWarnTrack = Color(0xFFC88A2E);
+
+/// A metric's colour as the pane draws it, its lines and the values in its
+/// hover card: as authored where it reads at 4.5:1 on the pane, its cards
+/// and the chart, else the nearest shade of it that does (on Daylight the
+/// RAM yellow was 1.7:1: the 5.5.3 review). The dark themes keep them as
+/// they are.
+Color _metricInk(Color c) =>
+    readableShade(c, [AppColors.v3Background, AppColors.v3Surface, AppColors.v3ChromeBg]);
+
+/// The six series' colours as the pane draws them now (the active theme's).
+@visibleForTesting
+List<Color> get monitorSeriesColorsDrawn => [for (final s in _Series.values) s.color];
+
+/// The amber alert row's fill: the authored dark panel on a dark theme, a
+/// wash of the warning over the card on a light one (the dark panel held
+/// the amber words at about 3:1 on Daylight).
+Color get _warnPanel => AppColors.v3Surface.computeLuminance() < 0.18
+    ? _cWarnPanel
+    : Color.alphaBlend(AppColors.warning.withValues(alpha: 0.08), AppColors.v3Surface);
 
 /// The six series the history chart can plot. `cpu`/`ram`/`disk`/`swap` are
 /// percentages (0-100); `load`/`temp` are not.
@@ -72,14 +92,14 @@ extension _SeriesInfo on _Series {
         _Series.temp => 'temp',
       };
 
-  Color get color => switch (this) {
+  Color get color => _metricInk(switch (this) {
         _Series.cpu => _cCpu,
         _Series.ram => _cRam,
         _Series.disk => _cDisk,
         _Series.swap => _cSwap,
         _Series.load => _cLoad,
         _Series.temp => _cTemp,
-      };
+      });
 
   bool get isPercent =>
       this == _Series.cpu ||
@@ -1811,7 +1831,7 @@ class _SystemRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
       decoration: BoxDecoration(
-        color: alert ? _cWarnPanel : AppColors.v3Surface,
+        color: alert ? _warnPanel : AppColors.v3Surface,
         borderRadius: alert ? BorderRadius.zero : BorderRadius.circular(8),
         border: alert
             ? const Border(left: BorderSide(color: _cWarnTrack, width: 3))

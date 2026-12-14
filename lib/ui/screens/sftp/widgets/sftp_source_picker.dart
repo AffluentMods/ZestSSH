@@ -280,7 +280,7 @@ class _SourcePickerOverlayState extends ConsumerState<_SourcePickerOverlay> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: Semantics(label: l10n.sftpFilterHosts, child: TextField(
                             controller: _filterController,
                             focusNode: _filterFocus,
                             style: const TextStyle(fontSize: 13),
@@ -314,7 +314,7 @@ class _SourcePickerOverlayState extends ConsumerState<_SourcePickerOverlay> {
                               ),
                             ),
                             onChanged: (v) => setState(() => _query = v),
-                          ),
+                          )),
                         ),
                         const SizedBox(width: 4),
                         PopupMenuButton<HostSortMode>(

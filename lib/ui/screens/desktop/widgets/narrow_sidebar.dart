@@ -785,8 +785,11 @@ class _ProfileArea extends ConsumerWidget {
                   ? Align(
                       alignment: AlignmentDirectional.centerStart,
                       // Its popover beside the rail, pointing at the chip's
-                      // line, not over the rail.
-                      child: PlanChip(anchorOf: (chip) => _toRailEdge(context, chip), fitWords: true),
+                      // line, not over the rail. The brand alone on one line
+                      // (5.5.4: "Personal Complete - Bundle" wrapped to three
+                      // lines in a round capsule); the full name is in its
+                      // tooltip and its popover.
+                      child: PlanChip(anchorOf: (chip) => _toRailEdge(context, chip), fitWords: true, tag: true),
                     )
                   : Text(
                       l10n.railGuestLocal,

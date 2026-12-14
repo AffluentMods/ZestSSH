@@ -157,7 +157,7 @@ class ZestColorScheme {
   /// readable on every ground it is drawn on, WCAG AA (the 4.0 accessibility
   /// pass). Body, secondary and muted text and the status
   /// colours at 4.5:1 on the background, the surface, the elevated surface
-  /// and each step of the ladder that holds words; placeholders at 3:1. Each
+  /// and each step of the ladder that holds words; placeholders too. Each
   /// colour that did not read is replaced by the nearest shade of it that
   /// does; a scheme where all of them read (Ember, Graphite, Daylight) comes
   /// back as it is. The colours a scheme was authored with stay in it, for

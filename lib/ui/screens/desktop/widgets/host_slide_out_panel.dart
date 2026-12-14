@@ -38,6 +38,9 @@ import 'package:zestssh/ui/widgets/button_box.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/database/database.dart' show Connection;
 import 'package:zestssh/features/hosts/host_list_layout.dart';
+import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 
 /// Stable per-group colour: a user-picked accent when set, otherwise a hash
 /// of the group name into the shared [GroupColor] palette. Resolved through
@@ -174,13 +177,10 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
             child: Focus(
             focusNode: _drawerFocus,
             onKeyEvent: _onKey,
+            // (Its right edge is drawn by the handle beside it, which lights
+            // it up under the pointer.)
             child: Container(
-            decoration: BoxDecoration(
-              color: AppColors.v3Background,
-              border: Border(
-                right: BorderSide(color: AppColors.v3BorderSubtle, width: 1),
-              ),
-            ),
+            color: AppColors.v3Background,
             child: Column(
               children: [
                 _buildHeader(l10n),
@@ -196,12 +196,18 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
                   child: connectionsAsync.when(
                     // A reload (another space) keeps what is shown until its rows come: a spinner here was a flash.
                     skipLoadingOnReload: true,
-                    loading: () => const Center(
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
+                    // The first load: the panel's rows as shapes, at their
+                    // 30 (5.5.4; it was a spinner in the middle).
+                    loading: () => ZestSkeletonList(
+                      label: l10n.hostsLoadingList,
+                      rows: 10,
+                      rowHeight: 30,
+                      secondLine: false,
+                      leadingSize: 16,
+                      leadingRadius: 4,
+                      leadingGap: 8,
+                      trailing: const [7],
+                      inset: const EdgeInsets.only(left: 14, right: 10),
                     ),
                     error: (_, _) => const SizedBox.shrink(),
                     data: (all) => _buildList(
@@ -233,6 +239,8 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
           onDragEnd: () => ref
               .read(desktopSettingsUpdaterProvider)
               .setHostPanelWidth(ref.read(hostPanelWidthProvider)),
+          // A double click: the width it opens at, kept.
+          onReset: () => ref.read(desktopSettingsUpdaterProvider).setHostPanelWidth(kHostPanelDefaultWidth),
         ),
       ],
     );
@@ -347,7 +355,7 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
   Widget _buildFilter(AppLocalizations l10n) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-      child: TextField(
+      child: Semantics(label: l10n.hostPanelFilterHint, child: TextField(
         controller: _filterController,
         onChanged: (v) => setState(() => _query = v.trim()),
         style: TextStyle(color: AppColors.v3TextPrimary, fontSize: 12),
@@ -377,7 +385,7 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
             borderSide: BorderSide(color: AppColors.v3AccentPrimary),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -1060,26 +1068,27 @@ class _HostRowState extends State<_HostRow> {
   }
 }
 
-/// Thin drag handle on the panel's right edge. Reports horizontal deltas; the
-/// caller clamps + persists.
+/// The drag handle on the panel's right edge: the app's split handle
+/// (5.5.4: it had no highlight and no double click). Reports horizontal
+/// deltas; the caller clamps + persists.
 class _ResizeHandle extends StatelessWidget {
   final void Function(double dx) onDrag;
   final VoidCallback onDragEnd;
+  final VoidCallback onReset;
 
-  const _ResizeHandle({required this.onDrag, required this.onDragEnd});
+  const _ResizeHandle({required this.onDrag, required this.onDragEnd, required this.onReset});
 
   @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
-        onHorizontalDragEnd: (_) => onDragEnd(),
-        child: const SizedBox(width: 6, height: double.infinity),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ZestSplitHandle(
+        key: const ValueKey('host-panel-resize'),
+        axis: Axis.horizontal,
+        // The drawer's edge itself, at the handle's left.
+        restLine: AppColors.v3BorderSubtle,
+        lineAlignment: AlignmentDirectional.centerStart,
+        onDragUpdate: (d) => onDrag(d.delta.dx),
+        onDragEnd: onDragEnd,
+        onReset: onReset,
+      );
 }
 
 class _HeaderIconButton extends StatelessWidget {
@@ -1297,25 +1306,14 @@ class _WorkspaceDrawerEmpty extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ButtonBox(
-              height: 30,
-              child: FilledButton.icon(
-                onPressed: hasSession ? onSave : null,
-                icon: const Icon(LucideIcons.save, size: 14),
-                label: Text(
-                  l10n.workspaceSaveCurrentLayout,
-                  style: const TextStyle(fontSize: 12),
-                ),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(64, 30),
-                  backgroundColor: AppColors.v3AccentPrimary,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                ),
-              ),
+            // A secondary button (5.5.4): a solid orange one over the host
+            // list was the loudest thing in the drawer, for an action that is
+            // not the drawer's main one.
+            ZestButton(
+              key: const ValueKey('workspace-drawer-save-layout'),
+              label: l10n.workspaceSaveCurrentLayout,
+              icon: LucideIcons.save,
+              onPressed: hasSession ? onSave : null,
             ),
             const SizedBox(height: 8),
             Text(

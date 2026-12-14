@@ -2294,6 +2294,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       if (newTabFront)
                         NewTabPage(
                           onConnectHost: (host) => _fromNewTab(() => _connectTo(host)),
+                          // Ctrl+Enter (Cmd+Enter on a Mac) on a host: beside the panes of the tab in front,
+                          // as the palette's (5.5.4: the page said nothing to it, so it opened a tab).
+                          onOpenHostInSplit: (host) =>
+                              _fromNewTab(() => unawaited(openHostInSplit(context, ref, host.connection))),
                           onSwitchTab: (id) => _fromNewTab(() => _selectTab(id)),
                           onOpenWorkspace: (id) => _fromNewTab(() => launchWorkspaceFromSurface(context, ref, id)),
                           onNewHost: () => ConnectionEditScreen.showAdaptive(context),

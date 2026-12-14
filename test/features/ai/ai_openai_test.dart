@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -429,6 +430,48 @@ void main() {
       expect(OpenAiClient.asksForResponsesApi(const AiFailure(AiFailureKind.badRequest, providerMessage: 'bad json')), isFalse);
       expect(OpenAiClient.asksForResponsesApi(const AiFailure(AiFailureKind.busy, providerMessage: azure400)), isFalse);
       expect(OpenAiClient.asksForResponsesApi(const AiFailure(AiFailureKind.badRequest)), isFalse);
+    });
+
+    test('Stop while Chat Completions is being refused: the Responses API is not asked after it', () async {
+      final first = Completer<http.StreamedResponse>();
+      final urls = <String>[];
+      final mock = MockClient.streaming((request, body) async {
+        urls.add(request.url.toString());
+        await body.drain<void>();
+        return urls.length == 1 ? first.future : viaResponses();
+      });
+      final c = OpenAiClient(
+          key: _key, base: base, kind: AiProviderKind.compatible, transport: AiTransport(newClient: () => mock, sleep: (_) async {}));
+      final sub = c
+          .send(model: 'gpt-6.2-sol-stopped', system: 'sys', messages: [AiMessage.userText('look')], tools: tools)
+          .listen((_) {}, onError: (Object _) {});
+      await pumpEventQueue();
+      await sub.cancel();
+      first.complete(refused(azure400));
+      await pumpEventQueue();
+      expect(urls, ['$base/chat/completions'], reason: 'nothing is sent once the person stopped');
+    });
+
+    test('Stop while the Responses API request waits for its headers: its answer is never read', () async {
+      final second = Completer<http.StreamedResponse>();
+      final stream = StreamController<List<int>>();
+      final urls = <String>[];
+      final mock = MockClient.streaming((request, body) async {
+        urls.add(request.url.toString());
+        await body.drain<void>();
+        return urls.length == 1 ? refused(azure400) : second.future;
+      });
+      final c = OpenAiClient(
+          key: _key, base: base, kind: AiProviderKind.compatible, transport: AiTransport(newClient: () => mock, sleep: (_) async {}));
+      final sub = c
+          .send(model: 'gpt-6.2-sol-late', system: 'sys', messages: [AiMessage.userText('look')], tools: tools)
+          .listen((_) {}, onError: (Object _) {});
+      await pumpEventQueue();
+      expect(urls, ['$base/chat/completions', '$base/responses']);
+      await sub.cancel();
+      second.complete(http.StreamedResponse(stream.stream, 200));
+      await pumpEventQueue();
+      expect(stream.hasListener, isFalse, reason: 'nobody wants the answer: its stream is not read');
     });
   });
 }

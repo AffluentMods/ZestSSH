@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -18,11 +19,13 @@ import 'package:zestssh/services/account/lockout_recovery.dart';
 import 'package:zestssh/services/account/two_step.dart';
 import 'package:zestssh/services/account/two_step_api.dart';
 import 'package:zestssh/services/passkeys/passkey_platform.dart';
+import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_confirm.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_dialogs.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_section.dart';
 import 'package:zestssh/ui/screens/profile/widgets/two_step_words.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../helpers/soft_passkeys.dart';
 
@@ -149,6 +152,31 @@ void main() {
     expect(confirm.recentCalls, 0, reason: 'cancelling needs no new sign-in');
     expect(find.byKey(const ValueKey('lockout-waiting-banner')), findsNothing);
     expect(find.text(l10n.lockoutCancelled), findsOneWidget);
+  });
+
+  testWidgets("This wasn't me: its words read on the error colour, and a finger's 48 tall where the app is touch sized",
+      (tester) async {
+    // White on Ember's error colour (#F0736B) was 2.85:1, and the button was
+    // 32 tall on a phone too.
+    for (final touch in [true, false]) {
+      debugTouchLayout = touch;
+      addTearDown(() => debugTouchLayout = null);
+      cloud.state = {
+        ...cloud.state,
+        'on': true,
+        'authenticator': true,
+        'lockout_recovery': {'requested_at': '2026-10-30T09:00:00.000Z', 'completes_at': '2026-11-06T09:00:00.000Z'},
+      };
+      await pump(tester);
+      final button = find.byKey(const ValueKey('lockout-not-me'));
+      expect(tester.getSize(button).height, touch ? greaterThanOrEqualTo(48) : 32, reason: 'touch: $touch');
+      final style = tester.widget<FilledButton>(button).style!;
+      final ink = style.foregroundColor!.resolve({})!;
+      final fill = style.backgroundColor!.resolve({})!;
+      expect(fill, AppColors.error);
+      expect(ZestColors.contrast(ink, fill), greaterThanOrEqualTo(4.5), reason: '$ink on $fill');
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('the live line says the security changed: read again, and a waiting recovery shows', (tester) async {

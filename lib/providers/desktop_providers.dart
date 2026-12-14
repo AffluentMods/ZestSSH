@@ -75,9 +75,12 @@ final hostPanelVisibleProvider = StateProvider<bool>((ref) {
 /// to swallow the session area.
 const double kHostPanelMinWidth = 200.0;
 const double kHostPanelMaxWidth = 420.0;
+
+/// Its width until the person drags its edge, and after a double click on it.
+const double kHostPanelDefaultWidth = 260.0;
 final hostPanelWidthProvider = StateProvider<double>((ref) {
   final prefs = ref.read(sharedPreferencesProvider);
-  final v = prefs.getDouble('desktop_host_panel_width') ?? 260.0;
+  final v = prefs.getDouble('desktop_host_panel_width') ?? kHostPanelDefaultWidth;
   return v.clamp(kHostPanelMinWidth, kHostPanelMaxWidth);
 });
 

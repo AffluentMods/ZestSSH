@@ -181,7 +181,7 @@ class _SpaceMenuState extends ConsumerState<_SpaceMenu> {
           if (total >= kSpaceFilterFrom)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-              child: TextField(
+              child: Semantics(label: l10n.spaceMenuFilter, child: TextField(
                 key: const ValueKey('space-filter'),
                 controller: _filter,
                 onChanged: (_) => setState(() {}),
@@ -192,7 +192,7 @@ class _SpaceMenuState extends ConsumerState<_SpaceMenu> {
                   prefixIcon: const Icon(LucideIcons.search, size: 14),
                   prefixIconConstraints: const BoxConstraints(minWidth: 28),
                 ),
-              ),
+              )),
             ),
           if (titles) _Head(l10n.treeSelectorPersonal),
           if (showTree)
@@ -423,7 +423,7 @@ class _SpaceRowState extends State<_SpaceRow> {
                       Text(
                         widget.subtitle,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: AppColors.v3TextTertiary),
+                        style: TextStyle(fontSize: 11, color: AppColors.v3TextTertiary),
                       ),
                     ],
                   ),

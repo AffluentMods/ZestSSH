@@ -138,7 +138,7 @@ class _SnippetPickerState extends State<_SnippetPicker> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: Semantics(label: l10n.snippetQuickPickerFilterHint, child: TextField(
                           controller: _controller,
                           focusNode: _searchFocus,
                           onChanged: (v) =>
@@ -169,7 +169,7 @@ class _SnippetPickerState extends State<_SnippetPicker> {
                                   BorderSide(color: AppColors.v3AccentPrimary),
                             ),
                           ),
-                        ),
+                        )),
                       ),
                       const SizedBox(width: 8),
                       _EscChip(onTap: () => Navigator.of(context).pop()),

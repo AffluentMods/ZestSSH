@@ -647,7 +647,7 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
     final setupShown = _takesSetup;
     final followUp = _exchanges.isNotEmpty;
     final missing = _submitted && _question.text.trim().isEmpty && _screenshot == null;
-    final field = TextField(
+    final field = Semantics(label: followUp ? l10n.astryxFollowUpHint : l10n.astryxQuestionHint, child: TextField(
       key: const ValueKey('astryx-question'),
       controller: _question,
       focusNode: _questionFocus,
@@ -660,7 +660,7 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
         hintText: followUp ? l10n.astryxFollowUpHint : l10n.astryxQuestionHint,
         hintStyle: TextStyle(fontSize: 14, color: AppColors.v3TextTertiary),
       ),
-    );
+    ));
     return Container(
       padding: EdgeInsets.fromLTRB(widget.embedded ? 12 : 16, 10, widget.embedded ? 12 : 16, 10),
       decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.v3BorderSubtle))),
@@ -676,7 +676,7 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
                 color: AppColors.v3Surface,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: missing ? AppColors.v3Error : (_questionFocus.hasFocus ? ZestTokens.brand : AppColors.v3BorderSubtle),
+                  color: missing ? AppColors.v3Error : (_questionFocus.hasFocus ? ZestTokens.brandInk : AppColors.v3BorderSubtle),
                 ),
               ),
               child: Column(
@@ -875,7 +875,7 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
             children: [
               if (ok) ...[
                 Row(children: [
-                  Icon(LucideIcons.sparkles, size: 13, color: ZestTokens.brand),
+                  Icon(LucideIcons.sparkles, size: 13, color: ZestTokens.brandInk),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -1138,7 +1138,7 @@ class AstryxPreviewBadge extends StatelessWidget {
           fontSize: 10.5,
           fontWeight: FontWeight.w500,
           letterSpacing: 0.6,
-          color: ZestTokens.brand,
+          color: ZestTokens.brandInk,
         ),
       ),
     );
@@ -1192,7 +1192,7 @@ class _AstryxAskCardState extends ConsumerState<AstryxAskCard> {
         children: [
           Row(
             children: [
-              Icon(LucideIcons.sparkles, size: 16, color: ZestTokens.brand),
+              Icon(LucideIcons.sparkles, size: 16, color: ZestTokens.brandInk),
               const SizedBox(width: 8),
               // The name takes the room there is, and wraps between words.
               Expanded(
@@ -1228,7 +1228,7 @@ class _AstryxAskCardState extends ConsumerState<AstryxAskCard> {
             child: Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: Semantics(label: l10n.astryxHomeHint, child: TextField(
                     key: const ValueKey('help-astryx-field'),
                     controller: _field,
                     textInputAction: TextInputAction.send,
@@ -1239,13 +1239,13 @@ class _AstryxAskCardState extends ConsumerState<AstryxAskCard> {
                       hintText: l10n.astryxHomeHint,
                       hintStyle: TextStyle(fontSize: 13.5, color: AppColors.v3TextTertiary),
                     ),
-                  ),
+                  )),
                 ),
                 IconButton(
                   key: const ValueKey('help-astryx-send'),
                   tooltip: l10n.astryxTitle,
                   constraints: BoxConstraints.tightFor(width: touch ? 48 : 36, height: touch ? 48 : 36),
-                  icon: Icon(LucideIcons.arrowUp, size: 17, color: ZestTokens.brand),
+                  icon: Icon(LucideIcons.arrowUp, size: 17, color: ZestTokens.brandInk),
                   onPressed: _go,
                 ),
               ],
@@ -1322,7 +1322,7 @@ class _Empty extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(color: ZestTokens.brandBadge, borderRadius: BorderRadius.circular(10)),
-            child: Icon(LucideIcons.sparkles, size: 18, color: ZestTokens.brand),
+            child: Icon(LucideIcons.sparkles, size: 18, color: ZestTokens.brandInk),
           ),
           const SizedBox(height: 12),
           Semantics(
@@ -1399,7 +1399,7 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = on ? ZestTokens.brand : AppColors.v3TextSecondary;
+    final color = on ? ZestTokens.brandInk : AppColors.v3TextSecondary;
     return Tooltip(
       message: tooltip,
       child: ZestPressable(
@@ -1615,7 +1615,7 @@ class _SetupRequest extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(children: [
-                Icon(LucideIcons.sparkles, size: 13, color: ZestTokens.brand),
+                Icon(LucideIcons.sparkles, size: 13, color: ZestTokens.brandInk),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Semantics(
@@ -2030,10 +2030,10 @@ class _DocLink extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
         child: Row(
           children: [
-            Icon(LucideIcons.bookOpen, size: 15, color: ZestTokens.brand),
+            Icon(LucideIcons.bookOpen, size: 15, color: ZestTokens.brandInk),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(doc.name, style: TextStyle(fontSize: 13, color: ZestTokens.brand)),
+              child: Text(doc.name, style: TextStyle(fontSize: 13, color: ZestTokens.brandInk)),
             ),
             Icon(LucideIcons.externalLink, size: 13, color: AppColors.v3TextTertiary),
           ],

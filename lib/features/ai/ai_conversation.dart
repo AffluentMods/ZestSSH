@@ -286,6 +286,9 @@ class AiConversation extends Notifier<AiChat> {
   AiToolCard? _current;
   bool _lockedStop = false;
 
+  /// Moves with every new conversation: a run of an earlier one that ends after it changes nothing.
+  int _generation = 0;
+
   @override
   AiChat build() {
     // A question of the in-app AI's that comes up is the card's of the call that runs now.
@@ -327,6 +330,10 @@ class AiConversation extends Notifier<AiChat> {
   /// session, opening a host) is asked again.
   void clear() {
     _halt(locked: false);
+    // The run stopped above may still be ending: it is not this conversation's any more.
+    _generation++;
+    _stop = null;
+    _current = null;
     ref.invalidate(aiMcpToolsProvider);
     _set(const AiChat());
   }
@@ -395,6 +402,9 @@ class AiConversation extends Notifier<AiChat> {
 
   Future<void> _run() async {
     final stop = Completer<void>();
+    final generation = _generation;
+    // A new conversation came while this run waited: nothing more of it is shown or kept.
+    bool gone() => generation != _generation;
     _stop = stop;
     _lockedStop = false;
     // What the history was before this run, for a refusal: the provider declined this, so it is not
@@ -407,9 +417,10 @@ class AiConversation extends Notifier<AiChat> {
       try {
         client = await aiClientFor(settings, ref.read(aiKeyStoreProvider), ref.read(aiClientFactoryProvider));
       } on AiFailure catch (f) {
-        _notice(AiNoticeItem(AiNoticeKind.failed, failure: f));
+        if (!gone()) _notice(AiNoticeItem(AiNoticeKind.failed, failure: f));
         return;
       }
+      if (gone()) return;
       while (!stop.isCompleted) {
         if (state.tokenCapReached) {
           _notice(const AiNoticeItem(AiNoticeKind.tokenCap));
@@ -421,10 +432,12 @@ class AiConversation extends Notifier<AiChat> {
         try {
           reply = await _ask(client, settings.model, answer);
         } on AiFailure catch (f) {
+          if (gone()) return;
           _dropIfEmpty(answer);
           if (!stop.isCompleted) _notice(AiNoticeItem(AiNoticeKind.failed, failure: f));
           return;
         }
+        if (gone()) return;
         _dropIfEmpty(answer);
         if (reply == null || stop.isCompleted) return;
         _set(state.copyWith(usage: state.usage + reply.usage, answers: [...state.answers, reply.usage]));
@@ -473,6 +486,7 @@ class AiConversation extends Notifier<AiChat> {
             _set(state.copyWith(items: items, readNoticeShown: true));
           }
           results.add(await _runCall(card, call, stop));
+          if (gone()) return;
         }
         _results(results);
         if (stop.isCompleted) return;
@@ -483,16 +497,15 @@ class AiConversation extends Notifier<AiChat> {
       }
     } catch (e) {
       AppLogger.warning('AI: the conversation stopped (${errorKind(e)})');
-      _notice(AiNoticeItem(AiNoticeKind.failed, failure: aiFailureOfError(e)));
+      if (!gone()) _notice(AiNoticeItem(AiNoticeKind.failed, failure: aiFailureOfError(e)));
     } finally {
-      if (stop.isCompleted && identical(_stop, stop)) {
-        _notice(AiNoticeItem(_lockedStop ? AiNoticeKind.locked : AiNoticeKind.stopped));
-      }
-      if (identical(_stop, stop)) {
+      // Only the run of this conversation ends it: an earlier one's end never marks a newer run done.
+      if (!gone() && identical(_stop, stop)) {
+        if (stop.isCompleted) _notice(AiNoticeItem(_lockedStop ? AiNoticeKind.locked : AiNoticeKind.stopped));
         _stop = null;
         _current = null;
+        _set(state.copyWith(running: false));
       }
-      _set(state.copyWith(running: false));
     }
   }
 
@@ -529,7 +542,8 @@ class AiConversation extends Notifier<AiChat> {
       cancelOnError: true,
     );
     return answered.future.whenComplete(() {
-      _answer = null;
+      // Not a newer run's answer.
+      if (identical(_answerDone, answered)) _answer = null;
       item.preparing = null;
     });
   }

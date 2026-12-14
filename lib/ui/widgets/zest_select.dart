@@ -214,7 +214,7 @@ class _ZestSelectState<T> extends State<ZestSelect<T>> {
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
       child: SizedBox(
         height: rowHeight < 34 ? 34 : rowHeight,
-        child: TextField(
+        child: Semantics(label: widget.searchHint, child: TextField(
           key: const ValueKey('zest-select-search'),
           controller: _search,
           autofocus: true,
@@ -238,7 +238,7 @@ class _ZestSelectState<T> extends State<ZestSelect<T>> {
             widget.onChanged!(shown.first.value);
             _menu.close();
           },
-        ),
+        )),
       ),
     );
   }

@@ -397,7 +397,8 @@ class _TierCard extends StatelessWidget {
                     const BorderRadius.vertical(top: Radius.circular(12)),
               ),
               child: Text(
-                l10n.pricingRecommended,
+                l10n.pricingRecommended.toUpperCase(),
+                semanticsLabel: l10n.pricingRecommended,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 10,

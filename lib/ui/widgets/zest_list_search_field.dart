@@ -81,7 +81,7 @@ class _ZestListSearchFieldState extends State<ZestListSearchField> {
             width: _focused ? 1.2 : 1,
           ),
         ),
-        child: TextField(
+        child: Semantics(label: widget.hintText, child: TextField(
           controller: widget.controller,
           focusNode: widget.focusNode,
           onChanged: widget.onChanged,
@@ -123,7 +123,7 @@ class _ZestListSearchFieldState extends State<ZestListSearchField> {
             contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
             isDense: true,
           ),
-        ),
+        )),
       ),
     );
   }

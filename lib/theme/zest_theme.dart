@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/theme/zest_color_scheme.dart';
 import 'package:zestssh/theme/zest_spacing.dart';
+import 'package:zestssh/theme/zest_surfaces.dart' show readableShade;
 import 'package:zestssh/theme/ui_density.dart' show ZestDensity;
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
@@ -139,13 +140,19 @@ class ZestTheme {
         .toColor();
 
     // A border a step further from the surfaces than [cs.border]: hovered
-    // secondaries, unchecked boxes.
+    // secondaries.
     final strongBorder = Color.lerp(cs.border, cs.onSurface, isDark ? 0.18 : 0.22)!;
 
-    // An input's outline (the "Input border" token): the
-    // border moved toward the text until it stands 3:1 off the field's fill
-    // (WCAG's line for the edge of a control); cards keep the quieter border.
-    final inputBorder = _toContrast(cs.border, sunkenFill, cs.onSurface, 3);
+    // A control's resting outline (an input's, a switch's that is off, a
+    // checkbox's, a radio's, a select's): the ladder's control border
+    // (ZestTokens.borderControl), 3:1 off every ground it is drawn on
+    // (WCAG's line for the edge of a control), and off this theme's own
+    // field fill and surfaces too. Cards keep the quieter border. (The
+    // checkboxes and radios were 2.3 to 2.6:1, an off switch 1.2 to 1.4:1:
+    // the 5.5.3 review.)
+    final controlBorder =
+        readableShade(ladder.borderControl, [sunkenFill, cs.surface, cs.surfaceElevated, cs.background], min: 3);
+    final inputBorder = controlBorder;
 
     return ThemeData(
       useMaterial3: true,
@@ -323,9 +330,11 @@ class ZestTheme {
           borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
           borderSide: BorderSide(color: cs.divider),
         ),
+        // The accent's readable ink: a focus ring stands off the page (the
+        // brand orange is 2.6:1 on Daylight's white).
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
-          borderSide: BorderSide(color: accent, width: 1.2),
+          borderSide: BorderSide(color: accentText, width: 1.2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
@@ -410,15 +419,17 @@ class ZestTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       ),
 
-      // Switch: a white thumb on the accent when on; a muted thumb in a
-      // hairline track when off; no glyph, no halo (the stock one drew an
-      // orange thumb on a brown track).
+      // Switch: a thumb in the accent's own label ink on the accent when on
+      // (white was 2.6:1 on the orange, under 3:1); a muted thumb in a track
+      // outlined at 3:1 when off; no glyph, no halo (the stock one drew an
+      // orange thumb on a brown track). Shrunk to its drawing with a mouse
+      // only: a finger keeps its 48 (it was shrunk on phones too).
       switchTheme: SwitchThemeData(
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        materialTapTargetSize: small ? MaterialTapTargetSize.shrinkWrap : MaterialTapTargetSize.padded,
         thumbIcon: const WidgetStatePropertyAll(null),
         thumbColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) return cs.onBackgroundSubtle.withValues(alpha: 0.5);
-          if (states.contains(WidgetState.selected)) return Colors.white;
+          if (states.contains(WidgetState.selected)) return onAccent;
           return cs.onSurfaceMuted;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
@@ -428,30 +439,33 @@ class ZestTheme {
           return sunkenFill;
         }),
         trackOutlineColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected) ? Colors.transparent : _visibleBorder(cs.border, sunkenFill, isDark)),
+            states.contains(WidgetState.selected) ? Colors.transparent : controlBorder),
         trackOutlineWidth: const WidgetStatePropertyAll(1),
         overlayColor: WidgetStatePropertyAll(accent.withValues(alpha: 0.08)),
       ),
 
-      // Checkbox and radio: one size, one look.
+      // Checkbox and radio: one size, one look; outlined at 3:1 at rest, and
+      // a finger's target on a phone (as the switch).
       checkboxTheme: CheckboxThemeData(
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        materialTapTargetSize: small ? MaterialTapTargetSize.shrinkWrap : MaterialTapTargetSize.padded,
         visualDensity: VisualDensity.compact,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         side: WidgetStateBorderSide.resolveWith((states) => states.contains(WidgetState.selected)
             ? BorderSide(color: accent, width: 1.4)
-            : BorderSide(color: _visibleBorder(strongBorder, cs.surfaceElevated, isDark), width: 1.4)),
+            : BorderSide(color: controlBorder, width: 1.4)),
         fillColor: WidgetStateProperty.resolveWith((states) =>
             states.contains(WidgetState.selected) ? accent : Colors.transparent),
         checkColor: WidgetStatePropertyAll(onAccent),
         overlayColor: WidgetStatePropertyAll(accent.withValues(alpha: 0.08)),
       ),
+      // A chosen radio says so in its colour alone: the accent's readable
+      // ink (the brand orange is 2.6:1 on Daylight's white).
       radioTheme: RadioThemeData(
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        materialTapTargetSize: small ? MaterialTapTargetSize.shrinkWrap : MaterialTapTargetSize.padded,
         visualDensity: VisualDensity.compact,
         fillColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected)
-            ? accent
-            : _visibleBorder(strongBorder, cs.surfaceElevated, isDark)),
+            ? accentText
+            : controlBorder),
         overlayColor: WidgetStatePropertyAll(accent.withValues(alpha: 0.08)),
       ),
 
@@ -520,7 +534,15 @@ class ZestTheme {
           isDense: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
-            borderSide: BorderSide(color: _visibleBorder(cs.border, sunkenFill, isDark)),
+            borderSide: BorderSide(color: controlBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
+            borderSide: BorderSide(color: controlBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(ZestSpacing.radiusMd),
+            borderSide: BorderSide(color: accentText, width: 1.2),
           ),
         ),
         menuStyle: MenuStyle(
@@ -550,15 +572,17 @@ class ZestTheme {
         surfaceTintColor: Colors.transparent,
         indicatorColor: accent.withValues(alpha: 0.15),
         iconTheme: WidgetStateProperty.resolveWith((states) {
+          // The chosen page in the accent's readable ink (the brand
+          // orange is 2.4:1 on Daylight's bar); the pill keeps the accent.
           if (states.contains(WidgetState.selected)) {
-            return IconThemeData(color: accent, size: 24);
+            return IconThemeData(color: accentText, size: 24);
           }
           return IconThemeData(color: cs.onSurfaceMuted, size: 24);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
             return TextStyle(
-              color: accent,
+              color: accentText,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             );
@@ -572,11 +596,12 @@ class ZestTheme {
         height: 64,
       ),
 
-      // Tab bar
+      // Tab bar: the chosen tab's words and line in the accent's readable
+      // ink (the brand orange is 2.6:1 on Daylight's white).
       tabBarTheme: TabBarThemeData(
-        labelColor: accent,
+        labelColor: accentText,
         unselectedLabelColor: cs.onSurfaceMuted,
-        indicatorColor: accent,
+        indicatorColor: accentText,
       ),
 
       // Tooltip
@@ -619,20 +644,4 @@ Color _visibleBorder(Color border, Color surface, bool isDark) {
   final hsl = HSLColor.fromColor(surface);
   final l = (hsl.lightness + (isDark ? 0.09 : -0.09)).clamp(0.0, 1.0);
   return hsl.withLightness(l).toColor();
-}
-
-/// [c] moved toward [toward] in small steps until it stands [target]:1 off
-/// [bg] (as it is, where it already does).
-Color _toContrast(Color c, Color bg, Color toward, double target) {
-  double ratio(Color a, Color b) {
-    final la = a.computeLuminance();
-    final lb = b.computeLuminance();
-    return ((la > lb ? la : lb) + 0.05) / ((la > lb ? lb : la) + 0.05);
-  }
-
-  for (var i = 0; i <= 20; i++) {
-    final step = Color.lerp(c, toward, i / 20)!;
-    if (ratio(step, bg) >= target) return step;
-  }
-  return toward;
 }

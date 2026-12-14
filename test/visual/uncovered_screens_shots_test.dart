@@ -205,16 +205,24 @@ void main() {
   }
 
   for (final themeId in _themes) {
-    testWidgets('a computer: the Upgrade page, nothing owned, then owning Squeezed, $themeId', (tester) async {
+    testWidgets('a computer: the Upgrade page, nothing owned, then owning Squeezed, then both, $themeId', (tester) async {
       final (key, container) = await pumpScreen(tester, themeId, const Scaffold(body: DesktopUpgradeView()), extra: [
         isProProvider.overrideWith((ref) => _Plan(false)),
         isCloudSyncProvider.overrideWith((ref) => _Cloud(false)),
       ]);
       await tester.pump(const Duration(seconds: 2));
       await shot(tester, key, 'upgrade-computer-$themeId');
+      await tester.tap(find.text(en.narrowSidebarTierSqueezed).first);
+      await tester.tap(find.text(en.narrowSidebarTierJuiced).first);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await shot(tester, key, 'upgrade-computer-both-picked-$themeId');
       (container.read(isProProvider.notifier) as _Plan).state = true;
       await tester.pump(const Duration(seconds: 2));
       await shot(tester, key, 'upgrade-computer-squeezed-$themeId');
+      (container.read(isCloudSyncProvider.notifier) as _Cloud).state = true;
+      await tester.pump(const Duration(seconds: 2));
+      await shot(tester, key, 'upgrade-computer-license-$themeId');
       await finish(tester);
     }, skip: !shotsEnabled);
 

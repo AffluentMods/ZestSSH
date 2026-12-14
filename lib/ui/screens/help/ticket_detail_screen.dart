@@ -764,7 +764,7 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen>
                   const SingleActivator(LogicalKeyboardKey.enter, control: true): send,
                   const SingleActivator(LogicalKeyboardKey.enter, meta: true): send,
                 },
-                child: TextField(
+                child: Semantics(label: l10n.ticketReplyHint, child: TextField(
                   key: const ValueKey('hub-reply'),
                   controller: _reply,
                   focusNode: _replyFocus,
@@ -787,7 +787,7 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen>
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
                   ),
-                ),
+                )),
               ),
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),

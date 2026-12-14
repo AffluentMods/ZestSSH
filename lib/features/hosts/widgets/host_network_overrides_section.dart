@@ -999,7 +999,7 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                                 Text(
                                   whyLabel,
                                   style: TextStyle(
-                                    fontSize: 10,
+                                    fontSize: 11,
                                     fontWeight: FontWeight.w500,
                                     color: AppColors.v3AccentInk,
                                   ),
@@ -1737,7 +1737,7 @@ class _BasePreviewCard extends ConsumerWidget {
           Text(
             l10n.hostNetworksBaseSubtitle,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 11,
               color: AppColors.v3TextTertiary,
             ),
           ),

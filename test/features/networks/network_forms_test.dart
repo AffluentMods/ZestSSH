@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/core/theme/group_color.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/features/hosts/models/host_network_override.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/networks/engine/network_state.dart' show debugWifiNamesReadHere;
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
@@ -233,6 +234,69 @@ void main() {
 
       final baked = draft.toModel('n1');
       expect(baked.skipHost, isFalse);
+      draft.dispose();
+    });
+
+    test('HostOverrideDraft keeps a proxy-only override on network save', () {
+      final proxy = ProxySetting.none.encode();
+      final existing = HostNetworkOverride(
+        id: 'ov2',
+        hostId: 'h1',
+        networkId: 'n1',
+        proxy: proxy,
+      );
+      final draft = HostOverrideDraft.fromModel(existing);
+      // A row that only sets a proxy is not empty: the save must upsert it,
+      // not delete it.
+      expect(draft.isEmptyDraft, isFalse);
+      final baked = draft.toModel('n1');
+      expect(baked.proxy, proxy);
+      expect(baked.overridesProxy, isTrue);
+      draft.dispose();
+    });
+
+    test('HostOverrideDraft keeps the proxy next to an address override', () {
+      final proxy = ProxySetting.none.encode();
+      final existing = HostNetworkOverride(
+        id: 'ov3',
+        hostId: 'h1',
+        networkId: 'n1',
+        address: 'web-01.example.test',
+        proxy: proxy,
+      );
+      final draft = HostOverrideDraft.fromModel(existing);
+      expect(draft.toModel('n1').proxy, proxy);
+      draft.dispose();
+    });
+
+    test('HostOverrideDraft keeps an explicit direct jump (empty chain) on network save',
+        () {
+      const existing = HostNetworkOverride(
+        id: 'ov4',
+        hostId: 'h1',
+        networkId: 'n1',
+        jumpHostChain: <String>[],
+      );
+      final draft = HostOverrideDraft.fromModel(existing);
+      // "No jump on this network" is an override of the host's own jump.
+      expect(draft.isEmptyDraft, isFalse);
+      final baked = draft.toModel('n1');
+      expect(baked.jumpHostChain, isNotNull);
+      expect(baked.jumpHostChain, isEmpty);
+      expect(baked.jumpHostId, isNull);
+      draft.dispose();
+    });
+
+    test('HostOverrideDraft: a chain added over a direct jump wins', () {
+      const existing = HostNetworkOverride(
+        id: 'ov5',
+        hostId: 'h1',
+        networkId: 'n1',
+        jumpHostChain: <String>[],
+      );
+      final draft = HostOverrideDraft.fromModel(existing);
+      draft.jumpChain.add('bastion');
+      expect(draft.toModel('n1').jumpHostChain, ['bastion']);
       draft.dispose();
     });
   });

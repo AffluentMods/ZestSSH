@@ -193,7 +193,7 @@ extension _PhonePane on SftpPaneState {
     );
     return SizedBox(
       height: 48,
-      child: TextField(
+      child: Semantics(label: l10n.sftpFilterFilesHint, child: TextField(
         key: const ValueKey('sftp-phone-search'),
         controller: _searchController,
         focusNode: _searchFocus,
@@ -228,7 +228,7 @@ extension _PhonePane on SftpPaneState {
           if (remote) unawaited(_runRecursiveSearch());
         },
         onTapOutside: (_) => _searchFocus.unfocus(),
-      ),
+      )),
     );
   }
 
@@ -362,7 +362,8 @@ extension _PhonePane on SftpPaneState {
             ),
           ),
         );
-    if (_loading) return filling(_buildLoadingState());
+    // (The first load's rows as shapes fill the list's place themselves.)
+    if (_loading) return _buildLoadingState(phone: true);
     if (_error != null) return filling(_buildErrorState());
     if (visible.isEmpty) {
       return filling(_searchQuery.isNotEmpty

@@ -211,6 +211,8 @@ class HostOverrideDraft {
     this.username,
     this.identityKeyId,
     this.jumpHostId,
+    this.proxy,
+    this.jumpDirect = false,
   })  : addressController = TextEditingController(text: address),
         portController = TextEditingController(text: port),
         jumpChain = List<String>.from(jumpChain ?? const []);
@@ -230,6 +232,10 @@ class HostOverrideDraft {
       username: o.username,
       identityKeyId: o.identityKeyId,
       jumpHostId: o.jumpHostId,
+      proxy: o.proxy,
+      // An explicit empty chain means "no jump on this network", which
+      // overrides the host's own jump; it is not the same as no override.
+      jumpDirect: o.jumpHostChain != null && o.jumpHostChain!.isEmpty,
     );
   }
 
@@ -247,6 +253,21 @@ class HostOverrideDraft {
   final String? identityKeyId;
   final String? jumpHostId;
 
+  /// The proxy on this network, as its column keeps it. Edited on the host
+  /// side, so carried through untouched like the fields above.
+  final String? proxy;
+
+  /// The stored row said "no jump on this network" (an explicit empty
+  /// chain). Kept unless a chain is edited in.
+  final bool jumpDirect;
+
+  bool get _overridesProxy => HostNetworkOverride(
+        id: '',
+        hostId: hostId,
+        networkId: '',
+        proxy: proxy,
+      ).overridesProxy;
+
   String get _address => addressController.text.trim();
   int? get _port => int.tryParse(portController.text.trim());
 
@@ -258,6 +279,8 @@ class HostOverrideDraft {
       !skip &&
       !explicitAllow &&
       jumpChain.isEmpty &&
+      !jumpDirect &&
+      !_overridesProxy &&
       username == null &&
       identityKeyId == null &&
       jumpHostId == null;
@@ -267,7 +290,9 @@ class HostOverrideDraft {
   /// Bake into the persistence model. [jumpHostChain] uses the explicit
   /// list (empty list = "no jump on this network") the resolver understands.
   HostNetworkOverride toModel(String networkId) {
-    final chain = jumpChain.isEmpty ? null : List<String>.from(jumpChain);
+    final chain = jumpChain.isNotEmpty
+        ? List<String>.from(jumpChain)
+        : (jumpDirect ? const <String>[] : null);
     return HostNetworkOverride(
       id: existingId ?? '',
       hostId: hostId,
@@ -282,6 +307,7 @@ class HostOverrideDraft {
       jumpHostId: chain == null ? jumpHostId : null,
       jumpHostChain: chain,
       skipHost: skip ? true : (explicitAllow ? false : null),
+      proxy: proxy,
     );
   }
 

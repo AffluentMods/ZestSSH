@@ -707,12 +707,13 @@ class _ZestTextFieldState extends State<ZestTextField> {
               errorBorder: InputBorder.none,
               focusedErrorBorder: InputBorder.none,
               counterText: '',
-              // Reveal toggle for password fields - excluded from the focus
-              // traversal so Tab still moves to the dialog's buttons, not the
-              // eye.
+              // Reveal toggle for password fields, named by its tooltip
+              // (Show, Hide). A Tab stop of its own (5.5.4): it sat in an
+              // ExcludeFocus, so a keyboard alone could never reveal what it
+              // had typed; Tab from the field now reaches the eye, then the
+              // dialog's buttons.
               suffixIcon: widget.obscureText
-                  ? ExcludeFocus(
-                      child: IconButton(
+                  ? IconButton(
                         splashRadius: 18,
                         iconSize: 16,
                         padding: EdgeInsets.zero,
@@ -736,8 +737,7 @@ class _ZestTextFieldState extends State<ZestTextField> {
                           if (!mounted) return;
                           setState(() => _obscured = !_obscured);
                         },
-                      ),
-                    )
+                      )
                   : null,
             ),
           )),

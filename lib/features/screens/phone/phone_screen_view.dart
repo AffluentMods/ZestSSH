@@ -678,15 +678,18 @@ class _PhoneScreenViewState extends ConsumerState<PhoneScreenView> with WidgetsB
       behaviour: ref.read(screenRecordingBehaviourProvider),
       shown: ref.read(screenShownWhileRecordingProvider).contains(widget.sessionId),
     );
-    if (covered == _covered && c != null && c.isPaused == covered) return;
+    // Paused while covered, and while the app is away (the cover settled in
+    // the background must not wake the server: it resumes when the app is back).
+    final paused = covered || _pausedAway;
+    if (covered == _covered && c != null && c.isPaused == paused) return;
     _covered = covered;
     _syncSound();
     if (c == null) return;
-    if (covered) {
-      if (_keysShown) {
-        _keysShown = false;
-        _soft?.hide();
-      }
+    if (covered && _keysShown) {
+      _keysShown = false;
+      _soft?.hide();
+    }
+    if (paused) {
       c.pause();
     } else {
       c.resume();

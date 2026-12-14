@@ -218,7 +218,8 @@ void main() {
     // ignore: avoid_print
     print('PALETTE 2000 hosts + 5 actions: rows built at open = $built (open to first list: ${opened.elapsedMilliseconds} ms incl. test pumps)');
     expect(built, lessThan(60), reason: 'a few dozen rows, not 2,000');
-    expect(built, greaterThan(5));
+    // (Five in a 700 high window since 5.5.4: the filters' chips under the search field take a row's room.)
+    expect(built, greaterThan(4));
 
     final end = Stopwatch()..start();
     await tester.sendKeyEvent(LogicalKeyboardKey.end);

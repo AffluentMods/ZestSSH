@@ -1878,6 +1878,20 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// Track sessions being intentionally disconnected to suppress notifications.
   final _intentionalDisconnects = <String>{};
 
+  /// What takes a [disconnectSession]'s marks away again two seconds later,
+  /// per session: Reconnect within them takes the marks away itself and
+  /// cancels this, and a later Disconnect starts its own two seconds.
+  final _intentionalDisconnectTimers = <String, Timer>{};
+
+  /// [sessionId] is connected again at its person's word (Reconnect, the
+  /// loop started for it): a Disconnect's mark is no longer what was asked
+  /// for. Left in place, every try gave up at once, and the session stayed
+  /// "reconnecting" for good.
+  void _clearIntentionalDisconnect(String sessionId) {
+    _intentionalDisconnectTimers.remove(sessionId)?.cancel();
+    _intentionalDisconnects.remove(sessionId);
+  }
+
   /// The try of connecting each session is at, while it runs: [endSession] and
   /// [disconnectSession] take it away. ([_intentionalDisconnects] goes after two
   /// seconds, and a connection can take longer.) What a try has made by then is
@@ -2729,7 +2743,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     await disconnectSession(sessionId);
     // Closed for good now (nothing of it listens any more): a return within
     // the next moments connects it again at once.
-    _intentionalDisconnects.remove(sessionId);
+    _clearIntentionalDisconnect(sessionId);
     _reconnectCancelled.remove(sessionId);
     final now = state[sessionId];
     if (now != null && mounted) {
@@ -3392,6 +3406,11 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // jump hosts on its way, a Mosh or Eternal Terminal key file) stayed open,
     // with nothing left to close it.
     ShellService? created;
+    // A try that failed for good, or was cancelled, lets go of what it opened
+    // ([_cleanupFailedAttempt]), while it still has the session.
+    void letGoOfTry() {
+      if (!endedMeanwhile()) _cleanupFailedAttempt(sessionId);
+    }
     void closeUnused() {
       final shell = created;
       created = null;
@@ -4202,6 +4221,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         _endedTryStopped(sessionId, connection.id);
         return;
       }
+      letGoOfTry();
       _dropPendingOpens(connection.id);
       _dropCancelledSession(sessionId);
     } on SshPromptCancelled {
@@ -4212,11 +4232,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         _endedTryStopped(sessionId, connection.id);
         return;
       }
+      letGoOfTry();
       _dropPendingOpens(connection.id);
       _dropCancelledSession(sessionId);
     } on SessionWatchCancelled {
       // The same when nobody was asked to watch, or the wait was given up.
       closeUnused();
+      letGoOfTry();
       _dropPendingOpens(connection.id);
       _dropCancelledSession(sessionId);
     } catch (e, stack) {
@@ -4235,6 +4257,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // failed that they have to be told of. (A session that is being
       // connected again stays, and says it: nobody may be looking.)
       if (hostKeyDeclinedByItsPerson(e) && !(state[sessionId]?.isReconnecting ?? false)) {
+        letGoOfTry();
         _dropCancelledSession(sessionId);
         return;
       }
@@ -4296,6 +4319,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // and the pane disappears. The notification system carries
         // the error message itself; persisting the dead session in
         // the tree was the bug.
+        // (A try of connecting again by itself kept its log above: the next
+        // try, or the session's end, closes it. This one failed for good.)
+        letGoOfTry();
         state = {
           ...state,
           sessionId: SessionState.error(
@@ -4366,6 +4392,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
             _terminalRefusals.remove(sessionId);
             _screenEnds.remove(sessionId);
             _droppedAt.remove(sessionId);
+            SessionLogService.forget(sessionId);
             final updated = Map<String, SessionState>.from(state)
               ..remove(sessionId);
             state = updated;
@@ -4375,6 +4402,20 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     } finally {
       if (identical(_connectTries[sessionId], thisTry)) _connectTries.remove(sessionId);
     }
+  }
+
+  /// What a try of connecting [sessionId] opened before it dialled, let go of
+  /// once the try failed for good or its person cancelled it: the session's
+  /// own log file and its team's log (both opened before the connect, so that
+  /// the first bytes are caught), the subscription to the shell's output, its
+  /// output batch and what reads it. Left open, the log stayed open until the
+  /// app quit, and with it every password the logs were told to leave out
+  /// (they are forgotten once no log is open). Only for the try that still
+  /// has the session: a newer one has all of this as its own.
+  void _cleanupFailedAttempt(String sessionId) {
+    _stdoutSubscriptions.remove(sessionId)?.cancel();
+    _outputBatches.remove(sessionId)?.close();
+    _disposeCaptureState(sessionId);
   }
 
   /// A try of connecting [sessionId] that stopped at a question of its sign-in after it
@@ -5065,6 +5106,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     _terminalRefusals.remove(sessionId);
     _screenEnds.remove(sessionId);
     _droppedAt.remove(sessionId);
+    // The entry is gone for good: nothing more of its log file is kept.
+    SessionLogService.forget(sessionId);
     if (mounted) {
       final updated = Map<String, SessionState>.from(state);
       updated.remove(sessionId);
@@ -5096,6 +5139,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // Cancel any existing reconnect timer for this session
     _reconnectTimers[sessionId]?.cancel();
     _reconnectCancelled.remove(sessionId);
+    _clearIntentionalDisconnect(sessionId);
 
     // Start at attempt 1
     _scheduleReconnectAttempt(sessionId, connectionId, 1);
@@ -5130,6 +5174,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     if (current.status == SessionStatus.connected || current.status == SessionStatus.connecting) return;
     _reconnectTimers[sessionId]?.cancel();
     _reconnectCancelled.remove(sessionId);
+    _clearIntentionalDisconnect(sessionId);
     _reconnectAsked.add(sessionId);
     _scheduleReconnectAttempt(sessionId, connectionId, 1, delay: Duration.zero);
   }
@@ -5216,17 +5261,27 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       'in ${wait.inSeconds}s',
     );
 
+    // A try that does not start says so: the session is no longer shown as
+    // connecting again (it was left "reconnecting" for good). A session
+    // connecting now has a try of its own, which says how it went.
+    void notTried() {
+      if (!mounted) return;
+      final now = state[sessionId];
+      if (now == null || !now.isReconnecting || now.status == SessionStatus.connecting) return;
+      state = {...state, sessionId: now.copyWith(isReconnecting: false)};
+    }
+
     _reconnectTimers[sessionId] = Timer(wait, () async {
       if (!mounted) return;
-      if (_reconnectCancelled.contains(sessionId)) return;
-      if (_intentionalDisconnects.contains(sessionId)) return;
+      if (_reconnectCancelled.contains(sessionId)) return notTried();
+      if (_intentionalDisconnects.contains(sessionId)) return notTried();
 
       // Check if session was already reconnected or removed
       final sessionState = state[sessionId];
       if (sessionState == null) return;
       if (sessionState.status == SessionStatus.connected ||
           sessionState.status == SessionStatus.connecting) {
-        return;
+        return notTried();
       }
 
       try {
@@ -5234,7 +5289,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         final db = _sessionDb(connectionId);
         if (db == null) {
           AppLogger.warning('Auto-reconnect: the host\'s Orchard is closed');
-          return;
+          return notTried();
         }
         final dao = db.connectionsDao;
         final connection = await dao.getById(connectionId);
@@ -5242,7 +5297,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           AppLogger.warning(
             'Auto-reconnect: connection $connectionId no longer exists',
           );
-          return;
+          return notTried();
         }
 
         // Clean up old subscriptions and port forward service
@@ -5357,6 +5412,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// is never a session to count toward asking for a rating.
   Future<void> endSession(String sessionId, {bool byThePerson = true}) async {
     // Mark as intentional before disconnecting to suppress notification
+    // (until the session is removed, below: a Disconnect's own timer does
+    // not take the mark away before then).
+    _intentionalDisconnectTimers.remove(sessionId)?.cancel();
     _intentionalDisconnects.add(sessionId);
     _connectTries.remove(sessionId);
 
@@ -5537,7 +5595,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
     // Clear the intentional-disconnect / reconnect-cancelled markers after a
     // short delay so a later genuine reconnect of this id isn't suppressed.
-    Future.delayed(const Duration(seconds: 2), () {
+    // One timer a session: a Reconnect within the delay cancels it (and
+    // takes the marks away itself), and a Disconnect after that starts its
+    // own two seconds, which an older timer no longer cuts short.
+    _intentionalDisconnectTimers.remove(sessionId)?.cancel();
+    _intentionalDisconnectTimers[sessionId] = Timer(const Duration(seconds: 2), () {
+      _intentionalDisconnectTimers.remove(sessionId);
       _intentionalDisconnects.remove(sessionId);
       _reconnectCancelled.remove(sessionId);
     });

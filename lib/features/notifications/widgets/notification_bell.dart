@@ -96,14 +96,18 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
         onTap: _toggle,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          // A finger's 48 where the controls are touch sized (4.0).
-          constraints: touch ? const BoxConstraints(minWidth: 48, minHeight: 48) : null,
-          alignment: touch ? Alignment.center : null,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          // A finger's 48 where the controls are touch sized (4.0); a 32
+          // square to a pointer, the title bar's one height and corner
+          // (5.5.4: it was 28 high).
+          constraints: touch
+              ? const BoxConstraints(minWidth: 48, minHeight: 48)
+              : const BoxConstraints(minWidth: 32, minHeight: 32, maxHeight: 32),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color:
                 _hover ? ZestColors.bgSurface : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Stack(
             clipBehavior: Clip.none,
@@ -476,7 +480,7 @@ class _RowState extends State<_Row> {
                           timeAgoShort(l10n, n.createdAt),
                           style: TextStyle(
                             color: ZestColors.textTertiary,
-                            fontSize: 10,
+                            fontSize: 11,
                           ),
                         ),
                       ),

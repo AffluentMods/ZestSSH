@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zestssh/features/monitoring/monitor_evaluation.dart' show MonitorBucket;
+import 'package:zestssh/features/monitoring/monitor_state_ui.dart' show MonitorBucketUi;
 import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
@@ -139,7 +141,7 @@ void main() {
     await unpump(tester);
   });
 
-  drawn("a computer's cards keep their sizes and their via SSH chips", (tester) async {
+  drawn("a computer's cards keep their sizes and say via SSH in their address line", (tester) async {
     await pumpMonitor(tester, MonitorFleet(), size: const Size(1440, 2400));
     expect(find.text('via SSH'), findsWidgets);
     final cpu = find.descendant(of: cardOf('hypervisor-b'), matching: find.byKey(const ValueKey('monitor-gauge-value-CPU')));
@@ -147,4 +149,44 @@ void main() {
     expect(find.descendant(of: cardOf('hypervisor-b'), matching: find.text('11360 / 16000 MB')), findsOneWidget);
     await unpump(tester);
   }, touch: false);
+
+  // 5.5.4 (the 5.5.3 review, item 11).
+  drawn("a card's gauges start on one line, its stripe is its state's colour, where and when it was read are in "
+      'its address line, and Disk says used of total', (tester) async {
+    await pumpMonitor(tester, _RootFleet(), size: const Size(1440, 2400));
+    final card = cardOf('hypervisor-a');
+    // RAM has a caption under it; CPU and Disk do not: their labels still start level with its.
+    double top(String label) =>
+        tester.getTopLeft(find.descendant(of: card, matching: find.byKey(ValueKey('monitor-gauge-value-$label')))).dy;
+    expect(top('RAM'), top('CPU'));
+    expect(top('Disk'), top('CPU'));
+    // The stripe: warning on hypervisor-a, healthy on web-01 (it was the host's own colour).
+    Color stripe(String id) =>
+        (tester.widget<Container>(find.byKey(ValueKey('monitor-stripe-$id'))).decoration! as BoxDecoration).color!;
+    expect(stripe('hva'), MonitorBucket.warning.color);
+    expect(stripe('web1'), MonitorBucket.healthy.color);
+    // Where and when, in the address line; no chip row nor "Last collected" bar of their own.
+    final line = find.byKey(const ValueKey('monitor-address-line-hva'));
+    expect(find.descendant(of: line, matching: find.text('via SSH')), findsOneWidget);
+    expect(find.descendant(of: line, matching: find.byKey(const ValueKey('monitor-collected-hva'))), findsOneWidget);
+    expect(find.textContaining('Last collected'), findsNothing);
+    // Disk: used of total of the root filesystem, no history bars.
+    expect(find.descendant(of: card, matching: find.text('65 / 120 GB')), findsOneWidget);
+    await unpump(tester);
+  }, touch: false);
+}
+
+/// The demo fleet with hypervisor-a's root filesystem reported: 65 of 120 GB.
+class _RootFleet extends MonitorFleet {
+  @override
+  Map<String, ServerStats> get stats {
+    final all = super.stats;
+    return {
+      ...all,
+      'hva': all['hva']!.copyWith(filesystems: const [
+        FilesystemUsage(mount: '/boot', usedBytes: 1, totalBytes: 2, usedPercent: 50),
+        FilesystemUsage(mount: '/', usedBytes: 69578470195, totalBytes: 128849018880, usedPercent: 54),
+      ]),
+    };
+  }
 }

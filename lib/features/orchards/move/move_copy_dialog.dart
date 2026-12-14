@@ -426,7 +426,7 @@ class _TransferDialogState extends ConsumerState<_TransferDialog> {
           ],
           // A search where there are more places than a glance takes in.
           if (places.length > 7) ...[
-            TextField(
+            Semantics(label: l10n.transferSearch, child: TextField(
               key: const ValueKey('transfer-search'),
               autofocus: true,
               onChanged: (v) => setState(() => _query = v),
@@ -437,7 +437,7 @@ class _TransferDialogState extends ConsumerState<_TransferDialog> {
                 prefixIcon: Icon(LucideIcons.search, size: 15, color: AppColors.v3TextTertiary),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
               ),
-            ),
+            )),
             const SizedBox(height: 10),
           ],
           if (!any)

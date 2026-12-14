@@ -151,7 +151,7 @@ class _VaultListState extends ConsumerState<_VaultList> {
               padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
               child: SizedBox(
                 height: 32,
-                child: TextField(
+                child: Semantics(label: l10n.vaultPickerSearch, child: TextField(
                   key: const ValueKey('hosts-vault-search'),
                   autofocus: true,
                   onChanged: (v) => setState(() => _query = v),
@@ -174,7 +174,7 @@ class _VaultListState extends ConsumerState<_VaultList> {
                       borderSide: BorderSide(color: ZestTokens.border),
                     ),
                   ),
-                ),
+                )),
               ),
             ),
           if (q.isEmpty)

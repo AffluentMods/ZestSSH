@@ -76,8 +76,8 @@ List<String> a11yFailures(WidgetTester tester, {required bool computer, bool con
   final page = scaffold.evaluate().isEmpty
       ? const Color(0xFF000000)
       : Theme.of(tester.element(scaffold.first)).scaffoldBackgroundColor;
-  // A field's placeholder (its hint) is held to 3:1, the pass's rule for
-  // placeholders.
+  // A field's placeholder (its hint) is held to 4.5:1 (the 5.5.3 review;
+  // 3:1 before).
   final hints = {
     for (final d in tester.widgetList<InputDecorator>(find.byType(InputDecorator)))
       if (d.decoration.hintText != null) d.decoration.hintText!,
@@ -101,11 +101,14 @@ List<String> a11yFailures(WidgetTester tester, {required bool computer, bool con
   }
   for (final t in paintedTexts(tester, fallbackGround: page)) {
     if (except.contains(t.text) || inactive.contains(t.text)) continue;
-    if (hints.contains(t.text) && t.ratio >= 3) continue;
-    // An icon or a spinner at 3:1; the words in a field that are not typed
-    // (its placeholder) at 3:1 (the pass's rule for placeholders); words at
-    // 4.5:1.
-    final least = t.text.startsWith('icon ') || t.text == 'spinner' || t.groundBy == 'InputDecorator' ? 3.0 : 4.5;
+    // An icon or a spinner at 3:1; a field's placeholder (its hint) at 4.5:1,
+    // as words are (it was held to 3:1 until the 5.5.3 review); other words
+    // drawn by a field's decoration at 3:1; words at 4.5:1.
+    final least = hints.contains(t.text)
+        ? 4.5
+        : t.text.startsWith('icon ') || t.text == 'spinner' || t.groundBy == 'InputDecorator'
+            ? 3.0
+            : 4.5;
     if (t.ratio < least) failures.add('under $least: $t');
   }
   return failures;

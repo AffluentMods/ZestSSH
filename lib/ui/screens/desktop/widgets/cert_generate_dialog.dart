@@ -22,6 +22,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
 
 /// Issue a fresh OpenSSH USER certificate entirely in-app: pick a software
 /// key to certify (the subject) and a CA key to sign with, set the key id /
@@ -337,6 +338,7 @@ class _CertGenerateDialogState extends ConsumerState<CertGenerateDialog> {
                 _Label(l10n.certGenerateCaPassphrase),
                 _PlainField(
                   key: const ValueKey('cert-generate-ca-passphrase'),
+                  label: l10n.certGenerateCaPassphrase,
                   controller: _caPassphraseCtrl,
                   hint: l10n.certGenerateCaPassphraseHint,
                   obscure: true,
@@ -349,11 +351,13 @@ class _CertGenerateDialogState extends ConsumerState<CertGenerateDialog> {
                 _MaskedPlainField(
                   text: Redactable.keyName(_keyIdCtrl.text).display,
                   hint: l10n.certGenerateKeyIdHint,
+                  label: l10n.certGenerateKeyId,
                 )
               else
                 _PlainField(
                   controller: _keyIdCtrl,
                   hint: l10n.certGenerateKeyIdHint,
+                  label: l10n.certGenerateKeyId,
                   onChanged: (_) => setState(() => _error = null),
                 ),
               const SizedBox(height: 14),
@@ -362,11 +366,13 @@ class _CertGenerateDialogState extends ConsumerState<CertGenerateDialog> {
                 _MaskedPlainField(
                   text: _maskedPrincipals(_principalsCtrl.text),
                   hint: l10n.certGeneratePrincipalsHint,
+                  label: l10n.certGeneratePrincipalsLabel,
                 )
               else
                 _PlainField(
                   controller: _principalsCtrl,
                   hint: l10n.certGeneratePrincipalsHint,
+                  label: l10n.certGeneratePrincipalsLabel,
                   onChanged: (_) => setState(() => _error = null),
                 ),
               const SizedBox(height: 14),
@@ -446,11 +452,15 @@ class _PlainField extends StatelessWidget {
     super.key,
     required this.controller,
     required this.hint,
+    required this.label,
     required this.onChanged,
     this.obscure = false,
   });
   final TextEditingController controller;
   final String hint;
+
+  /// What a screen reader calls it: the name shown above it.
+  final String label;
   final ValueChanged<String> onChanged;
 
   /// A passphrase: not shown as it is typed.
@@ -458,7 +468,9 @@ class _PlainField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    return Semantics(
+      label: label,
+      child: TextField(
       controller: controller,
       onChanged: onChanged,
       obscureText: obscure,
@@ -471,6 +483,7 @@ class _PlainField extends StatelessWidget {
         hintStyle:
             TextStyle(fontSize: 13, color: AppColors.v3TextTertiary),
       ),
+      ),
     );
   }
 }
@@ -481,11 +494,14 @@ class _PlainField extends StatelessWidget {
 /// tap runs the reveal gate: turning the mode off there brings the editable
 /// field back on rebuild.
 class _MaskedPlainField extends StatefulWidget {
-  const _MaskedPlainField({required this.text, required this.hint});
+  const _MaskedPlainField({required this.text, required this.hint, required this.label});
 
   /// The already-masked display text.
   final String text;
   final String hint;
+
+  /// What a screen reader calls it: the name shown above it.
+  final String label;
 
   @override
   State<_MaskedPlainField> createState() => _MaskedPlainFieldState();
@@ -513,11 +529,17 @@ class _MaskedPlainFieldState extends State<_MaskedPlainField> {
     return Tooltip(
       message: l10n.recModeTooltipOn,
       waitDuration: const Duration(milliseconds: 400),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+      // The app's pressable (5.5.4): the gate is reached with Tab, opened
+      // with Enter or Space and said as a button by the field's name and
+      // the reason it is hidden (it was a GestureDetector a keyboard could
+      // not reach).
+      child: ZestPressable(
           onTap: () => confirmRevealWhileRecording(context),
+          semanticLabel: widget.label,
+          semanticHint: l10n.recModeTooltipOn,
+          excludeChildSemantics: true,
+          minSize: 0,
+          borderRadius: 6,
           // Purely visual: pointer events go to the gate above, and the field
           // is not a tab stop.
           child: IgnorePointer(
@@ -539,7 +561,6 @@ class _MaskedPlainFieldState extends State<_MaskedPlainField> {
               ),
             ),
           ),
-        ),
       ),
     );
   }

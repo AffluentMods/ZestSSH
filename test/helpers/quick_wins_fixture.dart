@@ -236,18 +236,19 @@ Future<({GlobalKey key, ProviderContainer container, AppDatabase db})> pumpQuick
   Widget home,
   Size size, {
   List<Override> extra = const [],
+  String themeId = 'graphite',
 }) async {
   PackageInfo.setMockInitialValues(
       appName: 'ZestSSH', packageName: 'com.zestssh.app', version: '3.0.0', buildNumber: '300', buildSignature: '');
   FlutterSecureStorage.setMockInitialValues({});
-  SharedPreferences.setMockInitialValues({'app_theme_id': 'graphite'});
+  SharedPreferences.setMockInitialValues({'app_theme_id': themeId});
   final prefs = await SharedPreferences.getInstance();
   final db = (await tester.runAsync(quickWinsDb))!;
   addTearDown(db.close);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final theme = BuiltInThemes.getById('graphite');
+  final theme = BuiltInThemes.getById(themeId);
   AppColors.applyTheme(theme.colorScheme);
   final key = GlobalKey();
   final container = ProviderContainer(overrides: [
@@ -262,7 +263,7 @@ Future<({GlobalKey key, ProviderContainer container, AppDatabase db})> pumpQuick
     isProProvider.overrideWith((ref) => _Pro()),
     syncedAvatarUrlProvider.overrideWith((ref) => SyncedAvatarNotifier()),
     authStateProvider.overrideWith((_) => const Stream.empty()),
-    appThemeIdProvider.overrideWith((ref) => 'graphite'),
+    appThemeIdProvider.overrideWith((ref) => themeId),
     recordingModeProvider.overrideWith((ref) => false),
     syncHealthClockProvider.overrideWith((ref) => Stream.value(DateTime(2026, 9, 24, 21))),
     ...extra,

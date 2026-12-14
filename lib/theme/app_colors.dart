@@ -89,7 +89,11 @@ abstract final class AppColors {
 
   // Semantic: the one status palette (3.0), == Ember's and ZestColors'.
   static Color error = const Color(0xFFF0736B);
-  static const Color onError = Color(0xFF1A1A1A);
+
+  /// Words and icons on an [error] fill: near-black or white, whichever
+  /// reads better on the theme's own red ([applyTheme]; a fixed near-black
+  /// was 3.4:1 on Daylight's #C4403A).
+  static Color onError = const Color(0xFF161920);
   static Color success = const Color(0xFF4F9D69);
   static Color warning = const Color(0xFFE6C14A);
 
@@ -104,34 +108,57 @@ abstract final class AppColors {
   // look is byte-identical; it only moves once the user picks another theme.
   static Color get focusOrange => v3AccentPrimary;
 
+  // The colours below are inks: words and glyphs that say what a thing is
+  // (a key or a password, a snippet's category). Each is the colour as
+  // authored where it reads at 4.5:1 on every ground of the theme, else the
+  // nearest shade of it that does ([applyTheme], [readableShade]): Daylight
+  // drew the password orange at 2.2:1 (the 5.5.3 review).
+
   // Identity type indicators
-  static const Color identityKey = Color(0xFF26A69A);
-  static const Color identityPassword = Color(0xFFE8A030);
+  static const Color _identityKey = Color(0xFF26A69A);
+  static const Color _identityPassword = Color(0xFFE8A030);
+  static Color identityKey = _identityKey;
+  static Color identityPassword = _identityPassword;
 
   // Key strength indicators
   static Color get keyStrengthStrong => success;
-  static const Color keyStrengthGood = Color(0xFF66BB6A);
+  static const Color _keyStrengthGood = Color(0xFF66BB6A);
+  static Color keyStrengthGood = _keyStrengthGood;
   static Color get keyStrengthLegacy => warning;
 
   // Cloud sync accent
-  static const Color cloudSync = Color(0xFFF5A623);
+  static const Color _cloudSync = Color(0xFFF5A623);
+  static Color cloudSync = _cloudSync;
 
   // Snippet category colors
-  static const Color categorySystem = Color(0xFF4A9EF5);
-  static const Color categoryServices = Color(0xFF8B5CF6);
-  static const Color categoryDocker = Color(0xFF0EA5E9);
-  static const Color categoryNetwork = Color(0xFF10B981);
-  static const Color categoryFiles = Color(0xFFF59E0B);
-  static const Color categorySecurity = Color(0xFFEF4444);
-  static const Color categoryPackages = Color(0xFF6366F1);
-  static const Color categoryGit = Color(0xFFF97316);
-  static const Color categoryDatabase = Color(0xFF14B8A6);
-  static const Color categoryLogs = Color(0xFF64748B);
+  static const Color _categorySystem = Color(0xFF4A9EF5);
+  static const Color _categoryServices = Color(0xFF8B5CF6);
+  static const Color _categoryDocker = Color(0xFF0EA5E9);
+  static const Color _categoryNetwork = Color(0xFF10B981);
+  static const Color _categoryFiles = Color(0xFFF59E0B);
+  static const Color _categorySecurity = Color(0xFFEF4444);
+  static const Color _categoryPackages = Color(0xFF6366F1);
+  static const Color _categoryGit = Color(0xFFF97316);
+  static const Color _categoryDatabase = Color(0xFF14B8A6);
+  static const Color _categoryLogs = Color(0xFF64748B);
+  static Color categorySystem = _categorySystem;
+  static Color categoryServices = _categoryServices;
+  static Color categoryDocker = _categoryDocker;
+  static Color categoryNetwork = _categoryNetwork;
+  static Color categoryFiles = _categoryFiles;
+  static Color categorySecurity = _categorySecurity;
+  static Color categoryPackages = _categoryPackages;
+  static Color categoryGit = _categoryGit;
+  static Color categoryDatabase = _categoryDatabase;
+  static Color categoryLogs = _categoryLogs;
 
   // SFTP file type indicators
-  static const Color fileTypeCode = Color(0xFF4EC9B0);
-  static const Color fileTypeConfig = Color(0xFF4A9EF5);
-  static const Color fileTypeImage = Color(0xFFCE93D8);
+  static const Color _fileTypeCode = Color(0xFF4EC9B0);
+  static const Color _fileTypeConfig = Color(0xFF4A9EF5);
+  static const Color _fileTypeImage = Color(0xFFCE93D8);
+  static Color fileTypeCode = _fileTypeCode;
+  static Color fileTypeConfig = _fileTypeConfig;
+  static Color fileTypeImage = _fileTypeImage;
 
   // What a colour INDEX saved on a host, a key or a tab means. Only read (by
   // [labelColorFor] and [explicitConnectionLabel]) and never offered: a picker
@@ -500,9 +527,31 @@ abstract final class AppColors {
     sftpWarn = cs.warning;
     sftpCrit = cs.error;
     error = cs.error;
+    onError = ZestColors.onFill(cs.error);
     success = cs.success;
     warning = cs.warning;
     connected = cs.success;
+
+    // The inks that say what a thing is, readable on every ground.
+    final inkGrounds = [...l.textGrounds, cs.background, cs.surface, cs.surfaceElevated];
+    Color ink(Color c) => readableShade(c, inkGrounds);
+    identityKey = ink(_identityKey);
+    identityPassword = ink(_identityPassword);
+    keyStrengthGood = ink(_keyStrengthGood);
+    cloudSync = ink(_cloudSync);
+    categorySystem = ink(_categorySystem);
+    categoryServices = ink(_categoryServices);
+    categoryDocker = ink(_categoryDocker);
+    categoryNetwork = ink(_categoryNetwork);
+    categoryFiles = ink(_categoryFiles);
+    categorySecurity = ink(_categorySecurity);
+    categoryPackages = ink(_categoryPackages);
+    categoryGit = ink(_categoryGit);
+    categoryDatabase = ink(_categoryDatabase);
+    categoryLogs = ink(_categoryLogs);
+    fileTypeCode = ink(_fileTypeCode);
+    fileTypeConfig = ink(_fileTypeConfig);
+    fileTypeImage = ink(_fileTypeImage);
     disconnected = cs.error;
     ZestColors.applySurfaces(
       l,

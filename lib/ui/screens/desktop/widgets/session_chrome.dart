@@ -1027,7 +1027,7 @@ class SessionTmuxButton extends ConsumerWidget {
                 : l10n.sessionInfoTmuxOpenTooltip;
     return Builder(
       builder: (btnContext) => HeaderButton(
-        icon: LucideIcons.layoutGrid,
+        icon: LucideIcons.terminalSquare,
         label: label,
         showLabel: showLabel,
         on: host.active,
@@ -1095,7 +1095,7 @@ class _LayoutButton extends StatelessWidget {
     return Builder(
       builder: (btnContext) => HeaderButton(
         key: const ValueKey('session-header-layout'),
-        icon: LucideIcons.layoutDashboard,
+        icon: LucideIcons.layoutPanelLeft,
         label: l10n.sessionHeaderLayout,
         showLabel: showLabel,
         tooltip: l10n.sessionHeaderLayoutTooltip,

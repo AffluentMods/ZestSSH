@@ -115,7 +115,7 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
         );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-      child: TextField(
+      child: Semantics(label: l10n.homeSearchConnections, child: TextField(
         key: const ValueKey('quick-connect-bar-field'),
         controller: _controller,
         focusNode: _focus,
@@ -127,14 +127,35 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
           // A search, as a computer's field over its hosts has it (4.0): it
           // finds hosts first, and connects to user@host:port too.
           prefixIcon: Icon(LucideIcons.search, size: 18, color: ZestTokens.textTertiary),
-          suffixIcon: IconButton(
-            key: const ValueKey('quick-connect-go'),
-            tooltip: l10n.commonConnect,
-            onPressed: _isConnecting ? null : _quickConnect,
-            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            icon: _spinner
-                ? const SizedBox(width: 16, height: 16, child: ButtonSpinner())
-                : Icon(LucideIcons.arrowRight, size: 18, color: ZestTokens.brandInk),
+          // Clear (5.5.4: what was typed could only be deleted a letter at a
+          // time), then Go.
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (context, value, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (value.text.isNotEmpty && !_isConnecting)
+                  IconButton(
+                    key: const ValueKey('quick-connect-clear'),
+                    tooltip: l10n.emptyClearSearch,
+                    onPressed: () {
+                      _clear();
+                      _focus.requestFocus();
+                    },
+                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                    icon: Icon(LucideIcons.x, size: 18, color: ZestTokens.textTertiary),
+                  ),
+                IconButton(
+                  key: const ValueKey('quick-connect-go'),
+                  tooltip: l10n.commonConnect,
+                  onPressed: _isConnecting ? null : _quickConnect,
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  icon: _spinner
+                      ? const SizedBox(width: 16, height: 16, child: ButtonSpinner())
+                      : Icon(LucideIcons.arrowRight, size: 18, color: ZestTokens.brandInk),
+                ),
+              ],
+            ),
           ),
           isDense: true,
           filled: true,
@@ -147,7 +168,7 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.go,
         onSubmitted: (_) => _quickConnect(),
-      ),
+      )),
     );
   }
 

@@ -105,7 +105,7 @@ class _TriggerActEditorState extends ConsumerState<TriggerActEditor> {
         case ZestActionKind.text:
           rows.add(_row(
             l10n.trgActTextLabel,
-            TextField(
+            Semantics(label: l10n.trgActTextHint, child: TextField(
               key: const ValueKey('alert-act-text'),
               controller: _text,
               maxLength: kZestActionTextMax,
@@ -120,7 +120,7 @@ class _TriggerActEditorState extends ConsumerState<TriggerActEditor> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
               ),
               onChanged: (t) => widget.onChanged(_v.copyWith(action: () => ZestAction.text(t, enter: action.enter))),
-            ),
+            )),
           ));
           rows.add(_switchRow(l10n.trgActPressEnter, action.enter,
               (v) => widget.onChanged(_v.copyWith(action: () => ZestAction.text(_text.text, enter: v))),

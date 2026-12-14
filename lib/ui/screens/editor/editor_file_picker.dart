@@ -871,7 +871,7 @@ class _EditorFilePickerState extends ConsumerState<EditorFilePicker> {
           ),
           const SizedBox(width: 2),
           Expanded(
-            child: TextField(
+            child: Semantics(label: l10n.editorPickPathHint, child: TextField(
               key: const ValueKey('editor-pick-path'),
               controller: _path,
               focusNode: _pathFocus,
@@ -897,7 +897,7 @@ class _EditorFilePickerState extends ConsumerState<EditorFilePicker> {
                 if (_pathError != null) setState(() => _pathError = null);
               },
               onSubmitted: (v) => unawaited(_goTo(v)),
-            ),
+            )),
           ),
           const SizedBox(width: 2),
           IconButton(

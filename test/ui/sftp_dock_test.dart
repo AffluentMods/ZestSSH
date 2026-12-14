@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -223,6 +224,8 @@ void main() {
       expect(h, lessThanOrEqualTo(388));
       final prefs = c.read(sharedPreferencesProvider);
       expect(prefs.getDouble('sftp_dock_height'), h, reason: 'kept on release');
+      // (The grip takes a double click too since 5.5.4: its wait for a second click runs out.)
+      await tester.pump(kDoubleTapTimeout);
     });
 
     testWidgets(
@@ -251,6 +254,23 @@ void main() {
       await tester.pump();
       expect(TerminalResizeHold.held, isFalse, reason: 'released on let go');
       expect(c.read(sharedPreferencesProvider).getDouble('sftp_dock_height'), 328);
+      // (The grip takes a double click too since 5.5.4: its wait for a second click runs out.)
+      await tester.pump(kDoubleTapTimeout);
+    });
+
+    testWidgets('5.5.4: a double click on the grip puts the dock back at the size it opens at, and keeps it',
+        (tester) async {
+      final c = await pumpFrame(tester, side: SftpDockSide.bottom, canMoveRight: true);
+      final grip = find.byKey(const ValueKey('sftp-dock-grip'));
+      await tester.drag(grip, const Offset(0, -60));
+      await tester.pump(kDoubleTapTimeout);
+      expect(c.read(sftpDockPrefsProvider).height, greaterThan(SftpDockPrefs.defaultHeight));
+      await tester.tap(grip);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(grip);
+      await tester.pump(kDoubleTapTimeout);
+      expect(c.read(sftpDockPrefsProvider).height, SftpDockPrefs.defaultHeight);
+      expect(c.read(sharedPreferencesProvider).getDouble('sftp_dock_height'), SftpDockPrefs.defaultHeight);
     });
 
     testWidgets('a drag the system takes away releases the terminals too',
@@ -264,6 +284,8 @@ void main() {
       await g.cancel();
       await tester.pump();
       expect(TerminalResizeHold.held, isFalse);
+      // (The grip takes a double click too since 5.5.4: its wait for a second click runs out.)
+      await tester.pump(kDoubleTapTimeout);
     });
   });
 

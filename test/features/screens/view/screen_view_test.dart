@@ -5,11 +5,13 @@
 // tests), keys to keysyms and scancodes, the remote cursor drawn, images
 // disposed.
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zest_native/screen.dart' show ScreenTile;
 import 'package:zest_native/screen_testing.dart';
 import 'package:zestssh/features/screens/model/screen_view_size.dart';
 import 'package:zestssh/features/screens/view/screen_controller.dart';
@@ -142,6 +144,44 @@ void main() {
         expect([data.getUint8(0), data.getUint8(1), data.getUint8(2), data.getUint8(3)], [0x12, 0x34, 0x56, 0xff]);
         image.dispose();
       });
+    });
+
+    // Review 5.5.3 item 9: one tile of a frame that could not be made an
+    // image dropped the images already made of the others without disposing
+    // them (GPU memory, on every such frame).
+    testWidgets('a tile that fails to decode: the images already made of the frame\'s other tiles are disposed', (tester) async {
+      final made = <ui.Image>[];
+      Future<ui.Image> oneFails(ScreenTile t) async {
+        if (t.x != 0) throw StateError('no image of this tile');
+        final image = await syncDecode(t);
+        made.add(image);
+        return image;
+      }
+
+      final rig = await ScreenRig.connect(tester, width: 64, height: 40, decodeTile: oneFails);
+      await pumpView(tester, rig.controller);
+      rig.frame([tile(0, 0, 32, 40, red), tile(32, 0, 32, 40, blue)]);
+      await settleFrames(tester);
+
+      expect(rig.controller.framesShown, 0);
+      expect(made, hasLength(1));
+      expect(made.single.debugDisposed, isTrue);
+    });
+
+    // Review 5.5.3 item 9: a tab disposed while it hands its picture over to
+    // a window of its own (idle, the window not made yet) left the server
+    // sending with no view at all to show it.
+    testWidgets('disposed while its picture is handed to a window not yet shown: the server is paused', (tester) async {
+      final rig = await ScreenRig.connect(tester, width: 64, height: 40);
+      await pumpView(tester, rig.controller);
+
+      rig.controller.idle = true;
+      rig.controller.pause();
+      expect(rig.engine.pauses, 0, reason: 'shown elsewhere: this view does not stop the server');
+      await tester.pumpWidget(const SizedBox());
+      rig.controller.dispose();
+
+      expect(rig.engine.pauses, 1);
     });
 
     testWidgets('paused, nothing is taken and the server is told; resumed, the picture comes again', (tester) async {

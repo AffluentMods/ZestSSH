@@ -1,6 +1,6 @@
 // The Windows runner's d3d11_driver_threads.cpp (Direct3D 11 devices of the
-// engine on an AMD card made without the driver's worker threads, plus opt-in
-// WARP software graphics fallback and actual created-device diagnostics), built
+// engine on AMD and Intel cards made without the driver's worker threads, plus
+// opt-in WARP software graphics fallback and actual created-device diagnostics), built
 // with the C++ compiler of the PC's Visual Studio beside a harness of its own
 // (d3d11_driver_threads_harness.cpp) and a stand-in engine DLL
 // (d3d11_driver_threads_engine.cpp) that finds D3D11CreateDevice as ANGLE
@@ -19,7 +19,7 @@ void main() {
     final main = File('windows/runner/main.cpp').readAsStringSync();
     expect(main, contains('d3d11_driver_threads::ResolveStartupMode(command_line_arguments)'));
     expect(main, contains('d3d11_driver_threads::Install(L"flutter_windows.dll",'));
-    expect(main, contains('d3d11_driver_threads::Cards::amd,'));
+    expect(main, contains('d3d11_driver_threads::Cards::amdAndIntel,'));
     expect(main, contains('graphics_mode)'));
     expect(
       main.indexOf('d3d11_driver_threads::Install'),
@@ -29,7 +29,7 @@ void main() {
   });
 
   test(
-    'D3D11 hook applies AMD flag, WARP rewrite, startup recovery, and actual device diagnostics',
+    'D3D11 hook applies AMD/Intel flag, WARP rewrite, startup recovery, and actual device diagnostics',
     () async {
       if (!Platform.isWindows) {
         markTestSkipped('Windows only');
@@ -77,6 +77,7 @@ void main() {
       expect(said, isNot(contains('FAILED')));
       for (final line in const [
         'ok: an AMD card: the flag added, the rest kept',
+        'ok: an Intel card: the flag added, the rest kept',
         'ok: an NVIDIA card: as asked',
         'ok: startup mode: default is hardware',
         'ok: startup mode: --software-graphics enables WARP without writing marker',
@@ -85,10 +86,10 @@ void main() {
         'ok: a module not loaded: not installed',
         'ok: before: a WARP device as asked',
         'ok: installed in the engine',
-        'ok: Cards::amd: a WARP device as asked',
+        'ok: Cards::amdAndIntel: a WARP device as asked',
         'ok: failed device creation is not counted',
-        'ok: Cards::amd: a hardware device on a card not AMD\'s as asked',
-        'ok: Cards::amd: devices made through the wrapper, none changed',
+        'ok: Cards::amdAndIntel: a hardware device on an NVIDIA card as asked',
+        'ok: Cards::amdAndIntel: devices made through the wrapper, none changed',
         'ok: Cards::all: the WARP device made without driver threads',
         'ok: Cards::all: one device changed',
         'ok: diagnostics record actual vendor and GetCreationFlags() on succeeded WARP device',

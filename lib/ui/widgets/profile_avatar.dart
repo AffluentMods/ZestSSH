@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/profile_avatar_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
@@ -28,7 +29,8 @@ bool ownPictureAllowed(String url) {
 ///      [NetworkImage], with a graceful fallback to the initial on load error
 ///      or when offline.
 ///   3. The initial letter of the display name / email (the historic default),
-///      or `?` when signed out.
+///      or a person glyph when signed out (it was a `?`, which read as a
+///      second Help mark beside the real one).
 ///
 /// Always circular. Pass [borderColor] + [borderWidth] for a ring; the ring is
 /// painted *over* the image edge so [size] stays the exact rendered diameter.
@@ -48,7 +50,8 @@ class ProfileAvatar extends ConsumerWidget {
   /// Fill behind the initial (defaults to the brand accent).
   final Color? backgroundColor;
 
-  /// Initial text color (defaults to white).
+  /// Initial text color (defaults to the readable ink on [backgroundColor]:
+  /// the dark onBrand ink on the brand orange, 6.74:1; it was white, 2.61:1).
   final Color? foregroundColor;
 
   /// Optional ring color. Only drawn when [borderWidth] > 0.
@@ -67,11 +70,9 @@ class ProfileAvatar extends ConsumerWidget {
     // first letter then, never a '?'.
     final displayName = user?.displayName?.trim();
     final name = (displayName != null && displayName.isNotEmpty) ? displayName : user?.email?.trim();
-    final initial = (name != null && name.isNotEmpty)
-        ? name.substring(0, 1).toUpperCase()
-        : '?';
+    final initial = (name != null && name.isNotEmpty) ? name.substring(0, 1).toUpperCase() : null;
     final bg = backgroundColor ?? AppColors.v3AccentPrimary;
-    final fg = foregroundColor ?? Colors.white;
+    final fg = foregroundColor ?? AppColors.onBrand(bg);
 
     ImageProvider? provider;
     if (customPath != null) {
@@ -94,14 +95,16 @@ class ProfileAvatar extends ConsumerWidget {
             DecoratedBox(
               decoration: BoxDecoration(color: bg),
               child: Center(
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                    fontSize: size * 0.42,
-                  ),
-                ),
+                child: initial == null
+                    ? Icon(LucideIcons.user, key: const ValueKey('profile-avatar-guest'), color: fg, size: size * 0.5)
+                    : Text(
+                        initial,
+                        style: TextStyle(
+                          color: fg,
+                          fontWeight: FontWeight.w700,
+                          fontSize: size * 0.42,
+                        ),
+                      ),
               ),
             ),
             if (provider != null)

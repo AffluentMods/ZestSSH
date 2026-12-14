@@ -184,6 +184,7 @@ void main() {
                   'seconds: that loop is the load. Stopping it brings the load down; then the cache needs a look.'),
         ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Why is web-01 slow?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester, 40);
     debugTouchLayout = true;
@@ -201,6 +202,7 @@ void main() {
               text: 'The worker restarts every few seconds, which keeps the load high. Stopping it ends the loop.'),
         ]);
     await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Why is web-01 slow?');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('ai-send')));
     await settle(tester, 40);
     await saveShot(tester, shot, 'ai54-phone', pixelRatio: 2);

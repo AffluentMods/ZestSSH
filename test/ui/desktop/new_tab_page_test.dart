@@ -279,12 +279,23 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('quick actions: Local terminal, Open SFTP, New host, and Quick connect reading user@host:port',
-      (tester) async {
+  testWidgets('quick actions: Local terminal, Open SFTP and New host in one row of equal height; a user@host:port '
+      'typed in the search connects', (tester) async {
     debugLocalTerminalOnThisDevice = true;
     await start(tester);
 
     await openPage(tester);
+    // Three, side by side and equally high (5.5.4: a wrap of four of uneven
+    // heights, Quick connect asking for an address the search box reads).
+    final cards = [
+      for (final k in ['new-tab-action-new-host', 'new-tab-action-local-terminal', 'new-tab-action-sftp'])
+        tester.getRect(find.byKey(ValueKey(k))),
+    ];
+    expect(cards.map((r) => r.height).toSet(), hasLength(1), reason: 'equal heights');
+    expect(cards.map((r) => r.width.round()).toSet(), hasLength(1), reason: 'equal widths');
+    expect(cards.map((r) => r.top).toSet(), hasLength(1), reason: 'one row');
+    expect(find.byKey(const ValueKey('new-tab-action-quick-connect')), findsNothing);
+    expect(find.text(en.desktopQuickConnect), findsNothing);
     await tester.tap(find.byKey(const ValueKey('new-tab-action-local-terminal')));
     await settle(tester);
     expect(sessions.started.single.connection.protocol, 'localShell');
@@ -304,25 +315,68 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
 
-    // Quick connect, its own field.
+    // An address typed in the search box: the box's Connect chip, with
+    // Enter on it as Enter connects.
     await openPage(tester);
-    await tester.tap(find.byKey(const ValueKey('new-tab-action-quick-connect')));
-    await settle(tester);
-    await tester.enterText(find.byKey(const ValueKey('new-tab-quick-connect-input')), 'deploy@web-09.example.com:2222');
-    await tester.tap(find.byKey(const ValueKey('new-tab-quick-connect-submit')));
+    await type(tester, 'deploy@web-09.example.com:2222');
+    expect(find.byKey(const ValueKey('new-tab-connect-chip')), findsOneWidget);
+    expect(find.byKey(const ValueKey('new-tab-connect-enter')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('new-tab-connect-chip')));
     await settle(tester);
     final quick = sessions.started.last;
     expect(quick.connection.host, 'web-09.example.com');
     expect(quick.connection.port, 2222);
     expect(quick.user, 'deploy');
 
-    // And typed in the search box: its row, picked with Enter.
+    // Its row, picked with Enter.
     await openPage(tester);
     await type(tester, 'ops@10.50.0.5:2200');
     expect(find.byKey(const ValueKey('new-tab-direct-connect')), findsOneWidget);
     await key(tester, LogicalKeyboardKey.enter);
     final typed = sessions.started.last;
     expect((typed.connection.host, typed.connection.port, typed.user), ('10.50.0.5', 2200, 'ops'));
+
+    // A plain word is no address: no chip.
+    await openPage(tester);
+    await type(tester, 'web');
+    expect(find.byKey(const ValueKey('new-tab-connect-chip')), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('Ctrl+Enter in the search box opens the host picked beside the panes of the tab in front',
+      (tester) async {
+    await start(tester);
+    await openPage(tester);
+    await type(tester, 'web-02');
+    expect(tester.widget<TextField>(find.byKey(search)).focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(tester);
+    expect(sessions.started.map((s) => s.connection.label), ['web-02']);
+    final started = 'started-1';
+    expect(container.read(workTabsProvider.notifier).tabContaining(started)?.id, firstTab,
+        reason: 'beside build-07, in its tab (it opened a tab of its own)');
+    expect(find.byKey(page), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('a row picked keeps its content where it was: its border is always there', (tester) async {
+    await start(tester);
+    await openPage(tester);
+    // "l": the open tab build-07 (picked, first), the hosts, and the
+    // workspace Release night last.
+    await type(tester, 'l');
+    final workspace = find.byKey(const ValueKey('new-tab-workspace-w1'));
+    final name = find.descendant(of: workspace, matching: find.text('Release night'));
+    expect(name, findsOneWidget);
+    final before = tester.getTopLeft(name);
+    // Up from the first goes round to the last: the workspace.
+    await key(tester, LogicalKeyboardKey.arrowUp);
+    final box = tester.widget<Container>(find.descendant(of: workspace, matching: find.byType(Container)).first);
+    expect((box.decoration! as BoxDecoration).color, isNot(Colors.transparent), reason: 'the workspace is picked now');
+    // (A border that came with the pick moved it a pixel right and down.)
+    expect(tester.getTopLeft(name), before, reason: 'picking it moves nothing');
     await finish(tester);
   });
 
@@ -331,6 +385,18 @@ void main() {
     await start(tester);
     expect(find.byKey(const ValueKey('pill-bar-new-tab')), findsNothing);
     expect(find.byKey(page), findsNothing);
+    await finish(tester);
+  });
+
+  // 5.5.4 (review item 8): said by its hint alone, the search box had no
+  // name once something was typed in it.
+  testWidgets('the search box is said by its name, also with words typed in it', (tester) async {
+    final handle = tester.ensureSemantics();
+    await start(tester);
+    await openPage(tester);
+    await type(tester, 'web');
+    expect(tester.getSemantics(find.byKey(search)).label.split('\n'), contains(en.commonSearch));
+    handle.dispose();
     await finish(tester);
   });
 }

@@ -37,6 +37,18 @@ extension AccountPlanName on AccountPlan {
         AccountPlan.bundle => l10n.pricingTierBundle,
         AccountPlan.teamSeat => l10n.planTeamSeat,
       };
+
+  /// The plan's brand alone (Squeezed, Juiced, Bundle), the same in every
+  /// language: the single line tag where a full name has no room (a
+  /// computer's rail, whose foot wrapped "Personal Complete - Bundle" to
+  /// three lines). Free and a team's seat are their own short words.
+  String tagIn(AppLocalizations l10n) => switch (this) {
+        AccountPlan.free => l10n.narrowSidebarTierFree,
+        AccountPlan.squeezed => 'Squeezed',
+        AccountPlan.juiced => 'Juiced',
+        AccountPlan.bundle => 'Bundle',
+        AccountPlan.teamSeat => l10n.planTeamSeat,
+      };
 }
 
 /// What a computer's checkout charges for each (zestssh.com, in US dollars),
@@ -62,7 +74,13 @@ final planPurchaseOpenerProvider = Provider<void Function(BuildContext context)>
 /// Custom theme, on a locked page, Juiced beside ZestSSH Cloud), each
 /// explaining itself the same way.
 class PlanChip extends ConsumerWidget {
-  const PlanChip({super.key, this.anchorOf, this.plan, this.fitWords = false});
+  const PlanChip({super.key, this.anchorOf, this.plan, this.fitWords = false, this.tag = false});
+
+  /// A single line tag: the plan's brand alone ([AccountPlanName.tagIn]) on
+  /// an 8px cornered badge, its full name in the tooltip, to a screen reader
+  /// and in the popover. For a narrow place that has room for one short
+  /// word (a computer's rail); elsewhere the full name, which wraps.
+  final bool tag;
 
   /// Draws the name a little smaller where one of its words is longer than
   /// the chip's whole room (a computer's rail and the space menu, at a large
@@ -93,31 +111,42 @@ class PlanChip extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final name = (named ?? yours).nameIn(l10n);
+    final shown = tag ? (named ?? yours).tagIn(l10n) : name;
     final ink = ZestTokens.brandInk;
     void open() => unawaited(openPlanPopover(context, anchorOf: anchorOf));
     final touch = isTouchLayout;
     final words = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: ink, height: 1.3);
     Widget pillWith(TextStyle style) => Container(
+          key: tag ? const ValueKey('plan-chip-tag') : null,
           padding: const EdgeInsets.fromLTRB(8, 2, 6, 2),
           decoration: BoxDecoration(
             color: ZestTokens.brandBadge,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(tag ? 6 : 999),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // A plan's full name wraps where its place is narrow, never cut.
-              Flexible(child: Text(name, style: style)),
+              // A plan's full name wraps where its place is narrow, never cut;
+              // a tag is one line.
+              Flexible(
+                child: tag
+                    ? Text(shown, style: style, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis)
+                    : Text(shown, style: style),
+              ),
               const SizedBox(width: 4),
               Icon(LucideIcons.info, size: 12, color: ink),
             ],
           ),
         );
     // Where [fitWords]: a word longer than the whole room is drawn a little
-    // smaller. (A LayoutBuilder, so only where nothing measures the chip
-    // before laying it out, as a line of text with the chip in it does.)
+    // smaller (a tag: the whole tag, on its one line). (A LayoutBuilder, so
+    // only where nothing measures the chip before laying it out, as a line
+    // of text with the chip in it does.)
     final pill = fitWords
-        ? LayoutBuilder(builder: (context, box) => pillWith(planWordsFit(context, name, words, box.maxWidth - _pillChrome)))
+        ? LayoutBuilder(
+            builder: (context, box) => pillWith(tag
+                ? planLineFit(context, shown, words, box.maxWidth - _pillChrome)
+                : planWordsFit(context, shown, words, box.maxWidth - _pillChrome)))
         : pillWith(words);
     // A button of its own to a screen reader, apart from what it sits in
     // (the rail's account row, which opens the account).
@@ -129,13 +158,14 @@ class PlanChip extends ConsumerWidget {
       onTap: open,
       excludeSemantics: true,
       child: Tooltip(
-        message: l10n.planChipTip,
+        // A tag names the plan in full here, as the popover does.
+        message: tag ? '$name\n${l10n.planChipTip}' : l10n.planChipTip,
         waitDuration: const Duration(milliseconds: 500),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             key: named == null ? const ValueKey('plan-chip') : ValueKey('plan-chip-${named.name}'),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(tag ? 6 : 999),
             onTap: open,
             // 48 high to a thumb on a phone or a tablet, 32 to a pointer on a
             // computer, drawn as small (it was 19 high on a computer: found

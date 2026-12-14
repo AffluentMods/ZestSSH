@@ -1364,7 +1364,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           border: Border.all(color: ZestTokens.border),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: TextField(
+        child: Semantics(label: l10n.trgTestLineHint, child: TextField(
           key: const ValueKey('alert-test-line'),
           controller: _test,
           style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, color: ZestTokens.textPrimary),
@@ -1380,7 +1380,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
             filled: false,
             contentPadding: const EdgeInsets.symmetric(vertical: 12),
           ),
-        ),
+        )),
       );
 
   /// The test line again, what matched marked in the highlight's colour, and

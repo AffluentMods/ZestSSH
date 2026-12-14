@@ -954,7 +954,7 @@ class _PanesEditor extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'GeistSans',
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: AppColors.v3TextTertiary,
                     ),
                   ),

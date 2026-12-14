@@ -26,6 +26,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/monitoring/monitor_manage_dialog.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
@@ -35,6 +36,7 @@ import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/utils/number_text.dart';
@@ -75,6 +77,116 @@ List<FontFeature>? get _numberFigures => isTouchLayout ? const [FontFeature.tabu
 /// megabytes at 9); a computer's as it was.
 double _cardSize(double computer) => isTouchLayout && computer < 13 ? 13 : computer;
 
+/// How high a host's card stands in the first load's shapes
+/// ([_monitorCardShapes]): a card with its readings and its load, so the
+/// cards that come take their places without the page jumping. A phone's and
+/// a tablet's is taller: its words are at 13, and where and when the
+/// readings came from have a line of their own.
+double get kMonitorCardSkeletonHeight => isTouchLayout ? 182 : 158;
+
+/// One host's card as shapes while the hosts load: the state stripe, the
+/// status (a pill on a computer, a word on a phone and a tablet where the
+/// host is healthy), the host's icon, its name over its address (and over
+/// where and when on a phone), the refresh button; then CPU, RAM and Disk
+/// side by side, each a label and its value over its bar, RAM and Disk their
+/// used of total under it; then the load.
+Widget _monitorCardShapes(BuildContext context, int i) {
+  final bar = ZestTokens.surfaceChipStrong;
+  final soft = bar.withValues(alpha: 0.7);
+  const names = [0.56, 0.42, 0.64, 0.48, 0.38];
+  final name = names[i % names.length];
+  final touch = isTouchLayout;
+  final line = touch ? 17.0 : 15.0;
+  Widget gauge({required bool caption}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: line,
+            child: Row(children: [
+              ZestSkeletonBox(width: 12, height: 12, radius: 3, color: soft),
+              const SizedBox(width: 4),
+              ZestSkeletonBox(width: 26, height: 8, color: soft),
+              const Spacer(),
+              ZestSkeletonBox(width: 24, height: 8, color: bar),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          ZestSkeletonBox(width: double.infinity, height: 6, radius: 3, color: bar),
+          if (caption)
+            SizedBox(
+              height: line + 2,
+              child: FractionallySizedBox(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: 0.75,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ZestSkeletonBox(width: double.infinity, height: 8, color: soft),
+                ),
+              ),
+            ),
+        ],
+      );
+  return Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        height: touch ? 52 : 40,
+        child: Row(children: [
+          ZestSkeletonBox(width: 4, height: 36, radius: 2, color: bar),
+          const SizedBox(width: 12),
+          touch
+              ? ZestSkeletonBox(width: 50, height: 10, color: soft)
+              : ZestSkeletonBox(width: 72, height: 22, radius: 11, color: soft),
+          const SizedBox(width: 10),
+          ZestSkeletonBox(width: 26, height: 26, radius: 7, color: bar),
+          const SizedBox(width: 10),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, c) => Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ZestSkeletonBox(width: c.maxWidth * name, height: 11, color: bar),
+                  const SizedBox(height: 8),
+                  ZestSkeletonBox(width: c.maxWidth * 0.62, height: 8, color: soft),
+                  if (touch) ...[
+                    const SizedBox(height: 8),
+                    ZestSkeletonBox(width: c.maxWidth * 0.26, height: 8, color: soft),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          ZestSkeletonBox(width: 18, height: 18, radius: 9, color: soft),
+          const SizedBox(width: 7),
+        ]),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: gauge(caption: false)),
+          const SizedBox(width: 12),
+          Expanded(child: gauge(caption: true)),
+          const SizedBox(width: 12),
+          Expanded(child: gauge(caption: true)),
+        ],
+      ),
+      const SizedBox(height: 12),
+      SizedBox(
+        height: line,
+        child: Row(children: [
+          ZestSkeletonBox(width: 12, height: 12, radius: 3, color: soft),
+          const SizedBox(width: 6),
+          ZestSkeletonBox(width: 110, height: 8, color: soft),
+        ]),
+      ),
+    ],
+  );
+}
+
 /// RAM in use and in all, under its gauge: "13.9 / 15.6 GB" on a phone and a
 /// tablet, where "14240 / 16000 MB" no longer fits a third of a card at 13;
 /// a computer's "14240 / 16000 MB" as it was.
@@ -82,6 +194,21 @@ String _ramSubtitle(AppLocalizations l10n, int usedMb, int totalMb) {
   if (!isTouchLayout || totalMb < 1024) return l10n.sizeMegabytes('$usedMb / $totalMb');
   final number = NumberFormat.decimalPatternDigits(locale: l10n.localeName, decimalDigits: 1);
   return l10n.sizeGigabytes('${number.format(usedMb / 1024)} / ${number.format(totalMb / 1024)}');
+}
+
+/// The Disk gauge's caption: the root filesystem's used and total size, in
+/// GB, where the host reported its filesystems (one 2 or more TB says TB).
+String? _diskSubtitle(AppLocalizations l10n, List<FilesystemUsage> filesystems) {
+  if (filesystems.isEmpty) return null;
+  final root = filesystems.where((f) => f.mount == '/').firstOrNull ?? filesystems.first;
+  if (root.totalBytes <= 0) return null;
+  const gb = 1024 * 1024 * 1024;
+  final tb = root.totalBytes >= 2 * 1024 * gb;
+  final unit = tb ? 1024.0 * gb : gb.toDouble();
+  final total = root.totalBytes / unit;
+  final number = NumberFormat.decimalPatternDigits(locale: l10n.localeName, decimalDigits: total < 100 ? 1 : 0);
+  final pair = '${number.format(root.usedBytes / unit)} / ${number.format(total)}';
+  return tb ? l10n.sizeTerabytes(pair) : l10n.sizeGigabytes(pair);
 }
 
 /// Server monitoring dashboard.
@@ -376,7 +503,9 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
               PopupMenuItem(
                 enabled: false,
                 height: 28,
-                child: Text(l10n.monitorSortHeader,
+                // Capitals from the look; the word said as it is (5.5.4).
+                child: Text(l10n.monitorSortHeader.toUpperCase(),
+                    semanticsLabel: l10n.monitorSortHeader,
                     style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -822,7 +951,20 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
             child: ZestScrollFade(key: const ValueKey('monitor-list-fade'), child: listBody),
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
+        // The first load: the cards as shapes, at their height (5.5.4; it
+        // was a spinner in the middle of the page).
+        loading: () => ZestSkeletonList(
+          key: const ValueKey('monitor-cards-skeleton'),
+          label: l10n.hostsLoadingList,
+          rows: 5,
+          card: true,
+          cardRadius: 12,
+          gap: 12,
+          rowHeight: kMonitorCardSkeletonHeight,
+          padding: const EdgeInsets.all(16),
+          inset: const EdgeInsets.all(16),
+          rowBuilder: _monitorCardShapes,
+        ),
         error: (e, stack) => LoadErrorState(
           message: l10n.homeUnableToLoadConnections,
           where: 'Loading the hosts of the server monitor',
@@ -1086,7 +1228,6 @@ class _ServerCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final conn = connection.connection;
-    final identity = connection.identity;
     // Recording mode: the rejected user named in the status tooltip and the
     // Can't-check line is the display form.
     final rejectedUserRaw = connection.signInUser;
@@ -1121,20 +1262,15 @@ class _ServerCard extends ConsumerWidget {
     final sourceLabel =
         stats != null && showSource ? _sourceLabel(l10n, stats!.source) : null;
 
+    // When the readings were taken, said in the address line while they are
+    // not stale (stale ones have their banner).
+    final collectedWhen = stats != null && !isStale ? monitorCheckedPhrase(l10n, stats!.collectedAt) : null;
+    final metaStyle = TextStyle(fontSize: _cardSize(12), color: AppColors.textSecondary);
+
     // Per-host metric history for the sparklines (Doc-3 B6).
     final history = ref.watch(serverStatsHistoryProvider(conn.id));
     final cpuHistory = history.map((s) => s.cpuPercent).toList();
     final ramHistory = history.map((s) => s.ramPercent).toList();
-    final diskHistory = history.map((s) => s.diskPercent).toList();
-
-    // Custom colour (colorValue) wins; otherwise the connection's palette
-    // colour, inheriting the identity's when the connection is still default.
-    final color = AppColors.effectiveConnectionColor(
-      connColorValue: conn.colorValue,
-      connColorIndex: conn.colorIndex,
-      identityColorValue: identity?.colorValue,
-      identityColorIndex: identity?.colorIndex ?? 0,
-    );
 
     // Cached (stats from a previous session) but not yet fully stale.
     final isCachedStats = stats != null && !hasActiveSession && !isStale;
@@ -1173,12 +1309,16 @@ class _ServerCard extends ConsumerWidget {
             // ── Header ──────────────────────────────────────────
             Row(
               children: [
-                // Color bar
+                // The stripe says the host's state (5.5.4): it was the host's
+                // colour, the brand orange for most, which read as a warning
+                // on a Healthy card. The host's own icon beside the name
+                // keeps its colour.
                 Container(
+                  key: ValueKey('monitor-stripe-${conn.id}'),
                   width: 4,
                   height: 36,
                   decoration: BoxDecoration(
-                    color: color,
+                    color: bucket.color,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -1233,17 +1373,43 @@ class _ServerCard extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         maxLines: 1,
                       ),
-                      RedactedText(
-                        Redactable.address(hostWithPort(conn.host, conn.port)),
-                        // 12 still: monospace at 13 cut a status pill's
-                        // host's port off on a phone.
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontFamily: 'JetBrainsMono',
-                          color: AppColors.textSecondary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
+                      // The address, then where the readings came from and
+                      // when (5.5.4: a "via SSH" chip and a full-width "Last
+                      // collected" bar of their own took about 52 of every
+                      // card's height). Readings gone stale keep their banner.
+                      // (A Wrap: where the line has no room, where and when go
+                      // under the address, which stays whole.)
+                      Wrap(
+                        key: ValueKey('monitor-address-line-${conn.id}'),
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          RedactedText(
+                            Redactable.address(hostWithPort(conn.host, conn.port)),
+                            // 12 still: monospace at 13 cut a status pill's
+                            // host's port off on a phone.
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFamily: 'JetBrainsMono',
+                              color: AppColors.textSecondary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
+                          // A phone's card is narrow: where and when go on a
+                          // line of their own under the address.
+                          if (isTouchLayout && (sourceLabel != null || collectedWhen != null))
+                            const SizedBox(width: double.infinity),
+                          if (sourceLabel != null)
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              if (!isTouchLayout) Text(' · ', style: metaStyle),
+                              Text(sourceLabel, key: ValueKey('monitor-source-text-${conn.id}'), style: metaStyle),
+                            ]),
+                          if (collectedWhen != null)
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              if (!isTouchLayout || sourceLabel != null) Text(' · ', style: metaStyle),
+                              Text(collectedWhen, key: ValueKey('monitor-collected-${conn.id}'), style: metaStyle),
+                            ]),
+                        ],
                       ),
                     ],
                   ),
@@ -1356,29 +1522,8 @@ class _ServerCard extends ConsumerWidget {
             // ── Stats gauges ────────────────────────────────────
             if (stats != null) ...[
               const SizedBox(height: 16),
-              // Collection source (Doc-3 B5) - which mechanism produced these
-              // numbers. Muted / informational; only when the source is known.
-              if (sourceLabel != null) ...[
-                Row(
-                  children: [
-                    // Plain text on a phone and a tablet ("via SSH" was a
-                    // chip; chips are for filters and what needs someone).
-                    if (isTouchLayout)
-                      Text(
-                        sourceLabel,
-                        key: ValueKey('monitor-source-text-${conn.id}'),
-                        style: TextStyle(fontSize: _cardSize(11.5), color: AppColors.textSecondary),
-                      )
-                    else
-                      _SourceChip(
-                        icon: _sourceIcon(stats!.source),
-                        label: sourceLabel,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-              ],
-              // Stale / cached banner - unmistakable when data is old.
+              // (Where the readings came from, and when, are in the header's
+              // address line.) Stale: a banner, unmistakable when data is old.
               if (isStale) ...[
                 _StaleBanner(
                   color: AppColors.warning,
@@ -1389,17 +1534,12 @@ class _ServerCard extends ConsumerWidget {
                         : monitorCheckedPhrase(l10n, stats!.collectedAt),
                   ),
                 ),
-              ] else if (isCachedStats) ...[
-                // The last reading, not stale: a quiet line, not a warning
-                // (a design audit).
-                _StaleBanner(
-                  color: AppColors.onSurfaceDim,
-                  bold: false,
-                  text: l10n.monitorLastCollected(
-                      monitorCheckedPhrase(l10n, stats!.collectedAt)),
-                ),
               ],
+              // CPU, RAM and Disk on one line from the top (5.5.4: centred,
+              // RAM's caption under it lifted its label above the others').
               Row(
+                key: ValueKey('monitor-gauges-${conn.id}'),
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
                     child: _GaugeBar(
@@ -1426,12 +1566,15 @@ class _ServerCard extends ConsumerWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
+                    // How much of the root filesystem is used, of how much,
+                    // where the host says (5.5.4): a disk's history bars were
+                    // a flat line, it moves that slowly.
                     child: _GaugeBar(
                       label: l10n.monitorDisk,
                       value: stats!.diskPercent,
+                      subtitle: _diskSubtitle(l10n, stats!.filesystems),
                       icon: LucideIcons.hardDrive,
                       stale: statsStale,
-                      history: diskHistory,
                     ),
                   ),
                 ],
@@ -1640,16 +1783,6 @@ class _ServerCard extends ConsumerWidget {
     }
   }
 
-  IconData _sourceIcon(MetricSource source) {
-    switch (source) {
-      case MetricSource.prometheus:
-        return LucideIcons.lineChart;
-      case MetricSource.ssh:
-        return LucideIcons.terminal;
-      case MetricSource.none:
-        return LucideIcons.helpCircle;
-    }
-  }
 }
 
 /// Compact banner that makes cached / stale data unmistakable (Doc-3 B2).
@@ -1863,7 +1996,7 @@ class _GaugeBar extends StatelessWidget {
           Text(
             subtitle!,
             style: TextStyle(
-              fontSize: _cardSize(9),
+              fontSize: _cardSize(11),
               color: AppColors.onSurfaceDim,
               fontFamily: _numberFont,
               fontFeatures: _numberFigures,
@@ -1919,45 +2052,6 @@ class _InfoChip extends StatelessWidget {
               fontWeight: FontWeight.w600,
               fontFamily: 'JetBrainsMono',
               color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ══════════════════════════════════════════════════════════════════════
-// Collection-source visibility (Doc-3 B5)
-// ══════════════════════════════════════════════════════════════════════
-
-/// Small muted chip naming which mechanism produced a card's data - e.g.
-/// "via Prometheus" / "via SSH". Informational, not loud.
-class _SourceChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-
-  const _SourceChip({required this.icon, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppColors.onSurfaceDim.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 10, color: AppColors.onSurfaceDim),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w500,
-              color: AppColors.onSurfaceDim,
             ),
           ),
         ],

@@ -387,7 +387,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
               padding: const EdgeInsets.fromLTRB(10, 12, 10, 0),
               child: SizedBox(
                 height: 34,
-                child: TextField(
+                child: Semantics(label: l10n.vaultPickerSearch, child: TextField(
                   key: const ValueKey('crate-search'),
                   onChanged: (v) => setState(() => _query = v),
                   style: TextStyle(fontSize: 13, color: ZestTokens.textPrimary),
@@ -398,7 +398,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
                     prefixIconConstraints: const BoxConstraints(minWidth: 34),
                     contentPadding: const EdgeInsets.symmetric(vertical: 8),
                   ),
-                ),
+                )),
               ),
             ),
           Expanded(
@@ -513,7 +513,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
               if (orchard.crates.length > 7) ...[
                 SizedBox(
                   height: 34,
-                  child: TextField(
+                  child: Semantics(label: l10n.vaultPickerSearch, child: TextField(
                     key: const ValueKey('crate-search'),
                     onChanged: (v) => setState(() => _query = v),
                     style: TextStyle(fontSize: 13, color: ZestTokens.textPrimary),
@@ -524,7 +524,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
                       prefixIconConstraints: const BoxConstraints(minWidth: 34),
                       contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     ),
-                  ),
+                  )),
                 ),
                 const SizedBox(height: 12),
               ],

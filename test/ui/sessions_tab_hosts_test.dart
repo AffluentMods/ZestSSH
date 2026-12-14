@@ -66,19 +66,29 @@ void main() {
           of: find.byKey(const ValueKey('phone-tab-bar')), matching: find.byKey(const ValueKey('phone-tab-1'))));
       await settleQuickWins(tester);
 
-      // The groups: by name, the address under it, in the order opened.
+      // A host with two sessions is a group: by name, the address under it.
       final names = find.byKey(const ValueKey('sessions-group-name'));
       final addresses = find.byKey(const ValueKey('sessions-group-address'));
-      expect([for (var i = 0; i < 3; i++) _text(tester, names.at(i))], ['web-01', 'db-primary', 'mac-studio']);
-      expect(names, findsNWidgets(3));
-      expect([for (var i = 0; i < 3; i++) _text(tester, addresses.at(i))], ['192.168.10.21', '192.168.10.31', '192.168.10.30']);
-      for (var i = 0; i < 3; i++) {
-        expect(tester.getTopLeft(addresses.at(i)).dy, greaterThan(tester.getTopLeft(names.at(i)).dy),
-            reason: 'the address under the name');
-        expect(_textAt(tester, names.at(i)).style?.fontFamily, isNot('JetBrainsMono'), reason: 'a name');
-        expect(_textAt(tester, addresses.at(i)).style?.fontFamily, 'JetBrainsMono', reason: 'a value to copy');
+      expect(names, findsOneWidget);
+      expect(_text(tester, names), 'web-01');
+      expect(_text(tester, addresses), '192.168.10.21');
+      expect(tester.getTopLeft(addresses).dy, greaterThan(tester.getTopLeft(names).dy), reason: 'the address under the name');
+      expect(_textAt(tester, names).style?.fontFamily, isNot('JetBrainsMono'), reason: 'a name');
+      expect(_textAt(tester, addresses).style?.fontFamily, 'JetBrainsMono', reason: 'a value to copy');
+      expect(find.byKey(const ValueKey('sessions-group-count')), findsOneWidget);
+      // 5.5.4: a host with one session is one card, no header with a count of 1 over it: the card says the
+      // address beside the name, in monospace, and is in the order opened.
+      for (final (id, address) in [('s3', '192.168.10.31'), ('s4', '192.168.10.30')]) {
+        final shown = find.byKey(ValueKey('session-address-$id'));
+        expect(find.descendant(of: find.byKey(ValueKey('session-row-$id')), matching: shown), findsOneWidget, reason: id);
+        expect(_text(tester, shown), address);
+        expect(_textAt(tester, shown).style?.fontFamily, 'JetBrainsMono');
       }
-      expect(find.byKey(const ValueKey('sessions-group-count')), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('session-address-s1')), findsNothing, reason: 'its group says it');
+      expect(tester.getTopLeft(find.byKey(const ValueKey('session-row-s2'))).dy,
+          lessThan(tester.getTopLeft(find.byKey(const ValueKey('session-row-s3'))).dy));
+      expect(tester.getTopLeft(find.byKey(const ValueKey('session-row-s3'))).dy,
+          lessThan(tester.getTopLeft(find.byKey(const ValueKey('session-row-s4'))).dy));
 
       // Two to web-01, told apart by their numbers and when they started.
       expect(_text(tester, find.byKey(const ValueKey('session-title-s1'))), _en.sessionsTabNumbered('web-01', 1));

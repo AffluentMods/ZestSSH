@@ -182,14 +182,14 @@ class _RunOnHostsDialogState extends ConsumerState<RunOnHostsDialog> {
             ],
           ),
           const SizedBox(height: 6),
-          TextField(
+          Semantics(label: l10n.runOnHostsCommandHint, child: TextField(
             key: const ValueKey('run-command'),
             controller: _command,
             minLines: 2,
             maxLines: 6,
             style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12.5),
             decoration: InputDecoration(isDense: true, hintText: l10n.runOnHostsCommandHint),
-          ),
+          )),
           const SizedBox(height: 14),
           if (sheet) checklist else Flexible(child: checklist),
           const SizedBox(height: 8),

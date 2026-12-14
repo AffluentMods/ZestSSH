@@ -200,46 +200,63 @@ class AiProviderChooser extends ConsumerWidget {
               : 1;
       // (Floored, so rounding never pushes the last card of a row onto the next.)
       final width = ((room - 8 * (across - 1)) / across).floorToDouble();
-      return Wrap(
+      final cards = [
+        for (final card in AiProviderCard.values)
+          SizedBox(
+            width: width,
+            child: _ProviderCard(
+              key: ValueKey('ai-provider-card-${card.name}'),
+              // The provider's mark where the set has it (OpenAI's is not in it: initials).
+              mark: switch (card) {
+                AiProviderCard.anthropic => const McpAppMark(markId: 'anthropic', size: 28),
+                AiProviderCard.openai => const McpAppMark(initials: 'Op', size: 28),
+                AiProviderCard.local => const McpAppMark(icon: LucideIcons.cpu, size: 28),
+                AiProviderCard.custom => const McpAppMark(icon: LucideIcons.globe, size: 28),
+              },
+              title: switch (card) {
+                AiProviderCard.anthropic => l10n.aiProviderAnthropic,
+                AiProviderCard.openai => l10n.aiProviderOpenAi,
+                AiProviderCard.local => l10n.aiProviderLocal,
+                AiProviderCard.custom => l10n.aiProviderCompatible,
+              },
+              note: switch (card) {
+                AiProviderCard.anthropic => l10n.aiProviderAnthropicNote,
+                AiProviderCard.openai => l10n.aiProviderOpenAiNote,
+                AiProviderCard.local => l10n.aiProviderLocalNote,
+                AiProviderCard.custom => l10n.aiProviderCustomNote,
+              },
+              selected: card == chosen,
+              onTap: () => unawaited(() async {
+                await ref.read(aiSettingsProvider.notifier).chooseCard(card);
+                final kind = ref.read(aiSettingsProvider).kind;
+                final keyKept = (ref.read(aiKeyHintsProvider).valueOrNull ?? const {}).containsKey(kind);
+                if (card == AiProviderCard.local || (card != chosen && keyKept)) {
+                  await ref.read(aiConnectionsProvider.notifier).connect();
+                }
+              }()),
+            ),
+          ),
+      ];
+      // Each row as tall as its tallest card (5.5.4): a Wrap gave the four cards four heights and a
+      // jagged bottom edge.
+      return Column(
         key: const ValueKey('ai-provider'),
-        spacing: 8,
-        runSpacing: 8,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final card in AiProviderCard.values)
-            SizedBox(
-              width: width,
-              child: _ProviderCard(
-                key: ValueKey('ai-provider-card-${card.name}'),
-                // The provider's mark where the set has it (OpenAI's is not in it: initials).
-                mark: switch (card) {
-                  AiProviderCard.anthropic => const McpAppMark(markId: 'anthropic', size: 28),
-                  AiProviderCard.openai => const McpAppMark(initials: 'Op', size: 28),
-                  AiProviderCard.local => const McpAppMark(icon: LucideIcons.cpu, size: 28),
-                  AiProviderCard.custom => const McpAppMark(icon: LucideIcons.globe, size: 28),
-                },
-                title: switch (card) {
-                  AiProviderCard.anthropic => l10n.aiProviderAnthropic,
-                  AiProviderCard.openai => l10n.aiProviderOpenAi,
-                  AiProviderCard.local => l10n.aiProviderLocal,
-                  AiProviderCard.custom => l10n.aiProviderCompatible,
-                },
-                note: switch (card) {
-                  AiProviderCard.anthropic => l10n.aiProviderAnthropicNote,
-                  AiProviderCard.openai => l10n.aiProviderOpenAiNote,
-                  AiProviderCard.local => l10n.aiProviderLocalNote,
-                  AiProviderCard.custom => l10n.aiProviderCustomNote,
-                },
-                selected: card == chosen,
-                onTap: () => unawaited(() async {
-                  await ref.read(aiSettingsProvider.notifier).chooseCard(card);
-                  final kind = ref.read(aiSettingsProvider).kind;
-                  final keyKept = (ref.read(aiKeyHintsProvider).valueOrNull ?? const {}).containsKey(kind);
-                  if (card == AiProviderCard.local || (card != chosen && keyKept)) {
-                    await ref.read(aiConnectionsProvider.notifier).connect();
-                  }
-                }()),
+          for (var i = 0; i < cards.length; i += across) ...[
+            if (i > 0) const SizedBox(height: 8),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var j = i; j < i + across && j < cards.length; j++) ...[
+                    if (j > i) const SizedBox(width: 8),
+                    cards[j],
+                  ],
+                ],
               ),
             ),
+          ],
         ],
       );
     });
@@ -357,7 +374,9 @@ class _AiAddressFieldState extends ConsumerState<AiAddressField> {
       children: [
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 320),
-          child: TextField(
+          // Said by its name, in a node of its own: a phone's row folded its
+          // title and help into the field, and the name was said twice.
+          child: Semantics(label: l10n.aiAddressLabel, container: true, child: TextField(
             key: const ValueKey('ai-address'),
             controller: _controller,
             keyboardType: TextInputType.url,
@@ -374,7 +393,7 @@ class _AiAddressFieldState extends ConsumerState<AiAddressField> {
               setState(() {});
               if (aiAddressProblem(v) == null) unawaited(ref.read(aiSettingsProvider.notifier).setBaseUrl(v));
             },
-          ),
+          )),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -469,7 +488,7 @@ class _AiKeyFieldState extends ConsumerState<AiKeyField> {
           Flexible(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 260),
-              child: TextField(
+              child: Semantics(label: l10n.aiKeyLabel, child: TextField(
               key: const ValueKey('ai-key-input'),
               controller: _controller,
               obscureText: true,
@@ -484,7 +503,7 @@ class _AiKeyFieldState extends ConsumerState<AiKeyField> {
                 border: const OutlineInputBorder(),
               ),
               onSubmitted: (_) => _save(kind),
-              ),
+              )),
             ),
           ),
           const SizedBox(width: 8),
@@ -532,14 +551,14 @@ class AiModelChooser extends ConsumerWidget {
           // A compatible service may list no models: its model's name is typed.
           SizedBox(
             width: 220,
-            child: TextFormField(
+            child: Semantics(label: l10n.aiModelLabel, child: TextFormField(
               key: ValueKey('ai-model-typed-${settings.profileId}-${settings.kind.key}'),
               initialValue: current,
               autocorrect: false,
               style: const TextStyle(fontSize: 13),
               decoration: InputDecoration(isDense: true, hintText: l10n.aiModelPick, border: const OutlineInputBorder()),
               onChanged: (v) => unawaited(ref.read(aiSettingsProvider.notifier).setModel(v.trim())),
-            ),
+            )),
           )
         else
           Text(current.isEmpty ? l10n.aiModelPick : current,

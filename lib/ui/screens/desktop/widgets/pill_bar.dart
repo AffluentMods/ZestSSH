@@ -596,8 +596,18 @@ class PillBar extends ConsumerWidget {
           if (onAi != null) _AiButton(onTap: onAi!),
           _HelpButton(onTap: onHelp),
           const SizedBox(width: 6),
-          // Windows/Linux: in-theme window controls (frameless title bar).
-          if (!Platform.isMacOS) const WindowControls(),
+          // Windows/Linux: in-theme window controls (frameless title bar),
+          // a hairline apart from the app's own buttons.
+          if (!Platform.isMacOS) ...[
+            Container(
+              key: const ValueKey('pill-bar-window-controls-divider'),
+              width: 1,
+              height: 20,
+              margin: const EdgeInsets.only(right: 4),
+              color: AppColors.v3ChromeDivider,
+            ),
+            const WindowControls(),
+          ],
           // macOS: the native traffic lights (top-left) own window control, so
           // the tree selector takes the top-right slot instead.
           if (Platform.isMacOS) const TreeSelector(),
@@ -640,11 +650,11 @@ class _RecordingToggle extends ConsumerWidget {
           child: GestureDetector(
             onTap: () => _showRecordingMenu(context, ref),
             child: Container(
-              height: 28,
+              height: _kBarControlHeight,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
                 color: AppColors.sftpCrit.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(_kBarRadius),
                 border: Border.all(
                   color: AppColors.sftpCrit.withValues(alpha: 0.5),
                 ),
@@ -662,7 +672,9 @@ class _RecordingToggle extends ConsumerWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    l10n.pillRec,
+                    // Capitals from the look; the word said as it is (5.5.4).
+                    l10n.pillRec.toUpperCase(),
+                    semanticsLabel: l10n.pillRec,
                     style: TextStyle(
                       color: AppColors.sftpCrit,
                       fontSize: 11,
@@ -952,7 +964,7 @@ class _BrandButtonState extends ConsumerState<_BrandButton> {
 }
 
 // ======================================================================
-// Context pill - 32px height rounded pill button
+// Context pill - 32px high, 8px corners like the rest of the title bar
 // ======================================================================
 
 class _ContextPill extends StatefulWidget {
@@ -983,7 +995,7 @@ class _ContextPillState extends State<_ContextPill> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          height: 32,
+          height: _kBarControlHeight,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -992,13 +1004,16 @@ class _ContextPillState extends State<_ContextPill> {
                 : _hovering
                     ? AppColors.v3TextPrimary.withValues(alpha: 0.06)
                     : Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-            border: widget.isActive
-                ? Border.all(
-                    color: AppColors.v3AccentPrimary.withValues(alpha: 0.40),
-                    width: 1,
-                  )
-                : null,
+            // The title bar's one corner (5.5.4: it was a 16 round pill
+            // beside 8, 6 and 13 cornered neighbours). A border always, so
+            // lighting it does not move the word.
+            borderRadius: BorderRadius.circular(_kBarRadius),
+            border: Border.all(
+              color: widget.isActive
+                  ? AppColors.v3AccentPrimary.withValues(alpha: 0.40)
+                  : AppColors.v3BorderSubtle,
+              width: 1,
+            ),
           ),
           child: Text(
             widget.label,
@@ -1028,8 +1043,15 @@ const double _kTabEstimatedWidth = 160.0;
 /// Width of the overflow chevron button.
 const double _kChevronWidth = 32.0;
 
-/// Height of a tab in the strip.
-const double _kTabHeight = 36.0;
+/// The title bar's controls (the space, Hosts, Search, the icon buttons,
+/// the chips): one height and one corner (5.5.4: it mixed five of each).
+const double _kBarControlHeight = 32.0;
+
+/// The title bar's one corner radius.
+const double _kBarRadius = 8.0;
+
+/// Height of a tab in the strip: a step above the controls beside it.
+const double _kTabHeight = 34.0;
 
 /// Width of the copy of a tab that follows the pointer while it is dragged.
 const double _kTabGhostWidth = _kTabEstimatedWidth;
@@ -1038,7 +1060,7 @@ const double _kTabGhostWidth = _kTabEstimatedWidth;
 const double _kTabGap = 2.0;
 
 /// Corner radius of a tab.
-const double _kTabRadius = 6.0;
+const double _kTabRadius = _kBarRadius;
 
 /// A tab being dragged along the strip, by its id. (A terminal dragged up
 /// out of a split is its pane's id, a plain String: `SlimPaneHeader`.)
@@ -1889,13 +1911,13 @@ class _OverflowChevronState extends State<_OverflowChevron> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             width: _kChevronWidth,
-            height: 36,
+            height: _kTabHeight,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: _hovering
                   ? AppColors.v3TextPrimary.withValues(alpha: 0.08)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(_kBarRadius),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2013,7 +2035,7 @@ class _OverflowTabPickerState extends State<_OverflowTabPicker> {
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
             child: SizedBox(
               height: 30,
-              child: TextField(
+              child: Semantics(label: l10n.pillFilterTabsLabel, child: TextField(
                 autofocus: true,
                 style: TextStyle(fontSize: 12, color: AppColors.v3TextPrimary),
                 onChanged: (v) => setState(() => _query = v),
@@ -2051,7 +2073,7 @@ class _OverflowTabPickerState extends State<_OverflowTabPicker> {
                     borderSide: BorderSide(color: AppColors.v3AccentPrimary),
                   ),
                 ),
-              ),
+              )),
             ),
           ),
           Divider(height: 1, color: AppColors.v3BorderSubtle),
@@ -2425,8 +2447,10 @@ class _SessionTabState extends State<_SessionTab> {
                         ),
                       ),
 
-                      // A split: how many sessions it holds.
-                      if (widget.kind == _TabKind.split)
+                      // A split: how many sessions it holds, where its name
+                      // does not say it already ("web-01 +3", "web-01,
+                      // web-02"): a count beside "+3" said it twice (5.5.4).
+                      if (widget.kind == _TabKind.split && !splitCountInName(label, widget.groupSize))
                         ExcludeSemantics(
                           child: Container(
                             key: ValueKey('tab-split-count-${widget.sessionId}'),
@@ -2930,11 +2954,11 @@ class BroadcastingChip extends ConsumerWidget {
             key: const ValueKey('pill-broadcasting'),
             onTap: () => ref.read(broadcastModeProvider.notifier).stopTab(tabId),
             child: Container(
-              height: 26,
+              height: _kBarControlHeight,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(_kBarRadius),
                 border: Border.all(color: accent.withValues(alpha: 0.5)),
               ),
               child: Row(
@@ -3109,8 +3133,8 @@ class _PillBarIconButtonState extends State<_PillBarIconButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             // A finger's 48 where the controls are touch sized (4.0).
-            width: touch ? 48 : 28,
-            height: touch ? 48 : 28,
+            width: touch ? 48 : _kBarControlHeight,
+            height: touch ? 48 : _kBarControlHeight,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: widget.active
@@ -3118,7 +3142,7 @@ class _PillBarIconButtonState extends State<_PillBarIconButton> {
                   : _hovering
                       ? AppColors.v3TextPrimary.withValues(alpha: 0.08)
                       : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(_kBarRadius),
             ),
             child: Icon(
               widget.icon,
@@ -3179,13 +3203,13 @@ class _CtrlKBadgeState extends ConsumerState<_CtrlKBadge> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            height: touchSized ? 48 : 32,
+            height: touchSized ? 48 : _kBarControlHeight,
             padding: EdgeInsets.symmetric(horizontal: touchSized ? 16 : 12),
             decoration: BoxDecoration(
               color: _hovering
                   ? AppColors.v3AccentPrimary.withValues(alpha: 0.15)
                   : AppColors.v3Surface.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(_kBarRadius),
               border: Border.all(
                 color: _hovering
                     ? AppColors.v3AccentPrimary.withValues(alpha: 0.5)
@@ -3253,4 +3277,14 @@ class _CtrlKBadgeState extends ConsumerState<_CtrlKBadge> {
       ),
     );
   }
+}
+
+/// Whether a split tab's [label] already says how many it holds: the name
+/// the shell gives a split ("web-01 +3" for four, "web-01, web-02" for two).
+/// A tab its person named says no count, and keeps its count badge.
+@visibleForTesting
+bool splitCountInName(String label, int groupSize) {
+  if (groupSize < 2) return true;
+  if (label.endsWith(' +${groupSize - 1}')) return true;
+  return groupSize == 2 && label.contains(', ');
 }

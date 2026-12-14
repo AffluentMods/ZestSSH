@@ -104,6 +104,14 @@ class ZestSurfaces {
   /// Placeholders and disabled.
   final Color dim;
 
+  /// The resting outline of a control (a field, a switch that is off, a
+  /// checkbox, a radio, a select): [border] moved toward the text until it
+  /// stands 3:1 off every ground a control is drawn on (WCAG 1.4.11, the
+  /// edge of a control). [border] itself stays for cards and dividers,
+  /// which are not controls (a field's was 1.31:1 on Ember and 1.39:1 on
+  /// Daylight, an off switch's 1.24 to 1.39:1: the 5.5.3 review).
+  Color get borderControl => readableShade(border, textGrounds, min: 3);
+
   /// The one fill of a turned-off button, whatever kind (the theme's filled
   /// button, ZestButton, a dialog's or a sheet's main button): the text at
   /// a low strength, so it stands off the page, a card, a dialog and a sheet
@@ -134,9 +142,9 @@ class ZestSurfaces {
     // 4.4 and 4.25:1 on the strong chip: the 4.0 accessibility pass).
     muted: Color(0xFF918F88),
     muted2: Color(0xFF8F8D86),
-    // Placeholders at 3:1 on its cells (#68665F was 2.9:1, the 4.0
-    // accessibility pass).
-    dim: Color(0xFF6D6B64),
+    // Placeholders at 4.5:1 on every ground, as words are (#6D6B64 was
+    // 3.5:1 on a field's well: the 5.5.3 review; #68665F 2.9:1 before 4.0).
+    dim: Color(0xFF8A877F),
   );
 
   /// Graphite: the same ladder in cool blue-grey.
@@ -160,7 +168,8 @@ class ZestSurfaces {
     // 4.25:1 on the strong chip).
     muted: Color(0xFF8E949E),
     muted2: Color(0xFF8C929D),
-    dim: Color(0xFF666C77),
+    // Placeholders at 4.5:1 (#666C77 was 3.3:1 on a cell).
+    dim: Color(0xFF828894),
   );
 
   /// Daylight: light greys, white cards, dark text.
@@ -184,7 +193,8 @@ class ZestSurfaces {
     // 4.04:1 on the strong chip).
     muted: Color(0xFF5A5F6C),
     muted2: Color(0xFF5C616D),
-    dim: Color(0xFF858B96),
+    // Placeholders at 4.5:1 (#858B96 was 3.4:1 on a white field).
+    dim: Color(0xFF696F7A),
   );
 
   /// The grounds text is drawn on: the pane, a field's well, a card, a menu
@@ -195,7 +205,8 @@ class ZestSurfaces {
   /// ([textGrounds], and [also]: a scheme's own background, surface and
   /// elevated surface), WCAG AA (the 4.4 accessibility
   /// pass): body and secondary text, the muted words of labels and helper
-  /// lines at 4.5:1, placeholders and what is turned off ([dim]) at 3:1, the
+  /// lines and placeholders and what is turned off ([dim], 3:1 until the
+  /// 5.5.3 review) at 4.5:1, the
   /// nearest shade of each that does where it did not. The same ladder where
   /// every step already read (Ember, Graphite and Daylight spell theirs out
   /// so that they do), so what tells a ladder by identity keeps telling it.
@@ -208,7 +219,7 @@ class ZestSurfaces {
     // The muted words are a chip's too (a tag's, a count's, a filter's).
     final m = readableShade(muted, onChips);
     final m2 = readableShade(muted2, onChips);
-    final d = readableShade(dim, grounds, min: 3);
+    final d = readableShade(dim, grounds);
     if (t == text && t2 == text2 && t3 == text3 && m == muted && m2 == muted2 && d == dim) return this;
     return ZestSurfaces(
       panel: panel,

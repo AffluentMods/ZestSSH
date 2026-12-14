@@ -168,7 +168,7 @@ class _PackageList extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
-                TextField(
+                Semantics(label: l10n.licensesFilterHint, child: TextField(
                   onChanged: onQuery,
                   decoration: InputDecoration(
                     isDense: true,
@@ -192,7 +192,7 @@ class _PackageList extends StatelessWidget {
                     ),
                   ),
                   style: const TextStyle(fontSize: 12),
-                ),
+                )),
               ],
             ),
           ),

@@ -537,7 +537,7 @@ class _InputFieldState extends State<_InputField> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: TextField(
+            child: Semantics(label: l10n.quickConnectV3InputHint, child: TextField(
               controller: widget.controller,
               focusNode: widget.focusNode,
               onChanged: widget.onChanged,
@@ -564,7 +564,7 @@ class _InputFieldState extends State<_InputField> {
                 isDense: true,
                 contentPadding: EdgeInsets.zero,
               ),
-            ),
+            )),
           ),
         ],
       ),

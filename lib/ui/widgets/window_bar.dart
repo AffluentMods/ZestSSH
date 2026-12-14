@@ -108,9 +108,12 @@ class _WindowControlsState extends State<WindowControls> with WindowListener {
           tooltip: l10n.pillMinimize,
           onTap: () => windowManager.minimize(),
         ),
+        // Drawn as the system draws them, square and on the pixel grid: one
+        // square to maximize, two stacked to restore (5.5.4: restore was
+        // Lucide's Copy, a soft cornered clipboard glyph).
         _WindowButton(
-          icon: _maximized ? LucideIcons.copy : LucideIcons.square,
-          iconSize: 12,
+          key: ValueKey(_maximized ? 'window-restore' : 'window-maximize'),
+          glyph: _maximized ? WindowGlyph.restore : WindowGlyph.maximize,
           tooltip: _maximized ? l10n.pillRestore : l10n.pillMaximize,
           onTap: () async {
             if (await windowManager.isMaximized()) {
@@ -133,18 +136,21 @@ class _WindowControlsState extends State<WindowControls> with WindowListener {
 
 class _WindowButton extends StatefulWidget {
   const _WindowButton({
-    required this.icon,
+    super.key,
+    this.icon,
+    this.glyph,
     required this.tooltip,
     required this.onTap,
     this.isClose = false,
-    this.iconSize = 15,
   });
 
-  final IconData icon;
+  final IconData? icon;
+
+  /// Drawn in place of [icon]: maximize and restore.
+  final WindowGlyph? glyph;
   final String tooltip;
   final VoidCallback onTap;
   final bool isClose;
-  final double iconSize;
 
   @override
   State<_WindowButton> createState() => _WindowButtonState();
@@ -176,10 +182,57 @@ class _WindowButtonState extends State<_WindowButton> {
             height: DesktopDimensions.pillBarHeight,
             alignment: Alignment.center,
             color: _hover ? hoverBg : Colors.transparent,
-            child: Icon(widget.icon, size: widget.iconSize, color: fg),
+            child: widget.glyph != null
+                ? CustomPaint(size: const Size.square(10), painter: _WindowGlyphPainter(widget.glyph!, fg))
+                : Icon(widget.icon, size: 15, color: fg),
           ),
         ),
       ),
     );
   }
+}
+
+/// The maximize and restore marks of a window's controls.
+enum WindowGlyph { maximize, restore }
+
+/// [glyph] in a 10 pixel square, in 1 pixel lines on the pixel grid (half
+/// a pixel in from each edge), square cornered as a system's own: a square
+/// to maximize; to restore, a square at the bottom left with the top and
+/// right edges of a second one behind it.
+class _WindowGlyphPainter extends CustomPainter {
+  _WindowGlyphPainter(this.glyph, this.color);
+
+  final WindowGlyph glyph;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const line = 1.0;
+    const half = line / 2;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = line
+      ..isAntiAlias = false;
+    final w = size.width;
+    switch (glyph) {
+      case WindowGlyph.maximize:
+        canvas.drawRect(Rect.fromLTRB(half, half, w - half, w - half), paint);
+      case WindowGlyph.restore:
+        const back = 2.0;
+        canvas.drawRect(Rect.fromLTRB(half, back + half, w - back - half, w - half), paint);
+        canvas.drawPath(
+          Path()
+            ..moveTo(back + half, back + half)
+            ..lineTo(back + half, half)
+            ..lineTo(w - half, half)
+            ..lineTo(w - half, w - back - half)
+            ..lineTo(w - back - half, w - back - half),
+          paint,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WindowGlyphPainter old) => old.glyph != glyph || old.color != color;
 }

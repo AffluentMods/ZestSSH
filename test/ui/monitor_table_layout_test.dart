@@ -101,6 +101,10 @@ void main() {
   desktopTest('"Watch this host" adds a host that is not watched to the background checks', (tester) async {
     await pump(tester);
     expect(inRow('build', find.text(en.monitorTableNotWatched)), findsOneWidget);
+    // The link is WCAG 2.2's least target, 24 square (it drew 17 high).
+    final link = tester.getSize(find.byKey(const ValueKey('monitor-action-build')));
+    expect(link.height, greaterThanOrEqualTo(24));
+    expect(link.width, greaterThanOrEqualTo(24));
     Future<bool> watched() async => (await (db.select(db.connections)..where((c) => c.id.equals('build'))).getSingle()).monitored;
     expect(await tester.runAsync(watched), isFalse);
     await tester.tap(find.byKey(const ValueKey('monitor-action-build')));

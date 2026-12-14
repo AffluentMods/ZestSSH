@@ -185,7 +185,7 @@ class _TagsFieldState extends State<TagsField> {
                       }
                       return KeyEventResult.ignored;
                     },
-                    child: TextField(
+                    child: Semantics(label: widget.hintText ?? gl10n.tagsFieldAdd, child: TextField(
                     controller: controller,
                     focusNode: focusNode,
                     maxLength: ConnectionTagsDao.maxLength,
@@ -240,7 +240,7 @@ class _TagsFieldState extends State<TagsField> {
                       _commit(value);
                       focusNode.requestFocus();
                     },
-                    ),
+                    )),
                   );
                 },
                 optionsViewBuilder: (context, onSelected, options) {

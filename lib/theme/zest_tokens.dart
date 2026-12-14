@@ -106,6 +106,11 @@ abstract final class ZestTokens {
   /// Heavier rules: pane dividers, sticky-footer top rule.
   static Color get borderStrong => ZestColors.borderStrong; // 0xFF3A3A3F
 
+  /// The resting outline of a control: a field, a switch that is off, a
+  /// checkbox, a radio, a select. 3:1 off every ground a control sits on
+  /// (WCAG 1.4.11); [border] is for cards and dividers.
+  static Color get borderControl => ZestColors.borderControl; // 0xFF696973
+
   // ── Text ───────────────────────────────────────────────────────────
   static Color get textPrimary => ZestColors.textPrimary; // 0xFFE6E3DA
   static Color get textSecondary => ZestColors.textSecondary; // 0xFFC9C6BD
@@ -121,8 +126,9 @@ abstract final class ZestTokens {
 
   /// Placeholder text. Renders DIMMER than [textPrimary] so a true placeholder
   /// is visibly distinct from a prefilled default value (see [ZestTokens] doc
-  /// and the placeholder/value rule enforced in ZestField).
-  static Color get textPlaceholder => ZestColors.textDisabled; // 0xFF5C5A55
+  /// and the placeholder/value rule enforced in ZestField), yet 4.5:1 on its
+  /// grounds, as words are.
+  static Color get textPlaceholder => ZestColors.textDisabled; // 0xFF8A877F
 
   /// A turned-off button's fill, whatever kind of button, and its words:
   /// the theme's one ([ZestColors.disabledFill]).

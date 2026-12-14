@@ -1087,7 +1087,7 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
                       key: ValueKey('transfer-failure-${item.id}'),
                       overflow: TextOverflow.ellipsis,
                       maxLines: 1,
-                      style: TextStyle(fontSize: 10, color: AppColors.sftpCrit),
+                      style: TextStyle(fontSize: 11, color: AppColors.sftpCrit),
                     ),
                   )
                 else if (!indent && _subtitleFor(item) != null)

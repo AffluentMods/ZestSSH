@@ -451,4 +451,49 @@ void main() {
     await chat().send('read it again');
     expect(asked, hasLength(2));
   });
+
+  test('a new conversation while a call waits for its answer: nothing of the old run lands in the new one '
+      '(no orphaned tool results that would make the next request a 400, no card, no notice)', () async {
+    await start(prefs: allHosts, replies: [
+      toolReply([
+        call('t1', 'run_command', {'session_id': 's1', 'command': 'uptime', 'wait_seconds': 0}),
+        call('t2', 'run_command', {'session_id': 's1', 'command': 'df -h', 'wait_seconds': 0}),
+      ]),
+    ]);
+    hold = true;
+    final run = chat().send('uptime please');
+    await pumpEventQueue();
+    expect(asked.single.isOpen, isTrue);
+
+    chat().clear();
+    expect(now().items, isEmpty);
+    await run.timeout(const Duration(seconds: 5));
+    await pumpEventQueue();
+    expect(now().history, isEmpty, reason: 'the old run\'s tool results are not the new conversation\'s');
+    expect(now().items, isEmpty, reason: 'no card or notice of the old run');
+    expect(now().running, isFalse);
+    expect(shell.typed, isEmpty);
+  });
+
+  test('a new conversation while an answer comes, then a message at once: the old run ending does not mark the '
+      'new run as done, so a second message cannot overlap it', () async {
+    await start(prefs: allHosts, replies: const []);
+    final first = chat().send('hello');
+    await pumpEventQueue();
+    expect(now().running, isTrue);
+
+    chat().clear();
+    final second = chat().send('hello again');
+    await pumpEventQueue();
+    expect(fake.sent, hasLength(2));
+    expect(now().running, isTrue, reason: 'the new run is still waiting for its answer');
+    expect(await chat().send('a third'), AiNotSent.running);
+    expect(now().items.whereType<AiNoticeItem>(), isEmpty, reason: 'the old run\'s Stop notice is not shown here');
+
+    fake.held[1].add(AiReplyDone(textReply('Hi.')));
+    await second.timeout(const Duration(seconds: 5));
+    await first.timeout(const Duration(seconds: 5));
+    expect(now().running, isFalse);
+    expect(now().history.map((m) => m.role), [AiRole.user, AiRole.assistant]);
+  });
 }

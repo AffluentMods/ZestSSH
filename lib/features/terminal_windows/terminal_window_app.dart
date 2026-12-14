@@ -1291,7 +1291,7 @@ class _CommandPanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
-                child: TextField(
+                child: Semantics(label: l10n.commandWindowHint, child: TextField(
                   key: const ValueKey('term-window-command-field'),
                   controller: text,
                   focusNode: focus,
@@ -1313,7 +1313,7 @@ class _CommandPanel extends StatelessWidget {
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                ),
+                )),
               ),
               const SizedBox(width: 8),
               ListenableBuilder(
@@ -1742,7 +1742,7 @@ class _HostPickerState extends State<_HostPicker> {
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
                 const SizedBox(height: 12),
               ],
-              TextField(
+              Semantics(label: l10n.homeSearchHint, child: TextField(
                 autofocus: true,
                 decoration: InputDecoration(
                   hintText: l10n.homeSearchHint,
@@ -1753,7 +1753,7 @@ class _HostPickerState extends State<_HostPicker> {
                 onSubmitted: (_) {
                   if (shown.length == 1) widget.onPick(shown.first);
                 },
-              ),
+              )),
               const SizedBox(height: 8),
               Expanded(
                 child: hosts == null

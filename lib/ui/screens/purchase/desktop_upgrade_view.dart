@@ -10,36 +10,67 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/services/purchase_service.dart';
-import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/settings_providers.dart';
+import 'package:zestssh/theme/zest_surfaces.dart' show readableShade;
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/purchase/restore_purchases.dart';
+import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_close_button.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/utils/around_value.dart';
 
 // ════════════════════════════════════════════════════════════════════
-//  Palette (mirrors the redesign's design tokens)
+//  Palette: the active theme's tokens (ZestTokens)
 // ════════════════════════════════════════════════════════════════════
 
-// The one theme-following token on this otherwise fixed marketing palette:
-// tracks the active theme accent (AppColors.v3AccentPrimary == the scheme's
-// primary), so the upgrade screen's accent recolours with the chosen theme
-// instead of staying orange. Default Dark's primary IS #FF7A1A, so the default
-// look is unchanged. Not const, so const widgets that consume it drop `const`.
-Color get _kAccent => AppColors.v3AccentPrimary;
-const Color _kGreen = Color(0xFF22C55E);
-const Color _kGreenText = Color(0xFF5CD48A);
+// Every colour here follows the theme (Ember, Daylight, Graphite and the
+// ones people make), as every other page does. The page drew a fixed dark
+// palette of its own until 5.5.4: a black page on Daylight, with greys of
+// 3.2:1 and 2.1:1 on its cards, under an aurora and a dot grid.
 
-const Color _t1 = Color(0xFFEDEDED);
-const Color _t2 = Color(0xFF9A9A9A);
-const Color _t3 = Color(0xFF666666);
-const Color _t4 = Color(0xFF4A4A4A);
+/// The accent as a fill, a border or a ring.
+Color get _kAccent => ZestTokens.brand;
 
-const Color _bd = Color(0x12FFFFFF); // white .07
-const Color _bd2 = Color(0x21FFFFFF); // white .13
-const Color _hair = Color(0x0AFFFFFF); // white .04
+/// The accent as words or an icon on the page's surfaces.
+Color get _kAccentInk => ZestTokens.brandInk;
 
-const Color _surf = Color(0xFF141414);
-const Color _valueText = Color(0xFFDADADA);
+/// What is owned: the green fill and border.
+Color get _kGreen => ZestTokens.statusHealthy;
+
+/// The green as words or an icon, at 4.5:1 on every ground it is drawn on.
+Color get _kGreenText => readableShade(ZestTokens.statusHealthy, [
+  _surf,
+  _cell,
+  _selectedFill,
+  Color.alphaBlend(_kGreen.withValues(alpha: 0.08), _selectedFill),
+]);
+
+/// Headings, prices and values.
+Color get _t1 => ZestTokens.textPrimary;
+
+/// Body copy and feature lines.
+Color get _t2 => ZestTokens.textSecondary;
+
+/// Taglines, captions and notes (4.5:1 on a chip as well).
+Color get _t3 => ZestTokens.textTertiary;
+
+/// Small labels: "once", a cell's key, a row's detail.
+Color get _t4 => ZestTokens.textMuted;
+
+Color get _bd => ZestTokens.border;
+Color get _bd2 => ZestTokens.borderStrong;
+Color get _hair => ZestTokens.borderSubtle;
+
+/// A card or a panel, raised off the page.
+Color get _surf => ZestTokens.surfaceElevated;
+
+/// A quieter cell inside the page (the trust strip, the callout).
+Color get _cell => ZestTokens.surfaceRaisedAlt;
+
+/// A picked card and an armed summary.
+Color get _selectedFill => ZestTokens.brandFill;
 
 // ── Feature copy ────────────────────────────────────────────────────
 
@@ -80,13 +111,13 @@ String _encryptionDisc(AppLocalizations l10n) => l10n.deskUpgEncryptionDisc;
 /// * **Owns Juiced** → a single offer for Squeezed, completing the bundle.
 /// * **Owns both** → the store is gone; a license screen with no prices.
 ///
-/// The aurora + dot-grid backdrop is preserved across all states.
+/// Painted with the active theme's tokens ([ZestTokens]) on its plain pane,
+/// so it reads in Daylight and every other theme.
 class DesktopUpgradeView extends ConsumerStatefulWidget {
   const DesktopUpgradeView({super.key});
 
   @override
-  ConsumerState<DesktopUpgradeView> createState() =>
-      _DesktopUpgradeViewState();
+  ConsumerState<DesktopUpgradeView> createState() => _DesktopUpgradeViewState();
 }
 
 class _DesktopUpgradeViewState extends ConsumerState<DesktopUpgradeView>
@@ -192,48 +223,35 @@ class _DesktopUpgradeViewState extends ConsumerState<DesktopUpgradeView>
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0C0E),
-      body: Stack(
-        children: [
-          // ── Layer 1: aurora mesh background (unchanged) ───────────
-          const _AuroraBackdrop(),
-
-          // ── Layer 2: faint dot-grid overlay (unchanged) ──────────
-          const Positioned.fill(
-            child: IgnorePointer(child: _DotGrid()),
-          ),
-
-          // ── Layer 3: content ──────────────────────────────────────
-          SafeArea(
-            child: Column(
-              children: [
-                _TitleBar(
-                  title: title,
-                  subtitle: subtitle,
-                  refreshing: _refreshing,
-                  onRestore: _refreshing ? null : _handleRefresh,
-                  onHelp: _openHelp,
-                  onClose: () => Navigator.of(context).pop(),
-                ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(40, 30, 40, 44),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 860),
-                        child: _AnimatedReveal(
-                          controller: _entrance,
-                          delay: 0,
-                          child: content,
-                        ),
-                      ),
+      backgroundColor: ZestTokens.surfaceBase,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _TitleBar(
+              title: title,
+              subtitle: subtitle,
+              refreshing: _refreshing,
+              onRestore: _refreshing ? null : _handleRefresh,
+              onHelp: _openHelp,
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(40, 30, 40, 44),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 860),
+                    child: _AnimatedReveal(
+                      controller: _entrance,
+                      delay: 0,
+                      child: content,
                     ),
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -299,9 +317,9 @@ class _TitleBar extends StatelessWidget {
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: const BoxDecoration(
-        color: Color(0xE60A0A0A),
-        border: Border(bottom: BorderSide(color: _bd)),
+      decoration: BoxDecoration(
+        color: ZestTokens.band,
+        border: Border(bottom: BorderSide(color: ZestTokens.bandLine)),
       ),
       child: Row(
         children: [
@@ -309,20 +327,20 @@ class _TitleBar extends StatelessWidget {
             width: 24,
             height: 24,
             decoration: BoxDecoration(
-              color: _kAccent.withValues(alpha: 0.14),
+              color: ZestTokens.brandIconBg,
               borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: _kAccent.withValues(alpha: 0.4)),
+              border: Border.all(color: ZestTokens.brandBorder),
             ),
-            child: Icon(LucideIcons.zap, size: 13, color: _kAccent),
+            child: Icon(LucideIcons.zap, size: 13, color: _kAccentInk),
           ),
           const SizedBox(width: 10),
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 13.5,
               fontWeight: FontWeight.w600,
-              color: Colors.white,
+              color: _t1,
               letterSpacing: -0.1,
             ),
           ),
@@ -332,7 +350,7 @@ class _TitleBar extends StatelessWidget {
             const SizedBox(width: 9),
             Text(
               subtitle!,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'GeistSans',
                 fontSize: 12,
                 color: _t3,
@@ -343,20 +361,20 @@ class _TitleBar extends StatelessWidget {
           // Restore stays reachable in EVERY state - critical after a
           // reinstall. It is the same action as "I already purchased".
           _SmallButton(
-            label: refreshing ? l10n.deskUpgChecking : l10n.deskUpgRestorePurchases,
+            label: refreshing
+                ? l10n.deskUpgChecking
+                : l10n.deskUpgRestorePurchases,
             icon: LucideIcons.refreshCw,
-            ghost: true,
             onTap: onRestore,
           ),
           const SizedBox(width: 8),
           _SmallButton(
             label: l10n.deskUpgHelp,
             icon: LucideIcons.helpCircle,
-            ghost: true,
             onTap: onHelp,
           ),
           const SizedBox(width: 12),
-          _CloseButton(onPressed: onClose),
+          ZestCloseButton(onPressed: onClose),
         ],
       ),
     );
@@ -370,60 +388,7 @@ class _DotSeparator extends StatelessWidget {
     return Container(
       width: 3,
       height: 3,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.25),
-      ),
-    );
-  }
-}
-
-class _CloseButton extends StatefulWidget {
-  const _CloseButton({required this.onPressed});
-  final VoidCallback onPressed;
-  @override
-  State<_CloseButton> createState() => _CloseButtonState();
-}
-
-class _CloseButtonState extends State<_CloseButton> {
-  bool _hover = false;
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Tooltip(
-      message: l10n.close,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onPressed,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            width: 28,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _hover
-                  ? const Color(0xFFEF4444).withValues(alpha: 0.18)
-                  : Colors.white.withValues(alpha: 0.03),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: _hover
-                    ? const Color(0xFFEF4444).withValues(alpha: 0.5)
-                    : Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-            child: Icon(
-              LucideIcons.x,
-              size: 14,
-              color: _hover
-                  ? const Color(0xFFEF4444)
-                  : Colors.white.withValues(alpha: 0.6),
-            ),
-          ),
-        ),
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: _bd2),
     );
   }
 }
@@ -455,11 +420,11 @@ class _FreeView extends StatelessWidget {
       children: [
         Text(
           l10n.deskUpgPickWhatYouNeed,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'GeistSans',
             fontSize: 26,
             fontWeight: FontWeight.w700,
-            color: Colors.white,
+            color: _t1,
             letterSpacing: -0.5,
             height: 1.2,
           ),
@@ -469,7 +434,7 @@ class _FreeView extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 600),
           child: Text(
             l10n.deskUpgFreeExplainer,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 13.5,
               height: 1.6,
@@ -533,39 +498,47 @@ class _FreeView extends StatelessWidget {
 
     final lines = <_SumLine>[];
     if (!any) {
-      lines.add(_SumLine(
-        label: l10n.deskUpgNothingSelected,
-        value: l10n.deskUpgChooseOneOrBoth,
-        valueColor: _t4,
-      ));
-      lines.add(_SumLine(
-        label: l10n.deskUpgBothTogetherSaves,
-        labelColor: _t4),
+      lines.add(
+        _SumLine(
+          label: l10n.deskUpgNothingSelected,
+          value: l10n.deskUpgChooseOneOrBoth,
+          valueColor: _t4,
+        ),
+      );
+      lines.add(
+        _SumLine(label: l10n.deskUpgBothTogetherSaves, labelColor: _t4),
       );
     } else {
       if (pickPro) {
-        lines.add(_SumLine(label: l10n.narrowSidebarTierSqueezed, value: '\$9.99'));
+        lines.add(
+          _SumLine(label: l10n.narrowSidebarTierSqueezed, value: '\$9.99'),
+        );
       }
       if (pickSync) {
-        lines.add(_SumLine(label: l10n.narrowSidebarTierJuiced, value: '\$24.99'));
+        lines.add(
+          _SumLine(label: l10n.narrowSidebarTierJuiced, value: '\$24.99'),
+        );
       }
       if (both) {
-        lines.add(_SumLine(
-          // $9.99 + $24.99 - $4.99 = $29.99 (it said -$5.00, which does not
-          // add up).
-          label: l10n.deskUpgBundleDiscount,
-          value: '-\$4.99',
-          valueColor: _kGreenText,
-        ));
+        lines.add(
+          _SumLine(
+            // $9.99 + $24.99 - $4.99 = $29.99 (it said -$5.00, which does not
+            // add up).
+            label: l10n.deskUpgBundleDiscount,
+            value: '-\$4.99',
+            valueColor: _kGreenText,
+          ),
+        );
       } else if (pickPro) {
-        lines.add(_SumLine(
-          label: l10n.deskUpgAddJuicedToSave,
-          labelColor: _kAccent),
+        lines.add(
+          _SumLine(label: l10n.deskUpgAddJuicedToSave, labelColor: _kAccentInk),
         );
       } else {
-        lines.add(_SumLine(
-          label: l10n.deskUpgAddSqueezedToSave,
-          labelColor: _kAccent),
+        lines.add(
+          _SumLine(
+            label: l10n.deskUpgAddSqueezedToSave,
+            labelColor: _kAccentInk,
+          ),
         );
       }
     }
@@ -624,94 +597,95 @@ class _SelectCardState extends State<_SelectCard> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.fromLTRB(18, 17, 18, 18),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0xFF161310) : _surf,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected
-                  ? _kAccent.withValues(alpha: 0.55)
-                  : (_hover ? _bd2 : _bd),
-            ),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: _kAccent.withValues(alpha: 0.14),
-                      blurRadius: 0,
-                      spreadRadius: 1,
-                    ),
-                  ]
-                : null,
+    // Reached with Tab, toggled with Enter or Space, and said to a screen
+    // reader as a checkbox with its state (it was a GestureDetector alone).
+    return ZestPressable(
+      onTap: widget.onTap,
+      onHover: (h) => setState(() => _hover = h),
+      checked: selected,
+      borderRadius: 12,
+      minSize: 0,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.fromLTRB(18, 17, 18, 18),
+        decoration: BoxDecoration(
+          color: selected ? _selectedFill : _surf,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? _kAccent.withValues(alpha: 0.55)
+                : (_hover ? _bd2 : _bd),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: _Checkbox(on: selected),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: _kAccent.withValues(alpha: 0.14),
+                    blurRadius: 0,
+                    spreadRadius: 1,
                   ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.name,
-                          style: const TextStyle(
-                            fontFamily: 'GeistSans',
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            letterSpacing: -0.1,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          widget.tagline,
-                          style: const TextStyle(
-                            fontFamily: 'GeistSans',
-                            fontSize: 12,
-                            color: _t3,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  _PriceBlock(price: widget.price),
-                ],
-              ),
-              const SizedBox(height: 15),
-              for (final f in widget.features) ...[
-                _FeatureLine(text: f),
-                const SizedBox(height: 8),
-              ],
-              if (widget.more != null)
+                ]
+              : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 22, top: 1),
-                  child: Text(
-                    widget.more!,
-                    style: const TextStyle(
-                      fontFamily: 'GeistSans',
-                      fontSize: 11.5,
-                      color: _t3,
-                    ),
+                  padding: const EdgeInsets.only(top: 2),
+                  child: _Checkbox(on: selected),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.name,
+                        style: TextStyle(
+                          fontFamily: 'GeistSans',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: _t1,
+                          letterSpacing: -0.1,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        widget.tagline,
+                        style: TextStyle(
+                          fontFamily: 'GeistSans',
+                          fontSize: 12,
+                          color: _t3,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              if (widget.disc != null) _DiscRow(text: widget.disc!),
+                const SizedBox(width: 10),
+                _PriceBlock(price: widget.price),
+              ],
+            ),
+            const SizedBox(height: 15),
+            for (final f in widget.features) ...[
+              _FeatureLine(text: f),
+              const SizedBox(height: 8),
             ],
-          ),
+            if (widget.more != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 22, top: 1),
+                child: Text(
+                  widget.more!,
+                  style: TextStyle(
+                    fontFamily: 'GeistSans',
+                    fontSize: 11.5,
+                    color: _t3,
+                  ),
+                ),
+              ),
+            if (widget.disc != null) _DiscRow(text: widget.disc!),
+          ],
         ),
       ),
     );
@@ -786,10 +760,7 @@ class _AddOnView extends StatelessWidget {
           body: l10n.deskUpgAddonNotTheBundle(ownedBrand, offerBrand),
         ),
         const SizedBox(height: 18),
-        _Footbar(
-          text: l10n.deskUpgAddonFootbarText,
-          trailing: footbarTrailing,
-        ),
+        _Footbar(text: l10n.deskUpgAddonFootbarText, trailing: footbarTrailing),
       ],
     );
   }
@@ -818,18 +789,22 @@ class _OwnedStrip extends StatelessWidget {
           Expanded(
             child: Text.rich(
               TextSpan(
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'GeistSans',
                   fontSize: 12.5,
                   color: _t1,
                 ),
                 children: [
-                  TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$1),
+                  TextSpan(
+                    text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$1,
+                  ),
                   TextSpan(
                     text: productName,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  TextSpan(text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$2),
+                  TextSpan(
+                    text: aroundValue(l10n.deskUpgYouOwn(aroundValueMarker)).$2,
+                  ),
                 ],
               ),
             ),
@@ -864,7 +839,7 @@ class _OfferCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 17, 18, 18),
       decoration: BoxDecoration(
-        color: const Color(0xFF161310),
+        color: _selectedFill,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: _kAccent.withValues(alpha: 0.55)),
         boxShadow: [
@@ -894,11 +869,11 @@ class _OfferCard extends StatelessWidget {
                       children: [
                         Text(
                           name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'GeistSans',
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            color: _t1,
                             letterSpacing: -0.1,
                           ),
                         ),
@@ -908,7 +883,7 @@ class _OfferCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       tagline,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'GeistSans',
                         fontSize: 12,
                         color: _t3,
@@ -931,7 +906,7 @@ class _OfferCard extends StatelessWidget {
               padding: const EdgeInsets.only(left: 22, top: 1),
               child: Text(
                 more!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'GeistSans',
                   fontSize: 11.5,
                   color: _t3,
@@ -957,7 +932,7 @@ class _Callout extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF111111),
+        color: _cell,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _bd),
       ),
@@ -967,15 +942,15 @@ class _Callout extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
                 child: Icon(LucideIcons.info, size: 13, color: _t2),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'GeistSans',
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -988,7 +963,7 @@ class _Callout extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             body,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 11.5,
               height: 1.6,
@@ -1024,7 +999,9 @@ class _LicenseView extends StatelessWidget {
     // The account is an identifier: masked in recording mode, as everywhere
     // else (the page showed it as it is, on a recording of the screen too).
     final id = user?.email ?? user?.uid;
-    final account = id == null ? l10n.deskUpgLocalLicense : Redactable.account(id).display;
+    final account = id == null
+        ? l10n.deskUpgLocalLicense
+        : Redactable.account(id).display;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1033,10 +1010,10 @@ class _LicenseView extends StatelessWidget {
         Container(
           padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF171310), Color(0xFF121212)],
+              colors: [_selectedFill, _surf],
             ),
             borderRadius: BorderRadius.circular(13),
             border: Border.all(color: _kAccent.withValues(alpha: 0.3)),
@@ -1048,11 +1025,11 @@ class _LicenseView extends StatelessWidget {
                 children: [
                   Text(
                     l10n.deskUpgYouOwnAll,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'GeistSans',
                       fontSize: 21,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: _t1,
                       letterSpacing: -0.4,
                     ),
                   ),
@@ -1061,7 +1038,7 @@ class _LicenseView extends StatelessWidget {
                     constraints: const BoxConstraints(maxWidth: 520),
                     child: Text(
                       l10n.deskUpgLicenseHeroBody,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'GeistSans',
                         fontSize: 13,
                         height: 1.6,
@@ -1089,10 +1066,7 @@ class _LicenseView extends StatelessWidget {
         const SizedBox(height: 16),
 
         // This device only - no fabricated device roster.
-        _Panel(
-          title: l10n.deskUpgThisDevice,
-          children: [const _DeviceRow()],
-        ),
+        _Panel(title: l10n.deskUpgThisDevice, children: const [_DeviceRow()]),
 
         const SizedBox(height: 16),
 
@@ -1113,7 +1087,6 @@ class _LicenseView extends StatelessWidget {
               subtitle: l10n.deskUpgEmailSupport,
               trailing: _SmallButton(
                 label: l10n.deskUpgContactSupport,
-                ghost: true,
                 onTap: onHelp,
               ),
             ),
@@ -1122,9 +1095,7 @@ class _LicenseView extends StatelessWidget {
 
         const SizedBox(height: 18),
 
-        _Footbar(
-          text: l10n.deskUpgThanksFooter,
-        ),
+        _Footbar(text: l10n.deskUpgThanksFooter),
       ],
     );
   }
@@ -1150,7 +1121,7 @@ class _LicGrid extends StatelessWidget {
           children: [
             Expanded(
               child: _LicCell(
-                k: 'SQUEEZED',
+                k: 'Squeezed',
                 v: l10n.deskUpgOwned,
                 sub: l10n.deskUpgProFeatures,
               ),
@@ -1158,7 +1129,7 @@ class _LicGrid extends StatelessWidget {
             const _VDivider(),
             Expanded(
               child: _LicCell(
-                k: 'JUICED',
+                k: 'Juiced',
                 v: l10n.deskUpgOwned,
                 sub: l10n.deskUpgCloudSync,
               ),
@@ -1193,14 +1164,16 @@ class _LicCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF121212),
+      color: _surf,
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Capitals from the look; the words said as they are (5.5.4).
           Text(
-            k,
-            style: const TextStyle(
+            k.toUpperCase(),
+            semanticsLabel: k,
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 10,
               fontWeight: FontWeight.w700,
@@ -1212,7 +1185,7 @@ class _LicCell extends StatelessWidget {
           Row(
             children: [
               if (!valueSmall) ...[
-                const Icon(LucideIcons.check, size: 13, color: _kGreenText),
+                Icon(LucideIcons.check, size: 13, color: _kGreenText),
                 const SizedBox(width: 6),
               ],
               Flexible(
@@ -1223,7 +1196,7 @@ class _LicCell extends StatelessWidget {
                     fontFamily: 'GeistSans',
                     fontSize: valueSmall ? 12 : 13,
                     fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                    color: _t1,
                   ),
                 ),
               ),
@@ -1233,7 +1206,7 @@ class _LicCell extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               sub!,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'JetBrainsMono',
                 fontSize: 11,
                 color: _t3,
@@ -1278,22 +1251,22 @@ class _DeviceRow extends StatelessWidget {
             width: 26,
             height: 26,
             decoration: BoxDecoration(
-              color: const Color(0xFF1D1D1D),
+              color: ZestTokens.surfaceChip,
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: _bd),
             ),
-            child: const Icon(LucideIcons.monitor, size: 13, color: _t2),
+            child: Icon(LucideIcons.monitor, size: 13, color: _t2),
           ),
           const SizedBox(width: 11),
           Flexible(
             child: Text(
               _deviceName(l10n),
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'GeistSans',
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFFD5D5D5),
+                color: _t1,
               ),
             ),
           ),
@@ -1327,12 +1300,14 @@ class _Checkbox extends StatelessWidget {
         color: active ? fill : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
-          color: active ? fill : _bd2,
+          color: active
+              ? fill
+              : readableShade(_bd2, [_surf, _selectedFill], min: 3),
           width: 1.5,
         ),
       ),
       child: active
-          ? const Icon(LucideIcons.check, size: 12, color: Color(0xFF120A02))
+          ? Icon(LucideIcons.check, size: 12, color: ZestColors.onFill(fill))
           : null,
     );
   }
@@ -1350,11 +1325,11 @@ class _PriceBlock extends StatelessWidget {
       children: [
         Text(
           price,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'GeistSans',
             fontSize: 22,
             fontWeight: FontWeight.w700,
-            color: Colors.white,
+            color: _t1,
             letterSpacing: -0.4,
             height: 1.1,
           ),
@@ -1362,7 +1337,7 @@ class _PriceBlock extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           l10n.deskUpgOnce,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'JetBrainsMono',
             fontSize: 10.5,
             color: _t4,
@@ -1382,19 +1357,19 @@ class _FeatureLine extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 2),
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
           child: Icon(LucideIcons.check, size: 13, color: _t3),
         ),
         const SizedBox(width: 9),
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 12.5,
               height: 1.4,
-              color: Color(0xFFD8D8D8),
+              color: _t2,
             ),
           ),
         ),
@@ -1412,21 +1387,21 @@ class _DiscRow extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 13),
       padding: const EdgeInsets.only(top: 11),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: _bd)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 1),
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
             child: Icon(LucideIcons.chevronRight, size: 12, color: _t3),
           ),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'GeistSans',
                 fontSize: 11.5,
                 height: 1.4,
@@ -1466,7 +1441,7 @@ class _SummaryBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: armed ? const Color(0xFF14110E) : const Color(0xFF111111),
+        color: armed ? _selectedFill : _surf,
         borderRadius: BorderRadius.circular(11),
         border: Border.all(
           color: armed ? _kAccent.withValues(alpha: 0.4) : _bd2,
@@ -1495,7 +1470,7 @@ class _SummaryBar extends StatelessWidget {
               if (strike != null)
                 Text(
                   strike!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 12,
                     color: _t4,
@@ -1509,14 +1484,14 @@ class _SummaryBar extends StatelessWidget {
                   fontSize: 24,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.5,
-                  color: enabled ? Colors.white : _t4,
+                  color: enabled ? _t1 : _t4,
                   height: 1.05,
                 ),
               ),
               if (enabled)
                 Text(
                   l10n.deskUpgOnce,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 10.5,
                     color: _t4,
@@ -1525,10 +1500,7 @@ class _SummaryBar extends StatelessWidget {
             ],
           ),
           const SizedBox(width: 16),
-          _WideButton(
-            label: buttonLabel,
-            onPressed: onPressed,
-          ),
+          _WideButton(label: buttonLabel, onPressed: onPressed),
         ],
       ),
     );
@@ -1547,14 +1519,18 @@ class _SummaryBar extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 186, child: Text(line.label, style: labelStyle)),
+        // Gives way (the value keeps its room) where the action beside it is
+        // wide: a long plan name on the button, a long language.
+        Flexible(
+          child: SizedBox(width: 186, child: Text(line.label, style: labelStyle)),
+        ),
         const SizedBox(width: 9),
         Text(
           line.value!,
           style: TextStyle(
             fontFamily: 'JetBrainsMono',
             fontSize: 12,
-            color: line.valueColor ?? _valueText,
+            color: line.valueColor ?? _t1,
           ),
         ),
       ],
@@ -1575,136 +1551,36 @@ class _SumLine {
   final Color? valueColor;
 }
 
-/// The primary orange action on a summary bar (or a disabled slug).
-class _WideButton extends StatefulWidget {
+/// The primary action on a summary bar: the app's own primary button
+/// (dark words on the accent, its turned-off look when nothing is picked).
+class _WideButton extends StatelessWidget {
   const _WideButton({required this.label, required this.onPressed});
   final String label;
   final VoidCallback? onPressed;
 
   @override
-  State<_WideButton> createState() => _WideButtonState();
-}
-
-class _WideButtonState extends State<_WideButton> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
-    final enabled = widget.onPressed != null;
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: enabled
-                ? (_hover ? _kAccent : _kAccent.withValues(alpha: 0.92))
-                : const Color(0xFF111111),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: enabled ? _kAccent : _bd,
-            ),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontFamily: 'GeistSans',
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: enabled ? const Color(0xFF1B0E02) : _t4,
-            ),
-          ),
-        ),
-      ),
+    return ZestButton(
+      label: label,
+      onPressed: onPressed,
+      variant: ZestButtonVariant.primary,
+      size: ZestButtonSize.large,
     );
   }
 }
 
-/// Small ghost / neutral button used in the title bar and panels.
-class _SmallButton extends StatefulWidget {
-  const _SmallButton({
-    required this.label,
-    required this.onTap,
-    this.icon,
-    this.ghost = false,
-  });
+/// A small outlined button in the title bar and the panels: the app's own
+/// secondary button.
+class _SmallButton extends StatelessWidget {
+  const _SmallButton({required this.label, required this.onTap, this.icon});
 
   final String label;
   final VoidCallback? onTap;
   final IconData? icon;
-  final bool ghost;
-
-  @override
-  State<_SmallButton> createState() => _SmallButtonState();
-}
-
-class _SmallButtonState extends State<_SmallButton> {
-  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
-    final disabled = widget.onTap == null;
-    final ghost = widget.ghost;
-
-    final Color bg;
-    final Color fg;
-    final Color border;
-    if (disabled) {
-      bg = const Color(0xFF111111);
-      fg = _t4;
-      border = _bd;
-    } else if (ghost) {
-      bg = _hover ? Colors.white.withValues(alpha: 0.05) : Colors.transparent;
-      fg = _hover ? _t1 : _t2;
-      border = _bd2;
-    } else {
-      bg = _hover ? const Color(0xFF1F1F1F) : const Color(0xFF171717);
-      fg = const Color(0xFFE4E4E4);
-      border = _bd2;
-    }
-
-    return MouseRegion(
-      cursor: disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.icon != null) ...[
-                Icon(widget.icon, size: 12, color: fg),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontFamily: 'GeistSans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return ZestButton(label: label, onPressed: onTap, icon: icon);
   }
 }
 
@@ -1726,7 +1602,7 @@ class _AccentBadge extends StatelessWidget {
         style: TextStyle(
           fontFamily: 'JetBrainsMono',
           fontSize: 10,
-          color: _kAccent,
+          color: _kAccentInk,
         ),
       ),
     );
@@ -1748,7 +1624,7 @@ class _OwnedBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: 'JetBrainsMono',
           fontSize: 10,
           color: _kGreenText,
@@ -1767,17 +1643,13 @@ class _NeutralBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: const Color(0xFF131313),
+        color: ZestTokens.surfaceChip,
         borderRadius: BorderRadius.circular(5),
         border: Border.all(color: _bd),
       ),
       child: Text(
         label,
-        style: const TextStyle(
-          fontFamily: 'JetBrainsMono',
-          fontSize: 10,
-          color: _t3,
-        ),
+        style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 10, color: _t3),
       ),
     );
   }
@@ -1794,7 +1666,7 @@ class _Panel extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
-        rows.add(const Divider(height: 1, thickness: 1, color: _hair));
+        rows.add(Divider(height: 1, thickness: 1, color: _hair));
       }
       rows.add(children[i]);
     }
@@ -1811,14 +1683,14 @@ class _Panel extends StatelessWidget {
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: _bd)),
             ),
             child: Row(
               children: [
                 Text(
                   title.toUpperCase(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'GeistSans',
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
@@ -1837,11 +1709,7 @@ class _Panel extends StatelessWidget {
 }
 
 class _PanelRow extends StatelessWidget {
-  const _PanelRow({
-    required this.title,
-    required this.subtitle,
-    this.trailing,
-  });
+  const _PanelRow({required this.title, required this.subtitle, this.trailing});
   final String title;
   final String subtitle;
   final Widget? trailing;
@@ -1858,7 +1726,7 @@ class _PanelRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'GeistSans',
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -1868,7 +1736,7 @@ class _PanelRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 10.5,
                     color: _t4,
@@ -1877,10 +1745,7 @@ class _PanelRow extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) ...[
-            const SizedBox(width: 12),
-            trailing!,
-          ],
+          if (trailing != null) ...[const SizedBox(width: 12), trailing!],
         ],
       ),
     );
@@ -1946,24 +1811,24 @@ class _TrustCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF111111),
+      color: _cell,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'GeistSans',
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              color: Colors.white,
+              color: _t1,
             ),
           ),
           const SizedBox(height: 3),
           Text(
             detail,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'JetBrainsMono',
               fontSize: 11,
               color: _t3,
@@ -1979,7 +1844,7 @@ class _VDivider extends StatelessWidget {
   const _VDivider();
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(width: 1, child: ColoredBox(color: _bd));
+    return SizedBox(width: 1, child: ColoredBox(color: _bd));
   }
 }
 
@@ -1994,7 +1859,7 @@ class _Footbar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.only(top: 14),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: _bd)),
       ),
       child: Row(
@@ -2007,7 +1872,7 @@ class _Footbar extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'GeistSans',
                 fontSize: 11.5,
                 height: 1.6,
@@ -2023,7 +1888,7 @@ class _Footbar extends StatelessWidget {
                 fontFamily: 'GeistSans',
                 fontSize: 11.5,
                 fontWeight: FontWeight.w500,
-                color: _kAccent,
+                color: _kAccentInk,
               ),
             ),
           ],
@@ -2031,78 +1896,6 @@ class _Footbar extends StatelessWidget {
       ),
     );
   }
-}
-
-// ════════════════════════════════════════════════════════════════════
-//  Decorative - aurora + dot grid (UNCHANGED, per requirement)
-// ════════════════════════════════════════════════════════════════════
-
-class _AuroraBackdrop extends StatelessWidget {
-  const _AuroraBackdrop();
-  @override
-  Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(-0.6, -0.7),
-          radius: 1.4,
-          colors: [
-            Color(0x25FF7A1A),
-            Color(0x00000000),
-          ],
-        ),
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(0.8, -0.4),
-            radius: 1.2,
-            colors: [
-              Color(0x144A9EF5),
-              Color(0x00000000),
-            ],
-          ),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0.0, 1.0),
-              radius: 1.2,
-              colors: [
-                Color(0x108B5CF6),
-                Color(0x00000000),
-              ],
-            ),
-          ),
-          child: SizedBox.expand(),
-        ),
-      ),
-    );
-  }
-}
-
-class _DotGrid extends StatelessWidget {
-  const _DotGrid();
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(painter: _DotGridPainter());
-  }
-}
-
-class _DotGridPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.white.withValues(alpha: 0.025);
-    const spacing = 28.0;
-    for (var x = 0.0; x < size.width; x += spacing) {
-      for (var y = 0.0; y < size.height; y += spacing) {
-        canvas.drawCircle(Offset(x, y), 0.7, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_) => false;
 }
 
 // ════════════════════════════════════════════════════════════════════

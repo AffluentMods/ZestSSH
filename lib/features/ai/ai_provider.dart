@@ -544,28 +544,44 @@ class AiTransport {
 
   static Duration _capped(Duration d) => d > maxWait ? maxWait : d;
 
+  /// What [send] throws once the request was given up ([send]'s `isCancelled`): nobody reads it.
+  static const cancelled = AiFailure(AiFailureKind.unreachable, cause: 'cancelled');
+
   /// Sends what [build] makes (a new request for every try) with [client], trying again as
   /// [retries] says; an answer of 2xx is returned with its body still to read. Throws [AiFailure].
-  Future<http.StreamedResponse> send(http.Client client, http.BaseRequest Function() build, {required String key}) async {
+  ///
+  /// Once [isCancelled] says the request was given up (the person stopped, its client closed), it is
+  /// not tried again, and a wait between tries ends as soon as [whenCancelled] completes.
+  Future<http.StreamedResponse> send(
+    http.Client client,
+    http.BaseRequest Function() build, {
+    required String key,
+    bool Function()? isCancelled,
+    Future<void>? whenCancelled,
+  }) async {
+    bool stopped() => isCancelled?.call() ?? false;
+    Future<void> wait(Duration d) => whenCancelled == null ? sleep(d) : Future.any([sleep(d), whenCancelled]);
     var attempt = 0;
     while (true) {
+      if (stopped()) throw cancelled;
       http.StreamedResponse response;
       try {
         response = await client.send(build()).timeout(headersTimeout);
       } catch (e) {
+        if (stopped()) throw cancelled;
         final failure = aiFailureOfError(e);
         if (failure.kind == AiFailureKind.unreachable && attempt < maxRetries) {
           attempt++;
-          await sleep(waitBefore(attempt, null));
+          await wait(waitBefore(attempt, null));
           continue;
         }
         throw failure;
       }
       if (response.statusCode >= 200 && response.statusCode < 300) return response;
       final body = await _bodyOf(response);
-      if (retries(response.statusCode, response.headers) && attempt < maxRetries) {
+      if (retries(response.statusCode, response.headers) && attempt < maxRetries && !stopped()) {
         attempt++;
-        await sleep(waitBefore(attempt, response.headers));
+        await wait(waitBefore(attempt, response.headers));
         continue;
       }
       throw aiFailureOf(response.statusCode, body, response.headers, key: key);

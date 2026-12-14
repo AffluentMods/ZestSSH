@@ -374,7 +374,7 @@ class HostsQuickField extends StatelessWidget {
               Icon(LucideIcons.search, size: 14, color: ZestTokens.textTertiary),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
+                child: Semantics(label: l10n.hostsQuickHint, child: TextField(
                   key: const ValueKey('hosts-quick-field'),
                   controller: controller,
                   focusNode: focusNode,
@@ -400,7 +400,7 @@ class HostsQuickField extends StatelessWidget {
                     // (a mouse's 32, a finger's 48: it was 27).
                     contentPadding: EdgeInsets.symmetric(vertical: touchSizedAt(context) ? 19 : 11),
                   ),
-                ),
+                )),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),

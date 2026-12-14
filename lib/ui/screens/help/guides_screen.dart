@@ -150,7 +150,7 @@ class _GuideRowState extends State<_GuideRow> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Icon(LucideIcons.bookOpen, size: 16, color: ZestTokens.brand),
+                  child: Icon(LucideIcons.bookOpen, size: 16, color: ZestTokens.brandInk),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

@@ -428,9 +428,11 @@ void main() {
     expect(footer('palette-footer-enter', en.hostsHomeMenuOpen), findsOneWidget);
     expect(footer('palette-footer-split', en.paletteKeySplit), findsOneWidget);
     expect(footer('palette-footer-esc', en.close), findsOneWidget);
-    final filters = tester.widget<Text>(find.byKey(const ValueKey('palette-footer-filters'))).textSpan!.toPlainText();
-    expect(filters, allOf(contains('> ${en.paletteFilterActions}'), contains('# ${en.paletteFilterSnippets}'),
-        contains('@ ${en.paletteFilterHosts}')));
+    // (The filters are the chips under the search field since 5.5.4, not words in the footer.)
+    expect(find.byKey(const ValueKey('palette-footer-filters')), findsNothing);
+    for (final sign in ['@', '>', '#', '!']) {
+      expect(find.byKey(ValueKey('palette-scope-$sign')), findsOneWidget, reason: sign);
+    }
     // On an action: Enter runs it, and there is no split.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -455,7 +457,9 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('palette-footer-enter')), findsOneWidget);
     expect(find.byKey(const ValueKey('palette-footer-esc')), findsOneWidget);
-    expect(find.byKey(const ValueKey('palette-footer-filters')), findsNothing, reason: 'no room for them at 360');
+    expect(tester.getRect(find.byKey(const ValueKey('palette-scope-!'))).right,
+        lessThanOrEqualTo(tester.getRect(find.byKey(const ValueKey('palette-scopes'))).right),
+        reason: 'the scope chips wrap within the palette');
     expect(find.text(en.hpanelOpenInSplit), findsNothing, reason: 'the row keeps its words; the footer says the keys');
     debugDefaultTargetPlatformOverride = null;
     await done(tester, db);

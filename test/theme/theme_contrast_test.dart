@@ -12,7 +12,8 @@ String _hex(Color c) => '#${c.toARGB32().toRadixString(16).padLeft(8, '0').subst
 /// body, secondary and muted text, error words and the accent as a label at
 /// 4.5:1 or better on every ground the app draws them on; the status colours,
 /// which say things in words as well as in dots, at 4.5:1 too; placeholders
-/// at 3:1; the words on the accent's fill at 4.5:1. Before it, the muted
+/// at 4.5:1 as well (3:1 until the 5.5.3 review); the words on the accent's
+/// fill at 4.5:1. Before it, the muted
 /// words of labels and helper lines were 3.2 to 4.4:1 on the cards of eleven
 /// dark themes, Daylight's tertiary text 4.2:1 on its page, the error red
 /// 3.4 to 4.4:1 on the cards of nine themes, Solarized Dark's green, amber
@@ -45,7 +46,7 @@ void main() {
       'textFaint': (ZestTokens.textFaint, 4.5, false),
       'textTertiary': (ZestTokens.textTertiary, 4.5, true),
       'textMuted': (ZestTokens.textMuted, 4.5, true),
-      'textPlaceholder': (ZestTokens.textPlaceholder, 3.0, false),
+      'textPlaceholder': (ZestTokens.textPlaceholder, 4.5, false),
       'error': (AppColors.v3Error, 4.5, false),
       'success': (AppColors.v3Success, 4.5, false),
       'warning': (AppColors.v3Warning, 4.5, false),

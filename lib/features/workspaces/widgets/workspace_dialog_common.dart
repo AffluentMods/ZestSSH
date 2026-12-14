@@ -599,7 +599,7 @@ class _WorkspaceNameFieldState extends State<WorkspaceNameField> {
             child: ColoredBox(
               color: AppColors.v3Background,
               child: Center(
-                child: TextField(
+                child: Semantics(label: widget.label, child: TextField(
                   controller: widget.controller,
                   focusNode: _focusNode,
                   onChanged: widget.onChanged,
@@ -632,7 +632,7 @@ class _WorkspaceNameFieldState extends State<WorkspaceNameField> {
                     focusedErrorBorder: InputBorder.none,
                     counterText: '',
                   ),
-                ),
+                )),
               ),
             ),
           ),

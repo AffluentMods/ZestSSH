@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 
 /// A2 - the shared "list + slide-in editor" split view used by Networks, Keys,
 /// Port Forwarding and Automation.
@@ -114,6 +115,8 @@ class _ListEditorSplitState extends State<ListEditorSplit> {
                       .clamp(_minFraction, _maxFraction);
                 }),
                 onEnd: () => setState(() => _dragging = false),
+                // A double click: the share it opened with.
+                onReset: () => setState(() => _fraction = widget.initialListFraction),
               ),
               Expanded(
                 child: AnimatedSwitcher(
@@ -154,61 +157,31 @@ class _ListEditorSplitState extends State<ListEditorSplit> {
   }
 }
 
-/// The draggable divider between the list and the editor. Manages its own
-/// hover/active highlight and reports horizontal drag deltas to the parent.
-class _ResizeHandle extends StatefulWidget {
+/// The draggable divider between the list and the editor: the app's split
+/// handle (5.5.4), its hairline at rest. Reports horizontal drag deltas to
+/// the parent.
+class _ResizeHandle extends StatelessWidget {
   const _ResizeHandle({
     required this.onStart,
     required this.onUpdate,
     required this.onEnd,
+    required this.onReset,
   });
 
   final VoidCallback onStart;
   final ValueChanged<double> onUpdate;
   final VoidCallback onEnd;
+  final VoidCallback onReset;
 
   @override
-  State<_ResizeHandle> createState() => _ResizeHandleState();
-}
-
-class _ResizeHandleState extends State<_ResizeHandle> {
-  bool _hover = false;
-  bool _active = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final highlight = _hover || _active;
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeLeftRight,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: (_) {
-          setState(() => _active = true);
-          widget.onStart();
-        },
-        onHorizontalDragUpdate: (d) => widget.onUpdate(d.delta.dx),
-        onHorizontalDragEnd: (_) {
-          setState(() => _active = false);
-          widget.onEnd();
-        },
-        child: SizedBox(
-          width: 12,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: highlight ? 3 : 1,
-              decoration: BoxDecoration(
-                color: highlight
-                    ? AppColors.v3AccentPrimary
-                    : AppColors.v3BorderSubtle,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ZestSplitHandle(
+        key: const ValueKey('list-editor-resize'),
+        axis: Axis.horizontal,
+        thickness: 12,
+        restLine: AppColors.v3BorderSubtle,
+        onDragStart: (_) => onStart(),
+        onDragUpdate: (d) => onUpdate(d.delta.dx),
+        onDragEnd: onEnd,
+        onReset: onReset,
+      );
 }

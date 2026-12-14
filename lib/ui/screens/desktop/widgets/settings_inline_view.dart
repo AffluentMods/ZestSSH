@@ -8,6 +8,7 @@ import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouc
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart' show moshSystemClientOffered;
 import 'package:zestssh/services/windows_graphics.dart' show SoftwareGraphicsSwitch;
 import 'package:zestssh/ui/widgets/crash_reports_view.dart' show KeepDumpsSwitch, openCrashReports;
+import 'package:zestssh/ui/widgets/zest_close_button.dart';
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/zest_a11y.dart';
@@ -847,18 +848,32 @@ class _SettingsInlineViewState extends ConsumerState<SettingsInlineView> {
                     children: [
                       SizedBox(width: navWidth, child: nav),
                       VerticalDivider(width: 1, thickness: 1, color: AppColors.v3BorderSubtle),
-                      Expanded(child: pane),
+                      Expanded(
+                        child: dock != SettingsDock.none
+                            // A sub-editor's own header has the way back and
+                            // its title; the cross stands at its end.
+                            ? pane
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _PaneHeader(
+                                    title: _searchQuery.trim().length >= 2 ? null : _sectionLabel(l10n, _section),
+                                  ),
+                                  Expanded(child: pane),
+                                ],
+                              ),
+                      ),
                     ],
                   );
                 },
               ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: IconButton(
+              // The one way out, at the end of the pane's header (5.5.4: a
+              // bare cross floated over the cards as they scrolled under it).
+              PositionedDirectional(
+                top: (_kPaneHeaderHeight - ZestCloseButton.size) / 2,
+                end: 10,
+                child: ZestCloseButton(
                   key: const ValueKey('settings-popup-close'),
-                  icon: Icon(LucideIcons.x, size: 20, color: AppColors.v3TextSecondary),
-                  tooltip: l10n.close,
                   onPressed: _closePopup,
                 ),
             ),
@@ -969,7 +984,7 @@ class _SettingsNav extends ConsumerWidget {
   Widget _searchField(AppLocalizations l10n) {
     return SizedBox(
       height: 34,
-      child: TextField(
+      child: Semantics(label: l10n.settingsSearchLabel, child: TextField(
         key: const ValueKey('settings-search'),
         controller: searchController,
         focusNode: searchFocus,
@@ -979,7 +994,7 @@ class _SettingsNav extends ConsumerWidget {
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           hintText: l10n.settingsSearchHint,
-          hintStyle: TextStyle(color: AppColors.v3TextSecondary.withValues(alpha: 0.6), fontSize: 13),
+          hintStyle: TextStyle(color: ZestTokens.textPlaceholder, fontSize: 13),
           prefixIcon: Icon(LucideIcons.search, size: 16, color: AppColors.v3TextSecondary),
           prefixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 0),
           suffixIcon: searchQuery.isNotEmpty
@@ -1005,7 +1020,7 @@ class _SettingsNav extends ConsumerWidget {
           focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: AppColors.v3AccentPrimary)),
         ),
-      ),
+      )),
     );
   }
 }
@@ -1151,6 +1166,49 @@ class _SettingsNavItem extends StatelessWidget {
 /// The chrome around a sub-editor shown in the pop-up's pane: a header (a way
 /// back to the section, then the title) over the editor's body. The pop-up's
 /// own cross stands at the header's right end, which is left free for it.
+/// The height of the pane's header, the docked editors' and the pages' alike.
+const double _kPaneHeaderHeight = 48;
+
+/// The pages' header over the pane (5.5.4): it stays while the page scrolls
+/// under it, says where the person is (Settings, then the page), and keeps
+/// its end free for the pop-up's close button.
+class _PaneHeader extends StatelessWidget {
+  const _PaneHeader({required this.title});
+
+  /// The page; null while search results take the pane.
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final muted = TextStyle(color: AppColors.v3TextTertiary, fontSize: 12.5);
+    return Container(
+      key: const ValueKey('settings-pane-header'),
+      height: _kPaneHeaderHeight,
+      padding: const EdgeInsetsDirectional.fromSTEB(32, 0, 56, 0),
+      decoration: BoxDecoration(
+        color: AppColors.v3Background,
+        border: Border(bottom: BorderSide(color: AppColors.v3BorderSubtle)),
+      ),
+      alignment: AlignmentDirectional.centerStart,
+      child: Text.rich(
+        TextSpan(children: [
+          TextSpan(text: l10n.settingsTitle, style: muted),
+          if (title != null) ...[
+            TextSpan(text: '  /  ', style: muted),
+            TextSpan(
+              text: title,
+              style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
 class _DockedEditorPanel extends StatelessWidget {
   const _DockedEditorPanel({
     required this.title,
@@ -1171,7 +1229,7 @@ class _DockedEditorPanel extends StatelessWidget {
         children: [
           // ── Header bar ──────────────────────────────────────────
           Container(
-            height: 48,
+            height: _kPaneHeaderHeight,
             padding: const EdgeInsets.fromLTRB(8, 0, 52, 0),
             decoration: BoxDecoration(
               border: Border(
@@ -1780,8 +1838,8 @@ class _ContentArea extends ConsumerWidget {
 
   /// The scrollable content shell: the pane's width, capped so that on a
   /// wide pane a _SettingRow's label and control stay within easy reading
-  /// distance (780 for the rows, as the mockup draws them). The right padding
-  /// keeps the rows clear of the pop-up's cross.
+  /// distance (780 for the rows, as the mockup draws them). (The pop-up's
+  /// cross stands in the pane's header above, since 5.5.4.)
   Widget _shell({required Widget child}) {
     return ZestScrollFade(
       child: Scrollbar(
@@ -1793,7 +1851,7 @@ class _ContentArea extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 860),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 18, 48, 40),
+              padding: const EdgeInsets.fromLTRB(32, 18, 32, 40),
               child: child,
             ),
           ),

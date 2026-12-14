@@ -552,13 +552,13 @@ class _CrateAuthorityEditorState extends ConsumerState<CrateAuthorityEditor> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: TextField(
+                  child: Semantics(label: l10n.certNamesHint, child: TextField(
                     key: ValueKey('cert-names-$id'),
                     controller: _field(id, authority),
                     enabled: !_busy,
                     style: const TextStyle(fontSize: 12.5, fontFamily: 'JetBrainsMono'),
                     decoration: InputDecoration(isDense: true, hintText: l10n.certNamesHint),
-                  ),
+                  )),
                 ),
               ],
             ),

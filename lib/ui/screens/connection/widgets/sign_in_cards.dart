@@ -148,7 +148,8 @@ class _CardAction extends StatelessWidget {
       onPressed: onPressed,
       style: TextButton.styleFrom(
         foregroundColor: ZestTokens.textSecondary,
-        minimumSize: Size(0, phone ? 40 : 28),
+        // A phone's least target, 44 (it was 40).
+        minimumSize: Size(0, phone ? 44 : 28),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         // The app's own type (a style of its own here would leave the
@@ -195,7 +196,7 @@ class SignInKeyUserLine extends StatelessWidget {
           onPressed: onUse,
           style: TextButton.styleFrom(
             foregroundColor: ZestTokens.brandInk,
-            minimumSize: Size(0, phone ? 40 : 24),
+            minimumSize: Size(0, phone ? 44 : 24),
             padding: const EdgeInsets.symmetric(horizontal: 4),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(

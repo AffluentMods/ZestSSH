@@ -298,7 +298,7 @@ class PhoneSearchField extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: color),
         );
-    return TextField(
+    return Semantics(label: hintText, child: TextField(
       controller: controller,
       onChanged: onChanged,
       textInputAction: TextInputAction.search,
@@ -329,6 +329,6 @@ class PhoneSearchField extends StatelessWidget {
         border: edge(AppColors.v3BorderSubtle),
         focusedBorder: edge(AppColors.brandOrange),
       ),
-    );
+    ));
   }
 }

@@ -18,6 +18,9 @@
 ///
 /// Prefix filters restrict the search and are stripped from the query:
 ///   `>` → Actions only   `#` → Snippets only   `@` → Hosts only
+///   `!` → Scripts only (Squeezed)
+/// Each is a chip under the search field as well (5.5.4), so they are found
+/// without being known.
 library;
 
 import 'dart:async';
@@ -64,6 +67,7 @@ import 'package:zestssh/ui/widgets/match_marks.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/fuzzy_search.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
 /// The most rows a section holds for what is typed, where all three are
 /// listed: each of them is in sight (a long list of hosts pushed the actions
@@ -246,6 +250,47 @@ class _Row {
   bool get isHost => kind == _RowKind.host || kind == _RowKind.recent;
 }
 
+// ── The app's providers, after the palette ──────────────────────
+
+/// The app's providers for what a choice goes on doing once the palette has
+/// closed (a question asked, then the host opened): the palette's own `ref`
+/// is gone with it ("Cannot use ref after the widget was disposed", found in
+/// the 5.5.3 review). Made from the root navigator's context, which stays.
+/// Only for reading and changing providers: listening is a widget's, in its
+/// build.
+class _AppRef implements WidgetRef {
+  _AppRef(this.context) : _container = ProviderScope.containerOf(context, listen: false);
+
+  @override
+  final BuildContext context;
+  final ProviderContainer _container;
+
+  @override
+  T read<T>(ProviderListenable<T> provider) => _container.read(provider);
+
+  @override
+  T watch<T>(ProviderListenable<T> provider) => _container.read(provider);
+
+  @override
+  bool exists(ProviderBase<Object?> provider) => _container.exists(provider);
+
+  @override
+  T refresh<T>(Refreshable<T> provider) => _container.refresh(provider);
+
+  @override
+  void invalidate(ProviderOrFamily provider) => _container.invalidate(provider);
+
+  @override
+  void listen<T>(ProviderListenable<T> provider, void Function(T? previous, T next) listener,
+          {void Function(Object error, StackTrace stackTrace)? onError}) =>
+      throw UnsupportedError('listen belongs in a widget\'s build');
+
+  @override
+  ProviderSubscription<T> listenManual<T>(ProviderListenable<T> provider, void Function(T? previous, T next) listener,
+          {void Function(Object error, StackTrace stackTrace)? onError, bool fireImmediately = false}) =>
+      _container.listen(provider, listener, onError: onError, fireImmediately: fireImmediately);
+}
+
 // ── Dialog widget (used inside showDialog) ──────────────────────
 
 class _CommandPaletteDialog extends ConsumerStatefulWidget {
@@ -304,6 +349,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   int _selectedIndex = 0;
   late final AnimationController _animController;
   late final Animation<double> _fadeAnim;
+  // It grows into place from a little smaller as it fades in (5.5.4: a flat
+  // fade read as a flicker).
+  late final Animation<double> _scaleAnim;
 
   @override
   void initState() {
@@ -319,6 +367,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       parent: _animController,
       curve: Curves.easeOut,
     );
+    _scaleAnim = Tween<double>(begin: 0.96, end: 1).animate(_fadeAnim);
     _animController.forward();
   }
 
@@ -330,6 +379,16 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     // Reduced motion: the palette appears at once and the list jumps.
     _animationsOff = MediaQuery.disableAnimationsOf(context);
     if (_animationsOff) _animController.value = 1;
+    // The height the person dragged it to for this window size, read once
+    // here: build only reads state (5.5.4).
+    if (!_heightLoaded) {
+      _heightLoaded = true;
+      try {
+        _userHeight = ref.read(sharedPreferencesProvider).getDouble(_heightKey(MediaQuery.sizeOf(context).height));
+      } catch (_) {
+        // No preferences in this scope (tests): the default.
+      }
+    }
   }
 
   @override
@@ -424,8 +483,10 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       split(host);
       return;
     }
-    // The palette is already popped: the app's navigator asks what it asks.
-    unawaited(openHostInSplit(Navigator.of(context, rootNavigator: true).context, ref, host.connection));
+    // The palette is already popped: the app's navigator asks what it asks,
+    // and the app's providers are read after the answer.
+    final root = Navigator.of(context, rootNavigator: true).context;
+    unawaited(openHostInSplit(root, _AppRef(root), host.connection));
   }
 
   /// The hosts of a group, broadcast to (Broadcast to hosts, with them
@@ -436,7 +497,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
       broadcast(ids);
       return;
     }
-    unawaited(broadcastToHostsFlow(Navigator.of(context, rootNavigator: true).context, ref, preselected: ids));
+    final root = Navigator.of(context, rootNavigator: true).context;
+    unawaited(broadcastToHostsFlow(root, _AppRef(root), preselected: ids));
   }
 
   List<_Row> _buildSnippets(List<Snippet> snippets) {
@@ -686,8 +748,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     // The palette is already popped: the shared path takes the root
     // navigator's context for its dialogs. A list of the host's own is read
     // on the session it types into.
-    await runSnippetIn(Navigator.of(context, rootNavigator: true).context, ref, snippet, terminal,
-        listOptions: listOptionsFrom(session));
+    final root = Navigator.of(context, rootNavigator: true).context;
+    await runSnippetIn(root, _AppRef(root), snippet, terminal, listOptions: listOptionsFrom(session));
   }
 
   // ── Script execution ────────────────────────────────────────────
@@ -795,7 +857,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     void move(int delta) {
       if (filtered.isEmpty) return;
       setState(() {
-        _selectedIndex = (_selectedIndex + delta) % filtered.length;
+        _selectedIndex = (_inHand(filtered.length) + delta) % filtered.length;
         if (_selectedIndex < 0) _selectedIndex += filtered.length;
       });
       _ensureSelectedVisible();
@@ -846,8 +908,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
-      if (filtered.isNotEmpty && _selectedIndex < filtered.length) {
-        final row = filtered[_selectedIndex];
+      if (filtered.isNotEmpty) {
+        final row = filtered[_inHand(filtered.length)];
         if (!_splitHeld) {
           _select(row);
         } else if (row.onSplit != null) {
@@ -878,6 +940,23 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   }
 
   void _dismiss() => Navigator.of(context).pop();
+
+  /// The row in hand among [count] rows: the one chosen, or the last where the
+  /// list got shorter under it. Worked out, never written back in build, so a
+  /// list that grows again has the same row in hand.
+  int _inHand(int count) => count == 0 ? 0 : math.min(_selectedIndex, count - 1);
+
+  /// The filter [sign] put in front of what is typed (a scope chip), or taken
+  /// off where it is the one already there.
+  void _scope(String sign) {
+    final text = _controller.text;
+    final (mode, _) = _parsePrefix(text);
+    final rest = mode == null ? text.trimLeft() : text.substring(1).trimLeft();
+    final next = text.startsWith(sign) ? rest : '$sign$rest';
+    _controller.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
+    setState(() => _selectedIndex = 0);
+    _focusNode.requestFocus();
+  }
 
   void _select(_Row row) {
     if (row.keepsOpen) return row.onSelect();
@@ -978,16 +1057,17 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
     final l10n = AppLocalizations.of(context)!;
     final rawText = _controller.text;
     final filtered = _computeRows(rawText, l10n);
-    if (_selectedIndex >= filtered.length) {
-      _selectedIndex = filtered.isEmpty ? 0 : filtered.length - 1;
-    }
-    final selected = filtered.isEmpty ? null : filtered[_selectedIndex];
+    final inHand = _inHand(filtered.length);
+    final selected = filtered.isEmpty ? null : filtered[inHand];
 
     // The count / no-results copy reflect what the user has TYPED.
     final (_, strippedQuery) = _parsePrefix(rawText);
     final queryActive = rawText.isNotEmpty;
 
-    return FadeTransition(
+    final squeezed = ref.watch(isProProvider);
+    return ScaleTransition(
+      scale: _scaleAnim,
+      child: FadeTransition(
       opacity: _fadeAnim,
       // Focus (not KeyboardListener) so we can RETURN handled and stop Tab from
       // escaping the palette into the shell's focus traversal.
@@ -1018,7 +1098,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
               ),
             ],
           ),
-          child: Column(
+          child: Stack(
+            children: [
+          Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               // ── Search field ─────────────────────────────────
@@ -1076,6 +1158,13 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
                 ),
               ),
 
+              // ── Scopes: the prefixes as chips (5.5.4) ─────────
+              _ScopeChips(
+                active: rawText.isEmpty ? null : rawText[0],
+                scripts: squeezed,
+                onScope: _scope,
+              ),
+
               // ── Results ──────────────────────────────────────
               if (filtered.isEmpty)
                 Padding(
@@ -1092,39 +1181,29 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
                   ),
                 )
               else
-                Flexible(child: _buildGroupedList(filtered, strippedQuery)),
+                Flexible(child: _buildGroupedList(filtered, strippedQuery, inHand)),
 
               // ── Footer: the keys ─────────────────────────────
               _Footer(hostInHand: selected?.isHost ?? false),
-              // Resize handle: drag to change the palette height; the size is
-              // remembered for this window size.
-              MouseRegion(
-                cursor: SystemMouseCursors.resizeUpDown,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (d) => setState(() {
-                    _userHeight =
-                        (_userHeight ?? _paletteHeight(context)) + d.delta.dy;
-                  }),
-                  onVerticalDragEnd: (_) => _persistHeight(),
-                  child: Container(
-                    color: ZestTokens.surfacePanel,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: ZestTokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
+            ],
+          ),
+              // Its bottom edge drags it taller or shorter (5.5.4: a phone
+              // sheet's grab bar under the footer, on a computer); the height
+              // is remembered for this window size.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: isTouchLayout ? 16 : 6,
+                child: _ResizeEdge(
+                  onDrag: (dy) => setState(() => _userHeight = (_userHeight ?? _paletteHeight(context)) + dy),
+                  onEnd: _persistHeight,
                 ),
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -1145,14 +1224,6 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
 
   double _paletteHeight(BuildContext context) {
     final h = MediaQuery.sizeOf(context).height;
-    if (!_heightLoaded) {
-      _heightLoaded = true;
-      try {
-        _userHeight = ref.read(sharedPreferencesProvider).getDouble(_heightKey(h));
-      } catch (_) {
-        // No preferences in this scope (tests): fall back to the default.
-      }
-    }
     return (_userHeight ?? h * 0.6).clamp(_kMinHeight, _heightCap(h));
   }
 
@@ -1171,7 +1242,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
   /// Build the flat result list, inserting a section header whenever the
   /// section changes. Selection indexes only the real rows, so Up/Down move
   /// across section boundaries and skip headings.
-  Widget _buildGroupedList(List<_Row> rows, String query) {
+  Widget _buildGroupedList(List<_Row> rows, String query, int inHand) {
     final l10n = AppLocalizations.of(context)!;
     final timeSlot = _timeSlotWidth(context, rows);
     final scaler = MediaQuery.textScalerOf(context);
@@ -1212,7 +1283,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
         if (header != null) return _SectionHeader(label: header);
         final i = entry.row;
         final row = rows[i];
-        final isSelected = i == _selectedIndex;
+        final isSelected = i == inHand;
         return _PaletteResultTile(
           key: isSelected ? _selectedTileKey : ValueKey('palette-entry-${row.id}'),
           row: row,
@@ -1230,7 +1301,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog>
           },
           onSplit: row.onSplit == null ? null : () => _split(row),
           onHover: () {
-            if (_selectedIndex != i) {
+            if (inHand != i) {
               setState(() => _selectedIndex = i);
             }
           },
@@ -1593,10 +1664,9 @@ class _HintRule extends StatelessWidget {
 }
 
 /// The keys, at the palette's foot: move, what Enter does on the row in
-/// hand, Ctrl+Enter for a host, Esc; then the filters (`>` actions,
-/// `#` snippets, `@` hosts). What has no room in this language and text size
-/// drops: the filters first, then Move, then Ctrl+Enter (the row in hand
-/// says it too); Enter and Esc stay.
+/// hand, Ctrl+Enter for a host, Esc (the filters are the chips under the
+/// search field). What has no room in this language and text size drops:
+/// Move, then Ctrl+Enter (the row in hand says it too); Enter and Esc stay.
 class _Footer extends StatelessWidget {
   const _Footer({required this.hostInHand});
 
@@ -1616,16 +1686,6 @@ class _Footer extends StatelessWidget {
     );
     final split = (keys: paletteSplitKeyLabel(), label: l10n.paletteKeySplit, key: const ValueKey('palette-footer-split'));
     final esc = (keys: shortcutEscLabel(), label: l10n.close, key: const ValueKey('palette-footer-esc'));
-    final sign = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, fontWeight: FontWeight.w700, color: ZestTokens.textFaint);
-    final filter = TextStyle(fontSize: 12, color: ZestTokens.textTertiary);
-    final filters = TextSpan(children: [
-      TextSpan(text: '>', style: sign),
-      TextSpan(text: ' ${l10n.paletteFilterActions}   ', style: filter),
-      TextSpan(text: '#', style: sign),
-      TextSpan(text: ' ${l10n.paletteFilterSnippets}   ', style: filter),
-      TextSpan(text: '@', style: sign),
-      TextSpan(text: ' ${l10n.paletteFilterHosts}', style: filter),
-    ]);
     // A node of its own for a screen reader: the keys, apart from the rows
     // and the count above them.
     return Semantics(
@@ -1651,8 +1711,6 @@ class _Footer extends StatelessWidget {
             used += gap + width(k);
           }
           final keys = [for (final k in [move, enter, if (hostInHand) split, esc]) if (shown.contains(k)) k];
-          final room = box.maxWidth - used - gap;
-          final filtersFit = room >= _spanWidth(context, filters);
           return Row(
             children: [
               for (final (i, k) in keys.indexed) ...[
@@ -1663,23 +1721,146 @@ class _Footer extends StatelessWidget {
                   children: [Kbd(k.keys), const SizedBox(width: 6), Text(k.label, maxLines: 1, style: words)],
                 ),
               ],
-              if (filtersFit) ...[
-                const SizedBox(width: gap),
-                Expanded(
-                  child: Text.rich(
-                    filters,
-                    key: const ValueKey('palette-footer-filters'),
-                    maxLines: 1,
-                    textAlign: TextAlign.end,
-                  ),
-                ),
-              ],
             ],
           );
         }),
       ),
     );
   }
+}
+
+// ── Scope chips ──────────────────────────────────────────────────
+
+/// The filters as chips under the search field (5.5.4): `@` hosts, `>`
+/// actions, `#` snippets and, with Squeezed, `!` scripts (a sign nobody could
+/// find). A chip puts its sign in front of what is typed; the chip of the
+/// sign in use is lit, and takes it off again.
+class _ScopeChips extends StatelessWidget {
+  const _ScopeChips({required this.active, required this.scripts, required this.onScope});
+
+  /// The first character typed: a chip's sign when a filter is in use.
+  final String? active;
+  final bool scripts;
+  final ValueChanged<String> onScope;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final chips = [
+      ('@', l10n.zestPaletteConnections),
+      ('>', l10n.zestPaletteActions),
+      ('#', l10n.zestPaletteSnippets),
+      if (scripts) ('!', l10n.zestPaletteScripts),
+    ];
+    return Container(
+      key: const ValueKey('palette-scopes'),
+      width: double.infinity,
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 14, 6),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: ZestTokens.borderSubtle))),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final (sign, name) in chips)
+            _ScopeChip(sign: sign, name: name, on: active == sign, onTap: () => onScope(sign)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScopeChip extends StatefulWidget {
+  const _ScopeChip({required this.sign, required this.name, required this.on, required this.onTap});
+
+  final String sign;
+  final String name;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  State<_ScopeChip> createState() => _ScopeChipState();
+}
+
+class _ScopeChipState extends State<_ScopeChip> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.on;
+    final ink = on ? ZestTokens.brandInk : ZestTokens.textSecondary;
+    return Semantics(
+      button: true,
+      selected: on,
+      label: '${widget.sign} ${widget.name}',
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          key: ValueKey('palette-scope-${widget.sign}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: isTouchLayout ? 32 : 24),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: on ? ZestTokens.brandFill : (_hover ? ZestTokens.surfaceHover : Colors.transparent),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: on ? ZestTokens.brandBorder : ZestTokens.border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.sign,
+                    style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, fontWeight: FontWeight.w700, color: ink)),
+                const SizedBox(width: 6),
+                Text(widget.name, style: TextStyle(fontSize: 12, color: ink)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The palette's bottom edge, which drags it taller or shorter: no bar of
+/// its own, a line in the accent while the pointer is on it or it is dragged.
+class _ResizeEdge extends StatefulWidget {
+  const _ResizeEdge({required this.onDrag, required this.onEnd});
+
+  final ValueChanged<double> onDrag;
+  final VoidCallback onEnd;
+
+  @override
+  State<_ResizeEdge> createState() => _ResizeEdgeState();
+}
+
+class _ResizeEdgeState extends State<_ResizeEdge> {
+  bool _hover = false;
+  bool _drag = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+        key: const ValueKey('palette-resize'),
+        cursor: SystemMouseCursors.resizeUpDown,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragStart: (_) => setState(() => _drag = true),
+          onVerticalDragUpdate: (d) => widget.onDrag(d.delta.dy),
+          onVerticalDragEnd: (_) {
+            setState(() => _drag = false);
+            widget.onEnd();
+          },
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(height: 2, color: _hover || _drag ? ZestTokens.brandBorder : Colors.transparent),
+          ),
+        ),
+      );
 }
 
 // ── Helpers ──────────────────────────────────────────────────────

@@ -1230,7 +1230,8 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
               visualDensity: VisualDensity.compact,
               foregroundColor: WidgetStateProperty.resolveWith((states) {
                 if (states.contains(WidgetState.selected)) {
-                  return Colors.white;
+                  // Dark on the orange (white on it was 2.61:1).
+                  return AppColors.onBrand(AppColors.orange);
                 }
                 return AppColors.onSurfaceDim;
               }),

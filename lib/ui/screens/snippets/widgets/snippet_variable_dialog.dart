@@ -535,12 +535,14 @@ class _SequentialPickerState extends State<_SequentialPicker> {
               borderSide: BorderSide(color: AppColors.divider),
             ),
             filled: true,
-            fillColor: const Color(0xFF1E1E1E),
+            // The theme's code well (5.5.4; a fixed near-black one stayed
+            // dark in Daylight).
+            fillColor: ZestTokens.surfaceSunken,
           ),
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'JetBrainsMono',
             fontSize: 14,
-            color: Color(0xFFD4D4D4),
+            color: ZestTokens.textPrimary,
           ),
           onChanged: (_) => setState(() {}),
           onFieldSubmitted: (_) {
@@ -710,12 +712,14 @@ class _SequentialPickerState extends State<_SequentialPicker> {
               borderSide: BorderSide(color: AppColors.divider),
             ),
             filled: true,
-            fillColor: const Color(0xFF1E1E1E),
+            // The theme's code well (5.5.4; a fixed near-black one stayed
+            // dark in Daylight).
+            fillColor: ZestTokens.surfaceSunken,
           ),
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'JetBrainsMono',
             fontSize: 14,
-            color: Color(0xFFD4D4D4),
+            color: ZestTokens.textPrimary,
           ),
           onChanged: (_) => setState(() {}),
           onFieldSubmitted: (_) {

@@ -24,6 +24,7 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/utils/number_text.dart';
 
 /// The Inspector's Session tab (3.0): the FOCUSED session's host and
@@ -636,12 +637,16 @@ class _HoverIconButtonState extends State<_HoverIconButton> {
 
   @override
   Widget build(BuildContext context) {
-    Widget btn = MouseRegion(
-      onEnter: (_) => setState(() => _hovering = true),
-      onExit: (_) => setState(() => _hovering = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+    // The app's pressable (5.5.4): reached with Tab, pressed with Enter or
+    // Space and said as a button by its tooltip (it was a GestureDetector a
+    // keyboard could not reach). 24 square at least, so the row keeps its
+    // height.
+    Widget btn = ZestPressable(
         onTap: widget.onTap,
+        onHover: (h) => setState(() => _hovering = h),
+        semanticLabel: widget.tooltip,
+        minSize: 24,
+        borderRadius: 4,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
           padding: const EdgeInsets.all(4),
@@ -657,7 +662,6 @@ class _HoverIconButtonState extends State<_HoverIconButton> {
             color: _hovering ? AppColors.v3TextPrimary : AppColors.v3TextSecondary,
           ),
         ),
-      ),
     );
     if (widget.tooltip != null) {
       btn = Tooltip(message: widget.tooltip!, child: btn);

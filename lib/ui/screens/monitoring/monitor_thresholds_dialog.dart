@@ -1146,7 +1146,7 @@ class _ReasonFieldState extends State<_ReasonField> {
             final text = _ctrl.text.trim();
             if (text != widget.initial) widget.onChanged(text);
           },
-          child: TextField(
+          child: Semantics(label: l10n.zestThresholdOverrideReasonHint, child: TextField(
             key: const ValueKey('thresholds-why'),
             controller: _ctrl,
             onSubmitted: (v) => widget.onChanged(v.trim()),
@@ -1178,7 +1178,7 @@ class _ReasonFieldState extends State<_ReasonField> {
                     color: AppColors.v3AccentPrimary.withValues(alpha: 0.6)),
               ),
             ),
-          ),
+          )),
         ),
       ],
     );

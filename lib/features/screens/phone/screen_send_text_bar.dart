@@ -85,7 +85,7 @@ class _ScreenSendTextBarState extends State<ScreenSendTextBar> {
         child: Row(
           children: [
             Expanded(
-              child: TextField(
+              child: Semantics(label: l10n.screenSendTextHint, child: TextField(
                 key: const ValueKey('screen-send-text-field'),
                 controller: _text,
                 enabled: enabled,
@@ -103,7 +103,7 @@ class _ScreenSendTextBarState extends State<ScreenSendTextBar> {
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 ),
-              ),
+              )),
             ),
             const SizedBox(width: 4),
             IconButton(

@@ -50,10 +50,10 @@ int main() {
   using d3d11_driver_threads::Mode;
   using d3d11_driver_threads::ResolveStartupMode;
 
-  Check(FlagsFor(0x20, 0x1002, Cards::amd) == (0x20 | kNoThreads), "an AMD card: the flag added, the rest kept");
-  Check(FlagsFor(0x20, 0x10de, Cards::amd) == 0x20, "an NVIDIA card: as asked");
-  Check(FlagsFor(0x20, 0x8086, Cards::amd) == 0x20, "an Intel card: as asked");
-  Check(FlagsFor(0, 0, Cards::amd) == 0, "a card not told (WARP): as asked");
+  Check(FlagsFor(0x20, 0x1002, Cards::amdAndIntel) == (0x20 | kNoThreads), "an AMD card: the flag added, the rest kept");
+  Check(FlagsFor(0x20, 0x8086, Cards::amdAndIntel) == (0x20 | kNoThreads), "an Intel card: the flag added, the rest kept");
+  Check(FlagsFor(0x20, 0x10de, Cards::amdAndIntel) == 0x20, "an NVIDIA card: as asked");
+  Check(FlagsFor(0, 0, Cards::amdAndIntel) == 0, "a card not told (WARP): as asked");
   Check(FlagsFor(0, 0x10de, Cards::all) == kNoThreads, "Cards::all: every card");
 
   // Startup mode resolution and external recovery (--hardware-graphics deletes marker).
@@ -95,17 +95,17 @@ int main() {
   Check(before >= 0 && (before & kNoThreads) == 0, "before: a WARP device as asked");
 
   d3d11_driver_threads::ResetStatsForTest();
-  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amd, Mode::hardware), "installed in the engine");
+  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amdAndIntel, Mode::hardware), "installed in the engine");
   const long long warp_amd_only = make(D3D_DRIVER_TYPE_WARP);
-  Check(warp_amd_only >= 0 && (warp_amd_only & kNoThreads) == 0, "Cards::amd: a WARP device as asked");
+  Check(warp_amd_only >= 0 && (warp_amd_only & kNoThreads) == 0, "Cards::amdAndIntel: a WARP device as asked");
   const int count_before_fail = d3d11_driver_threads::DevicesMade();
   Check(make_failing() == 0 && d3d11_driver_threads::DevicesMade() == count_before_fail,
         "failed device creation is not counted");
   const long long hardware = make(D3D_DRIVER_TYPE_HARDWARE);
   std::printf("note: the hardware device's flags here: %lld\n", hardware);
-  Check(hardware == -1 || (hardware & kNoThreads) == 0, "Cards::amd: a hardware device on a card not AMD's as asked");
+  Check(hardware == -1 || (hardware & kNoThreads) == 0, "Cards::amdAndIntel: a hardware device on an NVIDIA card as asked");
   Check(d3d11_driver_threads::DevicesMade() >= 1 && d3d11_driver_threads::DevicesChanged() == 0,
-        "Cards::amd: devices made through the wrapper, none changed");
+        "Cards::amdAndIntel: devices made through the wrapper, none changed");
 
   // Cards::all in hardware mode: verify actual GetCreationFlags() and summary line on succeeded WARP device.
   d3d11_driver_threads::ResetStatsForTest();
@@ -123,7 +123,7 @@ int main() {
 
   // Software mode (WARP fallback): rewrites explicit hardware adapter calls to D3D_DRIVER_TYPE_WARP with null adapter.
   d3d11_driver_threads::ResetStatsForTest();
-  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amd, Mode::software),
+  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amdAndIntel, Mode::software),
         "installed in software (WARP) mode");
   unsigned explicit_vendor = 0;
   const long long sw_flags = make_explicit(&explicit_vendor);
@@ -141,7 +141,7 @@ int main() {
 
   // Switching back to hardware mode restores normal hardware creation.
   d3d11_driver_threads::ResetStatsForTest();
-  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amd, Mode::hardware),
+  Check(d3d11_driver_threads::Install(L"engine.dll", Cards::amdAndIntel, Mode::hardware),
         "switched back to hardware mode");
   unsigned hw_vendor = 0;
   const long long hw_flags = make_explicit(&hw_vendor);

@@ -1871,7 +1871,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                 if (isEnabled) ...[
                   const SizedBox(height: 8),
                   Text(
-                    l10n.terminalSessionsHeader,
+                    l10n.terminalSessionsHeader.toUpperCase(),
+                    semanticsLabel: l10n.terminalSessionsHeader,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -2743,7 +2744,8 @@ class _TerminalActionSheet extends StatelessWidget {
           child: Semantics(
             header: true,
             child: Text(
-              text,
+              text.toUpperCase(),
+              semanticsLabel: text,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,

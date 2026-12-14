@@ -1147,7 +1147,7 @@ class _EmailChips extends ConsumerWidget {
                   const SingleActivator(LogicalKeyboardKey.enter): () => onSubmit?.call(),
                   const SingleActivator(LogicalKeyboardKey.numpadEnter): () => onSubmit?.call(),
                 },
-                child: TextField(
+                child: Semantics(label: l10n.inviteEmailsHint, child: TextField(
                   controller: controller,
                   enabled: enabled,
                   autofocus: true,
@@ -1169,7 +1169,7 @@ class _EmailChips extends ConsumerWidget {
                     hintStyle: TextStyle(fontSize: 13, color: ZestTokens.textPlaceholder),
                   ),
                   onSubmitted: onSubmit == null ? null : (_) => onSubmit!(),
-                ),
+                )),
               ),
             ),
           ),

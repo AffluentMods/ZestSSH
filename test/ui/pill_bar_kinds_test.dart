@@ -8,7 +8,9 @@ import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/sync_health_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/providers/work_tabs_provider.dart';
+import 'package:zestssh/features/notifications/widgets/notification_bell.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/pill_bar.dart';
+import 'package:zestssh/ui/screens/desktop/widgets/tree_selector.dart';
 import 'package:zestssh/ui/widgets/hit_area.dart';
 
 SessionState _state(String label, {SessionStatus status = SessionStatus.connected}) => SessionState(
@@ -40,6 +42,8 @@ void main() {
     ({int files, int unsaved, bool front})? editorTab,
     VoidCallback? onEditorTab,
     VoidCallback? onEditorClose,
+    String t3Label = 'db-01',
+    int t3Size = 2,
   }) async {
     tester.view.physicalSize = const Size(1800, 400);
     tester.view.devicePixelRatio = 1;
@@ -64,11 +68,11 @@ void main() {
               sessions: [
                 MapEntry('t1', _state('web-01')),
                 MapEntry('t2', _state('Design PC')),
-                MapEntry('t3', _state('db-01', status: SessionStatus.connecting)),
+                MapEntry('t3', _state(t3Label, status: SessionStatus.connecting)),
                 MapEntry('t4', _state('backups')),
                 MapEntry('t5', _state('api-01')),
               ],
-              tabGroupSizes: const {'t3': 2},
+              tabGroupSizes: {'t3': t3Size},
               editorTab: editorTab,
               onEditorTab: onEditorTab,
               onEditorClose: onEditorClose,
@@ -119,6 +123,36 @@ void main() {
     expect(said('t3'), contains(l10n.a11yTabSplit(2)));
     expect(said('t4'), contains(l10n.pillSftp));
     semantics.dispose();
+  });
+
+  // One height and one corner across the title bar (5.5.4: tabs 36 with 6,
+  // Hosts 32 with 16, the icon buttons 28 with 6, the space 36, the bell 28).
+  testWidgets('the title bar: its controls 32 high with 8 corners, its tabs 34', (tester) async {
+    await pump(tester);
+    Size around(Finder words) =>
+        tester.getSize(find.ancestor(of: words, matching: find.byType(AnimatedContainer)).first);
+    expect(around(find.text(l10n.pillHosts)).height, 32, reason: 'Hosts');
+    expect(around(find.text(l10n.commonSearch)).height, 32, reason: 'Search');
+    expect(tester.getSize(find.byType(TreeSelector)).height, 32, reason: 'the space');
+    expect(tester.getSize(find.byType(NotificationBell)).height, 32, reason: 'the bell');
+    expect(tester.getSize(tab('t1')).height, 34, reason: 'a tab');
+    final hosts = tester.widget<AnimatedContainer>(
+        find.ancestor(of: find.text(l10n.pillHosts), matching: find.byType(AnimatedContainer)).first);
+    expect((hosts.decoration! as BoxDecoration).borderRadius, BorderRadius.circular(8));
+  });
+
+  // The count beside a split's name only where the name does not say it
+  // (5.5.4: "web-01 +3" had a "4" beside it).
+  testWidgets("a split's count where its name does not say it already", (tester) async {
+    const count = ValueKey('tab-split-count-t3');
+    await pump(tester, t3Label: 'db-01 +3', t3Size: 4);
+    expect(find.byKey(count), findsNothing, reason: '"+3" says it');
+    await pump(tester, t3Label: 'db-01, db-02');
+    expect(find.byKey(count), findsNothing, reason: 'two named');
+    await pump(tester, t3Label: 'Release');
+    expect(find.byKey(count), findsOneWidget, reason: 'a name its person gave says no count');
+    expect(splitCountInName('web-01 +1', 2), isTrue);
+    expect(splitCountInName('web-01 +2', 4), isFalse, reason: 'a "+2" that is not this count');
   });
 
   testWidgets("a remote screen's tab is its own colour, apart from a terminal's", (tester) async {
@@ -224,8 +258,9 @@ void main() {
     final r = tester.getRect(find.byKey(const ValueKey('tab-editor-close')));
     await tester.tapAt(Offset(r.left - 5.5, r.center.dy));
     expect(editorClosed, 1);
-    expect(tester.getSize(find.byKey(const ValueKey('tab-editor'))).height, 36);
-    expect(tester.getSize(tab('t1')).height, 36);
+    // 34 high, a step above the bar's 32 controls (5.5.4: 36).
+    expect(tester.getSize(find.byKey(const ValueKey('tab-editor'))).height, 34);
+    expect(tester.getSize(tab('t1')).height, 34);
   });
 
   testWidgets("a tab's kind is its session's: a tab's id is not its session's (a remote screen's tab showed a "

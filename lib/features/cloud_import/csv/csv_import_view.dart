@@ -505,7 +505,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
           Text(l10n.pasteListHelp,
               key: const ValueKey('csv-help'), style: TextStyle(fontSize: 12.5, height: 1.5, color: ZestTokens.textSecondary)),
           const SizedBox(height: 12),
-          TextField(
+          Semantics(label: l10n.pasteListHint, child: TextField(
             key: const ValueKey('paste-list-field'),
             controller: _pasted,
             onChanged: (_) => setState(() {}),
@@ -514,7 +514,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
             keyboardType: TextInputType.multiline,
             style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12.5, height: 1.5, color: ZestTokens.textPrimary),
             decoration: InputDecoration(hintText: l10n.pasteListHint),
-          ),
+          )),
           if (_problem case final problem?) ...[
             const SizedBox(height: 12),
             _Problem(message: problem, detail: _problemDetail),

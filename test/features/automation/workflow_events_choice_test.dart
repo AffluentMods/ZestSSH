@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/automation/pages/automation_workflows_view.dart';
 import 'package:zestssh/features/automation/state/workflow_edit_controller.dart';
@@ -18,6 +19,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/workflow_provider.dart';
 import 'package:zestssh/services/automation_service.dart';
+import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/automation/workflow_editor_screen.dart';
 import 'package:zestssh/ui/screens/automation/workflow_list_screen.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -287,6 +289,24 @@ void main() {
       await settle(tester);
       expect(await kept(tester, 'wf-backup'), isEmpty);
       expect(find.text(en.workflowListManual), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets("a step's On failure choice: the picked one's words read on the orange", (tester) async {
+      // White on the brand orange was 2.61:1.
+      await seed(tester, [flow('wf-backup', 'Nightly backup')], size: _phone);
+      final workflow = container.read(workflowsProvider).single;
+      await pump(tester, Scaffold(body: WorkflowEditorScreen(workflow: workflow, embedded: true, onClose: (_) {})));
+      await tester.tap(find.byTooltip(en.edit).first);
+      await settle(tester);
+      final choice = find.byType(SegmentedButton<StepFailureAction>);
+      await tester.ensureVisible(choice);
+      final style = tester.widget<SegmentedButton<StepFailureAction>>(choice).style!;
+      final picked = {WidgetState.selected};
+      final ink = style.foregroundColor!.resolve(picked)!;
+      final fill = style.backgroundColor!.resolve(picked)!;
+      expect(fill, AppColors.orange);
+      expect(ZestColors.contrast(ink, fill), greaterThanOrEqualTo(4.5), reason: '$ink on $fill');
       await finish(tester);
     });
 

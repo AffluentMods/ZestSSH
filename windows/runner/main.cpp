@@ -180,12 +180,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // (an access violation in rx::StateManager11::updateState). Every window of
   // the app's own (packages/desktop_multi_window) is set the same.
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
-  // On an AMD card the engine's Direct3D 11 devices are made without the
-  // driver's worker threads (d3d11_driver_threads.h), or in opt-in software
-  // mode (WARP) when resolved above: before the first engine, so every device
-  // is covered.
+  // On AMD and Intel cards the engine's Direct3D 11 devices are made without
+  // the driver's worker threads (d3d11_driver_threads.h), or in opt-in
+  // software mode (WARP) when resolved above: before the first engine, so
+  // every device is covered.
   d3d11_driver_threads::Install(L"flutter_windows.dll",
-                                d3d11_driver_threads::Cards::amd,
+                                d3d11_driver_threads::Cards::amdAndIntel,
                                 graphics_mode);
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));

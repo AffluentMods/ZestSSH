@@ -1,10 +1,9 @@
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:xterm/xterm.dart' show TerminalResizeHold;
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/providers/pane_tree_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 
 class PaneTreeView extends ConsumerWidget {
   final PaneNode node;
@@ -205,12 +204,14 @@ class _SplitPaneState extends ConsumerState<_SplitPane> {
           child: ColoredBox(color: AppColors.v3BorderDefault),
         );
 
-        final divider = _PaneDivider(
+        // The app's one split handle (taken out of this divider, 5.5.4).
+        final divider = ZestSplitHandle(
           axis: axis,
           thickness: _dividerThickness,
+          holdTerminals: true,
           onDragUpdate: (details) => _onDragUpdate(details, totalSize),
           onDragEnd: _onDragEnd,
-          onDoubleTap: _evenOut,
+          onReset: _evenOut,
         );
         final at = firstSize + _kLine / 2 - _dividerThickness / 2;
 
@@ -228,99 +229,6 @@ class _SplitPaneState extends ConsumerState<_SplitPane> {
           ],
         );
       },
-    );
-  }
-}
-
-class _PaneDivider extends StatefulWidget {
-  final Axis axis;
-  final double thickness;
-  final void Function(DragUpdateDetails details) onDragUpdate;
-  final VoidCallback? onDragEnd;
-  final VoidCallback? onDoubleTap;
-
-  const _PaneDivider({
-    required this.axis,
-    required this.thickness,
-    required this.onDragUpdate,
-    this.onDragEnd,
-    this.onDoubleTap,
-  });
-
-  @override
-  State<_PaneDivider> createState() => _PaneDividerState();
-}
-
-class _PaneDividerState extends State<_PaneDivider> {
-  bool _isHovered = false;
-
-  /// The terminals keep their rows and columns while the divider is
-  /// dragged, and lay their text out for the new size once it is let go.
-  bool _holding = false;
-
-  void _hold() {
-    if (_holding) return;
-    _holding = true;
-    TerminalResizeHold.hold();
-  }
-
-  void _release() {
-    if (!_holding) return;
-    _holding = false;
-    TerminalResizeHold.release();
-  }
-
-  @override
-  void dispose() {
-    _release();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isHorizontal = widget.axis == Axis.horizontal;
-    final cursor =
-        isHorizontal ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow;
-
-    // At rest the line between the panes shows through (this hit area is
-    // laid over it); on hover it turns the accent and thickens slightly so
-    // the resize affordance is obvious.
-    final lineThickness = _isHovered ? 2.0 : 1.0;
-    final lineColor = _isHovered ? AppColors.brandOrange : Colors.transparent;
-
-    return MouseRegion(
-      cursor: cursor,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        // From where it was pressed: the divider stays under the pointer.
-        // (Counted from where the drag was told apart from a click, it
-        // trails the pointer by what was moved until then.)
-        dragStartBehavior: DragStartBehavior.down,
-        onPanStart: (_) => _hold(),
-        onPanUpdate: widget.onDragUpdate,
-        // (Also how a drag the system takes away ends: one that was
-        // under way ends, one that had not begun moved nothing.)
-        onPanEnd: (_) {
-          _release();
-          widget.onDragEnd?.call();
-        },
-        onPanCancel: _release,
-        onDoubleTap: widget.onDoubleTap,
-        child: SizedBox(
-          width: isHorizontal ? widget.thickness : double.infinity,
-          height: isHorizontal ? double.infinity : widget.thickness,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
-              width: isHorizontal ? lineThickness : double.infinity,
-              height: isHorizontal ? double.infinity : lineThickness,
-              color: lineColor,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

@@ -236,7 +236,7 @@ class _ReasonFieldState extends State<_ReasonField> {
   }
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => Semantics(label: widget.hintText, child: TextField(
         controller: widget.controller,
         focusNode: _focus,
         minLines: 3,
@@ -248,7 +248,7 @@ class _ReasonFieldState extends State<_ReasonField> {
         onSubmitted: widget.onSubmit == null ? null : (_) => widget.onSubmit!(),
         style: TextStyle(fontFamily: 'GeistSans', fontSize: 14, height: 1.45, color: ZestTokens.textPrimary),
         decoration: InputDecoration(hintText: widget.hintText, counterText: '', hintMaxLines: 3),
-      );
+      ));
 }
 
 /// How ZestSSH Cloud stands, while it is in the way: what is going on, its

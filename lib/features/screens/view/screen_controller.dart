@@ -725,7 +725,9 @@ class ScreenController extends ChangeNotifier {
     _taking = true;
     List<ui.Image> images;
     try {
-      images = await Future.wait(frame.tiles.map(_decode));
+      // (One tile failing: the images made of the others are disposed, not
+      // left to hold their GPU memory.)
+      images = await Future.wait(frame.tiles.map(_decode), cleanUp: (ui.Image image) => image.dispose());
     } catch (_) {
       // A tile the device could not make an image of: the next frame, or a
       // refresh, brings the picture again.
@@ -1339,10 +1341,14 @@ class ScreenController extends ChangeNotifier {
     // silences it (unless it handed its part to a window of its own).
     if (_soundPlays && !_closed) ScreenSoundGate.of(session).release(this);
     // No longer among those that see the session. Whether the server stops
-    // is said before a view goes ([pause]), not by its going.
+    // is said before a view goes ([pause]), not by its going; but a view
+    // shown elsewhere ([idle]) says nothing as it pauses, and the place it
+    // stood for may never have come (a tab gone while its picture was on its
+    // way to a window of its own): that part goes the way a pause would, so
+    // the server stops when no other view sees the session.
     _views
       ..forget(this)
-      ..forget(_elsewhere);
+      ..unseenBy(_elsewhere);
     _disposed = true;
     keyGrab.dispose();
     _resizeTimer?.cancel();

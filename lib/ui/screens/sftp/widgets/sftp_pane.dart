@@ -45,6 +45,7 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
+import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 
 part 'sftp_pane_phone.dart';
 
@@ -2585,23 +2586,22 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   }
 
   /// A spinner WITH the path being listed.
-  Widget _buildLoadingState() {
+  Widget _buildLoadingState({bool phone = false}) {
     final l10n = AppLocalizations.of(context)!;
-    // A spinner WITH the path being listed - never a bare spinner that could
-    // be mistaken for an empty directory (§8).
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircularProgressIndicator(color: AppColors.brandOrange),
-          const SizedBox(height: 14),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
+    // The path being listed, never a bare wait that could be mistaken for
+    // an empty directory (section 8), over the rows it will become as shapes
+    // at their height and columns (5.5.4; it was a spinner in the middle).
+    final what = _path.isEmpty ? l10n.sftpLoading : l10n.sftpLoadingPath(_path);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: ExcludeSemantics(
             child: Text(
-              _path.isEmpty ? l10n.sftpLoading : l10n.sftpLoadingPath(_path),
-              textAlign: TextAlign.center,
+              what,
               overflow: TextOverflow.ellipsis,
-              maxLines: 2,
+              maxLines: 1,
               style: TextStyle(
                 fontSize: 12,
                 color: AppColors.textSecondary,
@@ -2609,8 +2609,33 @@ class SftpPaneState extends ConsumerState<SftpPane> {
               ),
             ),
           ),
-        ],
-      ),
+        ),
+        Expanded(
+          child: phone
+              // A phone's rows: a 22 icon in its 32, the name over its size
+              // and date.
+              ? ZestSkeletonList(
+                  label: what,
+                  rows: 10,
+                  rowHeight: kSftpPhoneRowHeight,
+                  leadingSize: 22,
+                  leadingRadius: 4,
+                  leadingGap: 17,
+                  inset: const EdgeInsets.only(left: 17, right: 16),
+                )
+              : ZestSkeletonList(
+                  label: what,
+                  rows: 14,
+                  rowHeight: _rowHeight,
+                  secondLine: false,
+                  leadingSize: 16,
+                  leadingRadius: 3,
+                  leadingGap: 8,
+                  trailing: [_wSize * 0.55, _wModified * 0.7, _wPerms * 0.6],
+                  inset: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+        ),
+      ],
     );
   }
 

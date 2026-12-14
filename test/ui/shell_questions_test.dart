@@ -38,14 +38,16 @@ void main() {
 
   Finder inDialog(String text) => find.descendant(of: find.byType(ZestConfirmDialog), matching: find.text(text));
 
-  testWidgets('closing with sessions connected: how many end, in the dialog of the app; Close is a yes, Cancel a no, '
+  testWidgets('closing with sessions connected: how many end, in the dialog of the app; Close ZestSSH (verb and '
+      'object, 5.5.4: it was a bare Close) is a yes, Cancel a no, '
       'and so is leaving the question', (tester) async {
     await ask(tester, (context) => confirmCloseWithSessions(context, 3));
     expect(find.byType(ZestConfirmDialog), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(inDialog(l10n.desktopCloseZestssh), findsOneWidget);
     expect(inDialog(l10n.desktopActiveSessionsWillDisconnect(3)), findsOneWidget);
-    await tester.tap(inDialog(l10n.close));
+    expect(inDialog(l10n.close), findsNothing);
+    await tester.tap(inDialog(l10n.desktopCloseZestsshConfirm));
     await tester.pumpAndSettle();
     expect(answer, isTrue);
 

@@ -371,4 +371,17 @@ void main() {
     expect(savedHostNamedAs(hosts, 'nas.local'), isNull, reason: 'an address');
     expect(savedHostNamedAs(hosts, 'zzz'), isNull);
   });
+
+  // 5.5.4 (review item 8): said by its hint alone, the bar had no name once
+  // an address was typed in it.
+  testWidgets('the bar is said by its name, also with an address typed in it', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pump(tester);
+    await tester.enterText(find.byType(TextField), 'deploy@192.0.2.10');
+    // (The hint fades out: until it has, it is still said.)
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(tester.getSemantics(find.byType(TextField)).label.split('\n'), contains(l10n.homeSearchConnections));
+    handle.dispose();
+  });
 }

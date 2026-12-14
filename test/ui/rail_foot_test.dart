@@ -79,7 +79,7 @@ void main() {
     expect(tester.takeException(), isNull, reason: 'nothing runs over');
   }
 
-  testWidgets('signed in on Juiced: the name, a plan chip that says Juiced, and Discord as a small icon',
+  testWidgets('signed in on Juiced: the name, a plan tag that says Juiced on one line, and Discord as a small icon',
       (tester) async {
     final semantics = tester.ensureSemantics();
     await pump(tester, user: _alex, cloud: true);
@@ -87,8 +87,17 @@ void main() {
     expect(find.descendant(of: profile, matching: find.text('Alex')), findsOneWidget);
     final chip = find.descendant(of: profile, matching: find.byType(PlanChip));
     expect(chip, findsOneWidget, reason: 'under the name');
-    expect(find.descendant(of: chip, matching: find.text(en.narrowSidebarTierJuiced)), findsOneWidget);
+    // The brand alone, on one line (5.5.4: the full name wrapped to three
+    // lines in a round capsule); the full name to a screen reader and in the
+    // tooltip.
+    expect(find.descendant(of: chip, matching: find.text('Juiced')), findsOneWidget);
+    expect(find.descendant(of: chip, matching: find.text(en.narrowSidebarTierJuiced)), findsNothing);
     expect(find.bySemanticsLabel(en.planPopoverTitle(en.narrowSidebarTierJuiced)), findsOneWidget);
+    expect(find.byTooltip('${en.narrowSidebarTierJuiced}\n${en.planChipTip}'), findsOneWidget);
+    final tag = _key('plan-chip-tag');
+    expect(tester.getSize(tag).height, lessThan(22), reason: 'one line');
+    final tagBox = tester.widget<Container>(tag).decoration! as BoxDecoration;
+    expect(tagBox.borderRadius, BorderRadius.circular(6), reason: 'a tag, not a round capsule');
     // Discord: an icon at the foot's end, named in a tooltip and to a screen
     // reader; the row of its own is gone.
     final discord = _key('rail-discord');
@@ -113,7 +122,7 @@ void main() {
 
   testWidgets('the Bundle, Free and a team seat each say their plan', (tester) async {
     await pump(tester, user: _alex, pro: true, cloud: true);
-    expect(find.descendant(of: _key('plan-chip'), matching: find.text(en.pricingTierBundle)), findsOneWidget,
+    expect(find.descendant(of: _key('plan-chip'), matching: find.text('Bundle')), findsOneWidget,
         reason: 'both is the Bundle (it said Juiced)');
     await pump(tester, user: _alex);
     expect(find.descendant(of: _key('plan-chip'), matching: find.text(en.narrowSidebarTierFree)), findsOneWidget);
@@ -121,6 +130,7 @@ void main() {
     await pump(tester, user: _alex, pro: true, cloud: true, seat: true);
     expect(find.descendant(of: _key('plan-chip'), matching: find.text(en.planTeamSeat)), findsOneWidget);
     expect(find.text(en.pricingTierBundle), findsNothing, reason: 'no fruit name for a seat');
+    expect(find.text('Bundle'), findsNothing, reason: 'no fruit name for a seat');
   });
 
   testWidgets('a guest: Guest, on this computer only, no chip; Discord still at the end', (tester) async {

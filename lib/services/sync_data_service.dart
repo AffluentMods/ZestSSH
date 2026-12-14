@@ -2245,10 +2245,29 @@ class SyncDataService {
           // Clear child rows that would otherwise dangle. Any that are
           // themselves local-only are also in the report and dropped by their
           // own branch; this covers children of a dropped parent regardless.
+          // None of these tables has a foreign key, so nothing else takes
+          // them: a host's tags and other accounts, and the per-network
+          // states of its forwards, went on naming it and travelled in every
+          // push. Without tombstones, as the rest of the drop.
+          final rules = await (db.select(db.portForwardRules)
+                ..where((t) => t.connectionId.isIn(ids)))
+              .get();
+          final ruleIds = [for (final r in rules) r.id];
+          if (ruleIds.isNotEmpty) {
+            await (db.delete(db.portForwardNetworkOverrides)
+                  ..where((t) => t.ruleId.isIn(ruleIds)))
+                .go();
+          }
           await (db.delete(db.portForwardRules)
                 ..where((t) => t.connectionId.isIn(ids)))
               .go();
           await (db.delete(db.hostNetworkOverrides)
+                ..where((t) => t.connectionId.isIn(ids)))
+              .go();
+          await (db.delete(db.connectionTags)
+                ..where((t) => t.connectionId.isIn(ids)))
+              .go();
+          await (db.delete(db.hostAccounts)
                 ..where((t) => t.connectionId.isIn(ids)))
               .go();
           await (db.delete(db.connections)..where((t) => t.id.isIn(ids))).go();
@@ -2267,8 +2286,18 @@ class SyncDataService {
           await (db.delete(db.scriptRecords)..where((t) => t.scriptId.isIn(ids))).go();
           await (db.delete(db.scripts)..where((t) => t.id.isIn(ids))).go();
         case 'networks':
+          // Every host's and forward's setting for the network goes with it.
+          await (db.delete(db.hostNetworkOverrides)
+                ..where((t) => t.networkId.isIn(ids)))
+              .go();
+          await (db.delete(db.portForwardNetworkOverrides)
+                ..where((t) => t.networkId.isIn(ids)))
+              .go();
           await (db.delete(db.networks)..where((t) => t.id.isIn(ids))).go();
         case 'port_forward_rules':
+          await (db.delete(db.portForwardNetworkOverrides)
+                ..where((t) => t.ruleId.isIn(ids)))
+              .go();
           await (db.delete(db.portForwardRules)..where((t) => t.id.isIn(ids)))
               .go();
       }
@@ -3648,17 +3677,28 @@ class SyncDataService {
       // for connections that exist locally post-restore, so a tombstoned host's
       // tags are never resurrected and no orphan tag row is written. Values are
       // re-normalized (bounded case/length) since the blob is untrusted input.
-      if (data['connection_tags'] is Map) {
+      //
+      // Every host the blob carries is gone through, not only those listed in
+      // connection_tags: a host with no tags is left out of that map, so a
+      // host the blob holds and the map does not has none, and taking its
+      // last tag off travels too (as host_accounts below). A blob with no
+      // connection_tags at all (written before tags travelled) says nothing
+      // of tags and leaves them as they are; a host only this device has
+      // keeps its own.
+      if (data['connection_tags'] is Map && data['connections'] is List) {
         final blobTags =
             Map<String, dynamic>.from(data['connection_tags'] as Map);
         final localConnIds =
             (await _connectionsDao.getAll()).map((c) => c.id).toSet();
-        for (final entry in blobTags.entries) {
-          final connId = entry.key;
+        final carried = <String>{
+          for (final c in data['connections'] as List)
+            if (c is Map && _str(c['id']).isNotEmpty) _str(c['id']),
+        };
+        for (final connId in carried) {
           if (!localConnIds.contains(connId)) continue;
           // A host kept as it is here keeps its tags, which are part of it.
           if (merge != null && !taken.contains('connections/$connId')) continue;
-          final rawTags = entry.value;
+          final rawTags = blobTags[connId] ?? const <String>[];
           if (rawTags is! List) continue;
           final desired = <String>{};
           for (final t in rawTags) {

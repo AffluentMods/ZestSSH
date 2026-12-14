@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
+import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 
 /// The docked, resizable New/Edit connection editor.
 ///
@@ -52,6 +53,8 @@ class ConnectionEditorDock extends ConsumerWidget {
             );
             ref.read(connectionEditorWidthProvider.notifier).state = next;
           },
+          // A double click: the width it opens at.
+          onReset: () => ref.invalidate(connectionEditorWidthProvider),
         ),
         // Its own focus scope: Tab walks the editor's fields and wraps around
         // inside the panel instead of wandering into the host grid or the
@@ -63,13 +66,10 @@ class ConnectionEditorDock extends ConsumerWidget {
           debugLabel: 'ConnectionEditorDock',
           child: SizedBox(
             width: fill ? null : width,
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.v3Background,
-                border: Border(
-                  left: BorderSide(color: AppColors.v3BorderSubtle, width: 1),
-                ),
-              ),
+            // (Its left edge is drawn by the handle beside it, which lights
+            // it up under the pointer.)
+            child: ColoredBox(
+              color: AppColors.v3Background,
               child: ConnectionEditScreen(
                 // A fresh State per target so switching connections (or new
                 // → edit) rebuilds the form from scratch instead of keeping
@@ -139,18 +139,20 @@ const double kHostsPageMinWidth = 520;
 /// but with no persistence - the docked editor width is session-only.)
 class _ResizeHandle extends StatelessWidget {
   final void Function(double dx) onDrag;
+  final VoidCallback onReset;
 
-  const _ResizeHandle({required this.onDrag});
+  const _ResizeHandle({required this.onDrag, required this.onReset});
 
+  // The app's split handle (5.5.4: no highlight, no double click before).
   @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
-        child: const SizedBox(width: kConnectionEditorHandleWidth, height: double.infinity),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ZestSplitHandle(
+        key: const ValueKey('connection-editor-resize'),
+        axis: Axis.horizontal,
+        thickness: kConnectionEditorHandleWidth,
+        // The editor's edge itself, at the handle's right.
+        restLine: AppColors.v3BorderSubtle,
+        lineAlignment: AlignmentDirectional.centerEnd,
+        onDragUpdate: (d) => onDrag(d.delta.dx),
+        onReset: onReset,
+      );
 }

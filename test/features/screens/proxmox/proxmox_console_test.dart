@@ -164,6 +164,50 @@ void main() {
       }
     });
 
+    // The HTTPS client of a console's API calls was never closed: the calls'
+    // kept-alive connections stayed open after every console, opened or refused.
+    test('its HTTPS client is closed once the console is open or refused: the API calls\' connections end, the '
+        'console itself goes on', () async {
+      Future<void> until(bool Function() done, String what) async {
+        for (var i = 0; i < 200 && !done(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(done(), isTrue, reason: what);
+      }
+
+      final pve = await _Pve.start();
+      final client = HttpClient();
+      final console = await openProxmoxConsole(
+        base: pve.base,
+        token: _token,
+        guest: const ProxmoxGuest(host: '127.0.0.1', port: 0, node: 'pve', vmid: 100),
+        client: client,
+      );
+      await until(() => pve.server.connectionsInfo().total == 0, "the API calls' connections closed");
+      expect(() => client.getUrl(pve.base), throwsStateError, reason: 'the client is closed');
+      // The websocket is the console's own, apart from the client: it still carries VNC.
+      final got = <List<int>>[];
+      console.channel.input.listen(got.add);
+      await until(() => got.isNotEmpty && pve.socket != null, 'the server\'s first bytes');
+      console.channel.output.add(utf8.encode('RFB 003.008\n'));
+      await until(() => pve.fromClient.isNotEmpty, 'the bytes sent');
+      await console.channel.output.close();
+
+      final refusedClient = HttpClient();
+      pve.refuse['qemu/100/vncproxy'] = 403;
+      await expectLater(
+        openProxmoxConsole(
+          base: pve.base,
+          token: _token,
+          guest: const ProxmoxGuest(host: '127.0.0.1', port: 0, node: 'pve', vmid: 100),
+          client: refusedClient,
+        ),
+        throwsA(isA<ProxmoxConsoleError>()),
+      );
+      await until(() => pve.server.connectionsInfo().total == 0, "a refused console's connections closed");
+      expect(() => refusedClient.getUrl(pve.base), throwsStateError);
+    });
+
     test('a container: asked as a VM first, then as what it is', () async {
       {
         final pve = await _Pve.start();

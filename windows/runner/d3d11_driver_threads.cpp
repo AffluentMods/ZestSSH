@@ -15,13 +15,14 @@ namespace d3d11_driver_threads {
 namespace {
 
 constexpr unsigned kAmd = 0x1002;
+constexpr unsigned kIntel = 0x8086;
 
 using CreateDevice = HRESULT(WINAPI*)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
                                       const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**,
                                       D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 
 std::atomic<CreateDevice> g_real{nullptr};
-std::atomic<int> g_cards{static_cast<int>(Cards::amd)};
+std::atomic<int> g_cards{static_cast<int>(Cards::amdAndIntel)};
 std::atomic<int> g_mode{static_cast<int>(Mode::hardware)};
 std::atomic<int> g_made{0};
 std::atomic<int> g_changed{0};
@@ -189,7 +190,7 @@ Mode ResolveStartupMode(const std::vector<std::string>& args, const wchar_t* mar
 }
 
 unsigned FlagsFor(unsigned flags, unsigned vendor_id, Cards cards) {
-  if (cards == Cards::all || vendor_id == kAmd) {
+  if (cards == Cards::all || vendor_id == kAmd || vendor_id == kIntel) {
     return flags | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
   }
   return flags;

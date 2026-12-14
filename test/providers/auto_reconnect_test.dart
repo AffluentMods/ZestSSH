@@ -319,6 +319,45 @@ void main() {
     await sessions().endSession(id);
   });
 
+  // Disconnect keeps the session's place and marks the drop as its person's
+  // for two seconds, so that nothing connects it again by itself. Reconnect
+  // pressed within those two seconds found the mark still there: its try
+  // gave up at once, and the session stayed "reconnecting" for good.
+  test('Reconnect pressed right after Disconnect connects the session again', () async {
+    final id = await connected();
+    await sessions().disconnectSession(id);
+    expect(stateOf(id)!.status, SessionStatus.disconnected);
+    sessions().reconnectNow(id);
+    final clock = Stopwatch()..start();
+    while (stateOf(id)?.status != SessionStatus.connected && clock.elapsed < const Duration(milliseconds: 1500)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(stateOf(id)!.status, SessionStatus.connected, reason: 'connected again within the two seconds');
+    expect(stateOf(id)!.isReconnecting, isFalse);
+    expect(shells, hasLength(2));
+    await sessions().endSession(id);
+  });
+
+  test('startAutoReconnect right after Disconnect tries again, and a try that cannot start does not leave the '
+      'session spinning', () async {
+    final id = await connected();
+    await sessions().disconnectSession(id);
+    sessions().startAutoReconnect(id);
+    await until(() => stateOf(id)?.status == SessionStatus.connected, 'connected again by the loop');
+    expect(stateOf(id)!.isReconnecting, isFalse);
+
+    // The host is deleted while it is down: the try finds nothing to connect
+    // to and stops, saying it is no longer connecting again.
+    container.read(autoReconnectEnabledProvider.notifier).state = false;
+    shells.last.drop();
+    await until(() => stateOf(id)?.status == SessionStatus.disconnected, 'dropped');
+    await tree.connectionsDao.deleteConnection('h-web1');
+    sessions().startAutoReconnect(id);
+    await until(() => !(stateOf(id)?.isReconnecting ?? true), 'the try to stop');
+    expect(stateOf(id)!.status, SessionStatus.disconnected);
+    await sessions().endSession(id);
+  });
+
   test('a hidden session stays hidden while it is connected again by itself', () async {
     final id = await connected();
     sessions().hideSession(id);

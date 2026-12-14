@@ -749,7 +749,8 @@ class _ProductCard extends StatelessWidget {
                     const BorderRadius.vertical(top: Radius.circular(14)),
               ),
               child: Text(
-                badge!,
+                badge!.toUpperCase(),
+                semanticsLabel: badge,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: accentColor,

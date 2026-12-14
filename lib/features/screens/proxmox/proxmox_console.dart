@@ -129,12 +129,30 @@ HttpClient proxmoxClient(Uri base, {String? pinned}) => HttpClient()
 /// Opens [guest]'s console on the cluster at [base] with the API [token]
 /// (`user@realm!name=secret`). [client] is the HTTPS client
 /// ([proxmoxClient]; tests give their own); [timeout] bounds each step.
+/// [client] is closed once the console is open or refused: the API calls'
+/// kept-alive connections end with it (they stayed open, with nothing left
+/// to close them), and the console's websocket, detached from it as it
+/// opened, goes on.
 Future<ProxmoxConsole> openProxmoxConsole({
   required Uri base,
   required String token,
   required ProxmoxGuest guest,
   required HttpClient client,
   Duration timeout = const Duration(seconds: 15),
+}) async {
+  try {
+    return await _openProxmoxConsole(base: base, token: token, guest: guest, client: client, timeout: timeout);
+  } finally {
+    client.close();
+  }
+}
+
+Future<ProxmoxConsole> _openProxmoxConsole({
+  required Uri base,
+  required String token,
+  required ProxmoxGuest guest,
+  required HttpClient client,
+  required Duration timeout,
 }) async {
   final auth = 'PVEAPIToken=$token';
   String scrub(String s) => s.replaceAll(token, '<token>');

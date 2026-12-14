@@ -71,13 +71,18 @@ class ScreenRig {
   final ScreenController controller;
 
   /// A connected session of [width] x [height] and its controller.
-  static Future<ScreenRig> connect(WidgetTester tester, {int width = 800, int height = 500}) async {
+  static Future<ScreenRig> connect(
+    WidgetTester tester, {
+    int width = 800,
+    int height = 500,
+    ScreenTileDecoder decodeTile = syncDecode,
+  }) async {
     final native = FakeScreenNative();
     final session = ScreenSession.open(const ScreenConnectOptions.vnc(), native: native);
     final engine = native.sessions.single;
     engine.connect(width: width, height: height);
     await tester.pump();
-    final controller = ScreenController(session, decodeTile: syncDecode);
+    final controller = ScreenController(session, decodeTile: decodeTile);
     addTearDown(() {
       controller.dispose();
       session.close();
