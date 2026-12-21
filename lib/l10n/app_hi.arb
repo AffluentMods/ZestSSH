@@ -937,7 +937,7 @@
   "connectionMacAddress": "MAC पता (वैकल्पिक)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "अमान्य MAC पता",
-  "connectionBroadcastAddress": "ब्रॉडकास्ट पता",
+  "connectionBroadcastAddress": "यहाँ भेजें",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "कनेक्ट होने के बाद स्वतः एक स्निपेट चलाएं",
   "identitySshKeyTitle": "SSH कुंजी",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "कस्टम छवि",
   "workspaceOpenNow": "अभी खुला है",
   "workspaceUnreachableCaption": "{count, plural, one{पिछली जाँच में {count} होस्ट तक पहुँच नहीं हो सकी} other{पिछली जाँच में {count} होस्ट तक पहुँच नहीं हो सकी}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "इस वर्कस्पेस में होस्ट जोड़ें",
   "workspaceReplaceDiscards": "इन पैन को हटाकर जो अभी खुला है उससे फिर से बनाता है।",
   "settingsOsc52Clipboard": "रिमोट से क्लिपबोर्ड में कॉपी",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "साझा करें",
   "sessionLogDeleteConfirm": "यह लॉग फ़ाइल हटाएँ? इसे पूर्ववत नहीं किया जा सकता।",
   "sessionLogSizeCount": "{count, plural, one{{count} फ़ाइल} other{{count} फ़ाइलें}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal के लिए इस कंप्यूटर पर et क्लाइंट और रिमोट होस्ट पर etserver (पोर्ट 2022) चाहिए। ऊपर दिया पोर्ट हैंडशेक के लिए उपयोग होने वाला SSH पोर्ट है। सत्र नेटवर्क कटने और स्लीप के बाद भी बना रहता है।",
   "sessionDetailsPostQuantum": "पोस्ट-क्वांटम",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "tmux खोलें: इस होस्ट पर किसी सत्र से जुड़ें या नया शुरू करें",
   "sessionInfoTmuxPickingTooltip": "tmux सत्र चुना जा रहा है",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, one{{count} अपरिवर्तित फ़ाइल छोड़ी गई} other{{count} अपरिवर्तित फ़ाइलें छोड़ी गईं}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, one{पहले से अद्यतन: फ़ाइल अपरिवर्तित है} other{पहले से अद्यतन: सभी {count} फ़ाइलें अपरिवर्तित हैं}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "अब तक की ट्रांसक्रिप्ट सहेजें…",
   "sessionInfoRecordTranscript": "अब से ट्रांसक्रिप्ट रिकॉर्ड करें",
   "sessionInfoStopAndSaveTranscript": "रिकॉर्डिंग रोकें और सहेजें…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "रिपोर्ट भेजें",
   "supportHubSendTicket": "टिकट भेजें",
   "wolNotSentBadMac": "नहीं भेजा गया: {label} को जगाने के लिए सहेजा गया पता MAC पता नहीं है। इसमें 12 हेक्साडेसिमल अंक होने चाहिए, जैसे AA:BB:CC:DD:EE:FF। इसे होस्ट की सेटिंग में {section} के अंतर्गत बदलें।",
-  "wolNotSentBadAddress": "नहीं भेजा गया: {address} कोई पता नहीं है, और नाम के रूप में इसके लिए कोई पता नहीं मिला। होस्ट की सेटिंग में {section} के अंतर्गत ब्रॉडकास्ट पता जाँचें।",
+  "wolNotSentBadAddress": "नहीं भेजा गया: {address} कोई पता नहीं है, और नाम के रूप में इसके लिए कोई पता नहीं मिला। होस्ट की सेटिंग में {section} के अंतर्गत \"यहाँ भेजें\" जाँचें।",
   "wolNotSentBadPort": "नहीं भेजा गया: {label} को जगाने के लिए सहेजा गया पोर्ट ({port}) कोई पोर्ट नहीं है। Wake-on-LAN पोर्ट 9 का उपयोग करता है, जब तक मशीन किसी और के लिए सेट न हो।",
   "wolNotSentNoNetwork": "नहीं भेजा गया: इस डिवाइस के किसी भी नेटवर्क ने पैकेट नहीं लिया। जाँचें कि यह डिवाइस उसी नेटवर्क पर है जिस पर {label} है।",
+  "connectionWakeThrough": "इसके ज़रिए जगाएँ",
+  "connectionWakeThroughNone": "कोई नहीं (यह डिवाइस)",
+  "connectionWakeThroughHelp": "इस मशीन के ही नेटवर्क में हमेशा चालू रहने वाला SSH होस्ट (Raspberry Pi, NAS, राउटर) आपके लिए पैकेट भेज सकता है, जब यह डिवाइस उस नेटवर्क में न हो, जैसे VPN के ज़रिए। ZestSSH उसमें साइन इन करता है, wakeonlan, etherwake या python3 से पैकेट भेजता है, और साइन आउट करता है।",
+  "connectionWakeThroughGone": "ऐसा होस्ट जो अब सहेजा नहीं गया है",
+  "connectionWolSendToHelp": "ब्रॉडकास्ट पता (255.255.255.255, या आपके नेटवर्क का, जैसे 192.168.1.255) या मशीन का अपना IP पता। IP पता तभी तक काम करता है जब तक राउटर मशीन को याद रखता है, और मशीन के स्लीप में जाने के कुछ समय बाद राउटर उसे भूल सकता है।",
+  "connectionWolSendToNeedsIp": "इसके ज़रिए जगाएँ के साथ, यहाँ नाम नहीं, IPv4 पता लिखें",
+  "wolThroughSent": "{via} के ज़रिए {label} को Wake-on-LAN पैकेट भेजा गया",
+  "wolThroughNotIpv4": "नहीं भेजा गया: किसी दूसरे होस्ट के ज़रिए भेजने के लिए यहाँ भेजें में 255.255.255.255 जैसा IPv4 पता होना चाहिए, और {address} ऐसा नहीं है। इसे {section} के अंतर्गत बदलें।",
+  "wolThroughViaGone": "नहीं भेजा गया: जिस होस्ट के ज़रिए {label} को जगाना था, वह अब सहेजा नहीं गया है। {section} के अंतर्गत कोई दूसरा चुनें।",
+  "wolThroughViaNotSsh": "नहीं भेजा गया: {via} SSH होस्ट नहीं है, और पैकेट सिर्फ़ SSH होस्ट भेज सकता है। {section} के अंतर्गत कोई दूसरा चुनें।",
+  "wolThroughViaIsSelf": "नहीं भेजा गया: {label} स्लीप में रहते हुए अपना पैकेट खुद नहीं भेज सकता। {section} के अंतर्गत कोई दूसरा होस्ट चुनें।",
+  "wolThroughCouldNotRun": "नहीं भेजा गया: ZestSSH {via} में साइन इन नहीं कर सका या वहाँ कमांड नहीं चला सका। {reason}",
+  "wolThroughTookTooLong": "कमांड {seconds} सेकंड में पूरा नहीं हुआ।",
+  "wolThroughNoTool": "नहीं भेजा गया: {via} पर पैकेट भेजने वाला कोई प्रोग्राम नहीं है। {via} पर wakeonlan (या python3) इंस्टॉल करें, फिर दोबारा कोशिश करें।",
+  "wolThroughNotRun": "नहीं भेजा गया: {via} ने पैकेट भेजने वाला कमांड नहीं चलाया। उसके खाते पर कोई ज़बरदस्ती वाला कमांड या सीमित शेल इसकी वजह हो सकता है।",
+  "wolThroughFailed": "नहीं भेजा गया: {via} पर कमांड एग्ज़िट कोड {code} के साथ खत्म हुआ।",
+  "wolThroughLogLine": "Wake on LAN: किसी दूसरी मशीन के लिए पैकेट भेजने के लिए नीचे का कमांड इस होस्ट पर चलाया गया।",
   "hostPanelWakeHint": "वह पैकेट भेजता है जो इस मशीन को चालू करता है, अगर वह इस तरह जगाए जाने के लिए सेट है। इसका कोई जवाब नहीं आता, इसलिए ZestSSH नहीं बता सकता कि वह जागी या नहीं।",
   "cloudBannerSince": "{time} से। फिर जाँचने के लिए टैप करें।",
   "cloudBannerTap": "फिर जाँचने के लिए टैप करें।",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "सॉफ्टवेयर से ड्रॉ करें (ग्राफिक्स ड्राइवर क्रैश के लिए)",
   "settingsWindowsSoftwareGraphicsDesc": "आपके ग्राफिक्स ड्राइवर के बजाय Windows सॉफ्टवेयर रेंडरिंग (WARP) का उपयोग करता है। ZestSSH को पुनः प्रारंभ करने के बाद लागू होता है। सेटिंग्स खोले बिना वापस जाने के लिए ZestSSH को --hardware-graphics के साथ शुरू करें।",
   "settingsWindowsSoftwareGraphicsRestart": "ग्राफिक्स बदलाव लागू करने के लिए ZestSSH को पुनः प्रारंभ करें।",
-  "settingsWindowsSoftwareGraphicsFailed": "सॉफ्टवेयर ग्राफिक्स सेटिंग बदली नहीं जा सकी"
+  "settingsWindowsSoftwareGraphicsFailed": "सॉफ्टवेयर ग्राफिक्स सेटिंग बदली नहीं जा सकी",
+  "secureCrtReviewTitle": "SecureCRT आयात की समीक्षा करें",
+  "secureCrtImportSessions": "सत्र आयात करें",
+  "secureCrtMaskPasswordsNote": "सुरक्षा के लिए सादे लॉगऑन पासवर्ड छिपाकर हटा दिए गए हैं। इसके बजाय ZestSSH वॉल्ट में पासवर्ड सहेजें।",
+  "secureCrtIdentityPathsConsent": "Identity Filename पथ को संदर्भ के रूप में रखें (डिफ़ॉल्ट रूप से बंद)",
+  "scriptsConvertVbScript": "VBScript बदलें",
+  "vbScriptConverterTitle": "SecureCRT VBScript बदलें",
+  "vbScriptUseInEditor": "स्क्रिप्ट संपादक में उपयोग करें",
+  "serialConsoleTitle": "स्थानीय सीरियल कंसोल",
+  "serialOpenConsole": "सीरियल कंसोल खोलें",
+  "serialNoPortsFound": "कोई स्थानीय सीरियल पोर्ट नहीं मिला।",
+  "serialLinuxDialoutHint": "Linux पर अपने उपयोगकर्ता को dialout या uucp समूह में जोड़ें और फिर से साइन इन करें।",
+  "pluginsTitle": "प्लगइन्स",
+  "pluginsNeedSqueezed": "प्लगइन्स इस्तेमाल करने के लिए व्यक्तिगत Pro - Squeezed आवश्यक है। हर प्लगइन मुफ़्त है।",
+  "pluginsInstalledTab": "इंस्टॉल किए गए",
+  "pluginsMarketplaceTab": "मार्केटप्लेस",
+  "pluginsBuildWithAi": "AI के साथ बनाएं",
+  "pluginsInstallLocalFile": "स्थानीय फ़ाइल इंस्टॉल करें",
+  "pluginsEmptyInstalled": "अभी कोई प्लगइन इंस्टॉल नहीं है। मार्केटप्लेस देखें या AI के साथ बनाएं चुनें।",
+  "pluginsOfflineNotice": "मार्केटप्लेस अभी उपलब्ध नहीं है। इंस्टॉल किए गए प्लगइन ऑफ़लाइन काम करते रहेंगे।",
+  "pluginsSideloadWarningTitle": "स्थानीय प्लगइन फ़ाइल इंस्टॉल करें?",
+  "clarityScriptsOneLiner": "स्क्रिप्ट: crt.* संगतता के साथ JavaScript, TypeScript, JScript या Python स्वचालन।",
+  "pluginsSideloadWarningBody": "चेतावनी: इस स्थानीय .zestplugin फ़ाइल की किसी ने समीक्षा या हस्ताक्षर नहीं किए हैं। पुनः इंस्टॉल करने पर कोई पिछली अनुमति या डेटा नहीं बचेगा। केवल वही फ़ाइलें इंस्टॉल करें जिन्हें आपने स्वयं बनाया या जांचा हो।",
+  "pluginsSideloadConfirm": "मैं समझ गया, फ़ाइल चुनें",
+  "pluginsInstallButton": "इंस्टॉल करें",
+  "secureCrtStoreKeyRefs": "की फ़ाइल पथ संदर्भ सहेजें ({count} सत्र)",
+  "secureCrtUnmappedFields": "अनमैप्ड SecureCRT फ़ील्ड (अपरिवर्तित): {fields}",
+  "secureCrtVbScriptButtonsNote": "{count} बटन .vbs स्क्रिप्ट को संदर्भित करते हैं (केवल संदर्भ के रूप में सहेजा गया; बदलने के लिए स्क्रिप्ट में VBScript कनवर्टर खोलें)।",
+  "secureCrtSessionsCount": "{count, plural, one{{count} सत्र} other{{count} सत्र}}",
+  "secureCrtSerialCount": "{count, plural, one{{count} सीरियल सत्र} other{{count} सीरियल सत्र}}",
+  "secureCrtImportPlainFtp": "{count} सादे FTP सत्रों को FTPS के रूप में आयात करें",
+  "secureCrtImportPlainFtpNote": "डिफ़ॉल्ट रूप से बंद ताकि सादा FTP कभी चुपचाप अपग्रेड न हो।",
+  "secureCrtImportSerial": "{count} स्थानीय सीरियल सत्र आयात करें",
+  "pluginsAllowOnceButton": "एक बार अनुमति दें",
+  "pluginsGrantPermissionButton": "अनुमति दें",
+  "pluginsConsentUnverifiedBanner": "प्लगइन सहमति सत्यापित नहीं हो सकी। सहेजे गए रिकॉर्ड सुरक्षित हैं और जब तक आपकी कीचेन अनलॉक नहीं होती, प्लगइन बिना किसी अनुमति के रुके रहेंगे।",
+  "pluginsBlocklistCorruptedBanner": "निरसन सूची दूषित है: अगले हस्ताक्षरित रीफ़्रेश तक समुदाय प्लगइन रुके रहेंगे।",
+  "pluginsBlocklistStaleBanner": "ऑफ़लाइन होने के कारण निरसन सूची पुरानी है। इंस्टॉल किए गए प्लगइन स्थानीय रूप से चलते रहेंगे।",
+  "pluginsBlocklistLastUpdated": "निरसन सूची अपडेट की गई {time}",
+  "pluginsHostScopeLabel": "होस्ट एक्सेस",
+  "pluginsHostScopeNone": "कोई होस्ट अनुमत नहीं",
+  "pluginsHostScopeCount": "{count, plural, one{{count} होस्ट अनुमत} other{{count} होस्ट अनुमत}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{{count} होस्ट} other{{count} होस्ट}}",
+  "pluginsHostScopeChooseButton": "होस्ट चुनें",
+  "pluginsHostScopeDialogTitle": "{plugin} के लिए होस्ट",
+  "pluginsHostScopePersonalOnly": "केवल आपके व्यक्तिगत स्थान के होस्ट ही प्लगइन के साथ साझा किए जा सकते हैं। टीम होस्ट शामिल नहीं हैं।",
+  "pluginsHostScopeSearchHint": "होस्ट या समूह फ़िल्टर करें...",
+  "pluginsHostScopeGroupsSection": "समूह",
+  "pluginsHostScopeHostsSection": "होस्ट",
+  "pluginsHostScopeNoPersonalHosts": "अभी तक कोई व्यक्तिगत होस्ट सहेजा नहीं गया है।",
+  "pluginsHostScopeClearButton": "सब हटाएँ",
+  "pluginsRunButton": "चलाएँ",
+  "pluginsUninstallTooltip": "प्लगइन अनइंस्टॉल करें",
+  "pluginsHighRiskCombination": "उच्च जोखिम संयोजन: {pairs}",
+  "pluginsDeclaredReason": "घोषित कारण: {reason}",
+  "pluginsSearchHint": "मार्केटप्लेस प्लगइन खोजें…",
+  "pluginsFormWarningBanner": "प्लगइन फ़ॉर्म ({pluginName}) - कभी भी पासवर्ड, PIN, या ZestSSH अनलॉक कोड न दर्ज करें।",
+  "vbScriptConvertButton": "बदलें",
+  "vbScriptConvertingButton": "बदला जा रहा है…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "परिवर्तित {target}",
+  "serialUnavailableNotice": "इस बिल्ड में सीरियल कंसोल उपलब्ध नहीं है।",
+  "serialPortLabel": "सीरियल पोर्ट",
+  "serialRefreshPorts": "पोर्ट रीफ़्रेश करें",
+  "pluginsAiPromptIntro": "इस स्कीमा-सत्यापित प्रॉम्प्ट को ZestSSH AI या किसी भी AI कोडिंग सहायक में कॉपी करें:",
+  "pluginsSettingsDesc": "सैंडबॉक्स प्लगइन ब्राउज़ करें, इंस्टॉल करें और प्रबंधित करें।",
+  "pluginsOpenButton": "प्लगइन खोलें",
+  "serialConsoleDesc": "इस कंप्यूटर पर स्थानीय COM या /dev/tty सीरियल पोर्ट से सीधे कनेक्ट करें।"
 }

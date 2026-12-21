@@ -7,6 +7,13 @@ import 'package:zestssh/theme/zest_surfaces.dart' show readableShade;
 import 'package:zestssh/theme/ui_density.dart' show ZestDensity;
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 
+/// The pointer over a Material button: the hand while it can be pressed, the
+/// arrow while it cannot. Flutter's own default is now the arrow on every
+/// button, so a Retry or Cancel read as something that could not be clicked
+/// (5.5.4); ZestButton and ZestPressable already show the hand.
+final WidgetStateProperty<MouseCursor> _buttonCursor = WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.disabled) ? SystemMouseCursors.basic : SystemMouseCursors.click);
+
 /// Root theme class for ZestSSH.
 ///
 /// Combines a [ZestColorScheme] with metadata and provides a
@@ -222,6 +229,8 @@ class ZestTheme {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 13.5, fontWeight: FontWeight.w600),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ZestSpacing.radiusMd)),
+          enabledMouseCursor: SystemMouseCursors.click,
+          disabledMouseCursor: SystemMouseCursors.basic,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -238,6 +247,8 @@ class ZestTheme {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 13.5, fontWeight: FontWeight.w600),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ZestSpacing.radiusMd)),
+          enabledMouseCursor: SystemMouseCursors.click,
+          disabledMouseCursor: SystemMouseCursors.basic,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -256,6 +267,7 @@ class ZestTheme {
               TextStyle(fontFamily: 'GeistSans', fontSize: 13.5, fontWeight: FontWeight.w500)),
           shape: const WidgetStatePropertyAll(
               RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(ZestSpacing.radiusMd)))),
+          mouseCursor: _buttonCursor,
         ),
       ),
       // A text button is a quiet action in the theme's own ink, the accent
@@ -278,6 +290,7 @@ class ZestTheme {
               TextStyle(fontFamily: 'GeistSans', fontSize: 13.5, fontWeight: FontWeight.w500)),
           shape: const WidgetStatePropertyAll(
               RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(ZestSpacing.radiusMd)))),
+          mouseCursor: _buttonCursor,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -285,6 +298,7 @@ class ZestTheme {
           shape: const WidgetStatePropertyAll(
               RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(ZestSpacing.radiusMd)))),
           overlayColor: WidgetStatePropertyAll(cs.onSurface.withValues(alpha: 0.07)),
+          mouseCursor: _buttonCursor,
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -299,6 +313,7 @@ class ZestTheme {
           textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: 'GeistSans', fontSize: 13)),
           minimumSize: WidgetStatePropertyAll(Size(0, small ? 34 : 44)),
           visualDensity: VisualDensity.standard,
+          mouseCursor: _buttonCursor,
         ),
       ),
 

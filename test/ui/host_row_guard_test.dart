@@ -24,6 +24,7 @@ const _serverGlyph = <String, (int, String)>{
   'lib/features/groups/widgets/phone_group_sheets.dart': (1, 'the New host action of a menu'),
   'lib/features/hosts/pages/hosts_home_page.dart': (2, 'the New host action, and the page with no hosts'),
   'lib/features/hosts/phone/phone_host_selection.dart': (1, "the Host actions action of a phone's More"),
+  'lib/features/plugins/ui/plugins_page.dart': (2, "a plugin's Host access heading, and the title of its host picker"),
   'lib/features/onboarding/widgets/lan_scan_view.dart': (1, 'machines a scan found: not hosts yet'),
   'lib/features/onboarding/widgets/ssh_config_review.dart': (1, 'hosts of a file being read: not hosts yet'),
   'lib/features/orchards/move/move_copy_dialog.dart': (1, 'what kind a linked item is (Host), beside its name, in the Move to question'),

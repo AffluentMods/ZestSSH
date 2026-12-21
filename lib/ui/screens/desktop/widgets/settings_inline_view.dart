@@ -1430,6 +1430,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec.computerOnly(_SettingsSection.general, (l) => l.settingsInlineCloseToTray, (l) => l.settingsInlineCloseToTrayDesc),
   _SettingSearchSpec.computerOnly(_SettingsSection.general, (l) => l.settingsConfirmCloseWindow, (l) => l.settingsConfirmCloseWindowDesc),
   _SettingSearchSpec.computerOnly(_SettingsSection.general, (l) => l.settingsInlineAutoRestore, (l) => l.settingsInlineAutoRestoreDesc),
+  _SettingSearchSpec(_SettingsSection.general, (l) => l.pluginsTitle, (l) => l.pluginsSettingsDesc),
   // Appearance
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineFollowSystemTheme, (l) => l.settingsInlineFollowSystemThemeDesc),
   _SettingSearchSpec(_SettingsSection.appearance, (l) => l.settingsInlineAppTheme, (l) => l.settingsInlineAppThemeGalleryDesc),
@@ -1495,6 +1496,7 @@ final List<_SettingSearchSpec> _kSettingsSearchIndex = [
   _SettingSearchSpec.touchOnly(_SettingsSection.terminal, (l) => l.settingsSessionLogBrowse, (l) => l.settingsSessionLogBrowseDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.settingsSessionLogTimestamps, (l) => l.settingsSessionLogTimestampsDesc),
   _SettingSearchSpec(_SettingsSection.terminal, (l) => l.transcriptsTitle, (l) => l.transcriptsSettingsDesc),
+  _SettingSearchSpec.computerOnly(_SettingsSection.terminal, (l) => l.serialConsoleTitle, (l) => l.serialConsoleDesc),
   // Files
   _SettingSearchSpec(_SettingsSection.files, (l) => l.settingsSftpTimeFormat, (l) => l.settingsSftpTimeFormatDesc),
   _SettingSearchSpec(_SettingsSection.files, (l) => l.settingsMobHiddenFilesInBrowser, (l) => l.settingsMobHiddenFilesInBrowserDesc),
@@ -2533,6 +2535,15 @@ class _ContentArea extends ConsumerWidget {
         ),
       ),
       ],
+      _SettingRow(
+        label: l10n.pluginsTitle,
+        subtitle: l10n.pluginsSettingsDesc,
+        child: _ActionButton(
+          label: l10n.pluginsOpenButton,
+          icon: LucideIcons.puzzle,
+          onPressed: () => context.push(Routes.plugins),
+        ),
+      ),
     ];
   }
 
@@ -3079,6 +3090,16 @@ class _ContentArea extends ConsumerWidget {
           onPressed: () => context.push(Routes.transcripts),
         ),
       ),
+      if (!isTouchLayout)
+        _SettingRow(
+          label: l10n.serialConsoleTitle,
+          subtitle: l10n.serialConsoleDesc,
+          child: _ActionButton(
+            label: l10n.serialOpenConsole,
+            icon: LucideIcons.usb,
+            onPressed: () => context.push(Routes.serial),
+          ),
+        ),
     ];
   }
 

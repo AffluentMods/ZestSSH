@@ -1040,3 +1040,132 @@ fn review5_a_run_given_up_on_gives_its_place_back_and_is_counted_until_it_ends()
     ABANDONED.store(0, Ordering::Relaxed);
     assert_eq!(running(), 0);
 }
+
+// =========================================================================
+// A2: Blocking synchronous bridge calls (__zestCallSync) for crt & Python
+// =========================================================================
+
+const SYNC_PRELUDE: &str = r#"const callAsync = __zestCall;
+const callSync = __zestCallSync;
+globalThis.zest = Object.freeze({
+  echo: (v) => callAsync('echo', JSON.stringify(v === undefined ? null : v)),
+  echoSync: (v) => callSync('echo', JSON.stringify(v === undefined ? null : v)),
+  waitSync: (arg) => callSync('wait', JSON.stringify(arg === undefined ? {} : arg)),
+});"#;
+
+#[test]
+fn a2_sync_call_returns_value_and_flushes_preceding_output() {
+    let r = run_layer(
+        "console.log('before');\nconst v = zest.echoSync({ host: 'router-1', ok: true });\nconsole.log('after');\nv.host + ':' + v.ok",
+        SYNC_PRELUDE,
+        10_000,
+        |name, arg| {
+            assert_eq!(name, "echo");
+            Some((true, arg.to_string()))
+        },
+        None,
+    );
+    assert_eq!(r.result.status, Status::Ok, "{:?}", r.result.error);
+    assert_eq!(r.result.value.as_deref(), Some("\"router-1:true\""));
+    assert_eq!(r.output, vec!["before", "after"]);
+    assert!(r.result.unanswered.is_empty());
+}
+
+#[test]
+fn a2_sync_call_error_throws_zest_error_with_code_and_zs_code() {
+    let r = run_layer(
+        "try {\n  zest.echoSync(1);\n  'no'\n} catch (e) {\n  [e.name, e.code, e.zsCode, e.message].join('|')\n}",
+        SYNC_PRELUDE,
+        10_000,
+        |_, _| Some((false, r#"{"message":"host refused","code":"denied","zsCode":"ZS-1602"}"#.into())),
+        None,
+    );
+    assert_eq!(r.result.status, Status::Ok, "{:?}", r.result.error);
+    assert_eq!(r.result.value.as_deref(), Some("\"ZestError|denied|ZS-1602|host refused\""));
+}
+
+#[test]
+fn a2_stop_during_silent_sync_wait_meets_250ms_gate_and_is_truly_uncatchable() {
+    let t0 = Instant::now();
+    let r = run_layer(
+        "try { zest.waitSync('prompt>'); } catch (e) { console.log('CAUGHT'); } finally { console.log('FINALLY'); }\nconsole.log('AFTER');",
+        SYNC_PRELUDE,
+        60_000,
+        |_, _| None, // silent session: never answers
+        Some(Duration::from_millis(60)),
+    );
+    let elapsed = t0.elapsed();
+    assert_eq!(r.result.status, Status::Stopped, "{:?}", r.result.error);
+    assert_eq!(r.result.unanswered, vec![1], "in-flight sync call id must be reported unanswered");
+    assert!(r.output.is_empty(), "neither catch nor finally may run on Stop: {:?}", r.output);
+    assert!(
+        elapsed < Duration::from_millis(310),
+        "Stop latency past 60ms delay exceeded 250ms target: {elapsed:?}"
+    );
+}
+
+#[test]
+fn a2_timeout_during_silent_sync_wait_ends_promptly_and_is_truly_uncatchable() {
+    let t0 = Instant::now();
+    let r = run_layer(
+        "try { zest.waitSync('prompt>'); } catch (e) { console.log('CAUGHT'); } finally { console.log('FINALLY'); }",
+        SYNC_PRELUDE,
+        120,
+        |_, _| None,
+        None,
+    );
+    let elapsed = t0.elapsed();
+    assert_eq!(r.result.status, Status::Timeout, "{:?}", r.result.error);
+    assert_eq!(r.result.unanswered, vec![1]);
+    assert!(r.output.is_empty(), "neither catch nor finally may run on run Timeout: {:?}", r.output);
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "Timeout exceeded 500ms gate: {elapsed:?}"
+    );
+}
+
+#[test]
+fn a2_late_answer_for_wrong_call_id_never_satisfies_active_sync_call() {
+    let request = OpenRequest {
+        source: "zest.waitSync('real')".into(),
+        language: Language::JavaScript,
+        prelude: SYNC_PRELUDE.into(),
+        timeout_ms: 5_000,
+    };
+    let (tx, rx) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let tx_clone = tx.clone();
+    let handle = std::thread::Builder::new()
+        .stack_size(THREAD_STACK)
+        .spawn(move || {
+            let mut host = FakeHost {
+                tx: tx_clone,
+                answer: Box::new(move |_, _| {
+                    // Send a stale answer for call 999 first, then the real answer for call 1.
+                    let _ = tx.send(Command::Answer { id: 999, ok: true, json: r#""stale""#.into() });
+                    Some((true, r#""fresh""#.into()))
+                }),
+                calls: vec![],
+                output: vec![],
+            };
+            engine::run(&request, &mut host, &rx, &stop)
+        })
+        .unwrap();
+    let result = handle.join().unwrap();
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    assert_eq!(result.value.as_deref(), Some("\"fresh\""));
+}
+
+#[test]
+fn a2_sync_and_async_calls_coexist_without_crosstalk() {
+    let r = run_layer(
+        "const p = zest.echo('async-1');\nconst s = zest.echoSync('sync-2');\nconst a = await p;\na + '|' + s",
+        SYNC_PRELUDE,
+        10_000,
+        |_, arg| Some((true, arg.to_string())),
+        None,
+    );
+    assert_eq!(r.result.status, Status::Ok, "{:?}", r.result.error);
+    assert_eq!(r.result.value.as_deref(), Some("\"async-1|sync-2\""));
+    assert!(r.result.unanswered.is_empty());
+}

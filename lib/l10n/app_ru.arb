@@ -937,7 +937,7 @@
   "connectionMacAddress": "MAC-адрес (необязательно)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "Неверный MAC-адрес",
-  "connectionBroadcastAddress": "Широковещательный адрес",
+  "connectionBroadcastAddress": "Куда отправлять",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "Автоматически запускать сниппет после подключения",
   "identitySshKeyTitle": "Ключ SSH",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "Своё изображение",
   "workspaceOpenNow": "открыто сейчас",
   "workspaceUnreachableCaption": "{count, plural, one{{count} хост недоступен при последней проверке} few{{count} хоста недоступны при последней проверке} many{{count} хостов недоступны при последней проверке} other{{count} хостов недоступны при последней проверке}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "Добавить хост в это рабочее пространство",
   "workspaceReplaceDiscards": "Удаляет эти панели и заново собирает их из того, что открыто сейчас.",
   "settingsOsc52Clipboard": "Удалённое копирование в буфер обмена",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "Поделиться",
   "sessionLogDeleteConfirm": "Удалить этот файл журнала? Это действие нельзя отменить.",
   "sessionLogSizeCount": "{count, plural, one{{count} файл} few{{count} файла} many{{count} файлов} other{{count} файлов}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal требует клиент et на этом компьютере и etserver на удалённом хосте (порт 2022). Порт выше является портом SSH для установления соединения. Сеанс переживает обрывы сети и спящий режим.",
   "sessionDetailsPostQuantum": "Постквантовый",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "Открыть tmux: подключиться к сеансу на этом хосте или создать новый",
   "sessionInfoTmuxPickingTooltip": "Выбор сеанса tmux",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, one{{count} неизменённый файл пропущен} few{{count} неизменённых файла пропущено} many{{count} неизменённых файлов пропущено} other{{count} неизменённых файлов пропущено}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, one{Уже актуально: {count} файл не изменился} few{Уже актуально: все {count} файла не изменились} many{Уже актуально: все {count} файлов не изменились} other{Уже актуально: все {count} файлов не изменились}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "Сохранить стенограмму на текущий момент…",
   "sessionInfoRecordTranscript": "Записывать стенограмму с этого момента",
   "sessionInfoStopAndSaveTranscript": "Остановить запись и сохранить…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "Отправить отчёт",
   "supportHubSendTicket": "Отправить тикет",
   "wolNotSentBadMac": "Не отправлено: адрес, сохранённый для пробуждения {label}, не является MAC-адресом. Нужны 12 шестнадцатеричных цифр, например AA:BB:CC:DD:EE:FF. Измените его в настройках хоста, в разделе {section}.",
-  "wolNotSentBadAddress": "Не отправлено: {address} не является адресом, и по этому имени адрес не найден. Проверьте широковещательный адрес в настройках хоста, в разделе {section}.",
+  "wolNotSentBadAddress": "Не отправлено: {address} не является адресом, и по этому имени адрес не найден. Проверьте поле «Куда отправлять» в настройках хоста, в разделе {section}.",
   "wolNotSentBadPort": "Не отправлено: порт, сохранённый для пробуждения {label} ({port}), не является портом. Wake-on-LAN использует порт 9, если устройство не настроено на другой.",
   "wolNotSentNoNetwork": "Не отправлено: ни одна сеть этого устройства не приняла пакет. Проверьте, что это устройство находится в той же сети, что и {label}.",
+  "connectionWakeThrough": "Будить через",
+  "connectionWakeThroughNone": "Нет (это устройство)",
+  "connectionWakeThroughHelp": "SSH-хост, который всегда включён в той же сети, что и этот компьютер (Raspberry Pi, NAS, роутер), может отправить пакет за вас, когда это устройство находится не в этой сети, например через VPN. ZestSSH входит на него, отправляет пакет с помощью wakeonlan, etherwake или python3 и выходит.",
+  "connectionWakeThroughGone": "Хост, который больше не сохранён",
+  "connectionWolSendToHelp": "Широковещательный адрес (255.255.255.255 или адрес вашей сети, например 192.168.1.255) или собственный IP-адрес компьютера. IP-адрес работает, только пока роутер ещё помнит компьютер, а он может забыть его через некоторое время после того, как компьютер уснёт.",
+  "connectionWolSendToNeedsIp": "При «Будить через» введите здесь IPv4-адрес, а не имя",
+  "wolThroughSent": "Пакет Wake-on-LAN отправлен на {label} через {via}",
+  "wolThroughNotIpv4": "Не отправлено: для отправки через другой хост в поле «Куда отправлять» должен быть IPv4-адрес, например 255.255.255.255, а {address} им не является. Измените его в разделе {section}.",
+  "wolThroughViaGone": "Не отправлено: хост, через который нужно будить {label}, больше не сохранён. Выберите другой в разделе {section}.",
+  "wolThroughViaNotSsh": "Не отправлено: {via} не является SSH-хостом, а отправить пакет может только SSH-хост. Выберите другой в разделе {section}.",
+  "wolThroughViaIsSelf": "Не отправлено: {label} не может отправить свой собственный пакет, пока спит. Выберите другой хост в разделе {section}.",
+  "wolThroughCouldNotRun": "Не отправлено: ZestSSH не удалось войти на {via} или выполнить там команду. {reason}",
+  "wolThroughTookTooLong": "Команда не завершилась за {seconds} с.",
+  "wolThroughNoTool": "Не отправлено: на {via} нет программы, которая отправляет пакет. Установите wakeonlan (или python3) на {via} и попробуйте снова.",
+  "wolThroughNotRun": "Не отправлено: {via} не выполнил команду, которая отправляет пакет. Так бывает из-за принудительной команды или ограниченной оболочки в его учётной записи.",
+  "wolThroughFailed": "Не отправлено: команда на {via} завершилась с кодом выхода {code}.",
+  "wolThroughLogLine": "Wake on LAN: команда ниже была выполнена на этом хосте, чтобы отправить пакет для другого компьютера.",
   "hostPanelWakeHint": "Отправляет пакет, который включает это устройство, если оно настроено на такое пробуждение. Ответа на него не бывает, поэтому ZestSSH не может знать, проснулось ли оно.",
   "cloudBannerSince": "С {time}. Коснитесь, чтобы проверить снова.",
   "cloudBannerTap": "Коснитесь, чтобы проверить снова.",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "Отрисовка программно (при сбоях графического драйвера)",
   "settingsWindowsSoftwareGraphicsDesc": "Использует программный рендеринг Windows (WARP) вместо драйвера видеокарты. Вступает в силу после перезапуска ZestSSH. Чтобы вернуть обратно без открытия Настроек, запустите ZestSSH с --hardware-graphics.",
   "settingsWindowsSoftwareGraphicsRestart": "Перезапустите ZestSSH, чтобы применить изменение графики.",
-  "settingsWindowsSoftwareGraphicsFailed": "Не удалось изменить настройку программной графики"
+  "settingsWindowsSoftwareGraphicsFailed": "Не удалось изменить настройку программной графики",
+  "secureCrtReviewTitle": "Проверка импорта SecureCRT",
+  "secureCrtImportSessions": "Импортировать сессии",
+  "secureCrtMaskPasswordsNote": "Пароли входа в открытом виде скрыты и удалены ради безопасности. Храните секреты в хранилище ZestSSH.",
+  "secureCrtIdentityPathsConsent": "Сохранять пути Identity Filename как ссылки (выключено по умолчанию)",
+  "scriptsConvertVbScript": "Конвертировать VBScript",
+  "vbScriptConverterTitle": "Конвертировать VBScript SecureCRT",
+  "vbScriptUseInEditor": "Открыть в редакторе скриптов",
+  "serialConsoleTitle": "Локальная последовательная консоль",
+  "serialOpenConsole": "Открыть последовательную консоль",
+  "serialNoPortsFound": "Локальные последовательные порты не обнаружены.",
+  "serialLinuxDialoutHint": "В Linux добавьте пользователя в группу dialout или uucp и войдите заново.",
+  "pluginsTitle": "Плагины",
+  "pluginsNeedSqueezed": "Для использования плагинов нужен «Личный Pro - Squeezed». Все плагины бесплатны.",
+  "pluginsInstalledTab": "Установленные",
+  "pluginsMarketplaceTab": "Каталог",
+  "pluginsBuildWithAi": "Создать с ИИ",
+  "pluginsInstallLocalFile": "Установить локальный файл",
+  "pluginsEmptyInstalled": "Плагины еще не установлены. Откройте каталог или нажмите Создать с ИИ.",
+  "pluginsOfflineNotice": "Каталог сейчас недоступен. Установленные плагины продолжают работать автономно.",
+  "pluginsSideloadWarningTitle": "Установить локальный файл плагина?",
+  "clarityScriptsOneLiner": "Скрипты: программируемая автоматизация на JavaScript, TypeScript, JScript или Python с совместимостью crt.*.",
+  "pluginsSideloadWarningBody": "Предупреждение: Этот локальный файл .zestplugin никем не проверен и не подписан. Переустановка начинается заново без унаследованных прав или данных. Устанавливайте только файлы, созданные или проверенные вами.",
+  "pluginsSideloadConfirm": "Понятно, выбрать файл",
+  "pluginsInstallButton": "Установить",
+  "secureCrtStoreKeyRefs": "Сохранить ссылки на пути к файлам ключей ({count} сеанс(ов))",
+  "secureCrtUnmappedFields": "Несопоставленные поля SecureCRT (без изменений): {fields}",
+  "secureCrtVbScriptButtonsNote": "{count} кнопок ссылаются на скрипт .vbs (сохранено только как ссылка; откройте конвертер VBScript в разделе Скрипты для преобразования).",
+  "secureCrtSessionsCount": "{count, plural, one{{count} сеанс} few{{count} сеанса} many{{count} сеансов} other{{count} сеанса}}",
+  "secureCrtSerialCount": "{count, plural, one{{count} последовательный сеанс} few{{count} последовательных сеанса} many{{count} последовательных сеансов} other{{count} последовательного сеанса}}",
+  "secureCrtImportPlainFtp": "Импортировать {count} обычных сеансов FTP как FTPS",
+  "secureCrtImportPlainFtpNote": "Отключено по умолчанию, чтобы обычный FTP никогда не повышался незаметно.",
+  "secureCrtImportSerial": "Импортировать {count} локальных последовательных сеансов",
+  "pluginsAllowOnceButton": "Разрешить один раз",
+  "pluginsGrantPermissionButton": "Предоставить разрешение",
+  "pluginsConsentUnverifiedBanner": "Не удалось проверить согласие для плагинов. Сохраненные записи не тронуты, а плагины приостановлены без разрешений до разблокировки связки ключей.",
+  "pluginsBlocklistCorruptedBanner": "Список отзыва поврежден: плагины сообщества приостановлены до следующего подписанного обновления.",
+  "pluginsBlocklistStaleBanner": "Список отзыва устарел в автономном режиме. Установленные плагины продолжают работать локально.",
+  "pluginsBlocklistLastUpdated": "Список отзыва обновлён {time}",
+  "pluginsHostScopeLabel": "Доступ к хостам",
+  "pluginsHostScopeNone": "Хосты не разрешены",
+  "pluginsHostScopeCount": "{count, plural, one{Разрешён {count} хост} other{Разрешено хостов: {count}}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{{count} хост} other{Хостов: {count}}}",
+  "pluginsHostScopeChooseButton": "Выбрать хосты",
+  "pluginsHostScopeDialogTitle": "Хосты для {plugin}",
+  "pluginsHostScopePersonalOnly": "Плагинам можно предоставлять доступ только к хостам из личного пространства. Хосты команд недоступны.",
+  "pluginsHostScopeSearchHint": "Фильтр хостов или групп...",
+  "pluginsHostScopeGroupsSection": "Группы",
+  "pluginsHostScopeHostsSection": "Хосты",
+  "pluginsHostScopeNoPersonalHosts": "Личные хосты ещё не сохранены.",
+  "pluginsHostScopeClearButton": "Очистить все",
+  "pluginsRunButton": "Запустить",
+  "pluginsUninstallTooltip": "Удалить плагин",
+  "pluginsHighRiskCombination": "КОМБИНАЦИЯ ВЫСОКОГО РИСКА: {pairs}",
+  "pluginsDeclaredReason": "Указанная причина: {reason}",
+  "pluginsSearchHint": "Поиск плагинов в Marketplace…",
+  "pluginsFormWarningBanner": "Форма плагина ({pluginName}) - никогда не вводите пароли, PIN-коды или коды разблокировки ZestSSH.",
+  "vbScriptConvertButton": "Конвертировать",
+  "vbScriptConvertingButton": "Конвертация…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "Преобразовано в {target}",
+  "serialUnavailableNotice": "Последовательная консоль недоступна в этой сборке.",
+  "serialPortLabel": "Последовательный порт",
+  "serialRefreshPorts": "Обновить порты",
+  "pluginsAiPromptIntro": "Скопируйте этот проверенный по схеме промпт в ZestSSH AI или любой ИИ-ассистент для кода:",
+  "pluginsSettingsDesc": "Просматривайте, устанавливайте и управляйте изолированными плагинами.",
+  "pluginsOpenButton": "Открыть плагины",
+  "serialConsoleDesc": "Подключайтесь напрямую к локальному последовательному порту COM или /dev/tty на этом компьютере."
 }

@@ -937,7 +937,7 @@
   "connectionMacAddress": "MAC 地址(可选)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "MAC 地址无效",
-  "connectionBroadcastAddress": "广播地址",
+  "connectionBroadcastAddress": "发送到",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "连接后自动运行一个代码片段",
   "identitySshKeyTitle": "SSH 密钥",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "自定义图片",
   "workspaceOpenNow": "当前已打开",
   "workspaceUnreachableCaption": "{count, plural, other{上次检查时有 {count} 台主机无法访问}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "向此工作区添加主机",
   "workspaceReplaceDiscards": "丢弃这些窗格，并根据当前打开的内容重新构建。",
   "settingsOsc52Clipboard": "远程复制到剪贴板",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "分享",
   "sessionLogDeleteConfirm": "删除此日志文件？此操作无法撤销。",
   "sessionLogSizeCount": "{count, plural, other{{count} 个文件}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal 需要本机安装 et 客户端，远程主机运行 etserver（端口 2022）。上方的端口是握手所用的 SSH 端口。会话在断网和休眠后仍然保留。",
   "sessionDetailsPostQuantum": "抗量子",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "打开 tmux：连接到此主机上的会话，或新建一个",
   "sessionInfoTmuxPickingTooltip": "正在选择 tmux 会话",
   "sessionInfoTmuxActiveLabel": "tmux：{name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, other{已跳过 {count} 个未更改的文件}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, other{已是最新：全部 {count} 个文件均未更改}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "保存到目前为止的记录…",
   "sessionInfoRecordTranscript": "从现在开始记录",
   "sessionInfoStopAndSaveTranscript": "停止记录并保存…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "发送报告",
   "supportHubSendTicket": "发送工单",
   "wolNotSentBadMac": "未发送：为唤醒 {label} 保存的地址不是 MAC 地址。它需要 12 位十六进制数字，例如 AA:BB:CC:DD:EE:FF。请在主机设置的“{section}”中修改。",
-  "wolNotSentBadAddress": "未发送：{address} 不是地址，也没有找到该名称对应的地址。请在主机设置的“{section}”中检查广播地址。",
+  "wolNotSentBadAddress": "未发送：{address} 不是地址，也没有找到该名称对应的地址。请在主机设置的“{section}”中检查“发送到”。",
   "wolNotSentBadPort": "未发送：为唤醒 {label} 保存的端口（{port}）不是端口。除非该设备设置了其他端口，否则 Wake-on-LAN 使用 9 号端口。",
   "wolNotSentNoNetwork": "未发送：此设备的任何网络都没有接受该数据包。请检查此设备是否与 {label} 在同一网络中。",
+  "connectionWakeThrough": "经由主机唤醒",
+  "connectionWakeThroughNone": "无（此设备）",
+  "connectionWakeThroughHelp": "与这台机器在同一网络中且一直开着的 SSH 主机（Raspberry Pi、NAS、路由器）可以在此设备不在该网络时（例如通过 VPN 时）替你发送数据包。ZestSSH 会登录该主机，用 wakeonlan、etherwake 或 python3 发送数据包，然后退出登录。",
+  "connectionWakeThroughGone": "已不再保存的主机",
+  "connectionWolSendToHelp": "广播地址（255.255.255.255，或你所在网络的广播地址，例如 192.168.1.255）或这台机器自己的 IP 地址。只有在路由器仍记得这台机器时 IP 地址才有效，而机器睡眠一段时间后路由器可能会忘记它。",
+  "connectionWolSendToNeedsIp": "使用“经由主机唤醒”时，请在此输入 IPv4 地址，而不是名称",
+  "wolThroughSent": "已经由 {via} 向 {label} 发送网络唤醒数据包",
+  "wolThroughNotIpv4": "未发送：要经由其他主机发送，“发送到”必须是 IPv4 地址，例如 255.255.255.255，而 {address} 不是。请在“{section}”中修改。",
+  "wolThroughViaGone": "未发送：用于唤醒 {label} 的主机已不再保存。请在“{section}”中选择其他主机。",
+  "wolThroughViaNotSsh": "未发送：{via} 不是 SSH 主机，只有 SSH 主机才能发送数据包。请在“{section}”中选择其他主机。",
+  "wolThroughViaIsSelf": "未发送：{label} 在睡眠时无法发送自己的数据包。请在“{section}”中选择其他主机。",
+  "wolThroughCouldNotRun": "未发送：ZestSSH 无法登录 {via}，或无法在那里运行命令。{reason}",
+  "wolThroughTookTooLong": "命令未在 {seconds} 秒内完成。",
+  "wolThroughNoTool": "未发送：{via} 上没有发送数据包的程序。请在 {via} 上安装 wakeonlan（或 python3），然后重试。",
+  "wolThroughNotRun": "未发送：{via} 没有运行发送数据包的命令。其账户上的强制命令或受限 shell 可能导致这种情况。",
+  "wolThroughFailed": "未发送：{via} 上的命令以退出代码 {code} 结束。",
+  "wolThroughLogLine": "网络唤醒：为了给另一台机器发送数据包，已在此主机上运行下面的命令。",
   "hostPanelWakeHint": "发送让这台设备开机的数据包（前提是它已设置为可这样唤醒）。它不会有任何回应，因此 ZestSSH 无法得知设备是否已唤醒。",
   "cloudBannerSince": "自 {time} 起。轻点重新检查。",
   "cloudBannerTap": "轻点重新检查。",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "使用软件绘制 (用于显卡驱动崩溃)",
   "settingsWindowsSoftwareGraphicsDesc": "使用 Windows 软件渲染 (WARP) 代替显卡驱动。重启 ZestSSH 后生效。如需不打开设置恢复，请使用 --hardware-graphics 启动 ZestSSH。",
   "settingsWindowsSoftwareGraphicsRestart": "请重启 ZestSSH 以使图形更改生效。",
-  "settingsWindowsSoftwareGraphicsFailed": "无法更改软件图形设置"
+  "settingsWindowsSoftwareGraphicsFailed": "无法更改软件图形设置",
+  "secureCrtReviewTitle": "检查 SecureCRT 导入",
+  "secureCrtImportSessions": "导入会话",
+  "secureCrtMaskPasswordsNote": "明文登录密码已出于安全原因隐藏并清除。请改用 ZestSSH 保管库保存机密。",
+  "secureCrtIdentityPathsConsent": "将 Identity Filename 路径保留为引用（默认关闭）",
+  "scriptsConvertVbScript": "转换 VBScript",
+  "vbScriptConverterTitle": "转换 SecureCRT VBScript",
+  "vbScriptUseInEditor": "在脚本编辑器中使用",
+  "serialConsoleTitle": "本地串口控制台",
+  "serialOpenConsole": "打开串口控制台",
+  "serialNoPortsFound": "未检测到本地串口。",
+  "serialLinuxDialoutHint": "在 Linux 上，请将用户添加到 dialout 或 uucp 组后重新登录。",
+  "pluginsTitle": "插件",
+  "pluginsNeedSqueezed": "使用插件需要个人专业版 - Squeezed。所有插件都是免费的。",
+  "pluginsInstalledTab": "已安装",
+  "pluginsMarketplaceTab": "插件市场",
+  "pluginsBuildWithAi": "使用 AI 构建",
+  "pluginsInstallLocalFile": "安装本地文件",
+  "pluginsEmptyInstalled": "尚未安装任何插件。请浏览插件市场或点击使用 AI 构建。",
+  "pluginsOfflineNotice": "插件市场当前不可用。已安装的插件仍可离线继续运行。",
+  "pluginsSideloadWarningTitle": "安装本地插件文件？",
+  "clarityScriptsOneLiner": "脚本：支持 crt.* 兼容层的 JavaScript、TypeScript、JScript 或 Python 自动化。",
+  "pluginsSideloadWarningBody": "警告：此本地 .zestplugin 文件未经审核或签名。重新安装本地插件将从零开始，不继承任何权限或已存储数据。请仅安装你自己构建或审计的文件。",
+  "pluginsSideloadConfirm": "我已了解，选择文件",
+  "pluginsInstallButton": "安装",
+  "secureCrtStoreKeyRefs": "保存密钥文件路径引用（{count} 个会话）",
+  "secureCrtUnmappedFields": "未映射的 SecureCRT 字段（保持原样）：{fields}",
+  "secureCrtVbScriptButtonsNote": "有 {count} 个按钮引用了 .vbs 脚本（仅保存为引用；请在“脚本”中打开 VBScript 转换器进行转换）。",
+  "secureCrtSessionsCount": "{count, plural, other{{count} 个会话}}",
+  "secureCrtSerialCount": "{count, plural, other{{count} 个串口会话}}",
+  "secureCrtImportPlainFtp": "将 {count} 个明文 FTP 会话作为 FTPS 导入",
+  "secureCrtImportPlainFtpNote": "默认关闭，确保明文 FTP 不会被静默升级。",
+  "secureCrtImportSerial": "导入 {count} 个本地串口会话",
+  "pluginsAllowOnceButton": "允许一次",
+  "pluginsGrantPermissionButton": "授予权限",
+  "pluginsConsentUnverifiedBanner": "无法验证插件授权记录。已保存的记录保持完好，在解锁钥匙串前，所有插件将暂停运行且不具备任何权限。",
+  "pluginsBlocklistCorruptedBanner": "吊销列表已损坏：在下一次签名刷新前，社区插件将暂停运行。",
+  "pluginsBlocklistStaleBanner": "离线期间吊销列表已过期。已安装的插件仍可继续在本地运行。",
+  "pluginsBlocklistLastUpdated": "吊销列表更新于 {time}",
+  "pluginsHostScopeLabel": "主机访问权限",
+  "pluginsHostScopeNone": "未允许任何主机",
+  "pluginsHostScopeCount": "{count, plural, one{已允许 {count} 台主机} other{已允许 {count} 台主机}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{{count} 台主机} other{{count} 台主机}}",
+  "pluginsHostScopeChooseButton": "选择主机",
+  "pluginsHostScopeDialogTitle": "{plugin} 的主机",
+  "pluginsHostScopePersonalOnly": "只能与插件共享个人空间中的主机。团队主机不包含在内。",
+  "pluginsHostScopeSearchHint": "筛选主机或分组……",
+  "pluginsHostScopeGroupsSection": "分组",
+  "pluginsHostScopeHostsSection": "主机",
+  "pluginsHostScopeNoPersonalHosts": "尚未保存个人主机。",
+  "pluginsHostScopeClearButton": "全部清除",
+  "pluginsRunButton": "运行",
+  "pluginsUninstallTooltip": "卸载插件",
+  "pluginsHighRiskCombination": "高风险权限组合：{pairs}",
+  "pluginsDeclaredReason": "声明的用途：{reason}",
+  "pluginsSearchHint": "搜索插件市场…",
+  "pluginsFormWarningBanner": "插件表单（{pluginName}）- 切勿输入密码、PIN 码或 ZestSSH 解锁码。",
+  "vbScriptConvertButton": "转换",
+  "vbScriptConvertingButton": "正在转换…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "已转换为 {target}",
+  "serialUnavailableNotice": "此版本不可用串口控制台。",
+  "serialPortLabel": "串口",
+  "serialRefreshPorts": "刷新端口",
+  "pluginsAiPromptIntro": "将此经架构验证的提示词复制到 ZestSSH AI 或任意 AI 编程助手：",
+  "pluginsSettingsDesc": "浏览、安装和管理沙盒插件。",
+  "pluginsOpenButton": "打开插件",
+  "serialConsoleDesc": "直接连接到此计算机上的本地 COM 或 /dev/tty 串口。"
 }

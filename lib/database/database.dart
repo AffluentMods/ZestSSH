@@ -297,7 +297,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// This app's schema version, for what must know it before a database opens
   /// (whether opening one will upgrade it: [MigrationBackupService]).
-  static const int currentSchemaVersion = 69;
+  static const int currentSchemaVersion = 70;
 
   /// What every connection to the app's own database file is set to as it
   /// opens: write-ahead logging, and a wait of up to five seconds for a lock
@@ -996,6 +996,14 @@ class AppDatabase extends _$AppDatabase {
         // when the database opens.
         await _addColumnIfAbsent(m, networks, networks.exclusive);
         await _addColumnIfAbsent(m, networks, networks.overlay);
+      }
+      if (from < 70) {
+        // Wake through (6.0): the saved SSH host that sends a host's
+        // Wake-on-LAN packet. Nullable and additive, null for existing rows
+        // (the packet goes from this device, as before), and left out of
+        // what syncs and of a team's record while null; the triggers that
+        // carry a record's columns are made again when the database opens.
+        await _addColumnIfAbsent(m, connections, connections.wolViaHostId);
       }
 
       // Verify migration didn't corrupt data.

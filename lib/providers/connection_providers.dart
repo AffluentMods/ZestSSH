@@ -153,6 +153,9 @@ class ConnectionCrudNotifier {
     String? username,
     // Allow-list mode for networks (5.4); null/false: reachable on any network.
     bool? networksAllowOnly,
+    // The saved SSH host that sends its Wake-on-LAN packet (5.5, Wake
+    // through); null: this device.
+    String? wolViaHostId,
   }) async {
     final id = const Uuid().v4();
     final now = DateTime.now();
@@ -193,6 +196,7 @@ class ConnectionCrudNotifier {
       sessionLog: Value(HostLogSetting.sanitize(sessionLog)),
       username: Value(sanitizeHostUsername(username)),
       networksAllowOnly: Value(networksAllowOnly),
+      wolViaHostId: Value(wolViaHostId),
       sortOrder: const Value(0),
       createdAt: Value(now),
       updatedAt: Value(now),
@@ -265,6 +269,11 @@ class ConnectionCrudNotifier {
     // [setNetworksAllowOnly].
     bool? networksAllowOnly,
     bool setNetworksAllowOnly = false,
+    // The saved SSH host that sends its Wake-on-LAN packet (5.5); null is a
+    // host that never had one and an empty text one whose host was taken
+    // away, so only written when [setWolViaHostId].
+    String? wolViaHostId,
+    bool setWolViaHostId = false,
     bool clearIdentityId = false,
     bool clearGroupId = false,
     bool clearConnectViaId = false,
@@ -286,6 +295,7 @@ class ConnectionCrudNotifier {
       sessionLog: setSessionLog ? Value(HostLogSetting.sanitize(sessionLog)) : const Value.absent(),
       username: setUsername ? Value(hostUsernameColumn(username)) : const Value.absent(),
       networksAllowOnly: setNetworksAllowOnly ? Value(networksAllowOnly) : const Value.absent(),
+      wolViaHostId: setWolViaHostId ? Value(wolViaHostId) : const Value.absent(),
       label: label != null ? Value(label) : const Value.absent(),
       host: host != null ? Value(host) : const Value.absent(),
       port: port != null ? Value(port) : const Value.absent(),
@@ -392,6 +402,8 @@ class ConnectionCrudNotifier {
     await db.tombstonesDao.mark('connections', id);
     // Clear connectVia references from connections using this as a jump host
     await _dao.clearConnectViaReferences(id);
+    // And from hosts it sent the Wake-on-LAN packet for (5.5).
+    await _dao.clearWolViaReferences(id);
     // Delete associated port forward rules
     await _portForwardRulesDao.deleteByConnection(id);
     // Drop any tags attached to this connection (no FK cascade).
@@ -445,6 +457,7 @@ class ConnectionCrudNotifier {
       wolMacAddress: Value(source.wolMacAddress),
       wolBroadcastAddress: Value(source.wolBroadcastAddress),
       wolPort: Value(source.wolPort),
+      wolViaHostId: Value(source.wolViaHostId),
       envVars: Value(source.envVars),
       forwardAgent: Value(source.forwardAgent),
       compatibilityMode: Value(source.compatibilityMode),

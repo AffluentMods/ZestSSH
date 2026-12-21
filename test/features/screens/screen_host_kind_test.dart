@@ -198,11 +198,12 @@ void main() {
       // shell host. A proxy, logon actions and a session log setting (5.0)
       // are carried only once set. A host's own user name (5.4) likewise, its
       // other sign-ins with the users they name, and network allow-list mode.
+      // The host that sends its Wake-on-LAN packet (5.5) likewise.
       expect(
           ssh.keys.toSet(),
           _host('ssh').toJson().keys.toSet().difference({
             'screenOptions', 'sharedPins', 'localProgram', 'proxy', 'logonActions', 'sessionLog', 'username',
-            'signIns', 'networksAllowOnly',
+            'signIns', 'networksAllowOnly', 'wolViaHostId',
           }));
       final options = ScreenOptions.encodeDefaults();
       expect(SyncDataService.hostJson(_host('vnc', screenOptions: options))['screenOptions'], options);

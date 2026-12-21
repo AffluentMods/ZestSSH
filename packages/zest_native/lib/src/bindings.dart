@@ -37,3 +37,23 @@ external void zestStringFreeC(Pointer<Utf8> s);
 /// folder (docs/crash-reports.md); 1 when set up.
 @Native<Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>(symbol: 'zest_crash_reports_install')
 external int zestCrashReportsInstallC(Pointer<Utf8> folder, Pointer<Utf8> app, Pointer<Utf8> os);
+
+/// `zest_serial_list_ports`: returns JSON `{"ports":[...]}`; freed with [zestStringFreeC].
+@Native<Pointer<Utf8> Function()>(symbol: 'zest_serial_list_ports')
+external Pointer<Utf8> zestSerialListPortsC();
+
+/// `zest_serial_open`: opens a local serial port from JSON config; freed with [zestStringFreeC].
+@Native<Pointer<Utf8> Function(Pointer<Utf8>)>(symbol: 'zest_serial_open')
+external Pointer<Utf8> zestSerialOpenC(Pointer<Utf8> configJson);
+
+/// `zest_serial_read`: reads up to [cap] bytes from [handle] into [buf].
+@Native<Int32 Function(Uint64, Pointer<Uint8>, IntPtr)>(symbol: 'zest_serial_read')
+external int zestSerialReadC(int handle, Pointer<Uint8> buf, int cap);
+
+/// `zest_serial_write`: writes [len] bytes from [data] to [handle].
+@Native<Int32 Function(Uint64, Pointer<Uint8>, IntPtr)>(symbol: 'zest_serial_write')
+external int zestSerialWriteC(int handle, Pointer<Uint8> data, int len);
+
+/// `zest_serial_close`: closes a local serial [handle].
+@Native<Void Function(Uint64)>(symbol: 'zest_serial_close')
+external void zestSerialCloseC(int handle);

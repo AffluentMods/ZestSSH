@@ -3380,6 +3380,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // The New tab page (5.3): a computer's, in a tab of its own.
     if (!_onTouch) {
       add(l10n.desktopConnections, l10n.newTabTitle, LucideIcons.search, _openNewTab, desc: l10n.newTabPaletteDesc);
+      add(l10n.desktopConnections, l10n.serialConsoleTitle, LucideIcons.usb,
+          () => context.push(Routes.serial), desc: l10n.serialConsoleDesc);
     }
     add(l10n.desktopConnections, l10n.hostsNewHost, LucideIcons.plus,
         () => ConnectionEditScreen.showAdaptive(context),
@@ -3577,6 +3579,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         () => _openNavSection(NavSection.snippets), desc: l10n.paletteDescGoSnippets);
     add(l10n.desktopCmdCategoryNavigate, l10n.desktopServerMonitor,
         LucideIcons.activity, () => _openNavSection(NavSection.monitor), desc: l10n.paletteDescGoMonitor);
+    add(l10n.desktopCmdCategoryNavigate, l10n.pluginsTitle,
+        LucideIcons.puzzle, () => context.push(Routes.plugins), desc: l10n.pluginsSettingsDesc);
     // Settings and About as the rest of the shell opens them: the pop-up
     // its key opens, the About the menu and Help show. (They pushed a
     // phone's pages over the shell.)

@@ -167,7 +167,7 @@ String _validateProtocol(dynamic v) {
   // one, since screens go in a list of their own ([SyncDataService.gatherAll]).
   // An RDP host (4.0, 'rdp') the same, in its own list.
   const valid = {
-    'ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo', 'ftps', 'ftpsImplicit', 'vnc', 'rdp', //
+    'ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'local_serial', 'localShell', 'demo', 'ftps', 'ftpsImplicit', 'vnc', 'rdp', //
   };
   return valid.contains(s) ? s : 'ssh';
 }
@@ -355,6 +355,30 @@ Value<String?> _hostSignInsFrom(Map<dynamic, dynamic> map) {
   if (v == null) return const Value(null);
   final kept = hostSignInsColumn(v);
   return kept == null ? const Value.absent() : Value(kept);
+}
+
+/// The host that sends a host's Wake-on-LAN packet (5.5, Wake through) as a
+/// row from the blob ([map]) writes it over the one here. A version before
+/// the column sends the row without the key: no word on it, which stays as
+/// it is here (absent). An empty text takes it away, and is kept as that so
+/// the change travels on; an id is kept as any id a record points at is
+/// ([_idOpt]: up to 128 characters), and anything else (not a text, too
+/// long) leaves the one here as it is. Only ever an id: nothing of it is put
+/// into a command (the host it names is looked up, and must be an SSH host).
+Value<String?> _wolViaHostFrom(Map<dynamic, dynamic> map) {
+  if (!map.containsKey('wolViaHostId')) return const Value.absent();
+  final kept = _wolViaHostColumn(map['wolViaHostId']);
+  return kept.$1 ? Value(kept.$2) : const Value.absent();
+}
+
+/// [v] as the Wake through column holds it: (whether it is one, the value).
+/// Null and an empty text are kept as they are (never set, taken away).
+(bool, String?) _wolViaHostColumn(dynamic v) {
+  if (v == null) return (true, null);
+  if (v is! String) return (false, null);
+  if (v.isEmpty) return (true, '');
+  final id = _idOpt(v);
+  return id == null ? (false, null) : (true, id);
 }
 
 /// Optional boolean row-extra column (5.4: networks.matchAll and
@@ -1126,7 +1150,9 @@ class SyncDataService {
       // version with VNC and no RDP never takes one for a VNC host.
       'connections': [
         for (final c in connections)
-          if (ConnectionProtocol.kindClassOf(c.protocol) == ConnectionProtocol.kindClassShell) hostJson(c),
+          if (ConnectionProtocol.kindClassOf(c.protocol) == ConnectionProtocol.kindClassShell &&
+              c.protocol != 'local_serial')
+            hostJson(c),
       ],
       'ftps_hosts': [
         for (final c in connections)
@@ -1375,6 +1401,10 @@ class SyncDataService {
     if (json['signIns'] == null) json.remove('signIns');
     // Network allow-list mode (5.4) likewise: carried once ever set.
     if (json['networksAllowOnly'] == null) json.remove('networksAllowOnly');
+    // The host that sends its Wake-on-LAN packet (5.5) likewise: carried
+    // once one was ever set (an empty text after it was taken away)
+    // ([_wolViaHostFrom]).
+    if (json['wolViaHostId'] == null) json.remove('wolViaHostId');
     return json;
   }
 
@@ -1437,7 +1467,7 @@ class SyncDataService {
   /// Each kind of row with fields in [rowExtrasKey]: the lists its rows
   /// travel in, and the fields.
   static const _rowExtras = <(String, List<String>, List<String>)>[
-    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly']),
+    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly', 'wolViaHostId']),
     ('connection_groups', ['connection_groups'], ['sessionLog']),
     ('networks', ['networks'], ['matchAll', 'exclusive', 'overlay']),
     ('host_network_overrides', ['host_network_overrides'], ['proxy']),
@@ -2977,6 +3007,7 @@ class SyncDataService {
                 username: _hostUsernameFrom(map),
                 signIns: _hostSignInsFrom(map),
                 networksAllowOnly: _boolOptFrom(map, 'networksAllowOnly'),
+                wolViaHostId: _wolViaHostFrom(map),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),
@@ -3031,6 +3062,7 @@ class SyncDataService {
                 username: Value(hostUsernameColumn(map['username'])),
                 signIns: Value(hostSignInsColumn(map['signIns'])),
                 networksAllowOnly: Value(_boolOptInsert(map['networksAllowOnly'])),
+                wolViaHostId: Value(_wolViaHostColumn(map['wolViaHostId']).$2),
                 pinned: Value(_bool(map['pinned'])),
                 monitored: Value(_bool(map['monitored'])),
                 note: Value(note),

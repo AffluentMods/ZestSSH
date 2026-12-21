@@ -832,6 +832,10 @@ class EscapeParser {
           handler.unsetCursorBold();
           continue;
         case 22:
+          // Normal intensity: neither bold nor faint (ECMA-48). Programs that
+          // style with chalk (many Node command-line tools) end bold with 22,
+          // so leaving bold on here kept everything after it bold.
+          handler.unsetCursorBold();
           handler.unsetCursorFaint();
           continue;
         case 23:

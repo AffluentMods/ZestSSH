@@ -130,6 +130,14 @@ void main() {
       'client.runCapped(',
       'the one command the app asks a host what system it runs with',
     ),
+    (
+      'lib/features/hosts/wake_through.dart',
+      'client.execute(command)',
+      "Wake through's one command (5.5): a single line of fixed sh the app builds (WolRemoteCommand.build in "
+          'lib/services/wol_remote_command.dart) from a MAC address written again as AA:BB:CC:DD:EE:FF, an IPv4 '
+          'address written again from its four numbers and a port number, nothing else of any host in it, and '
+          'checked to hold no quote, backslash or line end before it is sent',
+    ),
   ];
 
   final typed = RegExp(r'\.textInput\(');
@@ -254,6 +262,10 @@ void main() {
       'lib/features/keys/replace_key.dart': [
         '.execute(CommandText.script(command))',
       ],
+      // Plugin commands.run (6.0): an approved command run on a scoped SSH host, handed whole.
+      'lib/features/plugins/plugin_providers.dart': [
+        '.execute(CommandText.script(command))',
+      ],
     };
     final byFile = <String, List<String>>{};
     for (final (file, statement) in sites()) {
@@ -322,6 +334,8 @@ void main() {
           'a line shown on this screen, not sent to the host',
       'lib/ui/screens/identity/identity_edit_screen.dart':
           'the last line of an exported public key file, handed to the share sheet',
+      'lib/features/plugins/plugin_package_verifier.dart':
+          'canonical Ed25519 signature payloads for key certs and marketplace attestations, verified locally and never typed at a prompt',
     };
     final found = <String>[];
     final excused = <String>{};

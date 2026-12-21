@@ -55,6 +55,8 @@ import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_soft_keyboard.dart';
 import 'package:zestssh/services/demo_shell_service.dart';
 import 'package:zestssh/services/local_shell_service.dart';
+import 'package:zestssh/features/serial/local_serial_service.dart';
+import 'package:zestssh/features/serial/serial_config.dart';
 import 'package:zestssh/services/eternal_terminal_service.dart';
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart';
 import 'package:zestssh/services/mosh/mosh_bootstrap.dart';
@@ -6348,6 +6350,35 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // goes to the person, as a host's does.
         onSignInNotice:
             unattended ? null : signInNoticeShower(_ref, host: route.host, port: route.port, username: username),
+      );
+    }
+
+    // Local Serial Console (6.0 A10): open local OS serial device directly; NEVER fall through to SSH.
+    if (connection.protocol == 'local_serial') {
+      SerialPortConfig? decoded = SerialPortConfig.tryDecode(connection.envVars);
+      if (decoded == null && connection.note != null) {
+        final match = RegExp(r'\((\{[^\n]+\})\)').firstMatch(connection.note!);
+        if (match != null) {
+          decoded = SerialPortConfig.tryDecode(match.group(1));
+        }
+      }
+      final baud = (connection.port >= 300 && connection.port <= 4000000) ? connection.port : 115200;
+      // The port is the one the host's address names (what the person sees
+      // and edits); a stored config gives the line settings only.
+      final address = connection.host.trim();
+      final config = decoded == null
+          ? SerialPortConfig(portName: address, baudRate: baud)
+          : SerialPortConfig(
+              portName: address.isNotEmpty ? address : decoded.portName,
+              baudRate: decoded.baudRate,
+              dataBits: decoded.dataBits,
+              parity: decoded.parity,
+              stopBits: decoded.stopBits,
+              flowControl: decoded.flowControl,
+            );
+      return SerialShellService(
+        config: config,
+        transport: NativeSerialTransport(),
       );
     }
 

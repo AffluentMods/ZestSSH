@@ -1,7 +1,7 @@
 name: zestssh
 description: "ZestSSH - The Fresh SSH Client"
 publish_to: 'none'
-version: 5.5.4+341
+version: 6.0.0+342
 
 environment:
   sdk: ^3.10.7
@@ -250,6 +250,7 @@ flutter:
     - assets/fonts/
     # The native libraries' licences, one file per platform (tool/native_notices.dart).
     - assets/licenses/
+    - assets/scripting/
     - assets/app_icon.ico
     - assets/app_icon_critical.ico
 

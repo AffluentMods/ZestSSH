@@ -688,6 +688,8 @@ class ItemTransfer {
         final row = _main(unit);
         add(LinkKind.key, row?['identity_id']);
         add(LinkKind.host, row?['connect_via_id']);
+        // The host that sends its Wake-on-LAN packet (5.5).
+        add(LinkKind.host, row?['wol_via_host_id']);
         add(LinkKind.snippet, row?['snippet_id']);
         for (final a in _rows(unit, 'host_accounts')) {
           add(LinkKind.key, a['identity_id']);
@@ -752,6 +754,7 @@ class ItemTransfer {
       LinkKind.key => const [],
       LinkKind.host => [
           'SELECT id AS k FROM connections WHERE connect_via_id = ?',
+          'SELECT id AS k FROM connections WHERE wol_via_host_id = ?',
           'SELECT connection_id AS k FROM host_network_overrides WHERE jump_host_id = ?',
           'SELECT id AS k FROM port_forward_rules WHERE connection_id = ?',
         ],
@@ -1195,6 +1198,11 @@ class ItemTransfer {
           main['sign_ins'] = remapSignInKeys(signIns, (key) => mapped(TransferKinds.key, key));
         }
         main['connect_via_id'] = mapped(TransferKinds.host, main['connect_via_id']);
+        // The host that sends its Wake-on-LAN packet (5.5): as it is named
+        // where the host goes, or none (it sends from the device again).
+        if (main.containsKey('wol_via_host_id')) {
+          main['wol_via_host_id'] = mapped(TransferKinds.host, main['wol_via_host_id']);
+        }
         main['snippet_id'] = mapped(TransferKinds.snippet, main['snippet_id']);
         out['connections'] = [main];
         out['connection_tags'] = [
@@ -1305,6 +1313,7 @@ class ItemTransfer {
       case TransferKinds.host:
         await db.tombstonesDao.mark('connections', u.key);
         await db.connectionsDao.clearConnectViaReferences(u.key);
+        await db.connectionsDao.clearWolViaReferences(u.key);
         await db.portForwardRulesDao.deleteByConnection(u.key);
         await db.connectionTagsDao.clearTagsForConnection(u.key);
         await db.hostAccountsDao.deleteForConnection(u.key);

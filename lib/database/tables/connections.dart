@@ -229,6 +229,20 @@ class Connections extends Table {
   /// Nullable and additive.
   BoolColumn get networksAllowOnly => boolean().nullable()();
 
+  /// The saved SSH host that sends this host's Wake-on-LAN packet (5.5,
+  /// v70, Wake through): its id, for a machine that this device cannot reach
+  /// with a broadcast of its own (from outside its network, over a VPN that
+  /// passes no broadcasts). The app signs in to that host as a run on hosts
+  /// does and runs one command there that sends the packet
+  /// (`WolRemoteCommand`, lib/services/wol_remote_command.dart). NULL on
+  /// every host that never had one, which sends from this device as before,
+  /// and then left out of what syncs and of a team's record, so every host
+  /// travels exactly as it did before the column; an empty text once it was
+  /// taken away (or its host deleted), so that the change travels. Only an id,
+  /// never a command: nothing of it goes into what the other host runs.
+  /// Nullable and additive.
+  TextColumn get wolViaHostId => text().nullable()();
+
   DateTimeColumn get lastConnected => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();

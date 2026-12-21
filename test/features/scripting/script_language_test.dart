@@ -13,8 +13,13 @@ void main() {
     expect(scriptLanguageOf("'use strict';\r\n//zest-language:TS\r\n"), ScriptLanguage.typescript);
     expect(scriptLanguageOf('// zest-api: 1\n// zest-language: javascript\n1'), ScriptLanguage.javascript);
     expect(scriptLanguageOf('// zest-language: js'), ScriptLanguage.javascript);
-    expect(scriptLanguageOf('// zest-language: python\n'), isNull);
-    expect(scriptLanguageWords('// zest-language: python\n'), 'python');
+    expect(scriptLanguageOf('// zest-language: python\n'), ScriptLanguage.python);
+    expect(scriptLanguageOf('# zest-language: python\n'), ScriptLanguage.python);
+    expect(scriptLanguageOf('# \$language = "Python"\n'), ScriptLanguage.python);
+    expect(scriptLanguageOf('// zest-language: jscript\n'), ScriptLanguage.jscript);
+    expect(scriptLanguageOf('// \$language = "JScript"\n'), ScriptLanguage.jscript);
+    expect(scriptLanguageOf('// zest-language: ruby\n'), isNull);
+    expect(scriptLanguageWords('// zest-language: ruby\n'), 'ruby');
     expect(scriptLanguageWords('1'), isNull);
     expect(scriptLanguageOf('${'\n' * kScriptApiVersionLines}// zest-language: typescript'), ScriptLanguage.javascript,
         reason: 'past its first lines');
@@ -49,6 +54,8 @@ void main() {
     }
     expect(scriptStarter(ScriptLanguage.typescript), contains('ZestHost[]'));
     expect(ScriptLanguage.byId('TypeScript'), ScriptLanguage.typescript);
-    expect(ScriptLanguage.byId('python'), isNull);
+    expect(ScriptLanguage.byId('python'), ScriptLanguage.python);
+    expect(ScriptLanguage.byId('jscript'), ScriptLanguage.jscript);
+    expect(ScriptLanguage.byId('ruby'), isNull);
   });
 }

@@ -1,0 +1,19 @@
+{
+  "id": "org.example.uptime-runner",
+  "name": "Uptime Check",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "author": "ZestSSH Examples",
+  "description": "Runs uptime on a user-approved host with per-action confirmation.",
+  "entry": "main.js",
+  "permissions": [
+    {
+      "name": "hosts.read",
+      "reason": "List available scoped hosts to pick a target."
+    },
+    {
+      "name": "commands.run",
+      "reason": "Execute the read-only uptime command after explicit user confirmation."
+    }
+  ]
+}

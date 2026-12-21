@@ -937,7 +937,7 @@
   "connectionMacAddress": "MAC アドレス (任意)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "無効な MAC アドレス",
-  "connectionBroadcastAddress": "ブロードキャストアドレス",
+  "connectionBroadcastAddress": "送信先",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "接続後にスニペットを自動実行",
   "identitySshKeyTitle": "SSH 鍵",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "カスタム画像",
   "workspaceOpenNow": "現在開いています",
   "workspaceUnreachableCaption": "{count, plural, other{最後の確認で {count} 台のホストに接続できませんでした}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "このワークスペースにホストを追加",
   "workspaceReplaceDiscards": "これらのペインを破棄し、現在開いているものから再構築します。",
   "settingsOsc52Clipboard": "リモートからクリップボードにコピー",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "共有",
   "sessionLogDeleteConfirm": "このログファイルを削除しますか？この操作は元に戻せません。",
   "sessionLogSizeCount": "{count, plural, other{{count} 件のファイル}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal にはこのコンピューター上の et クライアントと、リモートホスト上の etserver (ポート 2022) が必要です。上のポートはハンドシェイクに使う SSH ポートです。セッションはネットワーク切断やスリープ後も維持されます。",
   "sessionDetailsPostQuantum": "耐量子",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "tmux を開く: このホストのセッションに接続するか、新しく開始します",
   "sessionInfoTmuxPickingTooltip": "tmux セッションを選択中",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, other{変更のない {count} 件のファイルをスキップしました}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, other{すでに最新です: {count} 件のファイルはすべて変更ありません}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "ここまでのトランスクリプトを保存…",
   "sessionInfoRecordTranscript": "今からトランスクリプトを記録",
   "sessionInfoStopAndSaveTranscript": "記録を停止して保存…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "レポートを送信",
   "supportHubSendTicket": "チケットを送信",
   "wolNotSentBadMac": "送信されませんでした: {label} を起動するために保存されたアドレスは MAC アドレスではありません。AA:BB:CC:DD:EE:FF のように 16 進数 12 桁が必要です。ホストの設定の {section} で変更してください。",
-  "wolNotSentBadAddress": "送信されませんでした: {address} はアドレスではなく、名前としても対応するアドレスが見つかりませんでした。ホストの設定の {section} でブロードキャストアドレスを確認してください。",
+  "wolNotSentBadAddress": "送信されませんでした: {address} はアドレスではなく、名前としても対応するアドレスが見つかりませんでした。ホストの設定の {section} で「送信先」を確認してください。",
   "wolNotSentBadPort": "送信されませんでした: {label} を起動するために保存されたポート ({port}) はポートではありません。マシンが別のポートに設定されていない限り、Wake-on-LAN はポート 9 を使います。",
   "wolNotSentNoNetwork": "送信されませんでした: このデバイスのどのネットワークもパケットを受け付けませんでした。このデバイスが {label} と同じネットワークにあるか確認してください。",
+  "connectionWakeThrough": "経由して起動",
+  "connectionWakeThroughNone": "なし (このデバイス)",
+  "connectionWakeThroughHelp": "このマシンと同じネットワークで常に稼働している SSH ホスト (Raspberry Pi、NAS、ルーター) が、このデバイスがそのネットワークにいないとき (たとえば VPN 経由のとき) に代わりにパケットを送信できます。ZestSSH はそのホストにサインインし、wakeonlan、etherwake または python3 でパケットを送信してからサインアウトします。",
+  "connectionWakeThroughGone": "保存されていないホスト",
+  "connectionWolSendToHelp": "ブロードキャストアドレス (255.255.255.255、またはネットワークのもの、たとえば 192.168.1.255) か、マシン自身の IP アドレスです。IP アドレスは、ルーターがまだマシンを覚えている間だけ使えます。マシンがスリープしてからしばらくすると、ルーターは忘れることがあります。",
+  "connectionWolSendToNeedsIp": "経由して起動を使うときは、名前ではなく IPv4 アドレスを入力してください",
+  "wolThroughSent": "{via} 経由で {label} に Wake-on-LAN パケットを送信しました",
+  "wolThroughNotIpv4": "送信されませんでした: 別のホスト経由で送信するには、送信先が 255.255.255.255 のような IPv4 アドレスである必要がありますが、{address} はそうではありません。{section} で変更してください。",
+  "wolThroughViaGone": "送信されませんでした: {label} の起動に使うホストはもう保存されていません。{section} で別のホストを選んでください。",
+  "wolThroughViaNotSsh": "送信されませんでした: {via} は SSH ホストではありません。パケットを送信できるのは SSH ホストだけです。{section} で別のホストを選んでください。",
+  "wolThroughViaIsSelf": "送信されませんでした: {label} はスリープ中に自分のパケットを送信できません。{section} で別のホストを選んでください。",
+  "wolThroughCouldNotRun": "送信されませんでした: ZestSSH は {via} にサインインできなかったか、そこでコマンドを実行できませんでした。{reason}",
+  "wolThroughTookTooLong": "コマンドが {seconds} 秒以内に終わりませんでした。",
+  "wolThroughNoTool": "送信されませんでした: {via} にはパケットを送信するプログラムがありません。{via} に wakeonlan (または python3) をインストールしてから、もう一度お試しください。",
+  "wolThroughNotRun": "送信されませんでした: {via} はパケットを送信するコマンドを実行しませんでした。アカウントの強制コマンドや制限付きシェルが原因の場合があります。",
+  "wolThroughFailed": "送信されませんでした: {via} 上のコマンドは終了コード {code} で終了しました。",
+  "wolThroughLogLine": "Wake on LAN: 別のマシンにパケットを送信するため、以下のコマンドがこのホストで実行されました。",
   "hostPanelWakeHint": "このマシンの電源を入れるパケットを送信します（そのように起動できる設定の場合）。応答は返らないため、起動したかどうかは ZestSSH にはわかりません。",
   "cloudBannerSince": "{time} から。タップして再確認します。",
   "cloudBannerTap": "タップして再確認します。",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "ソフトウェアで描画する (グラフィックドライバのクラッシュ対策)",
   "settingsWindowsSoftwareGraphicsDesc": "グラフィックドライバの代わりに Windows ソフトウェアレンダリング (WARP) を使用します。ZestSSH の再起動後に有効になります。設定を開かずに戻すには、--hardware-graphics を付けて起動してください。",
   "settingsWindowsSoftwareGraphicsRestart": "グラフィック設定を反映するには ZestSSH を再起動してください。",
-  "settingsWindowsSoftwareGraphicsFailed": "ソフトウェア描画の設定を変更できませんでした"
+  "settingsWindowsSoftwareGraphicsFailed": "ソフトウェア描画の設定を変更できませんでした",
+  "secureCrtReviewTitle": "SecureCRTインポートの確認",
+  "secureCrtImportSessions": "セッションをインポート",
+  "secureCrtMaskPasswordsNote": "平文のログオンパスワードは安全のためマスクして削除されました。ZestSSHボールトに保存してください。",
+  "secureCrtIdentityPathsConsent": "Identity Filenameパスを参照として保持する (既定でオフ)",
+  "scriptsConvertVbScript": "VBScriptを変換",
+  "vbScriptConverterTitle": "SecureCRT VBScriptを変換",
+  "vbScriptUseInEditor": "スクリプトエディタで使用",
+  "serialConsoleTitle": "ローカルシリアルコンソール",
+  "serialOpenConsole": "シリアルコンソールを開く",
+  "serialNoPortsFound": "ローカルシリアルポートが見つかりません。",
+  "serialLinuxDialoutHint": "Linuxではユーザーをdialoutまたはuucpグループに追加して再ログインしてください。",
+  "pluginsTitle": "プラグイン",
+  "pluginsNeedSqueezed": "プラグインを使うには個人向け Pro - Squeezedが必要です。プラグインはすべて無料です。",
+  "pluginsInstalledTab": "インストール済み",
+  "pluginsMarketplaceTab": "マーケットプレイス",
+  "pluginsBuildWithAi": "AIで作成",
+  "pluginsInstallLocalFile": "ローカルファイルをインストール",
+  "pluginsEmptyInstalled": "プラグインはまだインストールされていません。マーケットプレイスを見るか、AIで作成を選択してください。",
+  "pluginsOfflineNotice": "現在マーケットプレイスに接続できません。インストール済みのプラグインはオフラインで引き続き動作します。",
+  "pluginsSideloadWarningTitle": "ローカルプラグインファイルをインストールしますか?",
+  "clarityScriptsOneLiner": "スクリプト: crt.*互換のJavaScript、TypeScript、JScript、Pythonによる自動化。",
+  "pluginsSideloadWarningBody": "警告: このローカル .zestplugin ファイルは審査や署名がされていません。再インストールすると権限やデータは引き継がれません。自分で作成または監査したファイルのみインストールしてください。",
+  "pluginsSideloadConfirm": "理解しました、ファイルを選択",
+  "pluginsInstallButton": "インストール",
+  "secureCrtStoreKeyRefs": "鍵ファイルパス参照を保存する ({count} 件のセッション)",
+  "secureCrtUnmappedFields": "未対応の SecureCRT フィールド (変更なし): {fields}",
+  "secureCrtVbScriptButtonsNote": "{count} 個のボタンが .vbs スクリプトを参照しています (参照のみ保存されます。変換するにはスクリプトの VBScript コンバーターを開いてください)。",
+  "secureCrtSessionsCount": "{count, plural, other{{count} 件のセッション}}",
+  "secureCrtSerialCount": "{count, plural, other{{count} 件のシリアルセッション}}",
+  "secureCrtImportPlainFtp": "{count} 件の平文 FTP セッションを FTPS としてインポートする",
+  "secureCrtImportPlainFtpNote": "平文 FTP が自動的にアップグレードされないよう、既定ではオフです。",
+  "secureCrtImportSerial": "{count} 件のローカルシリアルセッションをインポートする",
+  "pluginsAllowOnceButton": "1回だけ許可",
+  "pluginsGrantPermissionButton": "権限を付与",
+  "pluginsConsentUnverifiedBanner": "プラグインの同意を検証できませんでした。保存済みの記録は保持され、キーチェーンのロックが解除されるまでプラグインは権限なしで一時停止されます。",
+  "pluginsBlocklistCorruptedBanner": "失効リストが破損しています。次回の署名付き更新までコミュニティプラグインは一時停止されます。",
+  "pluginsBlocklistStaleBanner": "オフラインのため失効リストが最新ではありません。インストール済みのプラグインは引き続きローカルで動作します。",
+  "pluginsBlocklistLastUpdated": "失効リストの最終更新: {time}",
+  "pluginsHostScopeLabel": "ホストへのアクセス",
+  "pluginsHostScopeNone": "許可されたホストはありません",
+  "pluginsHostScopeCount": "{count, plural, one{{count}件のホストを許可} other{{count}件のホストを許可}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{{count}件のホスト} other{{count}件のホスト}}",
+  "pluginsHostScopeChooseButton": "ホストを選択",
+  "pluginsHostScopeDialogTitle": "{plugin}のホスト",
+  "pluginsHostScopePersonalOnly": "プラグインと共有できるのは個人スペースのホストのみです。チームのホストは対象外です。",
+  "pluginsHostScopeSearchHint": "ホストやグループを絞り込み...",
+  "pluginsHostScopeGroupsSection": "グループ",
+  "pluginsHostScopeHostsSection": "ホスト",
+  "pluginsHostScopeNoPersonalHosts": "個人スペースに保存されたホストはまだありません。",
+  "pluginsHostScopeClearButton": "すべて解除",
+  "pluginsRunButton": "実行",
+  "pluginsUninstallTooltip": "プラグインをアンインストール",
+  "pluginsHighRiskCombination": "高リスクの組み合わせ: {pairs}",
+  "pluginsDeclaredReason": "申告された理由: {reason}",
+  "pluginsSearchHint": "マーケットプレイスのプラグインを検索…",
+  "pluginsFormWarningBanner": "プラグインフォーム ({pluginName}) - パスワード、PIN、ZestSSH のロック解除コードは絶対に入力しないでください。",
+  "vbScriptConvertButton": "変換",
+  "vbScriptConvertingButton": "変換中…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "変換後の {target}",
+  "serialUnavailableNotice": "このビルドではシリアルコンソールを利用できません。",
+  "serialPortLabel": "シリアルポート",
+  "serialRefreshPorts": "ポートを更新",
+  "pluginsAiPromptIntro": "このスキーマ検証済みプロンプトを ZestSSH AI または任意の AI コーディングアシスタントにコピーしてください:",
+  "pluginsSettingsDesc": "サンドボックス化されたプラグインを参照、インストール、管理します。",
+  "pluginsOpenButton": "プラグインを開く",
+  "serialConsoleDesc": "このコンピューターのローカル COM または /dev/tty シリアルポートに直接接続します。"
 }

@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:zestssh/features/scripting/crt_layer.dart';
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_host.dart';
+import 'package:zestssh/features/scripting/script_language.dart';
 import 'package:zestssh/features/scripting/script_runner.dart';
 import 'package:zestssh/services/dangerous_command_service.dart';
 
@@ -113,13 +115,13 @@ class ScriptPlan {
     final names = <String, String>{};
     final pending = <String, String>{};
     for (final step in steps) {
-      final call = kScriptApiByName[step.call];
+      final call = kScriptApiByName[step.call] ?? kCrtCompatCallsByName[step.call];
       if (call?.sendsToServer ?? false) sends = true;
       final id = step.hostId ?? '';
       final name = step.hostName ?? names[id] ?? '';
       final address = step.hostAddress ?? addresses[id] ?? '';
       switch (step.call) {
-        case 'session.open':
+        case 'session.open' || 'crt.session.connect':
           // By its id: two hosts of one name are two hosts, each shown with its address.
           if (step.hostId != null && !hostIds.contains(id)) {
             hostIds.add(id);
@@ -127,9 +129,11 @@ class ScriptPlan {
             addresses[id] = address;
             names[id] = name;
           }
-        case 'session.send' || 'session.run':
-          final runs = step.call == 'session.run';
-          final text = '${step.detail[runs ? 'command' : 'text'] ?? ''}';
+        case 'session.send' || 'session.run' || 'crt.screen.send' || 'crt.screen.sendSpecial':
+          final runs = step.call == 'session.run' || step.call == 'crt.screen.sendSpecial';
+          final text = step.call == 'crt.screen.sendSpecial'
+              ? '[SendSpecial:${step.detail['name'] ?? ''}]'
+              : '${step.detail[step.call == 'session.run' ? 'command' : 'text'] ?? ''}';
           final before = pending[id] ?? '';
           // A text the dry run kept cut (past kDryRunStepKept) is not shown whole: it is asked
           // about when reached, as a flagged one is (a security review).
@@ -334,9 +338,20 @@ Future<ScriptPlan> planScript(
   bool askEveryCommand = false,
   Duration timeout = kScriptDryRunTimeout,
   void Function(ScriptRun run)? started,
+  ScriptHostInfo? attachedHost,
 }) async {
-  final dry = DryRunScriptHost(hosts);
-  final run = (runner ?? ScriptRunner()).start(source, dry, timeout: timeout);
+  final dry = DryRunScriptHost(hosts, attachedHost: attachedHost);
+  final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
+  final usesCrt = lang == ScriptLanguage.python || lang == ScriptLanguage.jscript || source.contains('crt.');
+  final run = (runner ?? ScriptRunner()).start(
+    source,
+    dry,
+    timeout: timeout,
+    extraPrelude: (usesCrt && lang != ScriptLanguage.python && lang != ScriptLanguage.jscript)
+        ? crtApiLayer(includeJScript: false)
+        : null,
+    extraCalls: usesCrt ? kCrtCompatCallsByName : null,
+  );
   started?.call(run);
   final result = await run.done;
   return ScriptPlan.of(dry.steps, result, checkDangers: checkDangers, askEveryCommand: askEveryCommand);

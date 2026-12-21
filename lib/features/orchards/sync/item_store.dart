@@ -21,7 +21,7 @@ import 'package:zestssh/utils/type_name.dart';
 /// server, checked as any SSH host is.
 bool teamMayNotOpenWith(String? protocol) {
   final p = protocol?.toLowerCase();
-  return p == 'localshell' || p == 'local';
+  return p == 'localshell' || p == 'local' || p == 'local_serial';
 }
 
 /// A record that is well made and that this device does not take: the rows stay
@@ -76,8 +76,9 @@ class OrchardItemStore {
   /// only where a member shared one). A record that leaves one out clears it.
   static const writtenOnlyWhenSet = <String, Set<String>>{
     // Logon actions (5.0) as well, a host's own user name, its other
-    // sign-ins with the users they name, and network allow-list mode (5.4).
-    'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions', 'username', 'sign_ins', 'networks_allow_only'},
+    // sign-ins with the users they name, and network allow-list mode (5.4);
+    // the host that sends its Wake-on-LAN packet (5.5, Wake through).
+    'connections': {'screen_options', 'shared_pins', 'local_program', 'proxy', 'logon_actions', 'username', 'sign_ins', 'networks_allow_only', 'wol_via_host_id'},
     // A network's AND/OR match mode (5.4); only this network while it is on,
     // and keeps working through such a network (5.5).
     'networks': {'match_all', 'exclusive', 'overlay'},

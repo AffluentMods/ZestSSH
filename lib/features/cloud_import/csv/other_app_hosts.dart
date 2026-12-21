@@ -1,11 +1,13 @@
 import 'package:xml/xml.dart';
 import 'package:zestssh/features/hosts/proxy_import.dart';
+import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/cloud_import/cloud_machine.dart' show cleanCloudText;
 import 'package:zestssh/features/cloud_import/csv/ansible_inventory.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/paste_list.dart';
 import 'package:zestssh/features/cloud_import/csv/rdp_file.dart';
 import 'package:zestssh/features/cloud_import/import_away.dart';
+import 'package:zestssh/features/cloud_import/securecrt_import.dart';
 
 /// Where a host file comes from: a spreadsheet, another SSH app's own file
 /// (3.0, the Migration Assistant; FileZilla's and WinSCP's since 3.4, for
@@ -302,135 +304,81 @@ CsvHostFile readPuttyRegHosts(String text) {
   return CsvHostFile(rows: rows, cut: cut);
 }
 
-/// What a SecureCRT (or SecureFX) session's "Protocol Name" is, as this app
-/// has it: SSH1 and SSH2 as SSH, Telnet, SFTP (SecureFX's file sessions,
-/// in the same session files) as a host that is SFTP only, and SecureFX's FTP
-/// and FTP over TLS as FTPS (`ftp` here; [ftpsImportOf] decides explicit or
-/// implicit by the port). Null for any other (serial, RDP).
-String? _secureCrtProtocol(String? protocolName) {
-  final name = (protocolName ?? 'SSH2').toUpperCase();
-  if (name.startsWith('SSH')) return 'ssh';
-  if (ftpsImportOf(name) != null) return 'ftp';
-  return switch (name) {
-    'TELNET' => 'telnet',
-    'SFTP' => 'sftp',
+/// A SecureCRT proxy as the host's proxy setting (address and port only), or null.
+String? _encodeSecureCrtProxy(String? proxySpec) {
+  if (proxySpec == null || proxySpec.trim().isEmpty) return null;
+  final uri = Uri.tryParse(proxySpec.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final kind = switch (uri.scheme.toLowerCase()) {
+    'socks5' => ProxyKind.socks5,
+    'http' => ProxyKind.http,
     _ => null,
   };
+  if (kind == null || ProxySetting.proxyHostProblem(uri.host) != null) return null;
+  final port = uri.hasPort && uri.port > 0 && uri.port <= 65535 ? uri.port : 0;
+  return ProxySetting(kind: kind, host: uri.host, port: port).encode();
 }
 
-/// [protocolName] (SecureCRT's or SecureFX's) as the host comes in, on
-/// [port]: an FTPS host for FTP of any kind, else [_secureCrtProtocol]'s.
-({String protocol, bool wasPlain}) _secureCrtImport(String? protocolName, int? port) {
-  final ftps = ftpsImportOf(protocolName ?? '', port: port);
-  if (ftps != null) return ftps;
-  return (protocol: _secureCrtProtocol(protocolName)!, wasPlain: false);
-}
-
-/// The settings that hold a session's port, its protocol's own first: every
-/// session file carries every protocol's port (it starts as a copy of
-/// Default.ini), so a Telnet session has `[SSH2] Port` 22 beside its own
-/// `Port`.
-List<String> _secureCrtPortKeys(String? protocolName) => switch ((protocolName ?? 'SSH2').toUpperCase()) {
-      'TELNET' => const ['Port'],
-      'SFTP' => const ['[SFTP] Port', '[SSH2] Port', 'Port'],
-      'SSH1' => const ['[SSH1] Port', 'Port'],
-      // (FTP's own only: the shared Port is Telnet's where it is not FTP's.)
-      final name when ftpsImportOf(name) != null => const ['[FTP] Port', '[FTPS] Port', '[FTP/TLS] Port'],
-      _ => const ['[SSH2] Port', '[SFTP] Port', 'Port'],
-    };
-
-/// SecureCRT's sessions: its settings export (Tools > Export Settings, an
-/// XML file whose `Sessions` key holds a key per session, in keys per
-/// folder) or a session's own `.ini` file (`S:"Hostname"=`, `D:"[SSH2] Port"=`
-/// in hexadecimal, `S:"Username"=`, `S:"Protocol Name"=`). SSH2 and Telnet
-/// sessions are taken, and SFTP ones (SecureFX's) as hosts that are SFTP
-/// only ([_secureCrtProtocol]); others (serial, RDP) are left out.
-CsvHostFile readSecureCrtHosts(String text) {
+/// SecureCRT's sessions (6.0 A1): delegates to [parseSecureCrtExport] so the production
+/// Import Hosts flow handles SSH2/SSH1, Telnet, SFTP, FTPS, Local Serial, logon actions
+/// (masking password prompts), port forwards, jump hosts/proxies, and NEVER silently upgrades
+/// plain FTP unless [allowPlainFtpAsFtps] is explicitly opted in.
+CsvHostFile readSecureCrtHosts(
+  String text, {
+  bool allowPlainFtpAsFtps = false,
+  bool includeSerial = true,
+  bool keepIdentityKeyReferences = false,
+}) {
   if (text.length > kCsvMaxBytes) return const CsvHostFile(problem: CsvFileProblem.tooLarge);
-  if (!text.contains('<VanDyke')) {
-    final row = _secureCrtIni(text);
-    return row == null ? const CsvHostFile(problem: CsvFileProblem.empty) : CsvHostFile(rows: [row]);
-  }
-  final XmlDocument doc;
-  try {
-    doc = XmlDocument.parse(text);
-  } on XmlException {
-    return const CsvHostFile(problem: CsvFileProblem.empty);
-  }
-  final sessions = doc.findAllElements('key').where((k) => k.getAttribute('name') == 'Sessions').firstOrNull;
-  if (sessions == null) return const CsvHostFile(problem: CsvFileProblem.empty);
+  final plan = parseSecureCrtExport(text);
+  if (plan.sessions.isEmpty) return const CsvHostFile(problem: CsvFileProblem.empty);
+
   final rows = <CsvHostRow>[];
   var cut = false;
   var line = 0;
-
-  String? valueOf(XmlElement key, String name) {
-    for (final child in key.childElements) {
-      if (child.getAttribute('name') == name) return child.innerText.trim();
+  for (final s in plan.sessions) {
+    if (s.isPlainFtp && !allowPlainFtpAsFtps) {
+      // Plain FTP omitted when caller requires explicit review-sheet opt-in.
+      continue;
     }
-    return null;
-  }
-
-  void walk(XmlElement key, List<String> path) {
-    for (final child in key.childElements.where((e) => e.name.local == 'key')) {
-      if (cut) return;
-      final name = child.getAttribute('name') ?? '';
-      final host = valueOf(child, 'Hostname');
-      if (host == null) {
-        // A folder.
-        walk(child, [...path, name]);
-        continue;
-      }
-      line++;
-      // The Default session is SecureCRT's settings for new ones, no host.
-      if (host.isEmpty) continue;
-      final protocolName = valueOf(child, 'Protocol Name');
-      final protocol = _secureCrtProtocol(protocolName);
-      if (protocol == null) continue;
-      if (rows.length >= kCsvMaxHosts) {
-        cut = true;
-        return;
-      }
-      final portText = _secureCrtPortKeys(protocolName).map((k) => valueOf(child, k)).nonNulls.firstOrNull;
-      final port = portText == null ? null : int.tryParse(portText);
-      final taken = _secureCrtImport(protocolName, port);
-      rows.add(importedHostRow(
-        line: line,
-        name: name,
-        host: host,
-        port: port,
-        user: valueOf(child, 'Username'),
-        group: path.isEmpty ? null : path.join(' / '),
-        protocol: taken.protocol,
-        wasPlainFtp: taken.wasPlain,
-      ));
+    if (s.protocol == 'serial' && !includeSerial) {
+      continue;
     }
+    if (rows.length >= kCsvMaxHosts) {
+      cut = true;
+      break;
+    }
+    line++;
+    final effectiveProto = s.isPlainFtp
+        ? 'ftps'
+        : (s.protocol == 'serial' ? 'local_serial' : s.protocol);
+    var row = importedHostRow(
+      line: line,
+      name: s.name,
+      host: s.host,
+      port: s.protocol == 'serial' ? (s.serialConfig?.baudRate ?? 9600) : s.port,
+      user: s.username,
+      group: s.group,
+      protocol: effectiveProto,
+      wasPlainFtp: s.isPlainFtp,
+      proxy: _encodeSecureCrtProxy(s.proxySpec),
+    );
+    if (s.serialConfig != null) {
+      row = row.withNote('Serial: ${s.serialConfig!.shortSummary} (${s.serialConfig!.encode()})');
+    }
+    if (s.jumpHostName != null) {
+      row = row.withNote('Jump host: ${s.jumpHostName}');
+    }
+    if (keepIdentityKeyReferences && s.identityKeyReference != null) {
+      row = row.withNote('Key file: ${s.identityKeyReference}');
+    }
+    if (s.logonActions.any((a) => a.maskedSecret)) {
+      row = row.withNote('Masked password logon action(s): add credential in vault instead of plaintext.');
+    }
+    rows.add(row);
   }
-
-  walk(sessions, const []);
   if (rows.isEmpty && !cut) return const CsvHostFile(problem: CsvFileProblem.empty);
   return CsvHostFile(rows: rows, cut: cut);
-}
-
-/// A SecureCRT session file: one host, its name not in the file.
-CsvHostRow? _secureCrtIni(String text) {
-  String? s(String name) => RegExp('^S:"${RegExp.escape(name)}"=(.*)\$', multiLine: true).firstMatch(text)?.group(1)?.trim();
-  String? d(String name) => RegExp('^D:"${RegExp.escape(name)}"=([0-9a-fA-F]+)', multiLine: true).firstMatch(text)?.group(1);
-  final host = s('Hostname');
-  if (host == null || host.isEmpty) return null;
-  final protocolName = s('Protocol Name');
-  if (_secureCrtProtocol(protocolName) == null) return null;
-  final portHex = _secureCrtPortKeys(protocolName).map(d).nonNulls.firstOrNull;
-  final port = portHex == null ? null : int.tryParse(portHex, radix: 16);
-  final taken = _secureCrtImport(protocolName, port);
-  return importedHostRow(
-    line: 1,
-    name: host,
-    host: host,
-    port: port,
-    user: s('Username'),
-    protocol: taken.protocol,
-    wasPlainFtp: taken.wasPlain,
-  );
 }
 
 /// FileZilla's Site Manager (3.4): its sitemanager.xml, or the file File >

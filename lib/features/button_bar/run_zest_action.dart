@@ -109,7 +109,7 @@ Future<bool> runZestAction(
         return false;
       }
       if (!rootContext.mounted) return false;
-      unawaited(startScript(rootContext, script));
+      unawaited(startScript(rootContext, script, attachedSessionId: sessionId));
       return true;
 
     case ZestActionKind.workflow:

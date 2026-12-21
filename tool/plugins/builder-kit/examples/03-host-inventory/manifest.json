@@ -1,0 +1,15 @@
+{
+  "id": "org.example.host-inventory",
+  "name": "Host Inventory Summary",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "author": "ZestSSH Examples",
+  "description": "Displays a read-only summary table of scoped hosts grouped by protocol.",
+  "entry": "main.js",
+  "permissions": [
+    {
+      "name": "hosts.read",
+      "reason": "Read host names and protocols to build the summary table."
+    }
+  ]
+}

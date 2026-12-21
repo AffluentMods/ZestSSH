@@ -4,6 +4,9 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:zestssh/l10n/time_ago.dart' show timeAgoShort;
 import 'package:zestssh/features/hosts/connect_as.dart';
@@ -1521,6 +1524,18 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
               sub: l10n.hostsToolbarSerialTip,
             ),
           ),
+        // Direct OS serial console on computers (6.0 A10, device-local, never synced).
+        if (isDesktopPlatform && !ref.read(databaseProvider).isOrchard)
+          PopupMenuItem(
+            key: const ValueKey('hosts-new-local-serial'),
+            value: 'local_serial',
+            height: 48,
+            child: BandMenuRow(
+              icon: LucideIcons.usb,
+              label: l10n.serialConsoleTitle,
+              sub: l10n.serialConsoleDesc,
+            ),
+          ),
         const PopupMenuDivider(),
         PopupMenuItem(
           key: const ValueKey('hosts-new-import'),
@@ -1558,6 +1573,8 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         widget.onQuickConnect?.call();
       case 'serial':
         await ConnectionEditScreen.showAdaptive(context, initialProtocol: ConnectionProtocol.serial);
+      case 'local_serial':
+        if (mounted) await context.push(Routes.serial);
       case 'import':
         await openImportHosts(context);
       case 'shared':

@@ -3244,6 +3244,17 @@ class $ConnectionsTable extends Connections
       'CHECK ("networks_allow_only" IN (0, 1))',
     ),
   );
+  static const VerificationMeta _wolViaHostIdMeta = const VerificationMeta(
+    'wolViaHostId',
+  );
+  @override
+  late final GeneratedColumn<String> wolViaHostId = GeneratedColumn<String>(
+    'wol_via_host_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _lastConnectedMeta = const VerificationMeta(
     'lastConnected',
   );
@@ -3322,6 +3333,7 @@ class $ConnectionsTable extends Connections
     username,
     signIns,
     networksAllowOnly,
+    wolViaHostId,
     lastConnected,
     createdAt,
     updatedAt,
@@ -3641,6 +3653,15 @@ class $ConnectionsTable extends Connections
         ),
       );
     }
+    if (data.containsKey('wol_via_host_id')) {
+      context.handle(
+        _wolViaHostIdMeta,
+        wolViaHostId.isAcceptableOrUnknown(
+          data['wol_via_host_id']!,
+          _wolViaHostIdMeta,
+        ),
+      );
+    }
     if (data.containsKey('last_connected')) {
       context.handle(
         _lastConnectedMeta,
@@ -3842,6 +3863,10 @@ class $ConnectionsTable extends Connections
       networksAllowOnly: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}networks_allow_only'],
+      ),
+      wolViaHostId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}wol_via_host_id'],
       ),
       lastConnected: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
@@ -4071,6 +4096,20 @@ class Connection extends DataClass implements Insertable<Connection> {
   /// set to false when switched back to any network so the change travels.
   /// Nullable and additive.
   final bool? networksAllowOnly;
+
+  /// The saved SSH host that sends this host's Wake-on-LAN packet (5.5,
+  /// v70, Wake through): its id, for a machine that this device cannot reach
+  /// with a broadcast of its own (from outside its network, over a VPN that
+  /// passes no broadcasts). The app signs in to that host as a run on hosts
+  /// does and runs one command there that sends the packet
+  /// (`WolRemoteCommand`, lib/services/wol_remote_command.dart). NULL on
+  /// every host that never had one, which sends from this device as before,
+  /// and then left out of what syncs and of a team's record, so every host
+  /// travels exactly as it did before the column; an empty text once it was
+  /// taken away (or its host deleted), so that the change travels. Only an id,
+  /// never a command: nothing of it goes into what the other host runs.
+  /// Nullable and additive.
+  final String? wolViaHostId;
   final DateTime? lastConnected;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -4117,6 +4156,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     this.username,
     this.signIns,
     this.networksAllowOnly,
+    this.wolViaHostId,
     this.lastConnected,
     required this.createdAt,
     required this.updatedAt,
@@ -4220,6 +4260,9 @@ class Connection extends DataClass implements Insertable<Connection> {
     if (!nullToAbsent || networksAllowOnly != null) {
       map['networks_allow_only'] = Variable<bool>(networksAllowOnly);
     }
+    if (!nullToAbsent || wolViaHostId != null) {
+      map['wol_via_host_id'] = Variable<String>(wolViaHostId);
+    }
     if (!nullToAbsent || lastConnected != null) {
       map['last_connected'] = Variable<DateTime>(lastConnected);
     }
@@ -4322,6 +4365,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       networksAllowOnly: networksAllowOnly == null && nullToAbsent
           ? const Value.absent()
           : Value(networksAllowOnly),
+      wolViaHostId: wolViaHostId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(wolViaHostId),
       lastConnected: lastConnected == null && nullToAbsent
           ? const Value.absent()
           : Value(lastConnected),
@@ -4382,6 +4428,7 @@ class Connection extends DataClass implements Insertable<Connection> {
       username: serializer.fromJson<String?>(json['username']),
       signIns: serializer.fromJson<String?>(json['signIns']),
       networksAllowOnly: serializer.fromJson<bool?>(json['networksAllowOnly']),
+      wolViaHostId: serializer.fromJson<String?>(json['wolViaHostId']),
       lastConnected: serializer.fromJson<DateTime?>(json['lastConnected']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -4433,6 +4480,7 @@ class Connection extends DataClass implements Insertable<Connection> {
       'username': serializer.toJson<String?>(username),
       'signIns': serializer.toJson<String?>(signIns),
       'networksAllowOnly': serializer.toJson<bool?>(networksAllowOnly),
+      'wolViaHostId': serializer.toJson<String?>(wolViaHostId),
       'lastConnected': serializer.toJson<DateTime?>(lastConnected),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -4482,6 +4530,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     Value<String?> username = const Value.absent(),
     Value<String?> signIns = const Value.absent(),
     Value<bool?> networksAllowOnly = const Value.absent(),
+    Value<String?> wolViaHostId = const Value.absent(),
     Value<DateTime?> lastConnected = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -4544,6 +4593,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     networksAllowOnly: networksAllowOnly.present
         ? networksAllowOnly.value
         : this.networksAllowOnly,
+    wolViaHostId: wolViaHostId.present ? wolViaHostId.value : this.wolViaHostId,
     lastConnected: lastConnected.present
         ? lastConnected.value
         : this.lastConnected,
@@ -4638,6 +4688,9 @@ class Connection extends DataClass implements Insertable<Connection> {
       networksAllowOnly: data.networksAllowOnly.present
           ? data.networksAllowOnly.value
           : this.networksAllowOnly,
+      wolViaHostId: data.wolViaHostId.present
+          ? data.wolViaHostId.value
+          : this.wolViaHostId,
       lastConnected: data.lastConnected.present
           ? data.lastConnected.value
           : this.lastConnected,
@@ -4691,6 +4744,7 @@ class Connection extends DataClass implements Insertable<Connection> {
           ..write('username: $username, ')
           ..write('signIns: $signIns, ')
           ..write('networksAllowOnly: $networksAllowOnly, ')
+          ..write('wolViaHostId: $wolViaHostId, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -4742,6 +4796,7 @@ class Connection extends DataClass implements Insertable<Connection> {
     username,
     signIns,
     networksAllowOnly,
+    wolViaHostId,
     lastConnected,
     createdAt,
     updatedAt,
@@ -4792,6 +4847,7 @@ class Connection extends DataClass implements Insertable<Connection> {
           other.username == this.username &&
           other.signIns == this.signIns &&
           other.networksAllowOnly == this.networksAllowOnly &&
+          other.wolViaHostId == this.wolViaHostId &&
           other.lastConnected == this.lastConnected &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -4840,6 +4896,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
   final Value<String?> username;
   final Value<String?> signIns;
   final Value<bool?> networksAllowOnly;
+  final Value<String?> wolViaHostId;
   final Value<DateTime?> lastConnected;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -4887,6 +4944,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.username = const Value.absent(),
     this.signIns = const Value.absent(),
     this.networksAllowOnly = const Value.absent(),
+    this.wolViaHostId = const Value.absent(),
     this.lastConnected = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -4935,6 +4993,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     this.username = const Value.absent(),
     this.signIns = const Value.absent(),
     this.networksAllowOnly = const Value.absent(),
+    this.wolViaHostId = const Value.absent(),
     this.lastConnected = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
@@ -4987,6 +5046,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Expression<String>? username,
     Expression<String>? signIns,
     Expression<bool>? networksAllowOnly,
+    Expression<String>? wolViaHostId,
     Expression<DateTime>? lastConnected,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -5036,6 +5096,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       if (username != null) 'username': username,
       if (signIns != null) 'sign_ins': signIns,
       if (networksAllowOnly != null) 'networks_allow_only': networksAllowOnly,
+      if (wolViaHostId != null) 'wol_via_host_id': wolViaHostId,
       if (lastConnected != null) 'last_connected': lastConnected,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -5086,6 +5147,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     Value<String?>? username,
     Value<String?>? signIns,
     Value<bool?>? networksAllowOnly,
+    Value<String?>? wolViaHostId,
     Value<DateTime?>? lastConnected,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -5134,6 +5196,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
       username: username ?? this.username,
       signIns: signIns ?? this.signIns,
       networksAllowOnly: networksAllowOnly ?? this.networksAllowOnly,
+      wolViaHostId: wolViaHostId ?? this.wolViaHostId,
       lastConnected: lastConnected ?? this.lastConnected,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -5272,6 +5335,9 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
     if (networksAllowOnly.present) {
       map['networks_allow_only'] = Variable<bool>(networksAllowOnly.value);
     }
+    if (wolViaHostId.present) {
+      map['wol_via_host_id'] = Variable<String>(wolViaHostId.value);
+    }
     if (lastConnected.present) {
       map['last_connected'] = Variable<DateTime>(lastConnected.value);
     }
@@ -5332,6 +5398,7 @@ class ConnectionsCompanion extends UpdateCompanion<Connection> {
           ..write('username: $username, ')
           ..write('signIns: $signIns, ')
           ..write('networksAllowOnly: $networksAllowOnly, ')
+          ..write('wolViaHostId: $wolViaHostId, ')
           ..write('lastConnected: $lastConnected, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -28911,6 +28978,7 @@ typedef $$ConnectionsTableCreateCompanionBuilder =
       Value<String?> username,
       Value<String?> signIns,
       Value<bool?> networksAllowOnly,
+      Value<String?> wolViaHostId,
       Value<DateTime?> lastConnected,
       required DateTime createdAt,
       required DateTime updatedAt,
@@ -28960,6 +29028,7 @@ typedef $$ConnectionsTableUpdateCompanionBuilder =
       Value<String?> username,
       Value<String?> signIns,
       Value<bool?> networksAllowOnly,
+      Value<String?> wolViaHostId,
       Value<DateTime?> lastConnected,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -29252,6 +29321,11 @@ class $$ConnectionsTableFilterComposer
 
   ColumnFilters<bool> get networksAllowOnly => $composableBuilder(
     column: $table.networksAllowOnly,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get wolViaHostId => $composableBuilder(
+    column: $table.wolViaHostId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -29569,6 +29643,11 @@ class $$ConnectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get wolViaHostId => $composableBuilder(
+    column: $table.wolViaHostId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get lastConnected => $composableBuilder(
     column: $table.lastConnected,
     builder: (column) => ColumnOrderings(column),
@@ -29822,6 +29901,11 @@ class $$ConnectionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get wolViaHostId => $composableBuilder(
+    column: $table.wolViaHostId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get lastConnected => $composableBuilder(
     column: $table.lastConnected,
     builder: (column) => column,
@@ -30003,6 +30087,7 @@ class $$ConnectionsTableTableManager
                 Value<String?> username = const Value.absent(),
                 Value<String?> signIns = const Value.absent(),
                 Value<bool?> networksAllowOnly = const Value.absent(),
+                Value<String?> wolViaHostId = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -30050,6 +30135,7 @@ class $$ConnectionsTableTableManager
                 username: username,
                 signIns: signIns,
                 networksAllowOnly: networksAllowOnly,
+                wolViaHostId: wolViaHostId,
                 lastConnected: lastConnected,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -30099,6 +30185,7 @@ class $$ConnectionsTableTableManager
                 Value<String?> username = const Value.absent(),
                 Value<String?> signIns = const Value.absent(),
                 Value<bool?> networksAllowOnly = const Value.absent(),
+                Value<String?> wolViaHostId = const Value.absent(),
                 Value<DateTime?> lastConnected = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
@@ -30146,6 +30233,7 @@ class $$ConnectionsTableTableManager
                 username: username,
                 signIns: signIns,
                 networksAllowOnly: networksAllowOnly,
+                wolViaHostId: wolViaHostId,
                 lastConnected: lastConnected,
                 createdAt: createdAt,
                 updatedAt: updatedAt,

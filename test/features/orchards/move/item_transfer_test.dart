@@ -668,6 +668,26 @@ void main() {
       expect(jump.identityId, isNotNull);
     });
 
+    test("the host that sends a host's Wake-on-LAN packet (5.5) is asked about as a jump host is; left, the host "
+        'goes without it', () async {
+      await _host(tree, 'pi');
+      await _host(tree, 'pc', protocol: 'rdp');
+      await (tree.update(tree.connections)..where((c) => c.id.equals('pc')))
+          .write(const ConnectionsCompanion(wolViaHostId: Value('pi')));
+      Future<TransferPlan> plan() => transfer.plan(
+          from: const TreeSpace(), kind: 'host', keys: ['pc'], to: const SavePlace.vault(_acme, _prod), mode: TransferMode.copy);
+      expect({for (final l in (await plan()).links) l.ref}, {const LinkRef(LinkKind.host, 'pi')});
+
+      var result = await transfer.run(await plan(), choices: {const LinkRef(LinkKind.host, 'pi'): LinkChoice.copy});
+      final pc = await (acme.select(acme.connections)..where((c) => c.id.equals(result.newKeys['pc']!))).getSingle();
+      final pi = await (acme.select(acme.connections)..where((c) => c.id.equals(pc.wolViaHostId!))).getSingle();
+      expect(pi.label, 'label-pi');
+
+      result = await transfer.run(await plan(), choices: {const LinkRef(LinkKind.host, 'pi'): LinkChoice.leave});
+      final left = await (acme.select(acme.connections)..where((c) => c.id.equals(result.newKeys['pc']!))).getSingle();
+      expect(left.wolViaHostId, isNull, reason: 'a host the vault does not have is not named');
+    });
+
     test('a key that may not leave its team is offered only as left', () async {
       final member = AppDatabase.forTesting(NativeDatabase.memory(), isOrchard: true);
       addTearDown(member.close);

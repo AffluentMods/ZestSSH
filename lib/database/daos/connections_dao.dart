@@ -321,6 +321,16 @@ class ConnectionsDao extends DatabaseAccessor<AppDatabase>
         .write(ConnectionsCompanion(connectViaId: const Value(null), updatedAt: Value(DateTime.now())));
   }
 
+  /// Takes [connectionId] away from every host it sends the Wake-on-LAN
+  /// packet for (Wake through, 5.5), as a deleted jump host is taken away:
+  /// those hosts send from this device again. Kept as an empty text, not
+  /// null, so the change travels to the person's other devices (a null is
+  /// left out of what syncs, and says nothing there).
+  Future<void> clearWolViaReferences(String connectionId) {
+    return (update(connections)..where((t) => t.wolViaHostId.equals(connectionId)))
+        .write(ConnectionsCompanion(wolViaHostId: const Value(''), updatedAt: Value(DateTime.now())));
+  }
+
   /// Clear snippet references from all connections that use the given snippet.
   Future<void> clearSnippetReferences(String snippetId) {
     return (update(connections)..where((t) => t.snippetId.equals(snippetId)))

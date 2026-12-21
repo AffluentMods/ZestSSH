@@ -132,6 +132,8 @@ struct Shared {
     /// The resolve and reject functions of each call the app has not answered, and the bytes its
     /// call took on its way to the app.
     pending: HashMap<u64, (Persistent<Function<'static>>, Persistent<Function<'static>>, usize)>,
+    /// Sync calls interrupted by Stop, timeout, or disconnect before the app answered them.
+    sync_unanswered: Vec<u64>,
     /// The bytes of the calls waiting for an answer, together (at most [MAX_PENDING_BYTES]).
     pending_bytes: usize,
     /// Calls made since the host was last told.
@@ -145,6 +147,59 @@ struct Shared {
     stack_getter: Option<Persistent<Function<'static>>>,
     /// The script's file name in stacks ([SCRIPT_FILE] or [TYPESCRIPT_FILE]).
     file: &'static str,
+    /// Set when the script requested a clean exit (`crt.Quit()` / `sys.exit(0)`) via uncatchable sentinel.
+    clean_quit: bool,
+    /// Set when the host signaled a fatal uncatchable error (e.g. session dropped mid-script).
+    fatal_error: Option<ScriptError>,
+}
+
+/// Scoped pointers to the active run's host and control channel on this script thread so
+/// `__zestCallSync` can block for an answer without changing [run]'s signature. Always cleared
+/// by [SyncScopeGuard] before [run_inner] returns or unwinds.
+struct SyncBridgeState {
+    host: *mut dyn Host,
+    commands: *const Receiver<Command>,
+    stop: *const AtomicBool,
+    time_up: *const AtomicBool,
+    deadline: Instant,
+}
+
+thread_local! {
+    static SYNC_BRIDGE: RefCell<Option<SyncBridgeState>> = const { RefCell::new(None) };
+}
+
+struct SyncScopeGuard;
+
+impl SyncScopeGuard {
+    fn enter(
+        host: &mut dyn Host,
+        commands: &Receiver<Command>,
+        stop: &Arc<AtomicBool>,
+        time_up: &Arc<AtomicBool>,
+        deadline: Instant,
+    ) -> Self {
+        // SAFETY: The raw pointers are erased only for the lifetime of this guard, which is
+        // dropped before `run_inner` returns (including on unwind) and never leaves this thread.
+        let host_ptr: *mut dyn Host = unsafe { std::mem::transmute(host as *mut dyn Host) };
+        SYNC_BRIDGE.with(|cell| {
+            *cell.borrow_mut() = Some(SyncBridgeState {
+                host: host_ptr,
+                commands: commands as *const Receiver<Command>,
+                stop: Arc::as_ptr(stop),
+                time_up: Arc::as_ptr(time_up),
+                deadline,
+            });
+        });
+        SyncScopeGuard
+    }
+}
+
+impl Drop for SyncScopeGuard {
+    fn drop(&mut self) {
+        SYNC_BRIDGE.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
 }
 
 /// Run first, before anything else: `Error.prepareStackTrace` can be set by nobody. QuickJS-ng
@@ -310,13 +365,18 @@ fn run_inner(
     let shared = Rc::new(RefCell::new(Shared { file, ..Shared::default() }));
     let ended = |status: Status, error: Option<ScriptError>, value: Option<String>, shared: &Rc<RefCell<Shared>>| {
         let s = shared.borrow();
-        let mut unanswered: Vec<u64> = s.pending.keys().copied().collect();
+        let mut unanswered: Vec<u64> = s.pending.keys().copied().chain(s.sync_unanswered.iter().copied()).collect();
         unanswered.sort_unstable();
+        unanswered.dedup();
         RunResult { status, value, error, unanswered, output_cut: s.output_cut, elapsed_ms: 0 }
     };
-    // Why a run that ended early ended: stopped or out of time, else what the script threw.
+    // Why a run that ended early ended: clean quit, fatal host abort, stopped, out of time, else what the script threw.
     let classify = |error: ScriptError| -> (Status, Option<ScriptError>) {
-        if stop.load(Ordering::Relaxed) {
+        if shared.borrow().clean_quit {
+            (Status::Ok, None)
+        } else if let Some(fatal) = shared.borrow().fatal_error.clone() {
+            (Status::Error, Some(fatal))
+        } else if stop.load(Ordering::Relaxed) {
             (Status::Stopped, Some(ScriptError { name: "Stopped".into(), message: "The script was stopped.".into(), ..error }))
         } else if Instant::now() >= deadline {
             (
@@ -333,18 +393,21 @@ fn run_inner(
     };
 
     // The lock, the bridge, the console and the API layer, then the script.
-    let started_script: Result<Persistent<Promise<'static>>, ScriptError> = context.with(|ctx| {
-        install(&ctx, &shared, &request.prelude)?;
-        let mut options = EvalOptions::default();
-        options.global = true;
-        options.strict = true;
-        options.promise = true;
-        options.backtrace_barrier = true;
-        options.filename = Some(file.into());
-        let promise: Promise =
-            ctx.eval_with_options(source.as_bytes(), options).map_err(|e| caught(&ctx, e, &shared))?;
-        Ok(Persistent::save(&ctx, promise))
-    });
+    let started_script: Result<Persistent<Promise<'static>>, ScriptError> = {
+        let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, deadline);
+        context.with(|ctx| {
+            install(&ctx, &shared, &request.prelude)?;
+            let mut options = EvalOptions::default();
+            options.global = true;
+            options.strict = !source.starts_with("/* __zest_non_strict__ */");
+            options.promise = true;
+            options.backtrace_barrier = true;
+            options.filename = Some(file.into());
+            let promise: Promise =
+                ctx.eval_with_options(source.as_bytes(), options).map_err(|e| caught(&ctx, e, &shared))?;
+            Ok(Persistent::save(&ctx, promise))
+        })
+    };
     let promise = match started_script {
         Ok(p) => p,
         Err(error) => {
@@ -362,12 +425,15 @@ fn run_inner(
         // clock again. Jobs that make jobs, for ever (a promise fan-out), held this loop for good,
         // past Stop and the time limit (a security review).
         let mut jobs = 0;
-        while jobs < JOBS_PER_TURN && !over() {
-            match runtime.execute_pending_job() {
-                Ok(true) => jobs += 1,
-                Ok(false) => break,
-                // A job that threw: its promise is rejected and the loop below sees it.
-                Err(_) => jobs += 1,
+        {
+            let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, deadline);
+            while jobs < JOBS_PER_TURN && !over() {
+                match runtime.execute_pending_job() {
+                    Ok(true) => jobs += 1,
+                    Ok(false) => break,
+                    // A job that threw: its promise is rejected and the loop below sees it.
+                    Err(_) => jobs += 1,
+                }
             }
         }
         // Calls made before Stop or the time limit, while the script was busy, are not handed over
@@ -572,6 +638,114 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
         s.calls.push((id, name, argument));
         Ok(promise)
     });
+    let sync_shared = shared.clone();
+    let call_sync = Func::from(move |ctx: Ctx<'js>, name: String, argument: String| -> rquickjs::Result<Value<'js>> {
+        if name.len() > MAX_CALL_NAME {
+            return Err(Exception::throw_range(&ctx, &format!("A call's name may be {MAX_CALL_NAME} bytes at most.")));
+        }
+        let bytes = json_string_len(&name) + json_string_len(&argument) + 24;
+        if bytes > MAX_CALL_ARGUMENT {
+            return Err(Exception::throw_range(
+                &ctx,
+                &format!("A call's argument may be {MAX_CALL_ARGUMENT} bytes at most, as the app gets it."),
+            ));
+        }
+        let (host_ptr, commands_ptr, stop_ptr, time_up_ptr, deadline) = SYNC_BRIDGE.with(|cell| {
+            let b = cell.borrow();
+            b.as_ref().map(|s| (s.host, s.commands, s.stop, s.time_up, s.deadline))
+        }).ok_or_else(|| Exception::throw_internal(&ctx, "Sync call is not available outside an active run."))?;
+
+        // SAFETY: SyncScopeGuard guarantees all pointers remain valid for the entire duration of
+        // this synchronous callback on this single script thread.
+        let (host, commands, stop, time_up) = unsafe { (&mut *host_ptr, &*commands_ptr, &*stop_ptr, &*time_up_ptr) };
+
+        if stop.load(Ordering::Relaxed) {
+            return Err(throw_uncatchable(&ctx, "The script was stopped."));
+        }
+        if Instant::now() >= deadline {
+            time_up.store(true, Ordering::Relaxed);
+            return Err(throw_uncatchable(&ctx, "The script ran past its time limit."));
+        }
+
+        let id = {
+            let mut s = sync_shared.borrow_mut();
+            if s.pending.len() >= MAX_PENDING_CALLS {
+                return Err(Exception::throw_range(
+                    &ctx,
+                    &format!("Too many calls waiting for an answer (at most {MAX_PENDING_CALLS}): await them."),
+                ));
+            }
+            if s.pending_bytes + bytes > MAX_PENDING_BYTES {
+                return Err(Exception::throw_range(
+                    &ctx,
+                    &format!("The calls waiting for an answer may be {MAX_PENDING_BYTES} bytes together at most: await them."),
+                ));
+            }
+            s.next_call += 1;
+            s.next_call
+        };
+
+        // Flush any buffered output and earlier async calls before issuing the blocking call.
+        flush(host, &sync_shared, false);
+        host.call(id, &name, &argument);
+
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                sync_shared.borrow_mut().sync_unanswered.push(id);
+                return Err(throw_uncatchable(&ctx, "The script was stopped."));
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                time_up.store(true, Ordering::Relaxed);
+                sync_shared.borrow_mut().sync_unanswered.push(id);
+                return Err(throw_uncatchable(&ctx, "The script ran past its time limit."));
+            }
+            let wait = deadline.saturating_duration_since(now).min(Duration::from_millis(20));
+            match commands.recv_timeout(wait) {
+                Ok(Command::Answer { id: reply_id, ok, json }) => {
+                    if reply_id == id {
+                        if ok {
+                            return parse_ok_value(&ctx, &json);
+                        }
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) {
+                            let code = parsed.get("code").and_then(|v| v.as_str()).unwrap_or("");
+                            let msg = parsed.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                            if code == "__zest_clean_quit" {
+                                sync_shared.borrow_mut().clean_quit = true;
+                                return Err(throw_uncatchable(&ctx, if msg.is_empty() { "Script exited cleanly." } else { msg }));
+                            }
+                            if code == "__zest_session_lost" {
+                                sync_shared.borrow_mut().fatal_error = Some(ScriptError {
+                                    name: "SessionDisconnected".into(),
+                                    message: if msg.is_empty() { "The session disconnected.".into() } else { msg.into() },
+                                    line: None,
+                                    column: None,
+                                    stack: None,
+                                });
+                                return Err(throw_uncatchable(&ctx, if msg.is_empty() { "The session disconnected." } else { msg }));
+                            }
+                        }
+                        let err = build_zest_error(&ctx, &json)?;
+                        return Err(ctx.throw(err.into_value()));
+                    }
+                    // Late or unrelated answer: route to any waiting async promise, else discard.
+                    answer(&ctx, &sync_shared, reply_id, ok, &json);
+                }
+                Ok(Command::Stop) => {
+                    stop.store(true, Ordering::Relaxed);
+                    sync_shared.borrow_mut().sync_unanswered.push(id);
+                    return Err(throw_uncatchable(&ctx, "The script was stopped."));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    stop.store(true, Ordering::Relaxed);
+                    sync_shared.borrow_mut().sync_unanswered.push(id);
+                    return Err(throw_uncatchable(&ctx, "The script was stopped."));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+
     let out_shared = shared.clone();
     let out = Func::from(move |text: String| {
         let mut s = out_shared.borrow_mut();
@@ -593,16 +767,17 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
     // The bridge behind its guard, which looks at a call's size before the engine copies it.
     let guard: Function = ctx.eval(GUARD).map_err(|e| caught(ctx, e, shared))?;
     let bridge: Function = guard.call((call, MAX_CALL_NAME, MAX_CALL_ARGUMENT)).map_err(|e| caught(ctx, e, shared))?;
+    let sync_bridge: Function = guard.call((call_sync, MAX_CALL_NAME, MAX_CALL_ARGUMENT)).map_err(|e| caught(ctx, e, shared))?;
 
-    // The API layer: a function of the bridge, so the bridge itself is never a global.
+    // The API layer: a function of the bridges, so neither bridge is ever a global.
     let mut options = EvalOptions::default();
     options.global = true;
     options.strict = true;
     options.filename = Some(API_FILE.into());
     let layer: Function = ctx
-        .eval_with_options(format!("(function (__zestCall) {{\n{prelude}\n}})"), options)
+        .eval_with_options(format!("(function (__zestCall, __zestCallSync) {{\n{prelude}\n}})"), options)
         .map_err(|e| caught(ctx, e, shared))?;
-    layer.call::<_, ()>((bridge,)).map_err(|e| caught(ctx, e, shared))?;
+    layer.call::<_, ()>((bridge, sync_bridge)).map_err(|e| caught(ctx, e, shared))?;
     Ok(())
 }
 
@@ -624,6 +799,58 @@ fn flush(host: &mut dyn Host, shared: &Rc<RefCell<Shared>>, over: bool) {
     }
 }
 
+/// Throws a QuickJS uncatchable error so neither JS `catch`/`finally`, JScript `catch`, nor
+/// compiled Python `except:` can intercept Stop or the run's overall time limit.
+fn throw_uncatchable<'js>(ctx: &Ctx<'js>, message: &str) -> rquickjs::Error {
+    if let Ok(exc) = Exception::from_message(ctx.clone(), message) {
+        let val = exc.into_value();
+        // SAFETY: `ctx` is active on this thread and `val` is a valid JSValue owned here.
+        unsafe { qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), val.as_raw()) };
+        return ctx.throw(val);
+    }
+    Exception::throw_message(ctx, message)
+}
+/// Parses a successful host answer JSON into a QuickJS [Value].
+fn parse_ok_value<'js>(ctx: &Ctx<'js>, json: &str) -> rquickjs::Result<Value<'js>> {
+    if json.trim().is_empty() {
+        Ok(Value::new_undefined(ctx.clone()))
+    } else if json.len() > MAX_VALUE {
+        Err(Exception::throw_range(ctx, &format!("The app's answer was over {MAX_VALUE} bytes.")))
+    } else {
+        match ctx.json_parse(json) {
+            Ok(v) => Ok(v),
+            Err(rquickjs::Error::Exception) => Err(rquickjs::Error::Exception),
+            Err(_) => Err(Exception::throw_message(ctx, "The app's answer is not JSON.")),
+        }
+    }
+}
+
+/// Builds a `ZestError` JS object from a host error JSON payload.
+fn build_zest_error<'js>(ctx: &Ctx<'js>, json: &str) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let (message, code, zs_code) = match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(serde_json::Value::Object(o)) => (
+            o.get("message").and_then(|m| m.as_str()).unwrap_or("The call failed.").to_string(),
+            o.get("code").and_then(|c| c.as_str()).map(str::to_string),
+            // The app's own ZS code for the situation, where it has one: "ZS-" and four digits.
+            o.get("zsCode")
+                .and_then(|c| c.as_str())
+                .filter(|c| c.len() == 7 && c.starts_with("ZS-") && c[3..].bytes().all(|b| b.is_ascii_digit()))
+                .map(str::to_string),
+        ),
+        _ => ("The call failed.".to_string(), None, None),
+    };
+    let e = Exception::from_message(ctx.clone(), &message)?;
+    let o = e.into_object();
+    let _ = o.set("name", "ZestError");
+    if let Some(code) = code {
+        let _ = o.set("code", code);
+    }
+    if let Some(zs_code) = zs_code {
+        let _ = o.set("zsCode", zs_code);
+    }
+    Ok(o)
+}
+
 /// Settles the promise of call [id] with the app's answer: its value (JSON) where [ok], else an
 /// Error (the JSON's message, its code). An answer for no call waiting (late, twice) is dropped.
 fn answer<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, id: u64, ok: bool, json: &str) {
@@ -638,14 +865,7 @@ fn answer<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, id: u64, ok: bool, 
     };
     let (Ok(resolve), Ok(reject)) = (resolve.restore(ctx), reject.restore(ctx)) else { return };
     if ok {
-        let value = if json.trim().is_empty() {
-            Ok(Value::new_undefined(ctx.clone()))
-        } else if json.len() > MAX_VALUE {
-            Err(Exception::throw_range(ctx, &format!("The app's answer was over {MAX_VALUE} bytes.")))
-        } else {
-            ctx.json_parse(json)
-        };
-        match value {
+        match parse_ok_value(ctx, json) {
             Ok(v) => {
                 let _ = resolve.call::<_, ()>((v,));
             }
@@ -653,7 +873,6 @@ fn answer<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, id: u64, ok: bool, 
                 let e = ctx.catch();
                 let _ = reject.call::<_, ()>((e,));
             }
-            // Not even text JSON can parse (a NUL in it): an Error all the same.
             Err(_) => {
                 if let Ok(e) = Exception::from_message(ctx.clone(), "The app's answer is not JSON.") {
                     let _ = reject.call::<_, ()>((e,));
@@ -661,30 +880,7 @@ fn answer<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, id: u64, ok: bool, 
             }
         }
     } else {
-        let (message, code, zs_code) = match serde_json::from_str::<serde_json::Value>(json) {
-            Ok(serde_json::Value::Object(o)) => (
-                o.get("message").and_then(|m| m.as_str()).unwrap_or("The call failed.").to_string(),
-                o.get("code").and_then(|c| c.as_str()).map(str::to_string),
-                // The app's own ZS code for the situation, where it has one: "ZS-" and four digits.
-                o.get("zsCode")
-                    .and_then(|c| c.as_str())
-                    .filter(|c| c.len() == 7 && c.starts_with("ZS-") && c[3..].bytes().all(|b| b.is_ascii_digit()))
-                    .map(str::to_string),
-            ),
-            _ => ("The call failed.".to_string(), None, None),
-        };
-        let error = Exception::from_message(ctx.clone(), &message).map(|e| {
-            let o = e.into_object();
-            let _ = o.set("name", "ZestError");
-            if let Some(code) = code {
-                let _ = o.set("code", code);
-            }
-            if let Some(zs_code) = zs_code {
-                let _ = o.set("zsCode", zs_code);
-            }
-            o
-        });
-        match error {
+        match build_zest_error(ctx, json) {
             Ok(o) => {
                 let _ = reject.call::<_, ()>((o,));
             }

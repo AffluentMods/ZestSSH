@@ -180,7 +180,7 @@ void main() {
     </key>
   </key>
 </VanDyke>''';
-    final rows = readSecureCrtHosts(xml).rows;
+    final rows = readSecureCrtHosts(xml, allowPlainFtpAsFtps: true).rows;
     expect([for (final r in rows) (r.name, r.protocol, r.port, r.wasPlainFtp)], [
       ('Shop', 'ftps', 21, true),
       ('NAS', 'ftpsImplicit', 990, false),

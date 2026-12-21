@@ -11,7 +11,7 @@
 ; Without signing, Windows SmartScreen will warn users on download/launch.
 
 #define MyAppName "ZestSSH"
-#define MyAppVersion "5.5.4"
+#define MyAppVersion "6.0.0"
 #define MyAppPublisher "Affluent Labs"
 #define MyAppURL "https://zestssh.com"
 #define MyAppExeName "zestssh.exe"

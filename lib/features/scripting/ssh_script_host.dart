@@ -512,6 +512,10 @@ class SshScriptHost implements ScriptHost {
     for (final s in _sleeps.toList()) {
       if (!s.isCompleted) s.completeError(const ScriptCallError('closed', 'The run has ended.'));
     }
+    // Abort any blocking wait/read/run on open sessions immediately, before runEnded() closes them.
+    for (final s in _sessions.values.toList()) {
+      s.abortWaits();
+    }
   }
 
   @override
@@ -529,7 +533,8 @@ class SshScriptHost implements ScriptHost {
 class ScriptSessionText {
   ScriptSessionText({this.host, Set<String>? secrets})
       : _secrets = secrets ?? const {},
-        _kept = _Kept(secrets ?? const {});
+        _kept = _Kept(secrets ?? const {}),
+        _rawKept = _Kept(secrets ?? const {});
 
   /// The passwords the run typed (zest.secret), in any of its sessions.
   final Set<String> _secrets;
@@ -565,10 +570,276 @@ class ScriptSessionText {
   }
 
   final _Kept _kept;
+  final _Kept _rawKept;
 
   /// Where waitFor and run look from (an offset in everything printed).
   var _mark = 0;
+  var _rawMark = 0;
   var _closed = false;
+  var _aborted = false;
+
+  /// Optional live output listener (used by continuous `crt.Session.Log(true)`).
+  void Function(String chunk)? onOutputChunk;
+
+  /// Screen geometry reported to crt.Screen (default 24x80, updated via [resizeScreen]).
+  var screenRows = 24;
+  var screenColumns = 80;
+
+  /// Updates the live terminal grid geometry on resize.
+  void resizeScreen(int rows, int cols) {
+    screenRows = rows.clamp(1, 500);
+    screenColumns = cols.clamp(1, 512);
+  }
+
+  /// Whether the session is still open and not aborted.
+  bool get isOpen => !_closed && !_aborted;
+
+  /// Unblocks any active wait immediately (called on run Stop/timeout before close).
+  void abortWaits() {
+    _aborted = true;
+    for (final w in _watching.toList()) {
+      w.closed();
+    }
+  }
+
+  /// Moves the wait mark to the current end of output (used when crt.Screen.Synchronous is false
+  /// or crt.Screen.Clear() is called).
+  void advanceMarkToEnd() {
+    _mark = _end;
+    _rawMark = _rawKept.end;
+  }
+
+  static String _asciiLower(String s) {
+    final codes = s.codeUnits;
+    var changed = false;
+    final out = List<int>.filled(codes.length, 0);
+    for (var i = 0; i < codes.length; i++) {
+      final c = codes[i];
+      if (c >= 0x41 && c <= 0x5A) {
+        out[i] = c + 32;
+        changed = true;
+      } else {
+        out[i] = c;
+      }
+    }
+    return changed ? String.fromCharCodes(out) : s;
+  }
+
+  /// Waits for any string in [needles] (1-based index returned) in output after the mark.
+  ///
+  /// When [synchronous] is false, starts scanning from the current end of output rather than
+  /// earlier buffered text. When [ignoreCase] is true, matches ASCII case-insensitively without
+  /// shifting UTF-16 offsets. When [ignoreEscape] is false, scans raw terminal output preserving
+  /// ANSI escape sequences. When [failOnDisconnect] is true, a closed session throws
+  /// `ScriptCallError('__zest_session_lost', ...)` so the script terminates immediately.
+  Future<Map<String, Object?>> waitForAny(
+    List<String> needles, {
+    Duration? timeout,
+    bool ignoreCase = false,
+    bool synchronous = true,
+    bool ignoreEscape = true,
+    bool failOnDisconnect = false,
+  }) async {
+    if (_aborted) throw const ScriptCallError('stopped', 'The run has stopped.');
+    if (_busy) throw const ScriptCallError('busy', 'This session is waiting for something already.');
+    if (needles.isEmpty) {
+      if (_closed && failOnDisconnect) {
+        throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
+      }
+      return {
+        'matched': false,
+        'index': 0,
+        'match': '',
+        'before': '',
+        'text': '',
+        'timedOut': false,
+        'closed': _closed,
+      };
+    }
+    _busy = true;
+    try {
+      final buf = ignoreEscape ? _kept : _rawKept;
+      if (!synchronous) {
+        if (ignoreEscape) {
+          _mark = _end;
+        } else {
+          _rawMark = _rawKept.end;
+        }
+      }
+      final startMark = max(ignoreEscape ? _mark : _rawMark, buf.base);
+      final normalizedNeedles = [
+        for (final n in needles) ignoreCase ? _asciiLower(n) : n,
+      ];
+      final deadline = timeout == null ? null : DateTime.now().add(timeout);
+
+      // Helper to scan the range [startMark, buf.end) for the earliest match among needles.
+      ({int index, int matchStart, int matchEnd, String rawText})? scan() {
+        final raw = buf.range(startMark, buf.end);
+        if (raw.isEmpty) return null;
+        final haystack = ignoreCase ? _asciiLower(raw) : raw;
+        int? bestEnd;
+        int? bestStart;
+        var bestIdx = 0;
+        for (var i = 0; i < normalizedNeedles.length; i++) {
+          final needle = normalizedNeedles[i];
+          if (needle.isEmpty) continue;
+          final pos = haystack.indexOf(needle);
+          if (pos < 0) continue;
+          final endPos = pos + needle.length;
+          // Earliest ending match wins; tie breaks by lowest 1-based index (SecureCRT order).
+          if (bestEnd == null || endPos < bestEnd || (endPos == bestEnd && (i + 1) < bestIdx)) {
+            bestEnd = endPos;
+            bestStart = pos;
+            bestIdx = i + 1;
+          }
+        }
+        if (bestEnd == null) return null;
+        return (index: bestIdx, matchStart: bestStart!, matchEnd: bestEnd, rawText: raw);
+      }
+
+      for (;;) {
+        if (_aborted) throw const ScriptCallError('stopped', 'The run has stopped.');
+        final hit = scan();
+        if (hit != null) {
+          final before = hit.rawText.substring(0, hit.matchStart);
+          final matchedText = hit.rawText.substring(hit.matchStart, hit.matchEnd);
+          final fullText = hit.rawText.substring(0, hit.matchEnd);
+          if (ignoreEscape) {
+            _mark = max(_mark, startMark + hit.matchEnd);
+            _rawMark = _rawKept.end;
+          } else {
+            _rawMark = max(_rawMark, startMark + hit.matchEnd);
+            _mark = _end;
+          }
+          return {
+            'matched': true,
+            'index': hit.index,
+            'match': matchedText,
+            'before': before,
+            'text': fullText,
+            'timedOut': false,
+            'closed': false,
+          };
+        }
+        if (_closed) {
+          if (failOnDisconnect) {
+            throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
+          }
+          final raw = buf.range(startMark, buf.end);
+          return {
+            'matched': false,
+            'index': 0,
+            'match': '',
+            'before': raw,
+            'text': raw,
+            'timedOut': false,
+            'closed': true,
+          };
+        }
+        if (deadline != null) {
+          final left = deadline.difference(DateTime.now());
+          if (left <= Duration.zero) {
+            final raw = buf.range(startMark, buf.end);
+            return {
+              'matched': false,
+              'index': 0,
+              'match': '',
+              'before': raw,
+              'text': raw,
+              'timedOut': true,
+              'closed': false,
+            };
+          }
+          final w = _Watch.any();
+          _watching.add(w);
+          try {
+            await w.done.timeout(left, onTimeout: () {});
+          } finally {
+            _watching.remove(w);
+          }
+        } else {
+          final w = _Watch.any();
+          _watching.add(w);
+          try {
+            await w.done;
+          } finally {
+            _watching.remove(w);
+          }
+        }
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Waits until cursor movement (new output) occurs up to [timeout].
+  Future<bool> waitForCursor(Duration timeout, {bool failOnDisconnect = false}) async {
+    if (_aborted) throw const ScriptCallError('stopped', 'The run has stopped.');
+    if (_closed) {
+      if (failOnDisconnect) {
+        throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
+      }
+      return false;
+    }
+    final w = _Watch.any();
+    _watching.add(w);
+    final beforeEnd = _end;
+    try {
+      await w.done.timeout(timeout, onTimeout: () {});
+    } finally {
+      _watching.remove(w);
+    }
+    if (_aborted) throw const ScriptCallError('stopped', 'The run has stopped.');
+    if (_closed && failOnDisconnect && _end == beforeEnd) {
+      throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
+    }
+    return _end > beforeEnd;
+  }
+
+  /// Wraps logical output lines to [screenColumns] and returns the visible [screenRows] grid rows.
+  List<String> _visibleGridRows() {
+    final logical = lastLines(screenRows * 4).split('\n');
+    final wrapped = <String>[];
+    final cols = max(1, screenColumns);
+    for (final line in logical) {
+      if (line.length <= cols) {
+        wrapped.add(line);
+      } else {
+        for (var i = 0; i < line.length; i += cols) {
+          wrapped.add(line.substring(i, min(i + cols, line.length)));
+        }
+      }
+    }
+    if (wrapped.length <= screenRows) return wrapped;
+    return wrapped.sublist(wrapped.length - screenRows);
+  }
+
+  /// Reads a 1-based rectangular region from the wrapped [screenRows]x[screenColumns] screen grid,
+  /// clamping [col2] to [screenColumns], matching SecureCRT's `crt.Screen.Get(row1, col1, row2, col2)`.
+  String getScreenRect(int row1, int col1, int row2, int col2) {
+    final grid = _visibleGridRows();
+    final r1 = row1.clamp(1, screenRows);
+    final r2 = row2.clamp(r1, screenRows);
+    final c1 = col1.clamp(1, screenColumns);
+    final c2 = col2.clamp(c1, screenColumns);
+    final out = <String>[];
+    for (var r = r1; r <= r2; r++) {
+      final line = (r - 1) < grid.length ? grid[r - 1] : '';
+      final start = (c1 - 1).clamp(0, line.length);
+      final end = c2.clamp(start, line.length);
+      out.add(line.substring(start, end));
+    }
+    return out.join('\n');
+  }
+
+  /// Current 1-based cursor row within the wrapped [screenRows] grid.
+  int get currentRow {
+    final count = _visibleGridRows().length;
+    return count.clamp(1, screenRows);
+  }
+
+  /// Current 1-based cursor column on the current line.
+  int get currentColumn => (promptLine.length + 1).clamp(1, screenColumns);
 
   /// What waits for text to come: each is given each new piece, with where it starts.
   final _watching = <_Watch>{};
@@ -618,6 +889,10 @@ class ScriptSessionText {
   int get _end => _kept.end;
 
   void _strip(String chunk) {
+    if (!_echoHidden && chunk.isNotEmpty) {
+      final rawPiece = _secrets.isEmpty ? chunk : _maskPlain(chunk);
+      _rawKept.add(rawPiece);
+    }
     final out = StringBuffer();
     for (final rune in chunk.runes) {
       if (_escape != _Escape.none && ++_escapeLength > _kMaxEscape) {
@@ -676,9 +951,25 @@ class ScriptSessionText {
       }
       _lastWasReturn = false;
     }
-    if (out.isEmpty) return;
+    if (out.isEmpty) {
+      for (final w in _watching.toList()) {
+        w.seen('', _end);
+      }
+      return;
+    }
     final piece = _secrets.isEmpty ? out.toString() : _masked(out.toString());
-    if (piece.isNotEmpty) _add(piece);
+    if (piece.isNotEmpty) {
+      _add(piece);
+      onOutputChunk?.call(piece);
+    }
+  }
+
+  String _maskPlain(String text) {
+    var s = text;
+    for (final secret in _secrets) {
+      if (secret.isNotEmpty) s = s.replaceAll(secret, '[redacted]');
+    }
+    return s;
   }
 
   /// Keeps [piece] and shows it to what waits: the one way text reaches a wait, a read or the
@@ -1019,6 +1310,9 @@ String? _notOneLine(String command) {
 /// completed), no space but the plain one, no line or paragraph separator, no invisible format
 /// character. Its line ends, each an Enter, are send's to type; editing keys are asked about as in
 /// any run (ScriptApprovals).
+/// Shared AI-run hidden-character check reused by both [SshScriptHost] and [CrtScriptHost].
+String? hiddenCharInScriptSend(String text) => _hiddenInSend(text);
+
 String? _hiddenInSend(String text) {
   final space = RegExp(r'(?![ \r\n])[\s\p{Z}]', unicode: true).firstMatch(text)?.group(0);
   if (space != null) {

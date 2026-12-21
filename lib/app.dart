@@ -16,6 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:zestssh/ui/screens/sync/cloud_device_room.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart' show McpStatus, mcpServerProvider;
+import 'package:zestssh/features/plugins/plugin_providers.dart'
+    show isValidMarketplaceBaseUrl, pluginBlocklistSyncProvider, pluginMarketplaceBaseUrlProvider;
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show answerMcpRequests;
 import 'package:zestssh/features/scripting/dev_run_script.dart' show runScriptFileIfAsked;
 import 'package:zestssh/features/password_managers/password_manager_providers.dart';
@@ -853,6 +855,17 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     unawaited(_syncAtEndOfSignIn());
     unawaited(_afterProfileOpened());
     unawaited(_cancelOrphanedScheduledTasks());
+    // Signed plugin blocklist, only where a plugin is installed here: fetch at
+    // most once every 24 h when a marketplace
+    // URL is configured. Fire-and-forget, never blocks startup or SSH, and
+    // carries no account, device, or plugin identifiers.
+    if (isValidMarketplaceBaseUrl(ref.read(pluginMarketplaceBaseUrlProvider))) {
+      try {
+        ref.read(pluginBlocklistSyncProvider).syncInBackground();
+      } catch (_) {
+        // Silent: blocklist refresh must never affect startup or SSH.
+      }
+    }
     // A computer's scheduled tasks run while the app is open or in the tray,
     // and unlocked (4.0): what was missed while it was locked runs once.
     if (scheduledTasksHere == ScheduledTasksHere.computer) {

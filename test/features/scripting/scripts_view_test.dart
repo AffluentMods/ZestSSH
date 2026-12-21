@@ -225,7 +225,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('scripts-new')));
     await settle(tester);
     expect(select().value, ScriptLanguage.javascript);
-    expect([for (final i in select().items) i.label], ['JavaScript', 'TypeScript']);
+    expect([for (final i in select().items) i.label], ['JavaScript', 'TypeScript', 'JScript', 'Python']);
     expect(source(), scriptStarter(ScriptLanguage.javascript));
     expect(find.byKey(const ValueKey('script-copy-types')), findsNothing);
     expect(find.byKey(const ValueKey('script-typescript-note')), findsNothing);
@@ -271,6 +271,30 @@ void main() {
     await settle(tester);
     expect(find.byType(ScriptEditorPage), findsOneWidget);
     expect(find.byKey(const ValueKey('script-editor')), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('Convert VBScript dialog populates script editor via Use in script editor', (tester) async {
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('scripts-convert-vbs')));
+    await settle(tester);
+    expect(find.text('Convert SecureCRT VBScript'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'SecureCRT VBScript (.vbs)'),
+      'crt.Screen.Send "show ver" & vbCr',
+    );
+    await tester.tap(find.text('Convert'));
+    await settle(tester);
+
+    await tester.tap(find.text('Use in script editor'));
+    await settle(tester);
+
+    final sourceText = tester.widget<TextField>(find.byKey(const ValueKey('script-source'))).controller!.text;
+    final nameText = tester.widget<TextField>(find.byKey(const ValueKey('script-name'))).controller!.text;
+    expect(sourceText, contains('crt.Screen.Send'));
+    expect(sourceText, contains('show ver'));
+    expect(nameText, 'Converted JavaScript script');
     await finish(tester);
   });
 }

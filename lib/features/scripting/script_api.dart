@@ -25,6 +25,9 @@ enum ScriptParamType {
   /// Text to find as it is, or a regular expression (a JavaScript RegExp): the layer sends
   /// `{"text": ...}` or `{"regex": source, "flags": flags}`.
   pattern,
+
+  /// A boolean (true or false).
+  boolean,
 }
 
 /// One parameter of a call.
@@ -58,6 +61,7 @@ class ScriptParam {
         ScriptParamType.string => oneOf == null ? 'string' : oneOf!.map((v) => "'$v'").join(' | '),
         ScriptParamType.integer => 'number',
         ScriptParamType.pattern => 'string | RegExp',
+        ScriptParamType.boolean => 'boolean',
       };
 
   /// One sentence on what it is.
@@ -79,6 +83,7 @@ class ScriptParam {
   Map<String, Object?> get jsonSchema => {
         'type': switch (type) {
           ScriptParamType.integer => 'integer',
+          ScriptParamType.boolean => 'boolean',
           ScriptParamType.string || ScriptParamType.pattern => 'string',
         },
         'minimum': ?min,
@@ -129,7 +134,7 @@ const kScriptApiVersionLines = 20;
 /// The version [source] says it was written for: 1 where it says none, null where its line says
 /// something that is not a version (a whole number from 1).
 int? scriptApiVersionOf(String source) {
-  final line = RegExp(r'^\s*//\s*zest-api\s*:\s*(\S*)\s*$');
+  final line = RegExp(r'^\s*(?://|#)\s*zest-api\s*:\s*(\S*)\s*$');
   for (final text in source.split('\n').take(kScriptApiVersionLines)) {
     final m = line.firstMatch(text.replaceAll('\r', ''));
     if (m == null) continue;
@@ -745,6 +750,9 @@ Map<String, Object?> checkScriptArguments(ScriptCall call, Map<String, Object?> 
         out[p.name] = n;
       case ScriptParamType.pattern:
         out[p.name] = ScriptPattern.fromJson(v, call.signature);
+      case ScriptParamType.boolean:
+        if (v is! bool) throw ScriptCallError('bad_argument', '${call.signature}: ${p.name} must be true or false.');
+        out[p.name] = v;
     }
   }
   return out;
@@ -1032,6 +1040,7 @@ String _typeWords(ScriptParamType t) => switch (t) {
       ScriptParamType.string => 'text',
       ScriptParamType.integer => 'whole number',
       ScriptParamType.pattern => 'text or RegExp',
+      ScriptParamType.boolean => 'true or false',
     };
 
 String _rangeWords(ScriptParam p) => p.min != null || p.max != null

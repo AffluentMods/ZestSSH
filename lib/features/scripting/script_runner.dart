@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:zest_native/script.dart';
+import 'package:zestssh/features/scripting/crt_layer.dart';
+import 'package:zestssh/features/scripting/python_runtime.dart';
+import 'package:zestssh/features/scripting/python_transpiler.dart';
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_host.dart';
 import 'package:zestssh/features/scripting/script_language.dart';
@@ -107,6 +110,9 @@ class ScriptRunner {
     void Function(String line)? onOutput,
     String? Function()? blocked,
     ScriptRunRecord? record,
+    String? extraPrelude,
+    Map<String, ScriptCall>? extraCalls,
+    bool allowExtraLanguages = false,
   }) {
     final done = Completer<ScriptRunResult>();
     // The scripting API version it was written for (5.0, step 5.6).
@@ -119,6 +125,7 @@ class ScriptRunner {
     // Stop, or the run's time is up: no call reaches the host any more.
     var stopping = false;
     var hostEnded = false;
+    Map<String, ScriptCall>? extraCallsRef = extraCalls;
     Timer? backstop;
     Timer? limit;
     Timer? overtime;
@@ -147,7 +154,7 @@ class ScriptRunner {
       try {
         final call = jsonDecode(utf8.decode(data as Uint8List)) as Map<String, Object?>;
         final name = call['name'] as String;
-        final known = kScriptApiByName[name];
+        final known = kScriptApiByName[name] ?? extraCallsRef?[name];
         // The layer's own calls (a regular expression's wait) are the script's waitFor in the record; one
         // that sends (a zest.secret's typing) is in it as itself.
         if (known == null || known.forScripts || known.sendsToServer) note = record?.begin(name);
@@ -169,6 +176,9 @@ class ScriptRunner {
           throw ScriptCallError('bad_argument', '${known.signature}: its arguments must be an object.');
         }
         final value = await host.call(known, checkScriptArguments(known, decoded), note);
+        if (stopping || clock.elapsed >= timeout) {
+          throw const ScriptCallError('stopped', 'The run is being stopped: nothing more is done for it.');
+        }
         json = jsonEncode(value);
       } on ScriptCallError catch (e) {
         ok = false;
@@ -215,6 +225,24 @@ class ScriptRunner {
       }));
     }
 
+    String redact(String text) {
+      if (host is ScriptRedactingHost) {
+        return (host as ScriptRedactingHost).redactText(text);
+      }
+      return text;
+    }
+
+    ScriptRunError? redactError(ScriptRunError? err) {
+      if (err == null) return null;
+      return ScriptRunError(
+        name: redact(err.name),
+        message: redact(err.message),
+        line: err.line,
+        column: err.column,
+        stack: err.stack == null ? null : redact(err.stack!),
+      );
+    }
+
     Future<void> finish(Uint8List? data) async {
       ended = true;
       backstop?.cancel();
@@ -225,12 +253,15 @@ class ScriptRunner {
       try {
         final j = jsonDecode(utf8.decode(data ?? Uint8List(0))) as Map<String, Object?>;
         final status = ScriptRunStatus.values.byName('${j['status']}');
-        final value = j['value'] as String?;
+        final rawValue = j['value'] as String?;
+        final decodedValue = rawValue == null ? null : jsonDecode(rawValue);
+        final safeValue = decodedValue is String ? redact(decodedValue) : decodedValue;
+        final rawErr = j['error'] is Map<String, Object?> ? ScriptRunError.fromJson(j['error']! as Map<String, Object?>) : null;
         result = ScriptRunResult(
           status: status,
-          value: value == null ? null : jsonDecode(value),
-          error: j['error'] is Map<String, Object?> ? ScriptRunError.fromJson(j['error']! as Map<String, Object?>) : null,
-          output: List.unmodifiable(output),
+          value: safeValue,
+          error: redactError(rawErr),
+          output: List.unmodifiable([for (final line in output) redact(line)]),
           outputCut: j['output_cut'] == true,
           elapsed: Duration(milliseconds: (j['elapsed_ms'] as int?) ?? 0),
         );
@@ -238,13 +269,13 @@ class ScriptRunner {
         result = ScriptRunResult(
           status: ScriptRunStatus.error,
           error: const ScriptRunError(name: 'InternalError', message: 'The engine ended the run without saying how.'),
-          output: List.unmodifiable(output),
+          output: List.unmodifiable([for (final line in output) redact(line)]),
         );
       }
       stopping = true;
       await endHost();
       if (!done.isCompleted) {
-        record?.finish(result.status.name, error: result.error?.toString());
+        record?.finish(result.status.name, error: result.error == null ? null : redact(result.error.toString()));
         done.complete(result);
       }
     }
@@ -256,7 +287,7 @@ class ScriptRunner {
         case ScriptEventKind.call:
           unawaited(answer(a, data));
         case ScriptEventKind.output:
-          final line = utf8.decode(data ?? Uint8List(0), allowMalformed: true);
+          final line = redact(utf8.decode(data ?? Uint8List(0), allowMalformed: true));
           output.add(line);
           onOutput?.call(line);
         case ScriptEventKind.done:
@@ -264,15 +295,15 @@ class ScriptRunner {
       }
     }
 
-    // The language it is written in (5.0): JavaScript, or TypeScript whose types the engine takes out.
-    final language = scriptLanguageOf(source);
+    // The language it is written in (5.0/6.0): JavaScript, TypeScript, JScript, or Python.
+    final language = allowExtraLanguages ? (scriptLanguageOf(source) ?? ScriptLanguage.javascript) : scriptLanguageOf(source);
     if (language == null) {
       final refused = ScriptRunResult(
         status: ScriptRunStatus.refused,
         error: ScriptRunError(
           name: 'ZestError',
           message: 'It says it is written in "${scriptLanguageWords(source)}" (its "// zest-language:" line); this '
-              'ZestSSH runs JavaScript and TypeScript: it needs a newer ZestSSH.',
+              'ZestSSH runs JavaScript, TypeScript, JScript, and Python: it needs a newer ZestSSH.',
         ),
       );
       record?.finish(refused.status.name, error: refused.error.toString());
@@ -295,11 +326,49 @@ class ScriptRunner {
       done.complete(refused);
       return ScriptRun._(() {}, done.future);
     }
+    final effectiveExtraCalls = <String, ScriptCall>{
+      if (language == ScriptLanguage.python || language == ScriptLanguage.jscript) ...kCrtCompatCallsByName,
+      if (extraCalls != null) ...extraCalls,
+    };
+    final effectiveCallMap = effectiveExtraCalls.isEmpty ? null : effectiveExtraCalls;
+    final preludeParts = <String>[scriptApiLayer()];
+    if (language == ScriptLanguage.jscript) {
+      preludeParts.add(crtApiLayer(includeJScript: true));
+    } else if (language == ScriptLanguage.python) {
+      preludeParts
+        ..add(crtApiLayer(includeJScript: false))
+        ..add(pythonRuntimeLayer());
+    }
+    if (extraPrelude != null && extraPrelude.isNotEmpty) {
+      preludeParts.add(extraPrelude);
+    }
+
+    var effectiveSource = source;
+    if (language == ScriptLanguage.jscript) {
+      // JScript historically executes in non-strict mode (allowing implicit globals & arguments.callee).
+      effectiveSource = '/* __zest_non_strict__ */\n$source';
+    } else if (language == ScriptLanguage.python) {
+      try {
+        effectiveSource = transpilePythonToJs(source);
+      } on PythonTranspileError catch (e) {
+        final refused = ScriptRunResult(
+          status: ScriptRunStatus.error,
+          error: ScriptRunError(name: e.code, message: e.message, line: e.line),
+        );
+        record?.finish(refused.status.name, error: refused.error.toString());
+        done.complete(refused);
+        return ScriptRun._(() {}, done.future);
+      }
+    }
+
+    // Bind extraCalls lookup for answer() closure via local variable updated before open().
+    extraCallsRef = effectiveCallMap;
+
     final request = jsonEncode({
-      'source': source,
+      'source': effectiveSource,
       // (Said only for TypeScript: an engine before it read every script as JavaScript.)
       if (language == ScriptLanguage.typescript) 'language': language.id,
-      'prelude': scriptApiLayer(),
+      'prelude': preludeParts.join('\n'),
       'timeout_ms': timeout.inMilliseconds.clamp(1, 24 * 60 * 60 * 1000),
     });
     handle = _native.open(request, onEvent);

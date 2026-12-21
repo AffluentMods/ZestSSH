@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RendererBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:zestssh/services/sftp_error_messages.dart';
 import 'package:zestssh/services/sftp_service.dart';
 import 'package:zestssh/services/sftp_sync_service.dart';
 import 'package:zestssh/services/transfer_cancel_token.dart';
+import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/pane_file_source.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_mirror_preview_dialog.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_pane.dart';
@@ -95,13 +97,14 @@ void main() {
       prefs = await SharedPreferences.getInstance();
     });
 
-    Future<ProviderContainer> open(WidgetTester tester, _Fs fs) async {
+    Future<ProviderContainer> open(WidgetTester tester, _Fs fs, {ThemeData? theme}) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
         child: MaterialApp(
+          theme: theme,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
@@ -264,6 +267,23 @@ void main() {
       await typePath(tester, '/srv/demo/private');
       expect(paneOf(tester).currentPath, '/srv/demo/private');
       expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('the refusal page shows the hand over Retry and Copy details', (tester) async {
+      final fs = _Fs()
+        ..dirs['/srv/demo'] = [_file('a.txt')]
+        ..listErrors['/srv/demo/private'] = [denied()];
+      await open(tester, fs, theme: BuiltInThemes.getById('default_dark').toThemeData(compact: true));
+      await typePath(tester, '/srv/demo/private');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 1);
+      addTearDown(mouse.removePointer);
+      for (final label in ['Retry', 'Copy details']) {
+        if (find.text(label).evaluate().isEmpty) continue;
+        await mouse.moveTo(tester.getCenter(find.text(label)));
+        await tester.pump();
+        expect(RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1), SystemMouseCursors.click,
+            reason: label);
+      }
     });
 
     testWidgets('a name with what hides or moves text in it reads as what it is', (tester) async {

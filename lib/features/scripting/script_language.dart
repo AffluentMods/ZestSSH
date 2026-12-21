@@ -12,7 +12,9 @@ import 'package:zestssh/features/scripting/script_api.dart' show kScriptApiVersi
 /// Scripts page's picker writes and removes it.
 enum ScriptLanguage {
   javascript('javascript', 'JavaScript'),
-  typescript('typescript', 'TypeScript');
+  typescript('typescript', 'TypeScript'),
+  jscript('jscript', 'JScript'),
+  python('python', 'Python');
 
   const ScriptLanguage(this.id, this.label);
 
@@ -25,14 +27,26 @@ enum ScriptLanguage {
   static ScriptLanguage? byId(String? id) => switch (id?.trim().toLowerCase()) {
         'javascript' || 'js' => ScriptLanguage.javascript,
         'typescript' || 'ts' => ScriptLanguage.typescript,
+        'jscript' => ScriptLanguage.jscript,
+        'python' || 'python3' || 'py' => ScriptLanguage.python,
         _ => null,
       };
 }
 
-final _languageLine = RegExp(r'^\s*//\s*zest-language\s*:\s*(\S*)\s*$');
+final _languageLine = RegExp(r'^\s*(?://|#)\s*zest-language\s*:\s*(\S*)\s*$');
+final _secureCrtLanguageLine = RegExp(
+  r'^\s*(?://|#)\s*\$language\s*=\s*["\x27]([^"\x27]+)["\x27]',
+  caseSensitive: false,
+);
 
 /// The line a TypeScript script carries.
 const kTypeScriptLine = '// zest-language: typescript';
+
+/// The line a JScript script carries.
+const kJScriptLine = '// zest-language: jscript';
+
+/// The line a Python script carries.
+const kPythonLine = '# zest-language: python';
 
 /// Where [source]'s language line is: its index among the lines (split at \n), or null where it has
 /// none among its first [kScriptApiVersionLines].
@@ -44,12 +58,23 @@ int? _languageLineIndex(List<String> lines) {
 }
 
 /// The language [source] says it is written in: JavaScript where it says none, null where its line
-/// names one this ZestSSH does not run.
+/// names one this ZestSSH does not run. Also detects SecureCRT `# $language = "Python"` and
+/// `// $language = "JScript"` headers when no explicit zest-language header is present.
 ScriptLanguage? scriptLanguageOf(String source) {
   final lines = source.split('\n');
   final at = _languageLineIndex(lines);
-  if (at == null) return ScriptLanguage.javascript;
-  return ScriptLanguage.byId(_languageLine.firstMatch(lines[at].replaceAll('\r', ''))!.group(1));
+  if (at != null) {
+    return ScriptLanguage.byId(_languageLine.firstMatch(lines[at].replaceAll('\r', ''))!.group(1));
+  }
+  for (var i = 0; i < lines.length && i < kScriptApiVersionLines; i++) {
+    final m = _secureCrtLanguageLine.firstMatch(lines[i].replaceAll('\r', ''));
+    if (m != null) {
+      final raw = m.group(1)!.trim().toLowerCase();
+      if (raw == 'python' || raw == 'python3') return ScriptLanguage.python;
+      if (raw == 'jscript') return ScriptLanguage.jscript;
+    }
+  }
+  return ScriptLanguage.javascript;
 }
 
 /// What [source]'s language line says, as written (for an error that names it), or null.
@@ -59,8 +84,8 @@ String? scriptLanguageWords(String source) {
   return at == null ? null : _languageLine.firstMatch(lines[at].replaceAll('\r', ''))!.group(1);
 }
 
-/// [source] said to be in [language]: TypeScript gets the language line (in place of the one it has,
-/// else as its first line), JavaScript loses it. Nothing else of the text changes.
+/// [source] said to be in [language]: writes or updates the language header in place; JavaScript
+/// removes the header. Nothing else of the text changes.
 String withScriptLanguage(String source, ScriptLanguage language) {
   final lines = source.split('\n');
   final at = _languageLineIndex(lines);
@@ -69,13 +94,19 @@ String withScriptLanguage(String source, ScriptLanguage language) {
     lines.removeAt(at);
     return lines.join('\n');
   }
+  final header = switch (language) {
+    ScriptLanguage.typescript => kTypeScriptLine,
+    ScriptLanguage.jscript => kJScriptLine,
+    ScriptLanguage.python => kPythonLine,
+    ScriptLanguage.javascript => '',
+  };
   if (at != null) {
     final crlf = lines[at].endsWith('\r');
-    lines[at] = crlf ? '$kTypeScriptLine\r' : kTypeScriptLine;
+    lines[at] = crlf ? '$header\r' : header;
     return lines.join('\n');
   }
   final crlf = source.contains('\r\n');
-  return source.isEmpty ? '$kTypeScriptLine\n' : '$kTypeScriptLine${crlf ? '\r\n' : '\n'}$source';
+  return source.isEmpty ? '$header\n' : '$header${crlf ? '\r\n' : '\n'}$source';
 }
 
 /// What a new script starts as, in [language]: the first script of the guide, written for the
@@ -102,5 +133,25 @@ const { output, exitCode } = await s.run("df -h /");
 if (exitCode !== 0) zest.fail(`df failed on \${web.name}`);
 console.log(output);
 await s.close();
+''',
+      ScriptLanguage.jscript => '''$kJScriptLine
+// zest-api: 1
+// JScript compatibility mode with SecureCRT crt.* and scoped Scripting.FileSystemObject.
+
+crt.Session.Connect("/SSH2 web-01");
+crt.Screen.Synchronous = true;
+crt.Screen.Send("show version\\r");
+crt.Screen.WaitForString("#", 10);
+// Or use zest.session.open(...) directly.
+''',
+      ScriptLanguage.python => '''$kPythonLine
+# zest-api: 1
+# Python 3 sandbox with SecureCRT crt.* compatibility and zest.session.open(...).
+
+crt.Session.Connect("/SSH2 web-01")
+crt.Screen.Synchronous = True
+crt.Screen.Send("show version\\r")
+if crt.Screen.WaitForString("#", 10):
+    print("Prompt reached")
 ''',
     };

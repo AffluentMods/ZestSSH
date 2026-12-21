@@ -136,6 +136,13 @@ class MoreTab extends ConsumerWidget {
             subtitle: l10n.scriptsMoreDesc,
             onTap: () => context.push(Routes.scripts),
           ),
+          PhoneListRow(
+            key: const ValueKey('more-plugins'),
+            icon: LucideIcons.puzzle,
+            title: Text(l10n.pluginsTitle, style: PhoneListRow.titleStyle),
+            subtitle: l10n.pluginsSettingsDesc,
+            onTap: () => context.push(Routes.plugins),
+          ),
           // ZestSSH AI without a terminal open first (5.3): a computer has
           // it in the pill bar, a phone had it only in a session's bar.
           PhoneListRow(

@@ -12,7 +12,9 @@ import 'package:zestssh/features/scripting/script_api.dart' show scriptApiDeclar
 import 'package:zestssh/features/scripting/script_language.dart';
 import 'package:zestssh/features/scripting/script_password_note.dart';
 import 'package:zestssh/features/scripting/script_service.dart';
+import 'package:zestssh/features/scripting/vbscript_converter_service.dart';
 import 'package:zestssh/features/scripting/widgets/script_run_panel.dart' show scriptEndedWords;
+import 'package:zestssh/features/scripting/widgets/vbscript_converter_dialog.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart' show treeDatabaseProvider;
 import 'package:zestssh/router/routes.dart';
@@ -31,11 +33,14 @@ sealed class ScriptPick {
 }
 
 class NewScriptPick extends ScriptPick {
-  const NewScriptPick();
+  const NewScriptPick({this.initialSource, this.initialName});
+  final String? initialSource;
+  final String? initialName;
   @override
-  bool operator ==(Object other) => other is NewScriptPick;
+  bool operator ==(Object other) =>
+      other is NewScriptPick && other.initialSource == initialSource && other.initialName == initialName;
   @override
-  int get hashCode => 0;
+  int get hashCode => Object.hash(0, initialSource, initialName);
 }
 
 class KeptScriptPick extends ScriptPick {
@@ -73,8 +78,16 @@ enum _ChangedChoice { load, mine, cancel }
 class ScriptForm extends ChangeNotifier {
   ScriptForm(ScriptPick pick) : _pick = pick {
     loaded = pick is NewScriptPick;
-    // A new script starts as the first script of the guide, in JavaScript.
-    source.text = scriptStarter(ScriptLanguage.javascript);
+    // A new script starts as the first script of the guide, in JavaScript,
+    // or with converted code when opened from the VBScript converter (6.0 A8).
+    if (pick is NewScriptPick && pick.initialSource != null && pick.initialSource!.isNotEmpty) {
+      source.text = pick.initialSource!;
+      if (pick.initialName != null && pick.initialName!.isNotEmpty) {
+        name.text = pick.initialName!;
+      }
+    } else {
+      source.text = scriptStarter(ScriptLanguage.javascript);
+    }
     for (final c in [name, about, source]) {
       c.addListener(_typed);
     }
@@ -562,15 +575,49 @@ class _ScriptList extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final newButton = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: ZestButton(
-          key: const ValueKey('scripts-new'),
-          label: l10n.scriptsNew,
-          icon: LucideIcons.plus,
-          variant: ZestButtonVariant.primary,
-          onPressed: () => onPick(const NewScriptPick()),
-        ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ZestButton(
+            key: const ValueKey('scripts-new'),
+            label: l10n.scriptsNew,
+            icon: LucideIcons.plus,
+            variant: ZestButtonVariant.primary,
+            onPressed: () => onPick(const NewScriptPick()),
+          ),
+          ZestButton(
+            key: const ValueKey('scripts-convert-vbs'),
+            label: l10n.scriptsConvertVbScript,
+            icon: LucideIcons.arrowLeftRight,
+            variant: ZestButtonVariant.secondary,
+            onPressed: () => showZestModal<void>(
+              context: context,
+              size: ZestModalSize.large,
+              child: Builder(
+                builder: (dialogCtx) => VbScriptConverterDialog(
+                  converter: VbScriptConverterService(),
+                  onUseConverted: (code, target) {
+                    Navigator.of(dialogCtx).pop();
+                    onPick(NewScriptPick(
+                      initialSource: code,
+                      initialName: 'Converted ${target.label} script',
+                    ));
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final clarityStrip = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Text(
+        l10n.clarityScriptsOneLiner,
+        key: const ValueKey('scripts-clarity-note'),
+        style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary),
       ),
     );
     if (scripts.isEmpty && drafts.isEmpty) {
@@ -594,6 +641,7 @@ class _ScriptList extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         newButton,
+        clarityStrip,
         if (drafts.isNotEmpty) ...[
           heading(l10n.scriptsDrafts),
           for (final d in drafts)

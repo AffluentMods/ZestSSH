@@ -90,7 +90,8 @@ The hosts, addresses and desktops in these pictures are made-up demo data.
 | **Networks** | Rules for a host on each network (another address, port, user, key, jump hosts or proxy), and hosts that are reachable only on the networks you chose. |
 | **Files** | SFTP with two panes, FTPS, a text editor, folder sync. |
 | **Remote screens** | VNC and RDP (through an SSH host, directly over TLS, or through an RD Gateway), X programs and the Proxmox console, in the app's own engine (a fork of vnc-rs, and IronRDP). RDP with up to four displays and sound; the clipboard both ways. ZestSSH Host, a free install, makes a Windows or Linux computer's screen reachable through SSH only. |
-| **Automation** | Snippets, workflows, scripts in JavaScript and TypeScript, links and Shortcuts. A script shows what it will do before it runs. |
+| **Automation** | Snippets, workflows, scripts in JavaScript, TypeScript and Python (SecureCRT's `crt` scripts too), links and Shortcuts. A script shows what it will do before it runs. |
+| **Plugins** | Signed plugins in a sandbox. Each one reaches only the hosts you choose, and every plugin is free. |
 | **AI** | ZestSSH AI with your own model (Anthropic, OpenAI, a local model or a compatible service), and on a computer an MCP server for your own AI apps. Both reach only the hosts you allowed and ask before they act. |
 | **Local data** | An SQLCipher database (Drift), its key in the system's keystore. |
 | **Sync** | End-to-end encrypted (Argon2id and AES-256-GCM), free through your own storage (WebDAV, S3-compatible storage, Google Drive), or hosted by ZestSSH Cloud. |
@@ -148,7 +149,7 @@ and pull request.
 ZestSSH is free to download and use, with no account. Two paid parts help pay for it, each a one-time purchase,
 not a subscription:
 
-- **Squeezed** unlocks more of the app: custom themes, scripting, more than one AI app through the MCP server,
+- **Squeezed** unlocks more of the app: custom themes, scripting, plugins, more than one AI app through the MCP server,
   saved AI profiles and more.
 - **Juiced** is ZestSSH Cloud hosting your encrypted sync, so you do not need storage of your own.
 

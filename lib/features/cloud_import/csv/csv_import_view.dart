@@ -10,6 +10,8 @@ import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_import_writer.dart';
 import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart';
 import 'package:zestssh/features/cloud_import/import_detect.dart';
+import 'package:zestssh/features/cloud_import/securecrt_import.dart';
+import 'package:zestssh/features/cloud_import/securecrt_import_review.dart';
 import 'package:zestssh/features/cloud_import/ui/import_file.dart';
 import 'package:zestssh/features/cloud_import/ui/import_hosts_dialog.dart';
 import 'package:zestssh/features/screens/model/rdp_gateway_offered.dart';
@@ -130,6 +132,11 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
   /// What the file chosen turned out to be; null before one is read.
   HostFileKind? _readAs;
 
+  /// Raw text, parsed plan, and confirmed options when importing a SecureCRT export.
+  String? _secureCrtRawText;
+  SecureCrtImportPlan? _secureCrtPlan;
+  SecureCrtImportSelection? _secureCrtSelection;
+
   @override
   void dispose() {
     _pasted.dispose();
@@ -192,6 +199,14 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
     final file = read.file;
     final app = hostFileAppIn(widget.kind, l10n);
     _readAs = read.kind;
+    if (read.kind == HostFileKind.securecrt) {
+      final raw = utf8.decode(picked.bytes, allowMalformed: true);
+      _secureCrtRawText = raw;
+      _secureCrtPlan = parseSecureCrtExport(raw);
+    } else {
+      _secureCrtRawText = null;
+      _secureCrtPlan = null;
+    }
     // Another app's file asked for, and this is not one: say so in its words.
     if (app != null && file.problem != null && read.kind == HostFileKind.csv) {
       return _fail(l10n.migrateNotThisApp(app));
@@ -537,6 +552,42 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
             l10n.importReadAsOther(hostFileAppIn(readAs, l10n) ?? l10n.cloudImpCsv, hostFileAppIn(widget.kind, l10n) ?? l10n.cloudImpCsv),
             key: const ValueKey('csv-read-as'),
             style: TextStyle(fontSize: 12.5, height: 1.45, color: ZestTokens.textSecondary),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (_secureCrtPlan case final crtPlan?) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ZestButton(
+              key: const ValueKey('securecrt-review-options'),
+              label: l10n.secureCrtReviewTitle,
+              icon: LucideIcons.slidersHorizontal,
+              variant: ZestButtonVariant.secondary,
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final sel = await showZestModal<SecureCrtImportSelection>(
+                        context: context,
+                        size: ZestModalSize.standard,
+                        child: SecureCrtImportReviewSheet(
+                          plan: crtPlan,
+                          initialSelection: _secureCrtSelection,
+                          onConfirm: (choice) => Navigator.of(context, rootNavigator: true).pop(choice),
+                        ),
+                      );
+                      if (sel == null || !mounted || _secureCrtRawText == null) return;
+                      _secureCrtSelection = sel;
+                      final reParsed = readSecureCrtHosts(
+                        _secureCrtRawText!,
+                        allowPlainFtpAsFtps: sel.importPlainFtpAsFtps,
+                        includeSerial: sel.importSerialSessions,
+                        keepIdentityKeyReferences: sel.keepIdentityKeyReferences,
+                      );
+                      if (reParsed.problem == null) {
+                        await _plan(reParsed);
+                      }
+                    },
+            ),
           ),
           const SizedBox(height: 8),
         ],

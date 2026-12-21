@@ -41,6 +41,29 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "6.0.0",
+    date: "December 2026",
+    tag: "Plugins, SecureCRT migration, serial console, and Wake through",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Plugins: install signed plugins from the Marketplace or a local .zestplugin file, or copy the Builder Kit prompt to have an AI write one. Every plugin runs in its own sandbox and reaches no host until you choose which of your hosts it may use, and its risky permissions start off. Every plugin is free", ChangelogTier.pro),
+        ChangelogNote("SSH Access Auditor, our first plugin: reads authorized_keys and the SSH server's settings on the hosts you choose, and lists old DSA keys, keys used on several hosts, keys without a name, and servers that allow root or password sign-in", ChangelogTier.pro),
+        ChangelogNote("Moving from SecureCRT: import its exported settings or a session file, folders, proxies and serial sessions included, with a review of what was found before anything is saved. Saved passwords are never read"),
+        ChangelogNote("SecureCRT scripts: run crt scripts in Python 3, JavaScript or JScript, on the terminal you have open or a host you saved, and convert VBScript in the Scripts editor, which refuses what it cannot convert for certain", ChangelogTier.pro),
+        ChangelogNote("Local Serial Console on Windows, macOS, and Linux: connect directly to COM and /dev/tty* serial ports with configurable baud rate, data bits, parity, stop bits, and flow control. Local serial ports stay device-local and are never synced to other machines"),
+        ChangelogNote("Wake-on-LAN through a saved SSH host: pick an always-on Pi, NAS or router on the sleeping machine's network under Wake through, for waking it from outside that network, over a VPN for example. The Broadcast address field is now Send to, and also takes the machine's own IP address"),
+      ]),
+      ChangelogSection(ChangelogCategory.security, [
+        ChangelogNote("Plugin signing and revocation: Marketplace packages carry dual-role Ed25519 signatures chained to an offline root key, plus a rollback-protected signed blocklist. Risky permissions start off, say what they allow, and ask you before each command, file change or host edit"),
+        ChangelogNote("Plugins reach only the hosts you chose for them, from your own space, never a team's; with a plugin installed, the signed blocklist is checked once a day, anonymously, and a plugin it blocks is paused"),
+        ChangelogNote("Scripts that type into a session on screen go through the same input checks as your own typing, and scripts get no access to files, dialogs or the clipboard"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Terminal: text a program ends bold with the normal-intensity code (many Node command-line tools do) no longer stays bold"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "5.5.4",
     date: "December 2026",
     tag: "Easier to read, and steadier",

@@ -1,0 +1,10 @@
+{
+  "id": "org.example.quick-notes",
+  "name": "Quick Scratchpad",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "author": "ZestSSH Examples",
+  "description": "Local-only operator scratchpad backed by private plugin KV storage.",
+  "entry": "main.js",
+  "permissions": []
+}

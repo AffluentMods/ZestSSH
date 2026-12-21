@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/scripting/host_scope.dart' show hostOutOfScope;
+import 'package:zestssh/features/scripting/crt_layer.dart' show parseSecureCrtConnectSpec;
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/utils/command_text.dart';
@@ -28,6 +29,12 @@ abstract interface class ScriptHost {
   /// The run ended, however it ended (finished, failed, stopped, out of time): let go of all it
   /// opened. Calls still waiting are abandoned.
   Future<void> runEnded();
+}
+
+/// Optional interface implemented by hosts (such as `CrtScriptHost`) that collect secrets during
+/// a run and must mask them from all script output, errors, and saved run records.
+abstract interface class ScriptRedactingHost {
+  String redactText(String text);
 }
 
 /// A host as a script sees it: what the MCP server's list_hosts gives, never a password, a key, a
@@ -210,9 +217,10 @@ class DryRunStep {
 /// [kDryRunSteps] steps and [kDryRunKept] characters of them at most: a call past them is refused
 /// with code limit.
 class DryRunScriptHost implements ScriptHost {
-  DryRunScriptHost(this.hosts);
+  DryRunScriptHost(this.hosts, {this.attachedHost});
 
   final ScriptHostDirectory hosts;
+  final ScriptHostInfo? attachedHost;
   final steps = <DryRunStep>[];
   final _sessions = <String, ScriptHostInfo?>{};
   final _hostIds = <String, String>{};
@@ -351,6 +359,88 @@ class DryRunScriptHost implements ScriptHost {
       case 'log' || 'fail':
         step();
         return null;
+      // SecureCRT crt.* and scoped fso.* dry-run stand-ins (never touch network or disk).
+      case 'crt.init':
+        final initialHost = attachedHost;
+        if (initialHost != null) {
+          _sessions.putIfAbsent('dry_tab1', () => initialHost);
+          _hostIds.putIfAbsent('dry_tab1', () => initialHost.id);
+          return {'session': 'dry_tab1', 'arguments': const <String>[], 'scriptFullName': '', 'version': '6.0.0 (ZestSSH)'};
+        }
+        return {'session': '', 'arguments': const <String>[], 'scriptFullName': '', 'version': '6.0.0 (ZestSSH)'};
+      case 'crt.session.connect':
+        final rawSpec = '${arguments['spec'] ?? ''}'.trim();
+        final parsed = parseSecureCrtConnectSpec(rawSpec);
+        final target = (parsed.savedSessionName ?? parsed.host ?? '').trim().toLowerCase();
+        final all = await hosts.list();
+        ScriptHostInfo? found;
+        if (target.isNotEmpty) {
+          for (final h in all) {
+            if (h.id.toLowerCase() == target ||
+                h.name.toLowerCase() == target ||
+                h.address.toLowerCase() == target) {
+              found = h;
+              break;
+            }
+          }
+          if (found == null && await hostOutOfScope(hosts, target)) {
+            throw ScriptCallError(
+              'out_of_scope',
+              '${call.signature}: that host is not among the hosts this run may use.',
+            );
+          }
+        }
+        final id = 'dry_crt_${_sessions.length + 1}';
+        _sessions[id] = found;
+        if (found != null) {
+          _hostIds[id] = found.id;
+        }
+        step(on: found);
+        return {
+          'session': id,
+          'hostname': found?.address ?? parsed.host ?? 'dry-host',
+          'port': found?.port ?? parsed.port ?? 22,
+          'username': found?.user ?? parsed.username ?? '',
+          'connected': true,
+          'path': found?.name ?? parsed.savedSessionName ?? '',
+        };
+      case 'crt.session.disconnect' || 'crt.screen.clear' || 'crt.quit' || 'crt.sleep' || 'crt.clipboard.set':
+        step();
+        return null;
+      case 'crt.session.info':
+        return {'connected': true, 'hostname': '', 'port': 22, 'username': '', 'logging': false, 'logFileName': '', 'path': '', 'remoteAddress': ''};
+      case 'crt.screen.send' || 'crt.screen.sendSpecial':
+        step(on: host);
+        return null;
+      case 'crt.screen.waitForString':
+        step(on: host);
+        return {'matched': true, 'timedOut': false};
+      case 'crt.screen.waitForStrings':
+        step(on: host);
+        return {'index': 1, 'match': '', 'timedOut': false};
+      case 'crt.screen.readString':
+        step(on: host);
+        return {'text': '', 'matchIndex': 1, 'timedOut': false};
+      case 'crt.screen.waitForCursor':
+        return true;
+      case 'crt.screen.get' || 'crt.clipboard.get' || 'crt.dialog.prompt' || 'crt.dialog.fileOpenDialog' || 'crt.session.setLogFileName':
+        return '';
+      case 'crt.screen.info':
+        return {'rows': 24, 'columns': 80, 'currentRow': 1, 'currentColumn': 1};
+      case 'crt.dialog.messageBox':
+        return 1;
+      case 'crt.session.log':
+        return true;
+      case 'fso.readText':
+        return '';
+      case 'fso.writeText':
+        return 0;
+      case 'fso.fileExists' || 'fso.folderExists':
+        return false;
+      case 'fso.createFolder' || 'fso.deleteFile':
+        return null;
+      case 'fso.listDirectory':
+        return const <String>[];
     }
     throw ScriptCallError('not_supported', '${call.signature}: not in this step.');
   }

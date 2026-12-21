@@ -41,7 +41,7 @@ const kCsvHostColumns = <CsvHostColumn, List<String>>{
 /// The ways of connecting a host may be imported as (a host's `protocol`, as
 /// stored). A file may also name FTP or FTPS ([ftpsImportOf]): those come in as
 /// FTPS, explicit or implicit, never as plain FTP.
-const kCsvProtocols = {'ssh', 'sftp', 'mosh', 'et', 'telnet', 'ftps', 'ftpsImplicit', 'vnc'};
+const kCsvProtocols = {'ssh', 'sftp', 'mosh', 'et', 'telnet', 'ftps', 'ftpsImplicit', 'vnc', 'local_serial'};
 
 /// A remote screen over RDP (4.0): imported only where this build offers RDP
 /// hosts at all (rdpOfferedProvider), which each reader is told.

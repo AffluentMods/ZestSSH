@@ -305,6 +305,7 @@ Future<ScriptRunOutcome> runKeptScript(
   void Function(String line)? onOutput,
   void Function(ScriptRunRecord record, void Function() stop)? onRunStarted,
   HostScope Function()? outerScope,
+  String? attachedSessionId,
 }) async {
   if (!read(isProProvider)) throw const ScriptsNeedSqueezed();
   final outcome = await runScriptOnSavedHosts(
@@ -321,6 +322,7 @@ Future<ScriptRunOutcome> runKeptScript(
     // Its own scope, where its person set one; else the hosts its plan names.
     scope: script.scope == null ? null : HostScope.decode(script.scope),
     outerScope: outerScope,
+    attachedSessionId: attachedSessionId,
   );
   // A script that ran and failed is an event (5.0, step 5.5), of the first host its plan opened.
   final result = outcome.result;
@@ -348,6 +350,7 @@ Future<ScriptRunOutcome?> startScript(
   SavedScript script, {
   ScriptStarter startedBy = ScriptStarter.person,
   Duration timeout = const Duration(minutes: 5),
+  String? attachedSessionId,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final read = container.read;
@@ -373,6 +376,7 @@ Future<ScriptRunOutcome?> startScript(
       script,
       startedBy: startedBy,
       timeout: timeout,
+      attachedSessionId: attachedSessionId,
       approvePlan: (plan, takenBack) =>
           navigator.mounted ? showScriptPlan(navigator.context, plan, closeWhen: takenBack, meantFor: meantFor) : Future.value(false),
       ask: (q) => navigator.mounted ? showScriptCommandQuestion(navigator.context, q) : Future.value(null),

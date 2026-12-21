@@ -1,0 +1,16 @@
+{
+  "id": "org.example.status-webhook",
+  "name": "Public Status Watcher",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "author": "ZestSSH Examples",
+  "description": "Checks a single allowlisted HTTPS status endpoint with zero host access.",
+  "entry": "main.js",
+  "permissions": [
+    {
+      "name": "network",
+      "reason": "Fetch JSON service health from status.example.com over HTTPS."
+    }
+  ],
+  "domains": ["status.example.com"]
+}

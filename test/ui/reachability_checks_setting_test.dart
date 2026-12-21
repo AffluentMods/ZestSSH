@@ -334,6 +334,8 @@ void main() {
         'lib/features/hosts/host_tester.dart': 'the tests of the host editor and the host panel, when their button is pressed',
         'lib/features/onboarding/data/lan_scan_service.dart': 'the scan of this network, when its button is pressed',
         'lib/features/orchards/orchard_providers.dart': 'ZestSSH Cloud\'s stream of an Orchard',
+        'lib/features/plugins/plugin_network_guard.dart':
+            'a plugin\'s explicitly permitted HTTPS fetch to an approved domain, pinned to vetted public IPs',
         'lib/features/screens/proxmox/proxmox_console.dart':
             'a Proxmox guest\'s console, through its account\'s API, when its person opens it',
         'lib/features/screens/session/screen_shell_service.dart':

@@ -291,7 +291,7 @@ class AppTriggerActTarget implements TriggerActTarget {
         // so the trigger runs it again only once this run is over.
         _scriptGoing = true;
         try {
-          final outcome = await startScript(ctx, script);
+          final outcome = await startScript(ctx, script, attachedSessionId: sessionId);
           return outcome?.result == null ? TriggerActOutcome.refused : TriggerActOutcome.done;
         } finally {
           _scriptGoing = false;

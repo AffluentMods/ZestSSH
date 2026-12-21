@@ -15,6 +15,9 @@ import '../../hosts/data/host_network_overrides_repository.dart';
 /// connect, a shared session's): it has no rule to read. What cannot be
 /// read counts as a rule: it is not gone past.
 Future<bool?> routeDependsOnNetwork(AppDatabase db, Connection connection) async {
+  // Local UART serial console hosts (distinct from Serial-over-SSH `serial`) connect directly
+  // to a local serial device and never go through SSH network detection, jump hosts, or proxies.
+  if (connection.protocol == 'local_serial') return false;
   try {
     final saved = await db.connectionsDao.getById(connection.id);
     if (saved == null) return null;

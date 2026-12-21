@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/scripting/crt_layer.dart';
+import 'package:zestssh/features/scripting/crt_script_host.dart';
+import 'package:zestssh/features/scripting/script_file_grant.dart';
+import 'package:zestssh/features/scripting/script_language.dart';
 import 'package:zestssh/features/scripting/script_secrets.dart';
 import 'package:zestssh/features/scripting/host_scope.dart';
 import 'package:zestssh/features/scripting/saved_host_connector.dart';
@@ -10,6 +15,7 @@ import 'package:zestssh/features/scripting/script_plan.dart';
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/features/scripting/script_runner.dart';
 import 'package:zestssh/features/scripting/ssh_script_host.dart';
+import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
@@ -93,6 +99,11 @@ class ScriptRuns {
     HostScope? scope,
     HostScope Function()? outerScope,
     ScriptSecretOf? secrets,
+    ShellService? attachedShell,
+    ScriptHostInfo? attachedHost,
+    bool Function(Uint8List bytes)? onAttachedSend,
+    ScriptFileGrant? fileGrant,
+    CrtDialogHandler? crtDialogs,
   }) async {
     // The hosts it may reach (5.0, step 5.4), before anything is asked: an AI app's ([outerScope], read
     // at every call), then the script's own ([scope]): the dry run reads them as the run will; the run
@@ -115,6 +126,7 @@ class ScriptRuns {
           runner: _runner,
           checkDangers: checkDangers,
           askEveryCommand: every,
+          attachedHost: attachedHost,
           started: (dry) => going.run = dry);
       if (going.stopped || isLocked()) {
         record.finish('locked');
@@ -155,14 +167,37 @@ class ScriptRuns {
       final approvals = ScriptApprovals(
           ask: ask, askEveryCommand: every, askEveryOpen: byAiApp, checkDangers: checkDangers, plan: plan);
       final reach = ScopedHostDirectory(within, () => scope ?? HostScope.hosts(plan.hostIds));
-      final host =
+      final sshHost =
           SshScriptHost(hosts: reach, connector: connector, approvals: approvals, byAiApp: byAiApp, secrets: secrets);
+      final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
+      final usesCrt = attachedShell != null ||
+          lang == ScriptLanguage.python ||
+          lang == ScriptLanguage.jscript ||
+          source.contains('crt.');
+      final ScriptHost host = usesCrt
+          ? CrtScriptHost(
+              hosts: reach,
+              connector: connector,
+              inner: sshHost,
+              approvals: approvals,
+              attachedShell: attachedShell,
+              attachedHost: attachedHost,
+              onAttachedSend: onAttachedSend,
+              fileGrant: fileGrant,
+              dialogs: crtDialogs,
+              byAiApp: byAiApp,
+            )
+          : sshHost;
       going
         ..approvals = approvals
         ..run = _runner.start(source, host,
             timeout: timeout,
             onOutput: onOutput,
             record: record,
+            extraPrelude: (usesCrt && lang != ScriptLanguage.python && lang != ScriptLanguage.jscript)
+                ? crtApiLayer(includeJScript: false)
+                : null,
+            extraCalls: usesCrt ? kCrtCompatCallsByName : null,
             // A call that comes while ZestSSH is locked is refused (the lock also stops the run).
             blocked: () => isLocked() ? 'ZestSSH is locked.' : null);
       onRunStarted?.call(record, () => going.stop('stopped'));
@@ -245,11 +280,35 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
   void Function(ScriptRunRecord record, void Function() stop)? onRunStarted,
   HostScope? scope,
   HostScope Function()? outerScope,
+  String? attachedSessionId,
 }) {
   final runs = read(scriptRunsProvider);
   if (runs.isLocked()) {
     final record = ScriptRunRecord(source: source, starter: startedBy)..finish('locked');
     return Future.value(ScriptRunOutcome(record));
+  }
+  ShellService? attachedShell;
+  ScriptHostInfo? attachedHost;
+  bool Function(Uint8List bytes)? onAttachedSend;
+  if (attachedSessionId != null) {
+    final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
+    final wantsCrt = lang == ScriptLanguage.python || lang == ScriptLanguage.jscript || source.contains('crt.');
+    if (wantsCrt) {
+      final active = read(activeSessionsProvider)[attachedSessionId];
+      final shell = active?.session?.shell;
+      if (active != null && shell != null) {
+        attachedShell = shell;
+        attachedHost = ScriptHostInfo(
+          id: active.connectionId ?? attachedSessionId,
+          name: active.connectionLabel.isNotEmpty ? active.connectionLabel : (active.host ?? attachedSessionId),
+          address: active.host ?? '',
+          port: active.port ?? 22,
+          protocol: 'ssh',
+          user: active.username,
+        );
+        onAttachedSend = (bytes) => read(activeSessionsProvider.notifier).sendInput(attachedSessionId, bytes);
+      }
+    }
   }
   return runs.run(
     source,
@@ -266,5 +325,8 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
     scope: scope,
     outerScope: outerScope,
     secrets: read(scriptSecretsProvider),
+    attachedShell: attachedShell,
+    attachedHost: attachedHost,
+    onAttachedSend: onAttachedSend,
   );
 }

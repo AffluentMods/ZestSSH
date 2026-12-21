@@ -937,7 +937,7 @@
   "connectionMacAddress": "MAC 주소 (선택 사항)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "잘못된 MAC 주소",
-  "connectionBroadcastAddress": "브로드캐스트 주소",
+  "connectionBroadcastAddress": "보낼 대상",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "연결 후 스니펫 자동 실행",
   "identitySshKeyTitle": "SSH 키",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "사용자 지정 이미지",
   "workspaceOpenNow": "지금 열림",
   "workspaceUnreachableCaption": "{count, plural, other{마지막 확인에서 호스트 {count}대에 연결할 수 없었습니다}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "이 워크스페이스에 호스트 추가",
   "workspaceReplaceDiscards": "이 창들을 버리고 지금 열려 있는 것으로 다시 만듭니다.",
   "settingsOsc52Clipboard": "원격에서 클립보드로 복사",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "공유",
   "sessionLogDeleteConfirm": "이 로그 파일을 삭제할까요? 되돌릴 수 없습니다.",
   "sessionLogSizeCount": "{count, plural, other{파일 {count}개}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal은 이 컴퓨터에 et 클라이언트가, 원격 호스트에 etserver(포트 2022)가 필요합니다. 위의 포트는 핸드셰이크에 쓰이는 SSH 포트입니다. 세션은 네트워크 끊김과 절전 후에도 유지됩니다.",
   "sessionDetailsPostQuantum": "양자 내성",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "tmux 열기: 이 호스트의 세션에 연결하거나 새로 시작",
   "sessionInfoTmuxPickingTooltip": "tmux 세션 선택 중",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, other{변경되지 않은 파일 {count}개를 건너뛰었습니다}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, other{이미 최신 상태입니다: 파일 {count}개 모두 변경되지 않았습니다}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "지금까지의 기록 저장…",
   "sessionInfoRecordTranscript": "지금부터 기록 시작",
   "sessionInfoStopAndSaveTranscript": "기록을 중지하고 저장…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "신고 보내기",
   "supportHubSendTicket": "티켓 보내기",
   "wolNotSentBadMac": "보내지 못했습니다: {label}을(를) 깨우려고 저장한 주소가 MAC 주소가 아닙니다. AA:BB:CC:DD:EE:FF처럼 16진수 12자리가 필요합니다. 호스트 설정의 {section}에서 바꾸세요.",
-  "wolNotSentBadAddress": "보내지 못했습니다: {address}은(는) 주소가 아니며, 이름으로도 주소를 찾지 못했습니다. 호스트 설정의 {section}에서 브로드캐스트 주소를 확인하세요.",
+  "wolNotSentBadAddress": "보내지 못했습니다: {address}은(는) 주소가 아니며, 이름으로도 주소를 찾지 못했습니다. 호스트 설정의 {section}에서 '보낼 대상'을 확인하세요.",
   "wolNotSentBadPort": "보내지 못했습니다: {label}을(를) 깨우려고 저장한 포트({port})가 포트가 아닙니다. 기기가 다른 포트로 설정되어 있지 않다면 Wake-on-LAN은 9번 포트를 씁니다.",
   "wolNotSentNoNetwork": "보내지 못했습니다: 이 기기의 어떤 네트워크도 패킷을 받지 않았습니다. 이 기기가 {label}과(와) 같은 네트워크에 있는지 확인하세요.",
+  "connectionWakeThrough": "다음을 통해 깨우기",
+  "connectionWakeThroughNone": "없음 (이 기기)",
+  "connectionWakeThroughHelp": "이 컴퓨터와 같은 네트워크에서 항상 켜져 있는 SSH 호스트(Raspberry Pi, NAS, 라우터)가 이 기기가 그 네트워크에 없을 때(예: VPN을 통해 연결할 때) 대신 패킷을 보낼 수 있습니다. ZestSSH가 그 호스트에 로그인해 wakeonlan, etherwake 또는 python3로 패킷을 보낸 뒤 로그아웃합니다.",
+  "connectionWakeThroughGone": "더 이상 저장되어 있지 않은 호스트",
+  "connectionWolSendToHelp": "브로드캐스트 주소(255.255.255.255 또는 네트워크의 주소, 예: 192.168.1.255)나 컴퓨터 자체의 IP 주소입니다. IP 주소는 라우터가 아직 컴퓨터를 기억하는 동안에만 작동하며, 라우터는 컴퓨터가 절전 모드에 들어간 뒤 얼마 지나면 잊을 수 있습니다.",
+  "connectionWolSendToNeedsIp": "다음을 통해 깨우기를 사용할 때는 이름이 아닌 IPv4 주소를 입력하세요",
+  "wolThroughSent": "{via}을(를) 통해 {label}에 Wake-on-LAN 패킷을 전송했습니다",
+  "wolThroughNotIpv4": "보내지 못했습니다: 다른 호스트를 통해 보내려면 보낼 대상이 255.255.255.255 같은 IPv4 주소여야 하는데, {address}은(는) 그렇지 않습니다. {section}에서 변경하세요.",
+  "wolThroughViaGone": "보내지 못했습니다: {label}을(를) 깨우는 데 쓰는 호스트가 더 이상 저장되어 있지 않습니다. {section}에서 다른 호스트를 선택하세요.",
+  "wolThroughViaNotSsh": "보내지 못했습니다: {via}은(는) SSH 호스트가 아니며, 패킷은 SSH 호스트만 보낼 수 있습니다. {section}에서 다른 호스트를 선택하세요.",
+  "wolThroughViaIsSelf": "보내지 못했습니다: {label}은(는) 절전 중에 자신의 패킷을 보낼 수 없습니다. {section}에서 다른 호스트를 선택하세요.",
+  "wolThroughCouldNotRun": "보내지 못했습니다: ZestSSH가 {via}에 로그인하지 못했거나 그곳에서 명령을 실행하지 못했습니다. {reason}",
+  "wolThroughTookTooLong": "명령이 {seconds}초 안에 끝나지 않았습니다.",
+  "wolThroughNoTool": "보내지 못했습니다: {via}에 패킷을 보내는 프로그램이 없습니다. {via}에 wakeonlan(또는 python3)을 설치한 뒤 다시 시도하세요.",
+  "wolThroughNotRun": "보내지 못했습니다: {via}이(가) 패킷을 보내는 명령을 실행하지 않았습니다. 계정의 강제 명령이나 제한된 셸 때문일 수 있습니다.",
+  "wolThroughFailed": "보내지 못했습니다: {via}의 명령이 종료 코드 {code}(으)로 끝났습니다.",
+  "wolThroughLogLine": "Wake on LAN: 다른 컴퓨터에 패킷을 보내기 위해 아래 명령이 이 호스트에서 실행되었습니다.",
   "hostPanelWakeHint": "이 기기의 전원을 켜는 패킷을 보냅니다(그렇게 깨어나도록 설정된 경우). 응답이 오지 않으므로 ZestSSH는 깨어났는지 알 수 없습니다.",
   "cloudBannerSince": "{time}부터. 탭하여 다시 확인합니다.",
   "cloudBannerTap": "탭하여 다시 확인합니다.",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "소프트웨어로 그리기 (그래픽 드라이버 충돌용)",
   "settingsWindowsSoftwareGraphicsDesc": "그래픽 드라이버 대신 Windows 소프트웨어 렌더링(WARP)을 사용합니다. ZestSSH를 다시 시작하면 적용됩니다. 설정을 열지 않고 되돌리려면 --hardware-graphics 옵션으로 시작하세요.",
   "settingsWindowsSoftwareGraphicsRestart": "그래픽 변경 사항을 적용하려면 ZestSSH를 다시 시작하세요.",
-  "settingsWindowsSoftwareGraphicsFailed": "소프트웨어 그래픽 설정을 변경할 수 없습니다"
+  "settingsWindowsSoftwareGraphicsFailed": "소프트웨어 그래픽 설정을 변경할 수 없습니다",
+  "secureCrtReviewTitle": "SecureCRT 가져오기 검토",
+  "secureCrtImportSessions": "세션 가져오기",
+  "secureCrtMaskPasswordsNote": "평문 로그온 비밀번호는 안전을 위해 마스킹되어 제거되었습니다. ZestSSH 볼트에 저장하세요.",
+  "secureCrtIdentityPathsConsent": "Identity Filename 경로를 참조로 유지 (기본값 끔)",
+  "scriptsConvertVbScript": "VBScript 변환",
+  "vbScriptConverterTitle": "SecureCRT VBScript 변환",
+  "vbScriptUseInEditor": "스크립트 편집기에서 사용",
+  "serialConsoleTitle": "로컬 시리얼 콘솔",
+  "serialOpenConsole": "시리얼 콘솔 열기",
+  "serialNoPortsFound": "로컬 시리얼 포트를 찾을 수 없습니다.",
+  "serialLinuxDialoutHint": "Linux에서는 사용자를 dialout 또는 uucp 그룹에 추가한 뒤 다시 로그인하세요.",
+  "pluginsTitle": "플러그인",
+  "pluginsNeedSqueezed": "플러그인을 사용하려면 개인용 Pro - Squeezed가 필요합니다. 모든 플러그인은 무료입니다.",
+  "pluginsInstalledTab": "설치됨",
+  "pluginsMarketplaceTab": "마켓플레이스",
+  "pluginsBuildWithAi": "AI로 만들기",
+  "pluginsInstallLocalFile": "로컬 파일 설치",
+  "pluginsEmptyInstalled": "설치된 플러그인이 아직 없습니다. 마켓플레이스를 둘러보거나 AI로 만들기를 선택하세요.",
+  "pluginsOfflineNotice": "지금은 마켓플레이스에 연결할 수 없습니다. 설치된 플러그인은 오프라인에서도 계속 작동합니다.",
+  "pluginsSideloadWarningTitle": "로컬 플러그인 파일을 설치할까요?",
+  "clarityScriptsOneLiner": "스크립트: crt.* 호환 JavaScript, TypeScript, JScript 또는 Python 자동화.",
+  "pluginsSideloadWarningBody": "경고: 이 로컬 .zestplugin 파일은 검토되거나 서명되지 않았습니다. 다시 설치하면 기존 권한이나 데이터가 이어지지 않습니다. 직접 만들거나 검토한 파일만 설치하세요.",
+  "pluginsSideloadConfirm": "이해했습니다, 파일 선택",
+  "pluginsInstallButton": "설치",
+  "secureCrtStoreKeyRefs": "키 파일 경로 참조 저장 ({count}개 세션)",
+  "secureCrtUnmappedFields": "매핑되지 않은 SecureCRT 필드 (변경 없음): {fields}",
+  "secureCrtVbScriptButtonsNote": "{count}개 버튼이 .vbs 스크립트를 참조합니다 (참조로만 저장됨. 변환하려면 스크립트의 VBScript 변환기를 여세요).",
+  "secureCrtSessionsCount": "{count, plural, other{세션 {count}개}}",
+  "secureCrtSerialCount": "{count, plural, other{시리얼 세션 {count}개}}",
+  "secureCrtImportPlainFtp": "일반 FTP 세션 {count}개를 FTPS로 가져오기",
+  "secureCrtImportPlainFtpNote": "일반 FTP가 자동으로 업그레이드되지 않도록 기본값은 꺼짐입니다.",
+  "secureCrtImportSerial": "로컬 시리얼 세션 {count}개 가져오기",
+  "pluginsAllowOnceButton": "한 번 허용",
+  "pluginsGrantPermissionButton": "권한 부여",
+  "pluginsConsentUnverifiedBanner": "플러그인 동의를 확인할 수 없습니다. 저장된 기록은 보존되며 키체인이 잠금 해제될 때까지 플러그인은 권한 없이 일시 중지됩니다.",
+  "pluginsBlocklistCorruptedBanner": "차단 목록이 손상되었습니다. 다음 서명된 새로고침까지 커뮤니티 플러그인이 일시 중지됩니다.",
+  "pluginsBlocklistStaleBanner": "오프라인 상태라 차단 목록이 최신이 아닙니다. 설치된 플러그인은 로컬에서 계속 실행됩니다.",
+  "pluginsBlocklistLastUpdated": "차단 목록 업데이트됨: {time}",
+  "pluginsHostScopeLabel": "호스트 접근",
+  "pluginsHostScopeNone": "허용된 호스트 없음",
+  "pluginsHostScopeCount": "{count, plural, one{호스트 {count}개 허용됨} other{호스트 {count}개 허용됨}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{호스트 {count}개} other{호스트 {count}개}}",
+  "pluginsHostScopeChooseButton": "호스트 선택",
+  "pluginsHostScopeDialogTitle": "{plugin}의 호스트",
+  "pluginsHostScopePersonalOnly": "개인 공간의 호스트만 플러그인과 공유할 수 있습니다. 팀 호스트는 포함되지 않습니다.",
+  "pluginsHostScopeSearchHint": "호스트 또는 그룹 필터링...",
+  "pluginsHostScopeGroupsSection": "그룹",
+  "pluginsHostScopeHostsSection": "호스트",
+  "pluginsHostScopeNoPersonalHosts": "아직 저장된 개인 호스트가 없습니다.",
+  "pluginsHostScopeClearButton": "모두 해제",
+  "pluginsRunButton": "실행",
+  "pluginsUninstallTooltip": "플러그인 제거",
+  "pluginsHighRiskCombination": "고위험 조합: {pairs}",
+  "pluginsDeclaredReason": "명시된 사유: {reason}",
+  "pluginsSearchHint": "마켓플레이스 플러그인 검색…",
+  "pluginsFormWarningBanner": "플러그인 양식 ({pluginName}) - 비밀번호, PIN 또는 ZestSSH 잠금 해제 코드를 절대 입력하지 마세요.",
+  "vbScriptConvertButton": "변환",
+  "vbScriptConvertingButton": "변환 중…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "변환된 {target}",
+  "serialUnavailableNotice": "이 빌드에서는 시리얼 콘솔을 사용할 수 없습니다.",
+  "serialPortLabel": "시리얼 포트",
+  "serialRefreshPorts": "포트 새로고침",
+  "pluginsAiPromptIntro": "이 스키마 검증 프롬프트를 ZestSSH AI 또는 원하는 AI 코딩 도우미에 복사하세요:",
+  "pluginsSettingsDesc": "샌드박스 플러그인을 찾아보고 설치 및 관리합니다.",
+  "pluginsOpenButton": "플러그인 열기",
+  "serialConsoleDesc": "이 컴퓨터의 로컬 COM 또는 /dev/tty 시리얼 포트에 직접 연결합니다."
 }

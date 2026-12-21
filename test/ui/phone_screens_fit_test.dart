@@ -142,9 +142,11 @@ void main() {
       await _unmount(tester);
     });
 
-    testWidgets("the advanced settings' names above their values on a phone in Russian, where one did not hold in "
-        'their column; beside them in English', (tester) async {
-      for (final (locale, above) in [(const Locale('ru'), true), (const Locale('en'), false)]) {
+    // (Until 5.5 the Russian "Широковещательный адрес" did not hold in the column and put every name
+    // above its value; the field is "Куда отправлять" (Send to) since Wake through, and every Russian
+    // name there holds now. That names go above where one does not hold is zest_field_stack_test's.)
+    testWidgets("the advanced settings' names beside their values on a phone, in Russian as in English", (tester) async {
+      for (final (locale, above) in [(const Locale('ru'), false), (const Locale('en'), false)]) {
         await _pump(tester, const ConnectionEditScreen(connectionId: 'c1'), locale: locale, prepare: _showAdvanced);
         final l10n = lookupAppLocalizations(locale);
         final name = find.text(l10n.connectionBroadcastAddress);

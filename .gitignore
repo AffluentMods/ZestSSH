@@ -67,6 +67,14 @@ android/upload-keystore.jks
 *.mobileprovision
 *.provisionprofile
 
+# Plugin signing keys and offline ceremony output: NEVER commit
+tool/plugins/**/*.pem
+tool/plugins/**/*.key
+tool/plugins/**/*.pkcs8
+tool/plugins/**/*.b64
+tool/plugins/**/*.secret
+tool/plugins/**/ceremony-out/
+
 # Firebase config: API keys are technically public but reveal project layout
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist

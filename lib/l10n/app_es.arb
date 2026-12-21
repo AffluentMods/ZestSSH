@@ -937,7 +937,7 @@
   "connectionMacAddress": "Dirección MAC (opcional)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "Dirección MAC no válida",
-  "connectionBroadcastAddress": "Dirección de difusión",
+  "connectionBroadcastAddress": "Enviar a",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "Ejecutar un snippet automáticamente al conectar",
   "identitySshKeyTitle": "Clave SSH",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "Imagen personalizada",
   "workspaceOpenNow": "abierto ahora",
   "workspaceUnreachableCaption": "{count, plural, =1{1 host inaccesible en la última comprobación} other{{count} hosts inaccesibles en la última comprobación}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "Añadir host a este espacio de trabajo",
   "workspaceReplaceDiscards": "Descarta estos paneles y los reconstruye con lo que está abierto ahora.",
   "settingsOsc52Clipboard": "Copia remota al portapapeles",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "Compartir",
   "sessionLogDeleteConfirm": "¿Eliminar este archivo de registro? No se puede deshacer.",
   "sessionLogSizeCount": "{count, plural, =1{1 archivo} other{{count} archivos}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "Eternal Terminal necesita el cliente et en este equipo y etserver en el host remoto (puerto 2022). El puerto de arriba es el puerto SSH usado para el intercambio inicial. La sesión sobrevive a cortes de red y a la suspensión.",
   "sessionDetailsPostQuantum": "Poscuántico",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "Abrir tmux: conectarse a una sesión en este host o iniciar una",
   "sessionInfoTmuxPickingTooltip": "Eligiendo una sesión de tmux",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, =1{1 archivo sin cambios omitido} other{{count} archivos sin cambios omitidos}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, =1{Ya está actualizado: el archivo no ha cambiado} other{Ya está actualizado: los {count} archivos no han cambiado}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "Guardar transcripción hasta ahora…",
   "sessionInfoRecordTranscript": "Grabar transcripción desde ahora",
   "sessionInfoStopAndSaveTranscript": "Detener la grabación y guardar…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "Enviar informe",
   "supportHubSendTicket": "Enviar ticket",
   "wolNotSentBadMac": "No enviado: la dirección guardada para activar {label} no es una dirección MAC. Necesita 12 dígitos hexadecimales, como AA:BB:CC:DD:EE:FF. Cámbiala en los ajustes del host, en {section}.",
-  "wolNotSentBadAddress": "No enviado: {address} no es una dirección, y no se encontró ninguna dirección para ese nombre. Revisa la dirección de difusión en los ajustes del host, en {section}.",
+  "wolNotSentBadAddress": "No enviado: {address} no es una dirección, y no se encontró ninguna dirección para ese nombre. Revisa «Enviar a» en los ajustes del host, en {section}.",
   "wolNotSentBadPort": "No enviado: el puerto guardado para activar {label} ({port}) no es un puerto. Wake-on-LAN usa el puerto 9, salvo que el equipo esté configurado para otro.",
   "wolNotSentNoNetwork": "No enviado: ninguna red de este dispositivo aceptó el paquete. Comprueba que este dispositivo está en la misma red que {label}.",
+  "connectionWakeThrough": "Despertar a través de",
+  "connectionWakeThroughNone": "Ninguno (este dispositivo)",
+  "connectionWakeThroughHelp": "Un host SSH que siempre está encendido en la misma red que esta máquina (una Raspberry Pi, un NAS, un router) puede enviar el paquete por ti cuando este dispositivo no está en esa red, por ejemplo a través de una VPN. ZestSSH inicia sesión en él, envía el paquete con wakeonlan, etherwake o python3 y cierra la sesión.",
+  "connectionWakeThroughGone": "Un host que ya no está guardado",
+  "connectionWolSendToHelp": "Una dirección de difusión (255.255.255.255, o la de tu red, como 192.168.1.255) o la propia dirección IP de la máquina. Una dirección IP solo funciona mientras el router aún conoce la máquina, y puede olvidarla un tiempo después de que la máquina se suspenda.",
+  "connectionWolSendToNeedsIp": "Con Despertar a través de, escribe aquí una dirección IPv4, no un nombre",
+  "wolThroughSent": "Paquete Wake-on-LAN enviado a {label} a través de {via}",
+  "wolThroughNotIpv4": "No enviado: para enviar a través de otro host, Enviar a debe ser una dirección IPv4 como 255.255.255.255, y {address} no lo es. Cámbiala en {section}.",
+  "wolThroughViaGone": "No enviado: el host a través del cual despertar {label} ya no está guardado. Elige otro en {section}.",
+  "wolThroughViaNotSsh": "No enviado: {via} no es un host SSH, y solo un host SSH puede enviar el paquete. Elige otro en {section}.",
+  "wolThroughViaIsSelf": "No enviado: {label} no puede enviar su propio paquete mientras está suspendido. Elige otro host en {section}.",
+  "wolThroughCouldNotRun": "No enviado: ZestSSH no pudo iniciar sesión en {via} ni ejecutar el comando allí. {reason}",
+  "wolThroughTookTooLong": "El comando no terminó en {seconds} segundos.",
+  "wolThroughNoTool": "No enviado: {via} no tiene ningún programa que envíe el paquete. Instala wakeonlan (o python3) en {via} y vuelve a intentarlo.",
+  "wolThroughNotRun": "No enviado: {via} no ejecutó el comando que envía el paquete. Un comando forzado o un shell restringido en su cuenta puede causar esto.",
+  "wolThroughFailed": "No enviado: el comando en {via} terminó con el código de salida {code}.",
+  "wolThroughLogLine": "Wake on LAN: el comando de abajo se ejecutó en este host para enviar el paquete a otra máquina.",
   "hostPanelWakeHint": "Envía el paquete que enciende este equipo, si está configurado para activarse así. Nada lo responde, así que ZestSSH no puede saber si se activó.",
   "cloudBannerSince": "Desde las {time}. Toca para volver a comprobar.",
   "cloudBannerTap": "Toca para volver a comprobar.",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "Dibujar por software (para fallos del controlador gráfico)",
   "settingsWindowsSoftwareGraphicsDesc": "Usa el renderizado por software de Windows (WARP) en lugar del controlador gráfico. Se aplica al reiniciar ZestSSH. Para volver atrás sin abrir Ajustes, inicia ZestSSH con --hardware-graphics.",
   "settingsWindowsSoftwareGraphicsRestart": "Reinicia ZestSSH para aplicar el cambio de gráficos.",
-  "settingsWindowsSoftwareGraphicsFailed": "No se pudo cambiar el ajuste de gráficos por software"
+  "settingsWindowsSoftwareGraphicsFailed": "No se pudo cambiar el ajuste de gráficos por software",
+  "secureCrtReviewTitle": "Revisar importacion de SecureCRT",
+  "secureCrtImportSessions": "Importar sesiones",
+  "secureCrtMaskPasswordsNote": "Las contrasenas en texto plano fueron ocultadas y borradas por seguridad. Guarda los secretos en la boveda de ZestSSH.",
+  "secureCrtIdentityPathsConsent": "Conservar rutas de Identity Filename como referencias (desactivado por defecto)",
+  "scriptsConvertVbScript": "Convertir VBScript",
+  "vbScriptConverterTitle": "Convertir VBScript de SecureCRT",
+  "vbScriptUseInEditor": "Usar en el editor de scripts",
+  "serialConsoleTitle": "Consola serie local",
+  "serialOpenConsole": "Abrir consola serie",
+  "serialNoPortsFound": "No se detectaron puertos serie locales.",
+  "serialLinuxDialoutHint": "En Linux, agrega tu usuario al grupo dialout o uucp e inicia sesion de nuevo.",
+  "pluginsTitle": "Plugins",
+  "pluginsNeedSqueezed": "Usar plugins requiere Pro personal - Squeezed. Todos los plugins son gratis.",
+  "pluginsInstalledTab": "Instalados",
+  "pluginsMarketplaceTab": "Tienda",
+  "pluginsBuildWithAi": "Crear con IA",
+  "pluginsInstallLocalFile": "Instalar archivo local",
+  "pluginsEmptyInstalled": "Aun no hay plugins instalados. Explora la tienda o haz clic en Crear con IA.",
+  "pluginsOfflineNotice": "La tienda no esta disponible ahora. Los plugins instalados siguen funcionando sin conexion.",
+  "pluginsSideloadWarningTitle": "Instalar archivo de plugin local?",
+  "clarityScriptsOneLiner": "Scripts: automatizacion programable en JavaScript, TypeScript, JScript o Python con compatibilidad crt.*.",
+  "pluginsSideloadWarningBody": "Advertencia: Nadie ha revisado ni firmado este archivo local .zestplugin. Reinstalar un plugin local empieza desde cero sin permisos ni datos heredados. Instala solo archivos que hayas creado o auditado tu mismo.",
+  "pluginsSideloadConfirm": "Entiendo, elegir archivo",
+  "pluginsInstallButton": "Instalar",
+  "secureCrtStoreKeyRefs": "Guardar referencias de ruta de clave ({count} sesión/sesiones)",
+  "secureCrtUnmappedFields": "Campos de SecureCRT sin asignar (sin cambios): {fields}",
+  "secureCrtVbScriptButtonsNote": "{count} botón(es) hacen referencia a un script .vbs (guardado solo como referencia; abre el conversor de VBScript en Scripts para convertirlo).",
+  "secureCrtSessionsCount": "{count, plural, one{{count} sesión} other{{count} sesiones}}",
+  "secureCrtSerialCount": "{count, plural, one{{count} sesión serie} other{{count} sesiones serie}}",
+  "secureCrtImportPlainFtp": "Importar {count} sesión(es) FTP sin cifrar como FTPS",
+  "secureCrtImportPlainFtpNote": "Desactivado por defecto para que FTP sin cifrar nunca se actualice en silencio.",
+  "secureCrtImportSerial": "Importar {count} sesión(es) serie local(es)",
+  "pluginsAllowOnceButton": "Permitir una vez",
+  "pluginsGrantPermissionButton": "Conceder permiso",
+  "pluginsConsentUnverifiedBanner": "No se pudo verificar el consentimiento de los plugins. Los registros guardados se conservaron y los plugins están en pausa sin permisos hasta que se desbloquee tu llavero.",
+  "pluginsBlocklistCorruptedBanner": "La lista de revocación está dañada: los plugins de la comunidad están en pausa hasta la próxima actualización firmada.",
+  "pluginsBlocklistStaleBanner": "La lista de revocación está desactualizada sin conexión. Los plugins instalados siguen funcionando localmente.",
+  "pluginsBlocklistLastUpdated": "Lista de revocación actualizada {time}",
+  "pluginsHostScopeLabel": "Acceso a hosts",
+  "pluginsHostScopeNone": "Ningún host permitido",
+  "pluginsHostScopeCount": "{count, plural, one{{count} host permitido} other{{count} hosts permitidos}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{{count} host} other{{count} hosts}}",
+  "pluginsHostScopeChooseButton": "Elegir hosts",
+  "pluginsHostScopeDialogTitle": "Hosts para {plugin}",
+  "pluginsHostScopePersonalOnly": "Solo se pueden compartir hosts de tu espacio personal con los plugins. Los hosts de equipo no están incluidos.",
+  "pluginsHostScopeSearchHint": "Filtrar hosts o grupos...",
+  "pluginsHostScopeGroupsSection": "Grupos",
+  "pluginsHostScopeHostsSection": "Hosts",
+  "pluginsHostScopeNoPersonalHosts": "Aún no hay hosts personales guardados.",
+  "pluginsHostScopeClearButton": "Borrar todo",
+  "pluginsRunButton": "Ejecutar",
+  "pluginsUninstallTooltip": "Desinstalar plugin",
+  "pluginsHighRiskCombination": "COMBINACIÓN DE ALTO RIESGO: {pairs}",
+  "pluginsDeclaredReason": "Motivo declarado: {reason}",
+  "pluginsSearchHint": "Buscar plugins del Marketplace…",
+  "pluginsFormWarningBanner": "Formulario de plugin ({pluginName}) - nunca introduzcas contraseñas, PIN ni códigos de desbloqueo de ZestSSH.",
+  "vbScriptConvertButton": "Convertir",
+  "vbScriptConvertingButton": "Convirtiendo…",
+  "vbScriptInputLabel": "VBScript de SecureCRT (.vbs)",
+  "vbScriptOutputLabel": "{target} convertido",
+  "serialUnavailableNotice": "La consola serie no está disponible en esta compilación.",
+  "serialPortLabel": "Puerto serie",
+  "serialRefreshPorts": "Actualizar puertos",
+  "pluginsAiPromptIntro": "Copia este prompt verificado por esquema en ZestSSH AI o en cualquier asistente de código con IA:",
+  "pluginsSettingsDesc": "Explora, instala y administra complementos aislados.",
+  "pluginsOpenButton": "Abrir complementos",
+  "serialConsoleDesc": "Conéctate directamente a un puerto serie local COM o /dev/tty en este equipo."
 }

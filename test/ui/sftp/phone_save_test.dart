@@ -43,7 +43,7 @@ void main() {
     await settlePhoneSftp(tester);
     // Several: the transfer's own question first, as for a drop.
     await tester.tap(find.byKey(const ValueKey('transfer-selection-go')));
-    await settlePhoneSftpUntil(tester, () => File('${saves.path}/logs/app.log').existsSync());
+    await settlePhoneSftpUntil(tester, () => find.text(en.sftpPhoneSavedTo(3, saves.path)).evaluate().isNotEmpty);
     expect(File('${saves.path}/notes.txt').readAsStringSync(), 'notes for the demo');
     expect(File('${saves.path}/deploy.sh').existsSync(), isTrue);
     expect(File('${saves.path}/logs/app.log').readAsStringSync(), 'started\n');
@@ -59,7 +59,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(en.sftpPhoneSaveToDevice), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sftp-phone-item-save')));
-    await settlePhoneSftpUntil(tester, () => File('${saves.path}/notes.txt').existsSync());
+    await settlePhoneSftpUntil(
+        tester, () => find.text(en.sftpPhoneSavedTo(1, en.sftpPlaceIosFiles)).evaluate().isNotEmpty);
     expect(File('${saves.path}/notes.txt').readAsStringSync(), 'notes for the demo');
     expect(find.text(en.sftpPhoneSavedTo(1, en.sftpPlaceIosFiles)), findsOneWidget);
   });

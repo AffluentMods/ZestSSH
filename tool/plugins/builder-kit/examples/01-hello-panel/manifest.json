@@ -1,0 +1,10 @@
+{
+  "id": "org.example.hello-panel",
+  "name": "Hello Panel",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "author": "ZestSSH Examples",
+  "description": "Minimal zero-permission panel demonstrating headings, badges, metrics, and callouts.",
+  "entry": "main.js",
+  "permissions": []
+}

@@ -1628,8 +1628,16 @@ const _nobodys = <String>{
   // front): each removes itself as it goes, and a change of profile ends the sessions and their
   // screens.
   'features/tickets/support_setup.dart kSetupSettings',
-  // The scripting API's calls by name (5.0): the table written in the code, no person's data.
+  // The scripting API's calls by name (5.0) and SecureCRT crt.* / plugin API v2 static tables (6.0):
+  // immutable tables written in code, no person's data; and process-wide OS dynamic library handles.
   'features/scripting/script_api.dart kScriptApiByName',
+  'features/scripting/crt_layer.dart kCrtCompatCallsByName',
+  'features/scripting/script_file_handle.dart _kernel32',
+  'features/scripting/script_file_handle.dart _libc',
+  'features/scripting/script_file_handle.dart _ntdll',
+  'features/plugins/plugin_runtime.dart kPluginBridgeCallsByName',
+  'features/plugins/plugin_schema.dart kPluginApiV2ByName',
+  'features/plugins/plugin_schema.dart kPluginPanelBlocksByType',
   // Whether a debug build's developer script ran (5.0, ZEST_RUN_SCRIPT): once a start, whoever is
   // signed in; no person's data.
   'features/scripting/dev_run_script.dart _ran',

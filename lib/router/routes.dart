@@ -64,6 +64,12 @@ abstract final class Routes {
   static const commandHistory = '/settings/command-history';
   /// The Scripts page on a phone or a tablet (5.0); a computer has it as an Automation tab.
   static const scripts = '/scripts';
+
+  /// The Plugins & Marketplace management page (6.0 B4, B8).
+  static const plugins = '/plugins';
+
+  /// Local Serial Console connection sheet (6.0 A10).
+  static const serial = '/serial';
   static const help = '/help';
   static const report = '/report';
   static const tickets = '/tickets';

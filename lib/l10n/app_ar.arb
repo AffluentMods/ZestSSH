@@ -937,7 +937,7 @@
   "connectionMacAddress": "عنوان MAC (اختياري)",
   "connectionMacAddressHint": "AA:BB:CC:DD:EE:FF",
   "connectionMacAddressInvalid": "عنوان MAC غير صالح",
-  "connectionBroadcastAddress": "عنوان البث",
+  "connectionBroadcastAddress": "الإرسال إلى",
   "connectionBroadcastAddressHint": "255.255.255.255",
   "connectionAutoRunSnippetHint": "تشغيل مقتطف تلقائياً بعد الاتصال",
   "identitySshKeyTitle": "مفتاح SSH",
@@ -4327,7 +4327,13 @@
   "hostIconCustomSubtitle": "صورة مخصصة",
   "workspaceOpenNow": "مفتوح الآن",
   "workspaceUnreachableCaption": "{count, plural, =1{مضيف واحد غير قابل للوصول في آخر فحص} other{{count} مضيفين غير قابلين للوصول في آخر فحص}}",
-  "@workspaceUnreachableCaption": {"placeholders": {"count": {"type": "int"}}},
+  "@workspaceUnreachableCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceAddHostToThis": "إضافة مضيف إلى مساحة العمل هذه",
   "workspaceReplaceDiscards": "يتجاهل هذه الألواح ويعيد بناءها مما هو مفتوح الآن.",
   "settingsOsc52Clipboard": "النسخ البعيد إلى الحافظة",
@@ -4347,7 +4353,13 @@
   "sessionLogShare": "مشاركة",
   "sessionLogDeleteConfirm": "حذف ملف السجل هذا؟ لا يمكن التراجع عن ذلك.",
   "sessionLogSizeCount": "{count, plural, =1{ملف واحد} other{{count} ملفات}}",
-  "@sessionLogSizeCount": {"placeholders": {"count": {"type": "int"}}},
+  "@sessionLogSizeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "connectionEditProtocolEtShort": "ET",
   "connectionEditEtInfo": "يحتاج Eternal Terminal إلى عميل et على هذا الجهاز وإلى etserver على المضيف البعيد (المنفذ 2022). المنفذ أعلاه هو منفذ SSH المستخدم للمصافحة. تبقى الجلسة قائمة بعد انقطاع الشبكة والسكون.",
   "sessionDetailsPostQuantum": "ما بعد الكم",
@@ -4486,11 +4498,29 @@
   "sessionInfoTmuxOpenTooltip": "فتح tmux: الاتصال بجلسة على هذا المضيف أو بدء جلسة جديدة",
   "sessionInfoTmuxPickingTooltip": "جارٍ اختيار جلسة tmux",
   "sessionInfoTmuxActiveLabel": "tmux: {name}",
-  "@sessionInfoTmuxActiveLabel": {"placeholders": {"name": {"type": "String"}}},
+  "@sessionInfoTmuxActiveLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sftpSkippedUnchanged": "{count, plural, =1{تم تخطي ملف واحد غير متغيّر} other{تم تخطي {count} ملفات غير متغيّرة}}",
-  "@sftpSkippedUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpSkippedUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sftpNothingToTransferUnchanged": "{count, plural, =1{محدّث بالفعل: الملف غير متغيّر} other{محدّث بالفعل: جميع الملفات الـ {count} غير متغيّرة}}",
-  "@sftpNothingToTransferUnchanged": {"placeholders": {"count": {"type": "int"}}},
+  "@sftpNothingToTransferUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionInfoSaveTranscriptSoFar": "حفظ النص المسجّل حتى الآن…",
   "sessionInfoRecordTranscript": "تسجيل النص من الآن",
   "sessionInfoStopAndSaveTranscript": "إيقاف التسجيل والحفظ…",
@@ -7707,9 +7737,26 @@
   "supportHubSendReport": "إرسال البلاغ",
   "supportHubSendTicket": "إرسال التذكرة",
   "wolNotSentBadMac": "لم يُرسل: العنوان المحفوظ لإيقاظ {label} ليس عنوان MAC. يجب أن يتكون من 12 رقمًا ست عشريًا، مثل AA:BB:CC:DD:EE:FF. غيّره في إعدادات المضيف، ضمن {section}.",
-  "wolNotSentBadAddress": "لم يُرسل: {address} ليس عنوانًا، ولم يُعثر على عنوان له كاسم. تحقق من عنوان البث في إعدادات المضيف، ضمن {section}.",
+  "wolNotSentBadAddress": "لم يُرسل: {address} ليس عنوانًا، ولم يُعثر على عنوان له كاسم. تحقق من «الإرسال إلى» في إعدادات المضيف، ضمن {section}.",
   "wolNotSentBadPort": "لم يُرسل: المنفذ المحفوظ لإيقاظ {label} ({port}) ليس منفذًا. يستخدم Wake-on-LAN المنفذ 9 ما لم يُضبط الجهاز على غيره.",
   "wolNotSentNoNetwork": "لم يُرسل: لم تقبل أي شبكة في هذا الجهاز الحزمة. تأكد من أن هذا الجهاز على الشبكة نفسها التي عليها {label}.",
+  "connectionWakeThrough": "الإيقاظ عبر",
+  "connectionWakeThroughNone": "لا شيء (هذا الجهاز)",
+  "connectionWakeThroughHelp": "يمكن لمضيف SSH يبقى مشغّلًا دائمًا على الشبكة نفسها التي عليها هذه الآلة (Raspberry Pi أو NAS أو موجّه) أن يرسل الحزمة نيابةً عنك عندما لا يكون هذا الجهاز على تلك الشبكة، عبر VPN مثلًا. يسجّل ZestSSH الدخول إليه، ويرسل الحزمة باستخدام wakeonlan أو etherwake أو python3، ثم يسجّل الخروج.",
+  "connectionWakeThroughGone": "مضيف لم يعد محفوظًا",
+  "connectionWolSendToHelp": "عنوان بث (255.255.255.255، أو عنوان شبكتك، مثل 192.168.1.255) أو عنوان IP الخاص بالآلة نفسها. لا يعمل عنوان IP إلا ما دام الموجّه يتذكر الآلة، وقد ينساها بعد مدة من دخولها في السكون.",
+  "connectionWolSendToNeedsIp": "مع «الإيقاظ عبر»، أدخل هنا عنوان IPv4 وليس اسمًا",
+  "wolThroughSent": "تم إرسال حزمة Wake-on-LAN إلى {label} عبر {via}",
+  "wolThroughNotIpv4": "لم يُرسل: للإرسال عبر مضيف آخر يجب أن يكون «الإرسال إلى» عنوان IPv4 مثل 255.255.255.255، و{address} ليس كذلك. غيّره ضمن {section}.",
+  "wolThroughViaGone": "لم يُرسل: المضيف الذي يُوقَظ {label} عبره لم يعد محفوظًا. اختر مضيفًا آخر ضمن {section}.",
+  "wolThroughViaNotSsh": "لم يُرسل: {via} ليس مضيف SSH، ولا يمكن إرسال الحزمة إلا من مضيف SSH. اختر مضيفًا آخر ضمن {section}.",
+  "wolThroughViaIsSelf": "لم يُرسل: لا يمكن لـ {label} إرسال حزمته بنفسه وهو في وضع السكون. اختر مضيفًا آخر ضمن {section}.",
+  "wolThroughCouldNotRun": "لم يُرسل: تعذّر على ZestSSH تسجيل الدخول إلى {via} أو تشغيل الأمر هناك. {reason}",
+  "wolThroughTookTooLong": "لم ينتهِ الأمر خلال {seconds} ثانية.",
+  "wolThroughNoTool": "لم يُرسل: لا يوجد على {via} أي برنامج يرسل الحزمة. ثبّت wakeonlan (أو python3) على {via}، ثم حاول مرة أخرى.",
+  "wolThroughNotRun": "لم يُرسل: لم يشغّل {via} الأمر الذي يرسل الحزمة. قد يكون السبب أمرًا مفروضًا أو صدفة مقيّدة في حسابه.",
+  "wolThroughFailed": "لم يُرسل: انتهى الأمر على {via} برمز الخروج {code}.",
+  "wolThroughLogLine": "Wake on LAN: شُغّل الأمر أدناه على هذا المضيف لإرسال الحزمة إلى آلة أخرى.",
   "hostPanelWakeHint": "يرسل الحزمة التي تشغّل هذا الجهاز، إذا كان مهيأً للإيقاظ بهذه الطريقة. لا شيء يرد عليها، لذا لا يستطيع ZestSSH معرفة ما إذا استيقظ.",
   "cloudBannerSince": "منذ {time}. اضغط للتحقق مجددًا.",
   "cloudBannerTap": "اضغط للتحقق مجددًا.",
@@ -12364,5 +12411,72 @@
   "settingsWindowsSoftwareGraphics": "الرسم عبر البرمجيات (لأعطال تعريف الرسوميات)",
   "settingsWindowsSoftwareGraphicsDesc": "يستخدم الرسم البرمجي في Windows (WARP) بدلا من تعريف بطاقة الرسوميات. يسري بعد إعادة تشغيل ZestSSH. للعودة دون فتح الإعدادات، شغّل ZestSSH بالخيار --hardware-graphics.",
   "settingsWindowsSoftwareGraphicsRestart": "أعد تشغيل ZestSSH لتطبيق تغيير الرسوميات.",
-  "settingsWindowsSoftwareGraphicsFailed": "تعذر تغيير إعداد الرسوميات البرمجية"
+  "settingsWindowsSoftwareGraphicsFailed": "تعذر تغيير إعداد الرسوميات البرمجية",
+  "secureCrtReviewTitle": "مراجعة استيراد SecureCRT",
+  "secureCrtImportSessions": "استيراد الجلسات",
+  "secureCrtMaskPasswordsNote": "تم اخفاء كلمات مرور تسجيل الدخول النصية ومسحها للامان. احفظ الاسرار في خزنة ZestSSH بدلا من ذلك.",
+  "secureCrtIdentityPathsConsent": "الاحتفاظ بمسارات Identity Filename كمراجع (معطل افتراضيا)",
+  "scriptsConvertVbScript": "تحويل VBScript",
+  "vbScriptConverterTitle": "تحويل SecureCRT VBScript",
+  "vbScriptUseInEditor": "استخدام في محرر النصوص البرمجية",
+  "serialConsoleTitle": "وحدة تحكم تسلسلية محلية",
+  "serialOpenConsole": "فتح وحدة التحكم التسلسلية",
+  "serialNoPortsFound": "لم يتم العثور على منافذ تسلسلية محلية.",
+  "serialLinuxDialoutHint": "على Linux، اضف المستخدم الى مجموعة dialout او uucp ثم سجل الدخول مجددا.",
+  "pluginsTitle": "الاضافات",
+  "pluginsNeedSqueezed": "يتطلب استخدام الاضافات الاحترافية الشخصية - Squeezed. كل اضافة مجانية.",
+  "pluginsInstalledTab": "المثبتة",
+  "pluginsMarketplaceTab": "المتجر",
+  "pluginsBuildWithAi": "انشاء بالذكاء الاصطناعي",
+  "pluginsInstallLocalFile": "تثبيت ملف محلي",
+  "pluginsEmptyInstalled": "لا توجد اضافات مثبتة بعد. تصفح المتجر او اختر انشاء بالذكاء الاصطناعي.",
+  "pluginsOfflineNotice": "المتجر غير متاح حاليا. تستمر الاضافات المثبتة في العمل دون اتصال.",
+  "pluginsSideloadWarningTitle": "تثبيت ملف اضافة محلي؟",
+  "clarityScriptsOneLiner": "النصوص البرمجية: اتمتة قابلة للبرمجة بلغة JavaScript او TypeScript او JScript او Python مع توافق crt.*.",
+  "pluginsSideloadWarningBody": "تحذير: لم يقم احد بمراجعة او توقيع ملف .zestplugin المحلي هذا. اعادة تثبيت اضافة محلية تبدا من الصفر دون صلاحيات او بيانات موروثة. ثبت فقط الملفات التي بنيتها او راجعتها بنفسك.",
+  "pluginsSideloadConfirm": "افهم ذلك، اختر ملفا",
+  "pluginsInstallButton": "تثبيت",
+  "secureCrtStoreKeyRefs": "حفظ مراجع مسارات ملفات المفاتيح ({count} جلسة)",
+  "secureCrtUnmappedFields": "حقول SecureCRT غير المربوطة (دون تغيير): {fields}",
+  "secureCrtVbScriptButtonsNote": "تشير {count} أزرار إلى سكربت .vbs (محفوظ كمرجع فقط؛ افتح محول VBScript في السكربتات للتحويل).",
+  "secureCrtSessionsCount": "{count, plural, one{جلسة واحدة} other{{count} جلسات}}",
+  "secureCrtSerialCount": "{count, plural, one{جلسة تسلسلية واحدة} other{{count} جلسات تسلسلية}}",
+  "secureCrtImportPlainFtp": "استيراد {count} جلسة FTP غير مشفرة كـ FTPS",
+  "secureCrtImportPlainFtpNote": "معطل افتراضيا حتى لا تتم ترقية FTP غير المشفر تلقائيا.",
+  "secureCrtImportSerial": "استيراد {count} جلسة تسلسلية محلية",
+  "pluginsAllowOnceButton": "السماح مرة واحدة",
+  "pluginsGrantPermissionButton": "منح الإذن",
+  "pluginsConsentUnverifiedBanner": "تعذر التحقق من موافقة الإضافات. تم الاحتفاظ بالسجلات المحفوظة وأوقفت الإضافات مؤقتا دون أذونات حتى يتم فتح سلسلة المفاتيح.",
+  "pluginsBlocklistCorruptedBanner": "قائمة الإلغاء تالفة: تم إيقاف إضافات المجتمع مؤقتا حتى التحديث الموقع التالي.",
+  "pluginsBlocklistStaleBanner": "قائمة الإلغاء قديمة أثناء عدم الاتصال. تستمر الإضافات المثبتة في العمل محليا.",
+  "pluginsBlocklistLastUpdated": "تم تحديث قائمة الإلغاء {time}",
+  "pluginsHostScopeLabel": "الوصول إلى المضيفين",
+  "pluginsHostScopeNone": "لا يُسمح بأي مضيف",
+  "pluginsHostScopeCount": "{count, plural, one{مضيف واحد ({count}) مسموح به} other{{count} مضيفين مسموح بهم}}",
+  "pluginsHostScopeGroupCount": "{count, plural, one{مضيف واحد ({count})} other{{count} مضيفين}}",
+  "pluginsHostScopeChooseButton": "اختيار المضيفين",
+  "pluginsHostScopeDialogTitle": "المضيفون لـ {plugin}",
+  "pluginsHostScopePersonalOnly": "يمكن مشاركة المضيفين في مساحتك الشخصية فقط مع الإضافات. لا يتم تضمين مضيفي الفريق.",
+  "pluginsHostScopeSearchHint": "تصفية المضيفين أو المجموعات...",
+  "pluginsHostScopeGroupsSection": "المجموعات",
+  "pluginsHostScopeHostsSection": "المضيفون",
+  "pluginsHostScopeNoPersonalHosts": "لم يتم حفظ أي مضيفين شخصيين بعد.",
+  "pluginsHostScopeClearButton": "مسح الكل",
+  "pluginsRunButton": "تشغيل",
+  "pluginsUninstallTooltip": "إلغاء تثبيت الإضافة",
+  "pluginsHighRiskCombination": "مجموعة عالية المخاطر: {pairs}",
+  "pluginsDeclaredReason": "السبب المعلن: {reason}",
+  "pluginsSearchHint": "البحث في إضافات السوق…",
+  "pluginsFormWarningBanner": "نموذج إضافة ({pluginName}) - لا تدخل أبدا كلمات مرور أو رموز PIN أو رموز إلغاء قفل ZestSSH.",
+  "vbScriptConvertButton": "تحويل",
+  "vbScriptConvertingButton": "جار التحويل…",
+  "vbScriptInputLabel": "SecureCRT VBScript (.vbs)",
+  "vbScriptOutputLabel": "{target} محول",
+  "serialUnavailableNotice": "وحدة التحكم التسلسلية غير متوفرة في هذا الإصدار.",
+  "serialPortLabel": "المنفذ التسلسلي",
+  "serialRefreshPorts": "تحديث المنافذ",
+  "pluginsAiPromptIntro": "انسخ هذا الموجه المتحقق منه بالمخطط إلى ZestSSH AI أو أي مساعد برمجة بالذكاء الاصطناعي:",
+  "pluginsSettingsDesc": "تصفح الإضافات المعزولة وتثبيتها وإدارتها.",
+  "pluginsOpenButton": "فتح الإضافات",
+  "serialConsoleDesc": "الاتصال مباشرة بمنفذ تسلسلي محلي مثل COM أو /dev/tty على هذا الكمبيوتر."
 }

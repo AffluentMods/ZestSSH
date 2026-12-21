@@ -1320,14 +1320,15 @@ class McpTools {
     final name = args.requireString('name').trim();
     var source = args.requireString('source');
     // Its language (5.0): what the call says, else what its "// zest-language:" line says, else
-    // JavaScript; a TypeScript draft carries the line, which is where a script keeps its language.
+    // JavaScript; MCP propose_script accepts javascript and typescript only (matching kMcpTools).
+    const mcpAllowed = {ScriptLanguage.javascript, ScriptLanguage.typescript};
     final said = args.optionalString('language');
     final asked = said == null ? null : ScriptLanguage.byId(said);
-    if (said != null && asked == null) {
+    if (said != null && (asked == null || !mcpAllowed.contains(asked))) {
       return const McpToolResult.error('language is javascript or typescript. Nothing was kept.');
     }
     final written = scriptLanguageOf(source);
-    if (written == null) {
+    if (written == null || !mcpAllowed.contains(written)) {
       return McpToolResult.error('Its "// zest-language:" line says "${scriptLanguageWords(source)}"; ZestSSH runs '
           'javascript and typescript. Nothing was kept.');
     }

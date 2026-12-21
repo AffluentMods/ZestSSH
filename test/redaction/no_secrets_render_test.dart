@@ -344,6 +344,8 @@ void main() {
       'iosBackgrounding': 'no fleet values are rendered',
       'triggers': 'needs the live DB streams; the host scope uses Redactable',
       'scripts': "needs the live DB streams; a script's text is the person's own by design (scripts_view_test pumps it)",
+      'plugins': 'lists local plugins and marketplace catalog; no fleet host addresses or credentials are rendered',
+      'serial': 'local OS serial device picker only; no SSH fleet hosts or credentials are rendered',
       'commandHistory':
           'needs the live DB streams; commands + host label use Redactable',
       'sessionLogs':

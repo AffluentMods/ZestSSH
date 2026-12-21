@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zest_native/script.dart';
+import 'package:zestssh/features/scripting/crt_layer.dart';
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_approvals.dart';
 import 'package:zestssh/features/scripting/script_host.dart';
@@ -192,9 +193,9 @@ void main() {
 
   test('a script in a language this ZestSSH does not run is refused, as one of a newer API version is', () async {
     final dry = DryRunScriptHost(TestHosts([kWeb]));
-    final r = await ScriptRunner().start("// zest-language: python\nprint('x')", dry).done;
+    final r = await ScriptRunner().start("// zest-language: ruby\nputs 'x'", dry).done;
     expect(r.status, ScriptRunStatus.refused);
-    expect(r.error!.message, contains('"python"'));
+    expect(r.error!.message, contains('"ruby"'));
     expect(r.error!.message, contains('newer ZestSSH'));
     expect(dry.steps, isEmpty);
   });
@@ -213,13 +214,28 @@ void main() {
     expect([for (final s in dry.steps) s.call], containsAllInOrder(['hosts.list', 'session.open', 'session.run', 'session.close']));
   });
 
-  test('both starters run as their language, and the recorder\'s JavaScript runs as TypeScript too', () async {
+  test('all language starters run as their language, and the recorder\'s JavaScript runs as TypeScript too', () async {
     for (final language in ScriptLanguage.values) {
       final dry = DryRunScriptHost(TestHosts([kWeb]));
-      final r = await ScriptRunner().start(scriptStarter(language), dry).done;
+      final isCrtLanguage = language == ScriptLanguage.jscript || language == ScriptLanguage.python;
+      final r = await ScriptRunner()
+          .start(
+            scriptStarter(language),
+            dry,
+            extraCalls: isCrtLanguage ? kCrtCompatCallsByName : const {},
+            allowExtraLanguages: true,
+          )
+          .done;
       expect(r.status, ScriptRunStatus.ok, reason: '$language: ${r.error}');
       expect(scriptLanguageOf(scriptStarter(language)), language);
-      expect([for (final s in dry.steps) s.call], ['hosts.list', 'session.open', 'session.run', 'session.close']);
+      if (isCrtLanguage) {
+        expect(
+          [for (final s in dry.steps) s.call],
+          containsAllInOrder(['crt.session.connect', 'crt.screen.send', 'crt.screen.waitForString']),
+        );
+      } else {
+        expect([for (final s in dry.steps) s.call], ['hosts.list', 'session.open', 'session.run', 'session.close']);
+      }
     }
     const recorded = '// zest-api: 1\nconst [web] = await zest.hosts.list({ query: "web-01" });\n'
         'const s = await zest.session.open(web.id);\nawait s.waitFor("deploy@web-01:~\$");\n'

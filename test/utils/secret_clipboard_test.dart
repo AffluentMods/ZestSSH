@@ -174,6 +174,9 @@ void main() {
       // Copy the API's types on the Scripts page (5.0, TypeScript): the declarations of the scripting API,
       // generated from its public table (docs/scripting/zest.d.ts holds the same text). Nothing of a person.
       'lib/features/scripting/widgets/scripts_view.dart': 1,
+      // Copy the schema-verified AI plugin builder prompt on the Plugins page (6.0): generated from the
+      // public API v2 schema table; contains zero secrets or user data.
+      'lib/features/plugins/ui/plugins_page.dart': 1,
       'lib/features/password_managers/widgets/password_manager_dialogs.dart': 1,
       'lib/features/password_managers/widgets/password_manager_tool_setup.dart': 1,
       // Copy details of the logon actions' line, pressed in a terminal window of its own (5.0): the report

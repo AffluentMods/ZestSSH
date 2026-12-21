@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/hosts/wake_through.dart' show canWakeThrough, wolViaOf;
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/hosts/sign_in_username.dart';
@@ -72,6 +73,7 @@ import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/ui/widgets/app_lock_offer.dart';
 import 'package:zestssh/ui/widgets/sync_off_notice.dart';
+import 'package:zestssh/services/wol_remote_command.dart';
 import 'package:zestssh/services/wol_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/terminal_themes.dart';
@@ -384,6 +386,19 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   final _wolMacController = TextEditingController();
   final _wolBroadcastController =
       TextEditingController(text: '255.255.255.255');
+
+  /// The saved SSH host that sends this host's Wake-on-LAN packet (Wake
+  /// through, 5.5); null: this device sends it.
+  String? _wolViaHostId;
+
+  /// Wake through as Save writes it (5.5): the host chosen; none where none
+  /// is, kept as taken away (an empty text) on a host that had one, so that
+  /// travels; never set where it never was.
+  String? _wolViaHostToSave() {
+    final chosen = _wolViaHostId;
+    if (chosen != null) return chosen;
+    return _loadedRow?.wolViaHostId != null ? '' : null;
+  }
 
   /// Drives [HostNetworkOverridesSection] from the parent's `_save` -
   /// `currentState!.bakeDrafts(resolvedHostId)` returns the user's edits as
@@ -828,6 +843,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       sessionLog: _sessionLogToSave(),
       username: _hostUsernameToSave(),
       networksAllowOnly: _networksAllowOnlyToSave(),
+      wolViaHostId: _wolViaHostToSave(),
       colorIndex: _colorIndex,
       colorValue: _colorValue,
       iconId: _iconId,
@@ -1194,6 +1210,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         _wolMacController.text = connection.wolMacAddress ?? '';
         _wolBroadcastController.text =
             connection.wolBroadcastAddress ?? '255.255.255.255';
+        _wolViaHostId = wolViaOf(connection);
 
         // Load environment variables
         _envVars.clear();
@@ -6053,7 +6070,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     );
   }
 
-  /// Wake-on-LAN section - MAC address and broadcast address.
+  /// Wake-on-LAN section: the MAC address, the host that sends the packet
+  /// (Wake through, 5.5) and where it is sent to.
   Widget _buildWakeOnLanSection() {
     final l10n = AppLocalizations.of(context)!;
     return _withSecondaryLabels(Column(
@@ -6078,8 +6096,12 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        _buildWakeThroughPicker(l10n),
+        const SizedBox(height: 12),
+        // Where it is sent to: a broadcast or the machine's own address.
         ZestField.custom(
           label: l10n.connectionBroadcastAddress,
+          helperText: l10n.connectionWolSendToHelp,
           child: TextFormField(
             controller: _wolBroadcastController,
             style: _kValMonoStyle,
@@ -6087,10 +6109,55 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                 hintText: l10n.connectionBroadcastAddressHint),
             keyboardType: TextInputType.url,
             autocorrect: false,
+            // Sent through another host, it must be an IPv4 address: a name
+            // is never handed to that host's shell (WolRemoteCommand).
+            validator: (v) {
+              if (_wolViaHostId == null || v == null || v.trim().isEmpty) return null;
+              return WolRemoteCommand.ipv4Of(v) == null ? l10n.connectionWolSendToNeedsIp : null;
+            },
           ),
         ),
       ],
     ));
+  }
+
+  /// Wake through (5.5): None, this device, as before, or a saved SSH host
+  /// that sends the packet, never this host itself. One saved before that is
+  /// no SSH host any more stays shown (waking says why it does not send), and
+  /// one that is no longer saved is said to be so.
+  Widget _buildWakeThroughPicker(AppLocalizations l10n) {
+    // Every saved host, whatever the search box holds.
+    final hosts = ref.watch(allConnectionsProvider).valueOrNull ?? const [];
+    final chosen = _wolViaHostId;
+    final senders = [
+      for (final c in hosts)
+        if (c.id != widget.connectionId && (canWakeThrough(c) || c.id == chosen)) c,
+    ];
+    final gone = chosen != null && hosts.isNotEmpty && !hosts.any((c) => c.id == chosen);
+    return ZestSelect<String?>(
+      key: const ValueKey('host-edit-wake-through'),
+      value: chosen,
+      items: [
+        ZestSelectItem(null, l10n.connectionWakeThroughNone),
+        for (final c in senders)
+          // Masked label; the value stays the id.
+          ZestSelectItem(
+            c.id,
+            c.label.isNotEmpty ? Redactable.host(c.label).displayIn(ref) : Redactable.address(c.host).displayIn(ref),
+          ),
+        if (gone) ZestSelectItem(chosen, l10n.connectionWakeThroughGone),
+      ],
+      onChanged: (v) {
+        if (v == _wolViaHostId) return;
+        setState(() => _wolViaHostId = v);
+        _markDirty();
+      },
+      frame: (value) => ZestField.custom(
+        label: l10n.connectionWakeThrough,
+        helperText: l10n.connectionWakeThroughHelp,
+        child: value,
+      ),
+    );
   }
 
   /// Whether this account may save the host: a new one where it may add, an
@@ -6487,6 +6554,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           setUsername: true,
           networksAllowOnly: kept(row.networksAllowOnly, (c) => c.networksAllowOnly),
           setNetworksAllowOnly: true,
+          // Wake through (5.5): kept as a sync left it where the form's is
+          // still the one it read.
+          wolViaHostId: kept(row.wolViaHostId, (c) => c.wolViaHostId),
+          setWolViaHostId: true,
           colorIndex: kept(row.colorIndex, (c) => c.colorIndex),
           colorValue: colorValue,
           clearColorValue: colorValue == null,
@@ -6531,6 +6602,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             sessionLog: row.sessionLog,
             username: row.username,
             networksAllowOnly: row.networksAllowOnly,
+            wolViaHostId: row.wolViaHostId,
             colorIndex: row.colorIndex,
             colorValue: row.colorValue,
             iconId: row.iconId,
@@ -8289,6 +8361,7 @@ typedef _HostRow = ({
   String? sessionLog,
   String? username,
   bool? networksAllowOnly,
+  String? wolViaHostId,
   int colorIndex,
   int? colorValue,
   String? iconId,

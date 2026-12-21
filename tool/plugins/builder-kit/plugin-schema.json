@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ZestSSH Plugin Manifest & Panel Schema (API v2)",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "version",
+    "apiVersion",
+    "entry",
+    "description",
+    "author"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+){2,}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "apiVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "entry": {
+      "type": "string",
+      "enum": [
+        "main.js",
+        "main.ts"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "hosts.read",
+              "commands.run",
+              "terminal.read",
+              "sftp.write",
+              "ports.manage",
+              "network",
+              "hosts.write",
+              "keys.manage"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "panelBlockTypes": [
+      "table",
+      "list",
+      "tree",
+      "form",
+      "chart",
+      "stat_tiles",
+      "tabs",
+      "section",
+      "code",
+      "terminal_output",
+      "diff",
+      "timeline",
+      "progress",
+      "badge",
+      "banner",
+      "dialog",
+      "empty_state",
+      "loading_state",
+      "error_state"
+    ],
+    "panelBlocks": {
+      "table": {
+        "summary": "Sortable/filterable data table with row actions.",
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "optional": [
+          "title",
+          "searchable",
+          "rowActions"
+        ]
+      },
+      "list": {
+        "summary": "Structured list of items with subtitle, badge, and tap action.",
+        "required": [
+          "items"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "tree": {
+        "summary": "Expandable hierarchical tree view.",
+        "required": [
+          "nodes"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "form": {
+        "summary": "Input form with text, toggle, and select fields submitting an action event.",
+        "required": [
+          "id",
+          "fields",
+          "submitLabel"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "chart": {
+        "summary": "Lightweight bar or sparkline metric chart.",
+        "required": [
+          "series"
+        ],
+        "optional": [
+          "title",
+          "kind"
+        ]
+      },
+      "stat_tiles": {
+        "summary": "Row of KPI metric summary tiles.",
+        "required": [
+          "tiles"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "tabs": {
+        "summary": "Tabbed sub-views containing child blocks.",
+        "required": [
+          "tabs"
+        ],
+        "optional": [
+          "activeIndex"
+        ]
+      },
+      "section": {
+        "summary": "Titled container grouping child blocks.",
+        "required": [
+          "title",
+          "children"
+        ],
+        "optional": [
+          "subtitle",
+          "collapsible"
+        ]
+      },
+      "code": {
+        "summary": "Monospace syntax/snippet block with copy button.",
+        "required": [
+          "text"
+        ],
+        "optional": [
+          "language",
+          "title"
+        ]
+      },
+      "terminal_output": {
+        "summary": "Read-only ANSI/plain terminal output transcript.",
+        "required": [
+          "lines"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "diff": {
+        "summary": "Unified or side-by-side text diff block.",
+        "required": [
+          "before",
+          "after"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "timeline": {
+        "summary": "Chronological event timeline.",
+        "required": [
+          "events"
+        ],
+        "optional": [
+          "title"
+        ]
+      },
+      "progress": {
+        "summary": "Determinate or indeterminate progress bar with caption.",
+        "required": [
+          "label"
+        ],
+        "optional": [
+          "value",
+          "detail"
+        ]
+      },
+      "badge": {
+        "summary": "Status badge pill (info, ok, warn, critical).",
+        "required": [
+          "text"
+        ],
+        "optional": [
+          "tone"
+        ]
+      },
+      "banner": {
+        "summary": "Notice banner (info, warn, critical) with optional action.",
+        "required": [
+          "message"
+        ],
+        "optional": [
+          "tone",
+          "actionLabel",
+          "actionId"
+        ]
+      },
+      "dialog": {
+        "summary": "In-panel confirmation card (never spoofs app/OS auth modal).",
+        "required": [
+          "title",
+          "message",
+          "confirmLabel",
+          "confirmAction"
+        ],
+        "optional": [
+          "cancelLabel"
+        ]
+      },
+      "empty_state": {
+        "summary": "Empty placeholder with title, description, and optional action.",
+        "required": [
+          "title",
+          "message"
+        ],
+        "optional": [
+          "actionLabel",
+          "actionId"
+        ]
+      },
+      "loading_state": {
+        "summary": "Loading indicator with caption.",
+        "required": [
+          "message"
+        ],
+        "optional": []
+      },
+      "error_state": {
+        "summary": "Error display with message and optional retry action.",
+        "required": [
+          "message"
+        ],
+        "optional": [
+          "retryLabel",
+          "retryAction"
+        ]
+      }
+    }
+  }
+}

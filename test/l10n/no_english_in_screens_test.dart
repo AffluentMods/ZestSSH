@@ -30,6 +30,16 @@ const _allowed = <String, String>{
       "the API's table, its MCP tools' names and words with it (5.0, step 4), read by the person's AI model, not shown",
   'lib/features/scripting/script_runner.dart|':
       "a script run's result, for the script's author and their AI model (5.0, step 1: not shown anywhere yet)",
+  'lib/features/scripting/vbscript_converter_service.dart|':
+      'developer diagnostics and hints from the VBScript-to-JS/TS/Python converter for script authors',
+  'lib/features/plugins/plugin_schema.dart|':
+      'single-source API v2 schema metadata fed to generated .d.ts, JSON Schema, and the AI plugin builder prompt',
+  'lib/features/plugins/plugin_checker.dart|':
+      'developer submission checker diagnostics (CLI / review output, not end-user UI copy)',
+  'lib/features/plugins/plugin_runtime.dart|':
+      'QuickJS-ng plugin runtime and sandbox diagnostics returned to plugin developers and logs',
+  'lib/features/cloud_import/securecrt_import.dart|':
+      'fallback button labels assigned when importing unnamed SecureCRT .ini button definitions',
   'lib/ui/windows/editor_window.dart|ZestSSH Editor': "a window of its own's name for the system",
   'lib/ui/screens/desktop/widgets/cert_import_dialog.dart|ssh-ed25519-cert-v01': 'a certificate, as an example',
   'lib/ui/screens/import/ssh_config_import_screen.dart|Host myserver': 'an SSH config, as an example',

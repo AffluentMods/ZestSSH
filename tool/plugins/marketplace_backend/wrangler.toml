@@ -1,0 +1,17 @@
+# Cloudflare Worker + R2 configuration for ZestSSH Plugin Marketplace (6.0 B7 draft)
+# Do NOT deploy without owner approval. Configure secrets via `wrangler secret put`.
+name = "zestssh-plugin-marketplace"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# The address the app is built with (ZEST_MARKETPLACE_URL=https://plugins.zestssh.com).
+routes = [{ pattern = "plugins.zestssh.com", custom_domain = true }]
+
+[[r2_buckets]]
+binding = "PLUGINS_BUCKET"
+bucket_name = "zestssh-plugins-catalog"
+
+# Required encrypted secrets (never commit):
+# - MARKETPLACE_SIGNING_KEY_PKCS8
+# - MARKETPLACE_CERT_JSON
+# - AUTH_VERIFY_URL

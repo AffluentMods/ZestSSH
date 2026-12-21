@@ -151,9 +151,29 @@ void main() {
   </key>
 </VanDyke>
 ''');
+    // 6.0 A1 security rule: plain FTP is NEVER silently upgraded to FTPS by default.
     expect([for (final r in xml.rows) (r.name, r.host, r.port, r.user, r.protocol)], [
       ('files-01', 'files-01.example.com', 2222, 'backup', 'sftp'),
-      // (3.4: SecureFX's FTP comes in as FTPS, never as plain FTP.)
+    ]);
+    // Explicit user opt-in imports plain FTP as FTPS.
+    final optedIn = readSecureCrtHosts('''
+<VanDyke version="3.0">
+  <key name="Sessions">
+    <key name="files-01">
+      <string name="Hostname">files-01.example.com</string>
+      <string name="Protocol Name">SFTP</string>
+      <dword name="[SSH2] Port">2222</dword>
+      <string name="Username">backup</string>
+    </key>
+    <key name="ftp-01">
+      <string name="Hostname">ftp.example.com</string>
+      <string name="Protocol Name">FTP</string>
+    </key>
+  </key>
+</VanDyke>
+''', allowPlainFtpAsFtps: true);
+    expect([for (final r in optedIn.rows) (r.name, r.host, r.port, r.user, r.protocol)], [
+      ('files-01', 'files-01.example.com', 2222, 'backup', 'sftp'),
       ('ftp-01', 'ftp.example.com', 21, null, 'ftps'),
     ]);
     final ini = readSecureCrtHosts('S:"Protocol Name"=SFTP\r\n'
