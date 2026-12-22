@@ -200,6 +200,10 @@ class SftpPane extends ConsumerStatefulWidget {
   /// lists them; the rail does on a computer).
   final List<SftpPin> phonePins;
 
+  /// The bookmarks the team shares for this place's host, listed under
+  /// [phonePins] in a group of their own, as the rail does on a computer.
+  final List<SftpPin> phoneTeamPins;
+
   /// The phone's Save: these files and folders into this device's downloads.
   /// Null where it is not offered (this device's own files).
   final Future<void> Function(List<PaneFileEntry> entries)? onSaveToDevice;
@@ -241,6 +245,7 @@ class SftpPane extends ConsumerStatefulWidget {
     this.phone = false,
     this.phoneSourceSwitcher,
     this.phonePins = const [],
+    this.phoneTeamPins = const [],
     this.onSaveToDevice,
     this.onShare,
     this.onCopyTo,
@@ -353,6 +358,11 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   // Navigation history per pane.
   final List<String> _history = [];
   int _historyIndex = -1;
+
+  // Monotonic request generations so a slow listing or bootstrap from an
+  // earlier folder/host can never overwrite a newer navigation.
+  int _loadSeq = 0;
+  int _bootstrapSeq = 0;
 
   // Column layout, WinSCP / Explorer style. EVERY column has an explicit,
   // resizable width; each divider sits on a column's RIGHT edge and resizes
@@ -716,6 +726,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   /// HOME immediately, then resolves the hint in the background and
   /// navigates (spec 3), so a dead folder never blocks the pane.
   Future<void> _bootstrap() async {
+    final bootSeq = ++_bootstrapSeq;
+    _loadSeq++;
     _homeFailed = false;
     final restored = _path; // an explicit initialPath, or ''
     if (restored.isEmpty) {
@@ -724,6 +736,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       if (remembered != null && remembered.isNotEmpty) {
         _path = remembered;
         await _loadDirectory(record: true);
+        if (!mounted || bootSeq != _bootstrapSeq) return;
         if (_error == null) return;
         // Gone while we were away: forget it and fall through to home.
         ref.read(lastSftpPathsProvider).forget(widget.source.sourceId);
@@ -741,11 +754,14 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       } catch (_) {
         candidate = null;
       }
+      if (!mounted || bootSeq != _bootstrapSeq) return;
     }
     try {
-      _path = await widget.source.homeDirectory();
+      final home = await widget.source.homeDirectory();
+      if (!mounted || bootSeq != _bootstrapSeq) return;
+      _path = home;
     } catch (e, stack) {
-      if (mounted) {
+      if (mounted && bootSeq == _bootstrapSeq) {
         final said = sftpErrorMessage(e, name: AppLocalizations.of(context)!.sftpPlaceHome, op: SftpOp.list);
         setState(() {
           _homeFailed = true;
@@ -757,7 +773,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       return;
     }
     await _loadDirectory(record: true);
-    if (!mounted || _error != null) return;
+    if (!mounted || bootSeq != _bootstrapSeq || _error != null) return;
     if (candidate != null && candidate != _path) {
       unawaited(_resolveRemembered(candidate, suggestion: suggestion));
     }
@@ -769,16 +785,18 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   /// quietly. Spec 6: an exact hit may earn a pin offer.
   Future<void> _resolveRemembered(String candidate,
       {bool suggestion = false}) async {
+    final startLoad = _loadSeq;
+    final startBoot = _bootstrapSeq;
     final res = await resolveRemembered(widget.source, candidate, maxClimb: 4);
-    if (!mounted) return;
+    if (!mounted || startLoad != _loadSeq || startBoot != _bootstrapSeq) return;
     final l10n = AppLocalizations.of(context)!;
     final landed = res.path;
     if (landed != null) {
       await _navigateTo(landed);
-      if (!mounted) return;
+      if (!mounted || startBoot != _bootstrapSeq) return;
       if (res.exact) {
         final count = await widget.shouldSuggestPin?.call(landed);
-        if (mounted && count != null && _path == landed) {
+        if (mounted && startBoot == _bootstrapSeq && count != null && _path == landed) {
           setState(() {
             _pinSuggestion = landed;
             _pinSuggestionCount = count;
@@ -814,7 +832,10 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     bool quiet = false,
     String? selectName,
     int upSteps = 0,
+    int? expectedSeq,
   }) async {
+    final seq = expectedSeq ?? ++_loadSeq;
+    final targetPath = _path;
     if (mounted) {
       setState(() {
         if (!quiet) _loading = true;
@@ -828,9 +849,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       // Always fetch EVERYTHING (with per-entry isHidden flags) and let the
       // pane apply the hidden filter - so toggling hidden is a rebuild, not a
       // re-list, and the footer can count what's filtered.
-      final list = await widget.source.list(_path, includeHidden: true);
+      final list = await widget.source.list(targetPath, includeHidden: true);
       list.sort(_compareEntries);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _entries = list;
         _loading = false;
@@ -845,21 +866,22 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       // Fill the footer free-space readout without blocking the listing - it's
       // a statvfs round-trip remotely / a platform query locally.
       unawaited(_refreshFreeSpace(force: forceFreeSpace));
-      if (record) _pushHistory(_path);
+      if (record) _pushHistory(targetPath);
       // Remember this path so a pane remount (tab switch, pane tree
       // rebuild) lands the user back where they were instead of
       // resetting to the home directory.
-      ref.read(lastSftpPathsProvider).set(widget.source.sourceId, _path);
+      ref.read(lastSftpPathsProvider).set(widget.source.sourceId, targetPath);
       // And tell the parent, which persists it (debounced, realpath form).
-      widget.onPathSettled?.call(_path);
+      widget.onPathSettled?.call(targetPath);
     } catch (e, stack) {
+      if (!mounted || seq != _loadSeq) return;
       // A path the server no longer has, or that is a file and no folder: the pane goes up to the folder
       // that holds it and lists that at once, with no dead end to press Retry on (a config file replaced
       // by a new one while it was open said "The server no longer has it" and stopped).
-      if (mounted && upSteps < 12 && _pathIsGone(e)) {
-        final parent = widget.source.parentOf(_path);
-        if (parent != _path && parent.isNotEmpty) {
-          final leaf = _lastSegment(_path);
+      if (upSteps < 12 && _pathIsGone(e)) {
+        final parent = widget.source.parentOf(targetPath);
+        if (parent != targetPath && parent.isNotEmpty) {
+          final leaf = _lastSegment(targetPath);
           _path = parent;
           await _loadDirectory(
             record: record,
@@ -867,13 +889,14 @@ class SftpPaneState extends ConsumerState<SftpPane> {
             forceFreeSpace: forceFreeSpace,
             selectName: selectName ?? leaf,
             upSteps: upSteps + 1,
+            expectedSeq: seq,
           );
           return;
         }
       }
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
-          _error = sftpErrorMessage(e, name: _lastSegment(_path), op: SftpOp.list);
+          _error = sftpErrorMessage(e, name: _lastSegment(targetPath), op: SftpOp.list);
           _errorDetail = ErrorReport.build(
             what: sftpErrorMessage(e, op: SftpOp.list),
             where: 'Files: listing a folder',
@@ -3702,7 +3725,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         return null;
       },
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     final name = result.trim();
     final newPath = widget.source.join(_path, name);
 
@@ -3923,7 +3946,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       itemCount: targets.length,
       isDirectory: isDirectory,
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     final mode = result.mode;
     final recursive = result.recursive;
 

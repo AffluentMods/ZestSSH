@@ -5,11 +5,9 @@ import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/command_history/history_actions.dart';
 import 'package:zestssh/features/command_history/history_demo.dart';
 import 'package:zestssh/features/command_history/history_table.dart';
-import 'package:zestssh/features/snippets/run_snippet.dart' show runCommandOnHost;
-import 'package:zestssh/features/snippets/save_snippet.dart';
-import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/command_history_providers.dart';
@@ -17,10 +15,7 @@ import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
-import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
-import 'package:zestssh/ui/screens/snippets/widgets/snippet_edit_dialog.dart';
-import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
@@ -36,23 +31,6 @@ import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/ui/widgets/locked_feature_view.dart';
 import 'package:zestssh/l10n/time_text.dart';
-
-/// How the History page runs a command again on a host: the way a snippet
-/// runs ([runCommandOnHost]: the risky-command check and its questions, in
-/// the host's open session or in one opened to it), exactly as it was typed:
-/// a `${...}` in it is part of the command, never a snippet's question. A
-/// seam so a test can see what was asked for.
-typedef HistoryRunOnHost = Future<bool> Function(
-  BuildContext context,
-  WidgetRef ref, {
-  required ConnectionWithDetails host,
-  required String command,
-});
-
-final historyRunOnHostProvider = Provider<HistoryRunOnHost>(
-  (_) => (context, ref, {required host, required command}) =>
-      runCommandOnHost(context, ref, host: host, command: command, literal: true),
-);
 
 // The table's columns, left to right after the command (which takes the rest).
 const double _hostW = 150;
@@ -170,18 +148,12 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
 
   // ── Header, toolbar and banners ────────────────────────────────────────
 
-  /// The hosts the history names, for the host picker: by saved host where
-  /// there is one, by the name it was recorded under otherwise, by name. A
+  /// The hosts the history names, for the host picker ([historyHostItems]). A
   /// host picked that the history no longer names is let go.
   List<MapEntry<String, String>> _hostItems(List<CommandHistoryEntry> entries) {
-    final hosts = <String, String>{};
-    for (final e in entries) {
-      final key = historyHostKey(e);
-      final label = e.hostLabel;
-      if (key != null && label != null && label.isNotEmpty) hosts.putIfAbsent(key, () => label);
-    }
-    if (_host.isNotEmpty && !hosts.containsKey(_host)) _host = '';
-    return hosts.entries.toList()..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    final hosts = historyHostItems(entries);
+    if (_host.isNotEmpty && !hosts.any((h) => h.key == _host)) _host = '';
+    return hosts;
   }
 
   /// The title and, with [tools], the search, the host picker, Hide trivial,
@@ -578,14 +550,7 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
     return {for (final c in all) c.connection.id: c.signInUser};
   }
 
-  ConnectionWithDetails? _hostOf(CommandHistoryEntry e) {
-    final id = e.connectionId;
-    if (id == null) return null;
-    for (final c in ref.read(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[]) {
-      if (c.connection.id == id) return c;
-    }
-    return null;
-  }
+  ConnectionWithDetails? _hostOf(CommandHistoryEntry e) => historyHostOf(ref, e);
 
   static String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
 
@@ -617,48 +582,11 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
     if (mounted) showTopSnackBar(context, l10n.cmdhCommandCopied);
   }
 
-  /// The snippet editor, its command filled in with [e]'s; a snippet is
-  /// made when it is saved there.
-  Future<void> saveAsSnippet(CommandHistoryEntry e) async {
-    if (ref.read(recordingModeProvider)) return;
-    final result = await showSnippetEditDialog(
-      context: context,
-      existingCategories: ref.read(snippetCategoriesProvider),
-      initialCommand: e.command,
-    );
-    if (result == null || !mounted) return;
-    final crud = ref.read(snippetCrudProvider);
-    await saveSnippetSaying(
-      context,
-      name: result.label,
-      added: true,
-      write: () => crud.create(
-        label: result.label,
-        command: result.command,
-        category: result.category,
-        confirmBeforeRun: result.confirmBeforeRun,
-        metadata: result.metadata,
-      ),
-    );
-  }
+  Future<void> saveAsSnippet(CommandHistoryEntry e) => saveHistoryAsSnippet(context, ref, e);
 
-  /// Runs [e] again on the host it ran on; where that host is no longer
-  /// saved, on one picked ([runOn]).
-  Future<void> runOnItsHost(CommandHistoryEntry e) async {
-    final host = _hostOf(e);
-    if (host == null) return runOn(e);
-    await ref.read(historyRunOnHostProvider)(context, ref, host: host, command: e.command);
-  }
+  Future<void> runOnItsHost(CommandHistoryEntry e) => runHistoryOnItsHost(context, ref, e);
 
-  /// Runs [e] on a host picked in the host picker.
-  Future<void> runOn(CommandHistoryEntry e) async {
-    final l10n = AppLocalizations.of(context)!;
-    final picked = await ConnectionPickerDialog.show(context,
-        title: l10n.histPageRunOnTitle, needsTerminal: true, place: HostListPlace.runSnippet);
-    final host = picked.connection;
-    if (host == null || !mounted) return;
-    await ref.read(historyRunOnHostProvider)(context, ref, host: host, command: e.command);
-  }
+  Future<void> runOn(CommandHistoryEntry e) => runHistoryOn(context, ref, e);
 
   Future<void> delete(CommandHistoryEntry e) async {
     await ref.read(commandHistoryDaoProvider).deleteEntry(e.id);

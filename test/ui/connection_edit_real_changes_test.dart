@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -446,6 +448,92 @@ void main() {
       await finish(tester);
     });
   }
+
+  // The rules per network are edited in a section of their own, which holds
+  // the edits: folding the options it is under, or scrolling them away,
+  // must not drop them.
+  for (final (where, size) in const [
+    ("on a phone's form", Size(420, 2600)),
+    ("on a tablet's form", Size(900, 2600)),
+  ]) {
+    testWidgets('a rule changed, then the advanced options folded: the change is kept and saved, $where',
+        (tester) async {
+      await pump(tester, computer: false, advanced: false);
+      tester.view.physicalSize = size;
+      await settle(tester);
+      final advanced = keyed('host-form-advanced');
+      Future<void> fold() async {
+        await tester.ensureVisible(advanced);
+        await tester.pump();
+        await tester.tap(advanced);
+        await settle(tester);
+      }
+
+      await fold();
+      await retype(tester, '10.50.0.7', '10.50.0.99');
+      await fold();
+      expect(find.byType(HostNetworkOverridesSection), findsNothing, reason: 'folded: not on screen');
+      expect(saveOn(tester), isTrue, reason: 'the change is still one');
+      await fold();
+      expect(words('10.50.0.99'), findsOneWidget, reason: 'opened again: as it was typed');
+      await fold();
+      final save = keyed('host-form-save').evaluate().isNotEmpty
+          ? keyed('host-form-save')
+          : find.text(en.connectionSaveChanges, skipOffstage: false).last;
+      await tester.ensureVisible(save);
+      await tester.pump();
+      await tester.tap(save);
+      await settle(tester);
+      final rules = await tester.runAsync(() => db.select(db.hostNetworkOverrides).get());
+      expect([for (final r in rules!) r.address], ['10.50.0.99']);
+      await finish(tester);
+    });
+  }
+
+  testWidgets('a rule changed, then the form scrolled back to its top on a short phone: the change is kept',
+      (tester) async {
+    await pump(tester, computer: false);
+    await retype(tester, '10.50.0.7', '10.50.0.99');
+    FocusManager.instance.primaryFocus?.unfocus();
+    tester.view.physicalSize = const Size(420, 300);
+    await settle(tester);
+    final list = find.descendant(of: keyed('host-form-phone'), matching: find.byType(Scrollable)).first;
+    tester.state<ScrollableState>(list).position.jumpTo(0);
+    await settle(tester);
+    tester.view.physicalSize = const Size(420, 2600);
+    await settle(tester);
+    expect(words('10.50.0.99'), findsOneWidget, reason: 'as it was typed');
+    expect(saveOn(tester), isTrue, reason: 'the change is still one');
+    await finish(tester);
+  });
+
+  testWidgets("Save in the question about unsaved changes, asked for another host's details: the editor says it closed",
+      (tester) async {
+    await pump(tester, computer: true, id: 'h-plain');
+    await retype(tester, 'db-01', 'db-02');
+    bool? gave;
+    unawaited(ConnectionEditScreen.closeDocked().then((v) => gave = v));
+    await settle(tester);
+    await tester.tap(find.text(en.zestDiscardSave));
+    await settle(tester);
+    expect((await db.connectionsDao.getById('h-plain'))!.label, 'db-02');
+    expect(closed, isTrue);
+    expect(gave, isTrue, reason: 'closed: the host clicked is shown');
+    await finish(tester);
+  });
+
+  testWidgets('Cancel in that question keeps the editor open, and says so', (tester) async {
+    await pump(tester, computer: true, id: 'h-plain');
+    await retype(tester, 'db-01', 'db-02');
+    bool? gave;
+    unawaited(ConnectionEditScreen.closeDocked().then((v) => gave = v));
+    await settle(tester);
+    await tester.tap(find.text(en.zestDiscardCancel));
+    await settle(tester);
+    expect(closed, isFalse);
+    expect(gave, isFalse);
+    await finish(tester);
+  });
 
   testWidgets('a tag added and taken away again: Save changes off again', (tester) async {
     await pump(tester, computer: true);

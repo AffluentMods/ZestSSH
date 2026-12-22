@@ -48,7 +48,8 @@ void main() {
       final starter = scriptStarter(l);
       expect(scriptLanguageOf(starter), l);
       expect(scriptApiVersionOf(starter), 1);
-      expect(starter, contains('zest.session.open'));
+      final crt = l == ScriptLanguage.jscript || l == ScriptLanguage.python;
+      expect(starter, contains(crt ? 'crt.Session.Connect' : 'zest.session.open'));
       expect(starter, isNot(contains(String.fromCharCode(0x2014))));
       expect(starter, isNot(contains(String.fromCharCode(0x2013))));
     }

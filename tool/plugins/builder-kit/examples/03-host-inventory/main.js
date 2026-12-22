@@ -19,4 +19,3 @@ await zest.panels.render("main", {
     }
   ]
 });
-hosts.length;

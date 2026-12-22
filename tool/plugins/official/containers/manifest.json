@@ -1,0 +1,20 @@
+{
+  "id": "com.affluentlabs.containers",
+  "name": "Containers",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "main.js",
+  "description": "The Docker or Podman containers on the servers you choose, with the stopped, restarting and unhealthy ones first. Changes nothing.",
+  "author": "Affluent Labs",
+  "permissions": [
+    {
+      "name": "hosts.read",
+      "reason": "Know the names of the servers you chose for it."
+    },
+    {
+      "name": "commands.run",
+      "reason": "List the containers on each server, with one command on each."
+    }
+  ],
+  "domains": []
+}

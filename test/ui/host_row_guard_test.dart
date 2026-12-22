@@ -33,6 +33,7 @@ const _serverGlyph = <String, (int, String)>{
   'lib/features/orchards/widgets/vaults_page.dart': (1, "a vault's Show hosts action"),
   'lib/ui/screens/automation/automation_guide_screen.dart': (1, 'a section of a guide'),
   'lib/ui/screens/automation/automation_wizard_screen.dart': (2, 'the Batch kind of a task, and no hosts to choose'),
+  'lib/ui/screens/command_history/command_history_screen.dart': (1, 'the Run on… action of a menu'),
   'lib/ui/screens/command_history/desktop_history_page.dart': (1, 'the Run on… action of a menu'),
   'lib/ui/screens/desktop/desktop_shell.dart': (1, "the palette's Connections page"),
   'lib/ui/screens/desktop/widgets/keys_detail_pane.dart': (1, 'the Install on hosts action'),

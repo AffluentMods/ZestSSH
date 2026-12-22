@@ -58,6 +58,9 @@ class _OfflinePluginBackend implements PluginHostBackend {
       {'output': 'PermitRootLogin no\nPasswordAuthentication no\n', 'exitCode': 0};
 
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => null;
 
   @override
@@ -218,7 +221,7 @@ void main() {
       },
       pluginId: kSshAccessAuditorPluginId,
       publisherId: 'affluentlabs',
-      version: '1.0.0',
+      version: (jsonDecode(File('tool/plugins/official/ssh-access-auditor/manifest.json').readAsStringSync()) as Map)['version'] as String,
       reviewTier: PluginTrustTier.official,
       rootKeyPair: rootKey,
       publisherKeyPair: pubKey,

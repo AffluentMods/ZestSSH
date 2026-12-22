@@ -119,6 +119,8 @@ pub(super) struct LoopCtx {
     pub(super) rerequest_after_layout: bool,
     /// Where pixels go when the app gave a picture (instead of pixel events).
     pub(super) draw: Option<Arc<dyn DrawTarget>>,
+    /// How often the server changed its screen's size of late.
+    pub(super) resizes: std::sync::Mutex<crate::vnc::engine::limits::ResizePace>,
 }
 
 struct ImageRect {
@@ -232,6 +234,7 @@ impl ClientState {
             report_updates: zest,
             rerequest_after_layout: zest,
             draw,
+            resizes: Default::default(),
         };
         let network_shared = Arc::clone(&session);
         let decoder_desktop = Arc::clone(&desktop);
@@ -1114,6 +1117,14 @@ where
 }
 
 async fn follow_resize(ctx: &LoopCtx, screen: (u16, u16)) -> Result<(), VncError> {
+    let wait = ctx
+        .resizes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .one_more(std::time::Instant::now());
+    if let Some(wait) = wait {
+        tokio::time::sleep(wait).await;
+    }
     if ctx.shared.cu_on.load(Ordering::Acquire) {
         send_request(
             ctx,

@@ -120,6 +120,11 @@ class PluginBlocklist {
   }
 }
 
+/// Why a plugin is off while the kept blocklist cannot be read. It goes on
+/// again by itself once a good one was fetched.
+const String kPluginBlocklistUnreadable =
+    'The list of blocked plugins on this device could not be read. It is fetched again when this page opens with a connection.';
+
 /// Manages rollback/freeze/corruption-protected offline plugin blocklist state (B1, B2).
 class PluginBlocklistStore {
   PluginBlocklistStore({
@@ -229,11 +234,7 @@ class PluginBlocklistStore {
     });
     final tmp = File('${file.path}.tmp');
     tmp.writeAsStringSync(payload, flush: true);
-    if (file.existsSync()) {
-      try {
-        file.deleteSync();
-      } catch (_) {}
-    }
+    // (In the old one's place at once: with neither, an older list would be taken again.)
     tmp.renameSync(file.path);
   }
 
@@ -322,7 +323,7 @@ class PluginBlocklistStore {
   }) {
     if (_corrupted) {
       if (trustTier != PluginTrustTier.official) {
-        return 'Community plugins are temporarily disabled because the local revocation list is corrupted. Refresh online to recover.';
+        return kPluginBlocklistUnreadable;
       }
       return null;
     }

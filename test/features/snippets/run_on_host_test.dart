@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
@@ -12,13 +13,17 @@ import 'package:zestssh/features/orchards/spaces.dart' show Space;
 import 'package:zestssh/features/snippets/run_snippet.dart';
 import 'package:zestssh/features/snippets/state/snippet_usage_provider.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/ssh_service.dart';
+import 'package:zestssh/ui/screens/snippets/snippets_screen.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
+import 'package:zestssh/utils/redactor.dart';
 
 /// A snippet run on a host from a computer's snippet library and editor
 /// (found in a docs check). The editor's Run sent the raw command,
@@ -145,7 +150,10 @@ void main() {
 
   /// A button that does [run] with the app's context and ref.
   Future<void> pump(WidgetTester tester, Future<void> Function(BuildContext, WidgetRef) run,
-      {Map<String, Object> prefs = const {}}) async {
+      {Map<String, Object> prefs = const {},
+      bool phone = false,
+      Widget? page,
+      List<Override> overrides = const []}) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -154,23 +162,34 @@ void main() {
     container = ProviderContainer(overrides: [
       sharedPreferencesProvider.overrideWithValue(p),
       activeSessionsProvider.overrideWith(_Sessions.new),
+      ...overrides,
     ]);
     addTearDown(container.dispose);
     sessions = container.read(activeSessionsProvider.notifier) as _Sessions;
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
-        home: Scaffold(
-          body: Consumer(
+    debugTouchLayout = phone;
+    addTearDown(() => debugTouchLayout = null);
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => Scaffold(
+          body: page ?? Consumer(
             builder: (context, ref, _) => TextButton(
               onPressed: () => run(context, ref),
               child: const Text('go'),
             ),
           ),
         ),
+      ),
+      GoRoute(path: '/terminal/:sessionId', builder: (_, state) => Text('terminal of ${state.pathParameters['sessionId']}')),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        routerConfig: router,
       ),
     ));
   }
@@ -308,6 +327,33 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
+    testWidgets('on a phone, the session opened for it is the page in front', (tester) async {
+      await pump(tester, onHost('h2', 'uptime'), phone: true);
+      await go(tester);
+      expect(find.text('terminal of s-h2'), findsOneWidget);
+      sessions.set('s-h2', SessionStatus.connected);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(sessions.sent, [('s-h2', 'uptime\r')]);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('on a phone, a live session it was sent to is shown; on a computer the page stays', (tester) async {
+      await pump(tester, onHost('h1', 'uptime'), phone: true);
+      sessions.seedConnected('live-1', 'h1');
+      await go(tester);
+      expect(sessions.sent, [('live-1', 'uptime\r')]);
+      expect(find.text('terminal of live-1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, onHost('h1', 'uptime'));
+      sessions.seedConnected('live-1', 'h1');
+      await go(tester);
+      expect(find.text('go'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    });
+
     testWidgets('a session that does not connect runs nothing, and that is said', (tester) async {
       await pump(tester, onHost('h2', 'uptime'));
       await go(tester);
@@ -327,6 +373,67 @@ void main() {
     expect(defaultHostOf(hosts, meta('h-gone')), isNull, reason: 'deleted since');
     expect(defaultHostOf(hosts, null), isNull);
     expect(defaultHostOf(hosts, meta(null)), isNull);
+  });
+
+  group("a phone's Snippets", () {
+    Future<GlobalKey<SnippetsScreenState>> open(WidgetTester tester, {String? defaultHost}) async {
+      final key = GlobalKey<SnippetsScreenState>();
+      await pump(tester, (_, _) async {}, phone: true, page: SnippetsScreen(key: key), overrides: [
+        snippetsProvider.overrideWith((ref) => Stream.value([
+              _snippet('df -h', metadata: encodeSnippetMetadata(SnippetMetadata(defaultConnectionId: defaultHost))),
+            ])),
+        snippetCategoryMetaMapProvider.overrideWithValue(const {}),
+        connectionGroupsProvider.overrideWith((ref) => Stream.value(const [])),
+        connectionsWithDetailsProvider.overrideWith((ref) => Stream.value([
+              ConnectionWithDetails(connection: _host('h1')),
+              ConnectionWithDetails(connection: _host('h2')),
+            ])),
+      ]);
+      sessions.seedConnected('live-1', 'h1');
+      sessions.seedConnected('live-2', 'h2');
+      await tester.pumpAndSettle();
+      return key;
+    }
+
+    testWidgets('a snippet with a default host runs there, from its card and from its sheet', (tester) async {
+      final key = await open(tester, defaultHost: 'h2');
+      expect(find.byTooltip(l10n.docCheckSnippetRunOnHost('h2')), findsOneWidget);
+      // While recording, the host's name is hidden here as everywhere.
+      final c = ProviderScope.containerOf(tester.element(find.byType(SnippetsScreen)));
+      Redactor.instance.enabled = true;
+      addTearDown(() => Redactor.instance.enabled = false);
+      c.read(recordingModeProvider.notifier).state = true;
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(l10n.docCheckSnippetRunOnHost('h2')), findsNothing);
+      Redactor.instance.enabled = false;
+      c.read(recordingModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('phone-snippet-run-sn-1')));
+      await tester.pumpAndSettle();
+      expect(sessions.sent, [('live-2', 'df -h\r')]);
+      expect(find.text('terminal of live-2'), findsOneWidget);
+
+      GoRouter.of(tester.element(find.text('terminal of live-2'))).pop();
+      await tester.pumpAndSettle();
+      key.currentState!.showSnippetActions('sn-1');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, l10n.docCheckSnippetRunOnHost('h2')));
+      await tester.pumpAndSettle();
+      expect(sessions.sent, hasLength(2));
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('one without a default host asks which host first', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip(l10n.zestSnippetsRunOn));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.zestSnippetsRunOnTitle), findsOneWidget);
+      expect(sessions.sent, isEmpty);
+      await tester.tap(find.text('h1'));
+      await tester.pumpAndSettle();
+      expect(sessions.sent, [('live-1', 'df -h\r')]);
+      await tester.pump(const Duration(seconds: 5));
+    });
   });
 
   group('typed at a session\'s prompt (the palette, the Inspector)', () {

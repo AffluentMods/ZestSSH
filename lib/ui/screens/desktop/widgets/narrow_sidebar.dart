@@ -293,6 +293,16 @@ class NarrowSidebar extends ConsumerWidget {
               onTap: () => onSectionChanged(NavSection.automation),
             ),
             _NavItem(
+              key: const ValueKey('rail-plugins'),
+              icon: LucideIcons.puzzle,
+              label: l10n.pluginsTitle,
+              group: l10n.narrowSidebarGroupUtilities,
+              iconOnly: iconOnly,
+              labelled: labelledRail,
+              isActive: activeSection == NavSection.plugins,
+              onTap: () => onSectionChanged(NavSection.plugins),
+            ),
+            _NavItem(
               icon: LucideIcons.activity,
               label: l10n.desktopServerMonitor,
               group: l10n.narrowSidebarGroupUtilities,

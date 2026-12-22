@@ -1111,12 +1111,7 @@ class PhoneHostRow extends ConsumerWidget {
     // The row as one sentence for a screen reader: its name, how it is
     // reached, whether it is open, what needs attention (it read its name
     // twice, then its address, and said nothing of its state).
-    final address = teamMayNotOpenWith(protocol) && ref.read(databaseProvider).isOrchard
-        ? l10n.teamHostLocalShellRow
-        // A local host: what it runs, not an address it has none of (4.2).
-        : protocol == 'localShell'
-            ? localHostLine(host.connection, l10n)
-            : _addressOf(ref, host);
+    final address = phoneHostAddress(ref, host, l10n);
     final spoken = [
       shownLabel,
       address,
@@ -1317,8 +1312,13 @@ String? _vaultNameOf(WidgetRef ref, AppLocalizations l10n, String hostId) {
 /// `user@host:port`, each part masked in recording mode. A remote screen:
 /// where it listens and the SSH host it is reached through, as a computer's
 /// card says it ("localhost:5900 via web-01"); its kind is said beside it.
-String _addressOf(WidgetRef ref, ConnectionWithDetails host) {
+///
+/// A local host: what it runs, not an address it has none of (4.2); one a
+/// team's record brought that opens no shell here says so.
+String phoneHostAddress(WidgetRef ref, ConnectionWithDetails host, AppLocalizations l10n) {
   final c = host.connection;
+  if (teamMayNotOpenWith(c.protocol) && ref.read(databaseProvider).isOrchard) return l10n.teamHostLocalShellRow;
+  if (ConnectionProtocol.storedIsLocal(c.protocol)) return localHostLine(c, l10n);
   if (ConnectionProtocol.storedIsScreen(c.protocol)) {
     final all = ref.read(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[];
     final line = screenCardSubtitleOf(c,
@@ -1335,12 +1335,18 @@ String _addressOf(WidgetRef ref, ConnectionWithDetails host) {
   return user == null ? address : '${Redactable.username(user).displayIn(ref)}@$address';
 }
 
+/// Whether a host of [protocol] has files to open beside its session: what
+/// signs in over SSH. (A host that is SFTP only opens to its files by
+/// Connect too.)
+bool phoneHostHasFiles(String protocol) => const {'ssh', 'mosh', 'et', 'sftp'}.contains(protocol.toLowerCase());
+
 String _protocolName(String protocol) => switch (protocol) {
       'sftp' => 'SFTP',
       'telnet' => 'Telnet',
       'mosh' => 'Mosh',
       'et' => 'ET',
       'serial' => gl10n.connectionEditProtocolSerialShort,
+      'local_serial' => gl10n.protocolNameLocalSerial,
       'localShell' => gl10n.iconNameShell,
       'demo' => gl10n.protocolNameDemo,
       _ => protocol.toUpperCase(),
@@ -1452,8 +1458,7 @@ class _HostSheet extends ConsumerWidget {
         primary: true,
         onTap: () => run(actions.connect),
       ),
-      // (A host that is SFTP only opens to its files by Connect too.)
-      if (sshLike || conn.protocol == 'sftp')
+      if (phoneHostHasFiles(conn.protocol))
         _QuickAction(
           key: const ValueKey('phone-sheet-files'),
           icon: LucideIcons.folderOpen,
@@ -1511,7 +1516,7 @@ class _HostSheet extends ConsumerWidget {
                             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
                           ),
                           const SizedBox(height: 3),
-                          Text(_addressOf(ref, host),
+                          Text(phoneHostAddress(ref, host, l10n),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, color: ZestTokens.textTertiary)),

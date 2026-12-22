@@ -345,11 +345,11 @@ class _AutomationWorkflowsViewState
     return true;
   }
 
-  Future<void> _delete() async {
+  Future<bool> _delete() async {
     final l10n = AppLocalizations.of(context)!;
     final wf = _controller.original;
-    if (wf == null) return;
-    if (!await _mayStopTheRun() || !mounted) return;
+    if (wf == null) return false;
+    if (!await _mayStopTheRun() || !mounted) return false;
     final ok = await ZestConfirmDialog.show(
       context,
       tone: ZestDialogTone.destructive,
@@ -357,14 +357,14 @@ class _AutomationWorkflowsViewState
       body: l10n.workflowListDeleteMessage,
       confirmLabel: l10n.delete,
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted) return false;
     try {
       await ref.read(workflowsProvider.notifier).deleteWorkflow(wf.id);
     } catch (e) {
       if (mounted) showTopSnackBar(context, l10n.workflowNotDeleted, isError: true, details: '$e');
-      return;
+      return false;
     }
-    if (!mounted) return;
+    if (!mounted) return false;
     // Reset to a blank new workflow so the deleted workflow's now-stale draft
     // can't later prompt a spurious "save?" (the start page alone, where it
     // was the last one).
@@ -374,6 +374,7 @@ class _AutomationWorkflowsViewState
       _selectedId = _kNewSelection;
       _editorChosen = false;
     });
+    return true;
   }
 
   // ── Run now (drives the EXISTING WorkflowService, streams to the drawer) ──
@@ -479,8 +480,8 @@ class _AutomationWorkflowsViewState
               }
             },
             onDelete: () async {
-              await _delete();
-              if (_selectedId == null && routeContext.mounted) {
+              final deleted = await _delete();
+              if (deleted && routeContext.mounted) {
                 Navigator.of(routeContext).pop();
               }
             },

@@ -1,0 +1,2971 @@
+Python scripts and what CPython 3.12 prints for each: read by python_differential_test.dart, which runs them
+in the engine and, where CPython 3.12 is on this computer, in CPython too. A case is "### its name", the script,
+"--- prints" and its output; an error it ends with is "!line N Type: message". One marked (live) depends on the
+clock or the time zone, and is only compared with CPython.
+
+### from datetime (live)
+from datetime import datetime
+print(datetime.now().strftime("%Y-%m-%d_%H%M%S")[:8] != "", str(datetime.now())[:4])
+### log name (live)
+import datetime
+name = "log-{0}.txt".format(datetime.datetime.now())
+print(name[:6])
+### dict get default none and in list
+d = {"a": [1]}
+d["a"].append(2)
+print(d.get("b"), d["a"], list(d.items()))
+--- prints
+None [1, 2] [('a', [1, 2])]
+### format width table
+rows = [("Gi0/1", 10.5), ("Gi0/2", 7.25)]
+for n, v in rows:
+    print("{:<8}|{:>8.1f}|".format(n, v))
+--- prints
+Gi0/1   |    10.5|
+Gi0/2   |     7.2|
+### sum div average
+xs = [10, 20, 25]
+avg = sum(xs) / len(xs)
+print(f"{avg:.2f}", "avg %.1f" % avg, round(avg, 1), int(avg))
+--- prints
+18.33 avg 18.3 18.3 18
+### percent d str
+print("%5s|%-5s|%05d" % ("ab", "cd", 42))
+--- prints
+   ab|cd   |00042
+### string mult center
+print("=" * 5 + " x")
+--- prints
+===== x
+### list slices assign copy
+a = [1, 2, 3]
+b = a[:]
+b.append(4)
+print(a, b, a[-1], a[::-1])
+--- prints
+[1, 2, 3] [1, 2, 3, 4] 3 [3, 2, 1]
+### try except keyerror str
+try:
+    {}["x"]
+except KeyError as e:
+    print("missing", e)
+--- prints
+missing 'x'
+### except tuple
+try:
+    int("x")
+except (ValueError, TypeError) as e:
+    print("bad")
+--- prints
+bad
+### class static counter
+class C:
+    count = 0
+    def hit(self):
+        self.count += 1
+        return self.count
+print(C().hit())
+--- prints
+1
+### str of bool in concat
+print("ok: " + str(1 == 1), "n: " + str(5.0))
+--- prints
+ok: True n: 5.0
+### while with else break none
+i = 0
+while i < 2:
+    i += 1
+print(i)
+--- prints
+2
+### nested function default
+def retry(fn, times=3):
+    for n in range(times):
+        if fn(n):
+            return n
+    return -1
+print(retry(lambda n: n == 2))
+--- prints
+2
+### isinstance str list
+print(isinstance("a", str), isinstance([1], (list, tuple)))
+--- prints
+True True
+### int division neg str
+print(int(-3.7), -7 // 2, 7 % 3, divmod(17, 5))
+--- prints
+-3 -4 1 (3, 2)
+### is comparision
+x = m = None
+print(x is None, m is not None)
+--- prints
+True False
+### or default
+name = "" or "def"
+print(name)
+--- prints
+def
+### del var and ternary
+v = {"a": 1}
+print(v["a"] if "a" in v else 0)
+--- prints
+1
+### multi target for with split
+for pair in ["a=1", "b=2"]:
+    k, v = pair.split("=")
+    print(k, v)
+--- prints
+a 1
+b 2
+### early return in loop with try
+def f():
+    for i in range(3):
+        try:
+            if i == 1:
+                return i
+            continue
+        finally:
+            print("f", i)
+print(f())
+--- prints
+f 0
+f 1
+1
+### string replace chars count
+print("a.b.c".replace(".", "", 1), "abc".index("c"), "a,b,,c".split(","))
+--- prints
+ab.c 2 ['a', 'b', '', 'c']
+### regex search groups
+import re
+m = re.search(r"uptime is (\d+) weeks?, (\d+) days?", "sw1 uptime is 3 weeks, 2 days")
+if m:
+    print(m.group(1), m.groups())
+--- prints
+3 ('3', '2')
+### re.sub backslash1
+import re
+print(re.sub(r"(\w+)@(\w+)", r"\2 at \1", "a@b"))
+--- prints
+b at a
+### print empty
+print()
+print("x")
+--- prints
+
+x
+### loop variable after loop
+for i in range(3):
+    pass
+print(i)
+for i in range(5):
+    i = i * 2
+    print(i, end=" ")
+print()
+--- prints
+2
+0 2 4 6 8 
+### escapes
+print(repr("\101\x41\u0041\U0001F600\0\07\8 \d \e"), len("\0"), "a\
+b")
+print(r"\d\n" "x" '\'')
+--- prints
+'AAA😀\x00\x07\\8 \\d \\e' 1 ab
+\d\nx'
+### f-string adjacency and scope
+def f(len, str="s"):
+    return f"{len}-{str}" "tail" f"{len!r}"
+print(f(3), f("x", str=1))
+print([list for list in range(3)], [str(x) for x in (1, 2.0, None, True)])
+--- prints
+3-stail3 x-1tail'x'
+[0, 1, 2] ['1', '2.0', 'None', 'True']
+### class attributes
+class A(object):
+    kind = "sw"
+    items = []
+    n = 3
+    twice = n * 2
+    def add(self, x):
+        self.items.append(x)
+        return self
+A().add(1); A().add(2)
+print(A.kind, A.items, A.twice, A().kind)
+A.kind = "rt"
+print(A().kind)
+--- prints
+sw [1, 2] 6 sw
+rt
+### unpack errors
+for t in [(1, 2, 3), (1,)]:
+    try:
+        a, b = t
+    except ValueError as e:
+        print(e)
+a, *b, c = [1, 2, 3, 4]
+print(a, b, c)
+(p, q), r = (1, 2), 3
+print(p, q, r)
+try:
+    x, y = 5
+except TypeError as e:
+    print(e)
+--- prints
+too many values to unpack (expected 2)
+not enough values to unpack (expected 2, got 1)
+1 [2, 3] 4
+1 2 3
+cannot unpack non-iterable int object
+### float format
+for spec in [".2f", "8.3f", "08.2f", "+.1f", " .1f", ",.2f", "012,.1f", "e", ".2e", "g", ".3g", ".0f", "%", ".1%", "<8.1f", "^9.1f", "*>9.1f", "E", "G", "", ".3", "=+9.2f", "010", "_.1f", "F"]:
+    for v in [0.0, -0.0, 1.5, 2.5, -2.5, 1234567.891, 0.000012345, 1e16, 1e22, 123456789012345680.0, 0.125, 2.675, 99.995]:
+        print(spec, v, format(v, spec))
+--- prints
+.2f 0.0 0.00
+.2f -0.0 -0.00
+.2f 1.5 1.50
+.2f 2.5 2.50
+.2f -2.5 -2.50
+.2f 1234567.891 1234567.89
+.2f 1.2345e-05 0.00
+.2f 1e+16 10000000000000000.00
+.2f 1e+22 10000000000000000000000.00
+.2f 1.2345678901234568e+17 123456789012345680.00
+.2f 0.125 0.12
+.2f 2.675 2.67
+.2f 99.995 100.00
+8.3f 0.0    0.000
+8.3f -0.0   -0.000
+8.3f 1.5    1.500
+8.3f 2.5    2.500
+8.3f -2.5   -2.500
+8.3f 1234567.891 1234567.891
+8.3f 1.2345e-05    0.000
+8.3f 1e+16 10000000000000000.000
+8.3f 1e+22 10000000000000000000000.000
+8.3f 1.2345678901234568e+17 123456789012345680.000
+8.3f 0.125    0.125
+8.3f 2.675    2.675
+8.3f 99.995   99.995
+08.2f 0.0 00000.00
+08.2f -0.0 -0000.00
+08.2f 1.5 00001.50
+08.2f 2.5 00002.50
+08.2f -2.5 -0002.50
+08.2f 1234567.891 1234567.89
+08.2f 1.2345e-05 00000.00
+08.2f 1e+16 10000000000000000.00
+08.2f 1e+22 10000000000000000000000.00
+08.2f 1.2345678901234568e+17 123456789012345680.00
+08.2f 0.125 00000.12
+08.2f 2.675 00002.67
+08.2f 99.995 00100.00
++.1f 0.0 +0.0
++.1f -0.0 -0.0
++.1f 1.5 +1.5
++.1f 2.5 +2.5
++.1f -2.5 -2.5
++.1f 1234567.891 +1234567.9
++.1f 1.2345e-05 +0.0
++.1f 1e+16 +10000000000000000.0
++.1f 1e+22 +10000000000000000000000.0
++.1f 1.2345678901234568e+17 +123456789012345680.0
++.1f 0.125 +0.1
++.1f 2.675 +2.7
++.1f 99.995 +100.0
+ .1f 0.0  0.0
+ .1f -0.0 -0.0
+ .1f 1.5  1.5
+ .1f 2.5  2.5
+ .1f -2.5 -2.5
+ .1f 1234567.891  1234567.9
+ .1f 1.2345e-05  0.0
+ .1f 1e+16  10000000000000000.0
+ .1f 1e+22  10000000000000000000000.0
+ .1f 1.2345678901234568e+17  123456789012345680.0
+ .1f 0.125  0.1
+ .1f 2.675  2.7
+ .1f 99.995  100.0
+,.2f 0.0 0.00
+,.2f -0.0 -0.00
+,.2f 1.5 1.50
+,.2f 2.5 2.50
+,.2f -2.5 -2.50
+,.2f 1234567.891 1,234,567.89
+,.2f 1.2345e-05 0.00
+,.2f 1e+16 10,000,000,000,000,000.00
+,.2f 1e+22 10,000,000,000,000,000,000,000.00
+,.2f 1.2345678901234568e+17 123,456,789,012,345,680.00
+,.2f 0.125 0.12
+,.2f 2.675 2.67
+,.2f 99.995 100.00
+012,.1f 0.0 00,000,000.0
+012,.1f -0.0 -0,000,000.0
+012,.1f 1.5 00,000,001.5
+012,.1f 2.5 00,000,002.5
+012,.1f -2.5 -0,000,002.5
+012,.1f 1234567.891 01,234,567.9
+012,.1f 1.2345e-05 00,000,000.0
+012,.1f 1e+16 10,000,000,000,000,000.0
+012,.1f 1e+22 10,000,000,000,000,000,000,000.0
+012,.1f 1.2345678901234568e+17 123,456,789,012,345,680.0
+012,.1f 0.125 00,000,000.1
+012,.1f 2.675 00,000,002.7
+012,.1f 99.995 00,000,100.0
+e 0.0 0.000000e+00
+e -0.0 -0.000000e+00
+e 1.5 1.500000e+00
+e 2.5 2.500000e+00
+e -2.5 -2.500000e+00
+e 1234567.891 1.234568e+06
+e 1.2345e-05 1.234500e-05
+e 1e+16 1.000000e+16
+e 1e+22 1.000000e+22
+e 1.2345678901234568e+17 1.234568e+17
+e 0.125 1.250000e-01
+e 2.675 2.675000e+00
+e 99.995 9.999500e+01
+.2e 0.0 0.00e+00
+.2e -0.0 -0.00e+00
+.2e 1.5 1.50e+00
+.2e 2.5 2.50e+00
+.2e -2.5 -2.50e+00
+.2e 1234567.891 1.23e+06
+.2e 1.2345e-05 1.23e-05
+.2e 1e+16 1.00e+16
+.2e 1e+22 1.00e+22
+.2e 1.2345678901234568e+17 1.23e+17
+.2e 0.125 1.25e-01
+.2e 2.675 2.67e+00
+.2e 99.995 1.00e+02
+g 0.0 0
+g -0.0 -0
+g 1.5 1.5
+g 2.5 2.5
+g -2.5 -2.5
+g 1234567.891 1.23457e+06
+g 1.2345e-05 1.2345e-05
+g 1e+16 1e+16
+g 1e+22 1e+22
+g 1.2345678901234568e+17 1.23457e+17
+g 0.125 0.125
+g 2.675 2.675
+g 99.995 99.995
+.3g 0.0 0
+.3g -0.0 -0
+.3g 1.5 1.5
+.3g 2.5 2.5
+.3g -2.5 -2.5
+.3g 1234567.891 1.23e+06
+.3g 1.2345e-05 1.23e-05
+.3g 1e+16 1e+16
+.3g 1e+22 1e+22
+.3g 1.2345678901234568e+17 1.23e+17
+.3g 0.125 0.125
+.3g 2.675 2.67
+.3g 99.995 100
+.0f 0.0 0
+.0f -0.0 -0
+.0f 1.5 2
+.0f 2.5 2
+.0f -2.5 -2
+.0f 1234567.891 1234568
+.0f 1.2345e-05 0
+.0f 1e+16 10000000000000000
+.0f 1e+22 10000000000000000000000
+.0f 1.2345678901234568e+17 123456789012345680
+.0f 0.125 0
+.0f 2.675 3
+.0f 99.995 100
+% 0.0 0.000000%
+% -0.0 -0.000000%
+% 1.5 150.000000%
+% 2.5 250.000000%
+% -2.5 -250.000000%
+% 1234567.891 123456789.100000%
+% 1.2345e-05 0.001234%
+% 1e+16 1000000000000000000.000000%
+% 1e+22 999999999999999983222784.000000%
+% 1.2345678901234568e+17 12345678901234567168.000000%
+% 0.125 12.500000%
+% 2.675 267.500000%
+% 99.995 9999.500000%
+.1% 0.0 0.0%
+.1% -0.0 -0.0%
+.1% 1.5 150.0%
+.1% 2.5 250.0%
+.1% -2.5 -250.0%
+.1% 1234567.891 123456789.1%
+.1% 1.2345e-05 0.0%
+.1% 1e+16 1000000000000000000.0%
+.1% 1e+22 999999999999999983222784.0%
+.1% 1.2345678901234568e+17 12345678901234567168.0%
+.1% 0.125 12.5%
+.1% 2.675 267.5%
+.1% 99.995 9999.5%
+<8.1f 0.0 0.0     
+<8.1f -0.0 -0.0    
+<8.1f 1.5 1.5     
+<8.1f 2.5 2.5     
+<8.1f -2.5 -2.5    
+<8.1f 1234567.891 1234567.9
+<8.1f 1.2345e-05 0.0     
+<8.1f 1e+16 10000000000000000.0
+<8.1f 1e+22 10000000000000000000000.0
+<8.1f 1.2345678901234568e+17 123456789012345680.0
+<8.1f 0.125 0.1     
+<8.1f 2.675 2.7     
+<8.1f 99.995 100.0   
+^9.1f 0.0    0.0   
+^9.1f -0.0   -0.0   
+^9.1f 1.5    1.5   
+^9.1f 2.5    2.5   
+^9.1f -2.5   -2.5   
+^9.1f 1234567.891 1234567.9
+^9.1f 1.2345e-05    0.0   
+^9.1f 1e+16 10000000000000000.0
+^9.1f 1e+22 10000000000000000000000.0
+^9.1f 1.2345678901234568e+17 123456789012345680.0
+^9.1f 0.125    0.1   
+^9.1f 2.675    2.7   
+^9.1f 99.995   100.0  
+*>9.1f 0.0 ******0.0
+*>9.1f -0.0 *****-0.0
+*>9.1f 1.5 ******1.5
+*>9.1f 2.5 ******2.5
+*>9.1f -2.5 *****-2.5
+*>9.1f 1234567.891 1234567.9
+*>9.1f 1.2345e-05 ******0.0
+*>9.1f 1e+16 10000000000000000.0
+*>9.1f 1e+22 10000000000000000000000.0
+*>9.1f 1.2345678901234568e+17 123456789012345680.0
+*>9.1f 0.125 ******0.1
+*>9.1f 2.675 ******2.7
+*>9.1f 99.995 ****100.0
+E 0.0 0.000000E+00
+E -0.0 -0.000000E+00
+E 1.5 1.500000E+00
+E 2.5 2.500000E+00
+E -2.5 -2.500000E+00
+E 1234567.891 1.234568E+06
+E 1.2345e-05 1.234500E-05
+E 1e+16 1.000000E+16
+E 1e+22 1.000000E+22
+E 1.2345678901234568e+17 1.234568E+17
+E 0.125 1.250000E-01
+E 2.675 2.675000E+00
+E 99.995 9.999500E+01
+G 0.0 0
+G -0.0 -0
+G 1.5 1.5
+G 2.5 2.5
+G -2.5 -2.5
+G 1234567.891 1.23457E+06
+G 1.2345e-05 1.2345E-05
+G 1e+16 1E+16
+G 1e+22 1E+22
+G 1.2345678901234568e+17 1.23457E+17
+G 0.125 0.125
+G 2.675 2.675
+G 99.995 99.995
+ 0.0 0.0
+ -0.0 -0.0
+ 1.5 1.5
+ 2.5 2.5
+ -2.5 -2.5
+ 1234567.891 1234567.891
+ 1.2345e-05 1.2345e-05
+ 1e+16 1e+16
+ 1e+22 1e+22
+ 1.2345678901234568e+17 1.2345678901234568e+17
+ 0.125 0.125
+ 2.675 2.675
+ 99.995 99.995
+.3 0.0 0.0
+.3 -0.0 -0.0
+.3 1.5 1.5
+.3 2.5 2.5
+.3 -2.5 -2.5
+.3 1234567.891 1.23e+06
+.3 1.2345e-05 1.23e-05
+.3 1e+16 1e+16
+.3 1e+22 1e+22
+.3 1.2345678901234568e+17 1.23e+17
+.3 0.125 0.125
+.3 2.675 2.67
+.3 99.995 1e+02
+=+9.2f 0.0 +    0.00
+=+9.2f -0.0 -    0.00
+=+9.2f 1.5 +    1.50
+=+9.2f 2.5 +    2.50
+=+9.2f -2.5 -    2.50
+=+9.2f 1234567.891 +1234567.89
+=+9.2f 1.2345e-05 +    0.00
+=+9.2f 1e+16 +10000000000000000.00
+=+9.2f 1e+22 +10000000000000000000000.00
+=+9.2f 1.2345678901234568e+17 +123456789012345680.00
+=+9.2f 0.125 +    0.12
+=+9.2f 2.675 +    2.67
+=+9.2f 99.995 +  100.00
+010 0.0 00000000.0
+010 -0.0 -0000000.0
+010 1.5 00000001.5
+010 2.5 00000002.5
+010 -2.5 -0000002.5
+010 1234567.891 1234567.891
+010 1.2345e-05 1.2345e-05
+010 1e+16 000001e+16
+010 1e+22 000001e+22
+010 1.2345678901234568e+17 1.2345678901234568e+17
+010 0.125 000000.125
+010 2.675 000002.675
+010 99.995 000099.995
+_.1f 0.0 0.0
+_.1f -0.0 -0.0
+_.1f 1.5 1.5
+_.1f 2.5 2.5
+_.1f -2.5 -2.5
+_.1f 1234567.891 1_234_567.9
+_.1f 1.2345e-05 0.0
+_.1f 1e+16 10_000_000_000_000_000.0
+_.1f 1e+22 10_000_000_000_000_000_000_000.0
+_.1f 1.2345678901234568e+17 123_456_789_012_345_680.0
+_.1f 0.125 0.1
+_.1f 2.675 2.7
+_.1f 99.995 100.0
+F 0.0 0.000000
+F -0.0 -0.000000
+F 1.5 1.500000
+F 2.5 2.500000
+F -2.5 -2.500000
+F 1234567.891 1234567.891000
+F 1.2345e-05 0.000012
+F 1e+16 10000000000000000.000000
+F 1e+22 10000000000000000000000.000000
+F 1.2345678901234568e+17 123456789012345680.000000
+F 0.125 0.125000
+F 2.675 2.675000
+F 99.995 99.995000
+### int format
+for spec in ["d", "5d", "05d", "+d", ",", "010,", "08,", "x", "X", "#x", "#010x", "b", "o", "c", "_", "_b", "<5", "^7", ".2f", "e", "%", "*^9d", "=+6"]:
+    for v in [0, 65, -65 if spec != "c" else 66, 1234567]:
+        print(spec, repr(format(v, spec)))
+--- prints
+d '0'
+d '65'
+d '-65'
+d '1234567'
+5d '    0'
+5d '   65'
+5d '  -65'
+5d '1234567'
+05d '00000'
+05d '00065'
+05d '-0065'
+05d '1234567'
++d '+0'
++d '+65'
++d '-65'
++d '+1234567'
+, '0'
+, '65'
+, '-65'
+, '1,234,567'
+010, '00,000,000'
+010, '00,000,065'
+010, '-0,000,065'
+010, '01,234,567'
+08, '0,000,000'
+08, '0,000,065'
+08, '-000,065'
+08, '1,234,567'
+x '0'
+x '41'
+x '-41'
+x '12d687'
+X '0'
+X '41'
+X '-41'
+X '12D687'
+#x '0x0'
+#x '0x41'
+#x '-0x41'
+#x '0x12d687'
+#010x '0x00000000'
+#010x '0x00000041'
+#010x '-0x0000041'
+#010x '0x0012d687'
+b '0'
+b '1000001'
+b '-1000001'
+b '100101101011010000111'
+o '0'
+o '101'
+o '-101'
+o '4553207'
+c '\x00'
+c 'A'
+c 'B'
+!line 3 OverflowError: %c arg not in range(0x110000)
+### str format
+for spec in ["10", "<10", ">10", "^10", ".3", "*^10.2", "010", "s"]:
+    print(repr(format("hello", spec)))
+for v, spec in [("a", "d"), (1, "s"), (1.5, "d"), ("a", "+"), (1, ".2d"), ("a", "=5"), (None, "5"), ([1], "d"), (1, "yy"), ("a", ",")]:
+    try:
+        print(format(v, spec))
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
+--- prints
+'hello     '
+'hello     '
+'     hello'
+'  hello   '
+'hel'
+'****he****'
+'hello00000'
+'hello'
+ValueError Unknown format code 'd' for object of type 'str'
+ValueError Unknown format code 's' for object of type 'int'
+ValueError Unknown format code 'd' for object of type 'float'
+ValueError Sign not allowed in string format specifier
+ValueError Precision not allowed in integer format specifier
+ValueError '=' alignment not allowed in string format specifier
+TypeError unsupported format string passed to NoneType.__format__
+TypeError unsupported format string passed to list.__format__
+ValueError Invalid format specifier 'yy' for object of type 'int'
+ValueError Cannot specify ',' with 's'.
+### nested width debug
+w, p, x = 10, 3, 3.14159
+print(f"[{x:{w}.{p}f}] {x=} {x=:.1f} {w = } {'a'!r:>5} {{}} {x!s:.3}")
+print("{:{}}|{:>{w}}".format("a", 5, "b", w=4))
+--- prints
+[     3.142] x=3.14159 x=3.1 w = 10   'a' {} 3.1
+a    |   b
+### percent
+print("%d %5d %-5d| %05d %+d % d %x %X %o %e %g %.3s %r %s %% %c %c" % (1.9, 3, 4, -5, 6, 7, 255, 255, 8, 12345.678, 0.00001, "abcdef", "q", None, 65, "z"))
+print("%(a)s-%(b)03d" % {"a": 1, "b": 2}, "%s" % [1, 2], "%s" % (1,), "%s %s" % ("a", (1, 2)), "%*d|%-*d|" % (5, 1, 4, 2), "%.*f" % (2, 3.14159))
+for f, a in [("%d", "x"), ("%d %d", 1), ("%d", (1, 2)), ("%s", ()), ("%y", 1), ("%f", "a"), ("%x", 1.5), ("%", 1), ("%(a)s", 1), ("x", [1]), ("x", 1), ("%c", "ab")]:
+    try:
+        print(f % a)
+    except (TypeError, ValueError) as e:
+        print(type(e).__name__, e)
+--- prints
+1     3 4    | -0005 +6  7 ff FF 10 1.234568e+04 1e-05 abc 'q' None % A z
+1-002 [1, 2] 1 a (1, 2)     1|2   | 3.14
+TypeError %d format: a real number is required, not str
+TypeError not enough arguments for format string
+TypeError not all arguments converted during string formatting
+TypeError not enough arguments for format string
+ValueError unsupported format character 'y' (0x79) at index 1
+TypeError must be real number, not str
+TypeError %x format: an integer is required, not float
+ValueError incomplete format
+TypeError format requires a mapping
+x
+TypeError not all arguments converted during string formatting
+TypeError %c requires int or char
+### str format parser
+print("{0}{1}{0} {a[k]} {b.real} {c[1]} {!r:>4} {{x}}".format("a", "b", "c", a={"k": 1}, b=3, c=[1, 2]) if False else "{0}{1}{0} {a[k]} {b.real} {c[1]} {{x}}".format("a", "b", a={"k": 1}, b=3, c=[1, 2]))
+for f in ["{} {}", "{0} {}", "{} {0}", "{", "}", "{a}", "{0!z}", "{0"]:
+    try:
+        print(f.format(1))
+    except (IndexError, ValueError, KeyError) as e:
+        print(type(e).__name__, e)
+--- prints
+aba 1 3 2 {x}
+IndexError Replacement index 1 out of range for positional args tuple
+ValueError cannot switch from manual field specification to automatic field numbering
+ValueError cannot switch from automatic field numbering to manual field specification
+ValueError Single '{' encountered in format string
+ValueError Single '}' encountered in format string
+KeyError 'a'
+ValueError Unknown conversion specifier z
+ValueError expected '}' before end of string
+### rounding
+print([round(x) for x in (0.5, 1.5, 2.5, -0.5, -1.5, 1e20, 3)], [round(x, 1) for x in (0.25, 0.35, 2.675, -1.05, 1.0, 3)], round(1234, -2), round(1250, -2), round(1350, -2), round(1234.5, -2), round(-0.4), round(5e-324, 3), round(1e308, 5))
+--- prints
+[0, 2, 2, 0, -2, 100000000000000000000, 3] [0.2, 0.3, 2.7, -1.1, 1.0, 3] 1200 1200 1400 1200.0 0 0.0 1e+308
+### kwargs
+import re, json
+print(re.findall("a", "aA", flags=re.I), "a,b,c".split(",", maxsplit=1), "a b c".split(maxsplit=1), "a-b-c".rsplit("-", maxsplit=1), "a,b".split(sep=","))
+print(json.dumps({"b": 1, "a": [1, 2.0, None, True, "é\n"]}), json.dumps({"b": 1, "a": []}, indent=2, sort_keys=True), json.dumps([1, {"x": 1}], indent=4), json.dumps([1, 2], separators=(",", ":")), json.dumps("é", ensure_ascii=False), json.dumps({}), json.dumps({1: 2, None: 3, True: 4, 1.5: 5}))
+print(list(enumerate("ab", start=1)), list(enumerate("ab", 5)), dict(a=1, b=2), dict([("a", 1)], b=2), dict({"a": 1}))
+d = {"a": 1}
+d.update(b=2); d.update({"c": 3}); d.update([("d", 4)], e=5)
+print(d, max([1, -5, 3], key=abs), min("b", "a"), max([], default=0), sorted("bca", reverse=True), sorted([(1, "b"), (1, "a"), (0, "z")], key=lambda t: t[0], reverse=True))
+for f in [lambda: max([]), lambda: "a".split(foo=1), lambda: sorted([1], cmp=1), lambda: json.dumps(1, foo=2), lambda: len(1), lambda: print(1, foo=2), lambda: "a".upper(1), lambda: max(1)]:
+    try:
+        f()
+    except (TypeError, ValueError) as e:
+        print(type(e).__name__)
+--- prints
+['a', 'A'] ['a', 'b,c'] ['a', 'b c'] ['a-b', 'c'] ['a', 'b']
+{"b": 1, "a": [1, 2.0, null, true, "\u00e9\n"]} {
+  "a": [],
+  "b": 1
+} [
+    1,
+    {
+        "x": 1
+    }
+] [1,2] "é" {} {"1": 4, "null": 3, "1.5": 5}
+[(1, 'a'), (2, 'b')] [(5, 'a'), (6, 'b')] {'a': 1, 'b': 2} {'a': 1, 'b': 2} {'a': 1}
+{'a': 1, 'b': 2, 'c': 3, 'd': 4, 'e': 5} -5 a 0 ['c', 'b', 'a'] [(1, 'b'), (1, 'a'), (0, 'z')]
+ValueError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+### strip
+print("--ab-+".strip("-+"), "[x]".strip("[]"), "xyxabcyx".strip("xy"), "\\a\\".strip("\\"), "a^b^".rstrip("^"), repr(" \t a \n".lstrip()), repr("a\u00a0".strip()), "https://x".lstrip("htps:/"))
+--- prints
+ab x abc a a^b 'a \n' 'a' x
+### try orders
+def f(n):
+    try:
+        if n == 1:
+            raise ValueError("v")
+        if n == 2:
+            return "ret"
+    except ValueError as e:
+        print("exc", e)
+    else:
+        print("else")
+    finally:
+        print("fin")
+    return "end"
+for n in range(3):
+    print(f(n))
+--- prints
+else
+fin
+end
+exc v
+fin
+end
+fin
+ret
+### loops else
+for n in (3, 4):
+    for i in range(2, n):
+        if n % i == 0:
+            print("no"); break
+    else:
+        print("prime", n)
+while n > 0:
+    n -= 1
+    if n == 10: break
+else:
+    print("done", n)
+--- prints
+prime 3
+no
+done 0
+### defaults
+x = 1
+def f(a=x, b=[]):
+    b.append(a)
+    return b
+x = 2
+print(f(), f(), f(5))
+fs = [lambda i=i: i for i in range(3)]
+print([g() for g in fs], [g() for g in [lambda: i for i in range(3)]])
+--- prints
+[1, 1, 5] [1, 1, 5] [1, 1, 5]
+[0, 1, 2] [2, 2, 2]
+### in place
+a = [1]; b = a
+b += [2]; b += (3,); b += "x"
+print(a, a is b)
+b = b + [4]
+print(a, b)
+t = (1,); u = t
+u += (2,)
+print(t, u)
+s = {1}; s2 = s
+s2 |= {2}
+print(s)
+--- prints
+[1, 2, 3, 'x'] True
+[1, 2, 3, 'x'] [1, 2, 3, 'x', 4]
+(1,) (1, 2)
+{1, 2}
+### math
+import math
+print(math.sqrt(16), math.floor(2.7), math.ceil(2.1), math.pow(2, 3), math.log(8, 2), math.log10(1000), math.fabs(-1), math.trunc(-2.5), math.gcd(12, 18, 27), math.factorial(20), math.factorial(25), math.pi, math.inf, math.isqrt(10**20), math.hypot(3, 4), math.fmod(-7, 3), math.degrees(math.pi), math.modf(-1.5), math.exp(0), math.isclose(0.1 + 0.2, 0.3))
+for f in [lambda: math.sqrt(-1), lambda: math.log(0), lambda: math.exp(1000), lambda: math.floor(math.inf), lambda: math.floor(math.nan), lambda: math.sqrt("a")]:
+    try:
+        f()
+    except (ValueError, OverflowError, TypeError) as e:
+        print(type(e).__name__, e)
+--- prints
+4.0 2 3 8.0 3.0 3.0 1.0 -2 3 2432902008176640000 15511210043330985984000000 3.141592653589793 inf 10000000000 5.0 -1.0 180.0 (-0.5, -1.0) 1.0 True
+ValueError math domain error
+ValueError math domain error
+OverflowError math range error
+OverflowError cannot convert float infinity to integer
+ValueError cannot convert float NaN to integer
+TypeError must be real number, not str
+### conversions
+for f, a in [(float, ("",)), (float, ("1_0.5",)), (float, (" -1e3 ",)), (float, ("inf",)), (float, ("0x1",)), (int, ("12xyz", 10)), (int, ("0b11", 2)), (int, ("0x1f", 16)), (int, ("ff", 16)), (int, ("0x1f", 0)), (int, (" 12 ",)), (int, ("1_000",)), (int, ("",)), (int, ("1.5",)), (int, (3.99,)), (int, (-3.99,)), (int, (1e20,)), (int, (None,)), (int, ("z", 36)), (int, ("9", 8)), (float, (None,)), (int, (float("nan"),)), (int, ("-5",)), (int, (True,)), (bool, ("",)), (list, ("ab",)), (tuple, ([1],)), (set, ([1, 1],)), (list, (5,)), (chr, (-1,)), (ord, ("ab",)), (str, (1.0,)), (int, ("+ 5",))]:
+    try:
+        print(f.__name__, a, f(*a))
+    except (ValueError, TypeError, OverflowError) as e:
+        print(type(e).__name__, e)
+--- prints
+ValueError could not convert string to float: ''
+float ('1_0.5',) 10.5
+float (' -1e3 ',) -1000.0
+float ('inf',) inf
+ValueError could not convert string to float: '0x1'
+ValueError invalid literal for int() with base 10: '12xyz'
+int ('0b11', 2) 3
+int ('0x1f', 16) 31
+int ('ff', 16) 255
+int ('0x1f', 0) 31
+int (' 12 ',) 12
+int ('1_000',) 1000
+ValueError invalid literal for int() with base 10: ''
+ValueError invalid literal for int() with base 10: '1.5'
+int (3.99,) 3
+int (-3.99,) -3
+int (1e+20,) 100000000000000000000
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+int ('z', 36) 35
+ValueError invalid literal for int() with base 8: '9'
+TypeError float() argument must be a string or a real number, not 'NoneType'
+ValueError cannot convert float NaN to integer
+int ('-5',) -5
+int (True,) 1
+bool ('',) False
+list ('ab',) ['a', 'b']
+tuple ([1],) (1,)
+set ([1, 1],) {1}
+TypeError 'int' object is not iterable
+ValueError chr() arg not in range(0x110000)
+TypeError ord() expected a character, but string of length 2 found
+str (1.0,) 1.0
+ValueError invalid literal for int() with base 10: '+ 5'
+### missing attribute
+class A:
+    pass
+for f in [lambda: A().x, lambda: "a".foo(), lambda: [].push(1), lambda: None.group(1), lambda: (1).x, lambda: {}.has_key(1), lambda: A.y, lambda: math.foo, lambda: undefined_name]:
+    try:
+        f()
+    except (AttributeError, NameError) as e:
+        print(type(e).__name__, e)
+import math
+print(hasattr("a", "upper"), getattr("a", "zzz", 5), hasattr([], "x"))
+--- prints
+AttributeError 'A' object has no attribute 'x'
+AttributeError 'str' object has no attribute 'foo'
+AttributeError 'list' object has no attribute 'push'
+AttributeError 'NoneType' object has no attribute 'group'
+AttributeError 'int' object has no attribute 'x'
+AttributeError 'dict' object has no attribute 'has_key'
+AttributeError type object 'A' has no attribute 'y'
+NameError name 'math' is not defined
+NameError name 'undefined_name' is not defined
+True 5 False
+### argument errors
+def f(a, b, c=1, *, k=2):
+    return a, b, c, k
+def g(*a, **k):
+    return a, k
+for h in [lambda: f(), lambda: f(1), lambda: f(1, 2, 3, 4), lambda: f(1, 2, a=1), lambda: f(1, 2, z=1), lambda: f(1, b=2, k=3), lambda: g(1, 2, x=1), lambda: g(*[1, 2], **{"a": 1})]:
+    try:
+        print(h())
+    except TypeError as e:
+        print(e)
+--- prints
+f() missing 2 required positional arguments: 'a' and 'b'
+f() missing 1 required positional argument: 'b'
+f() takes from 2 to 3 positional arguments but 4 were given
+f() got multiple values for argument 'a'
+f() got an unexpected keyword argument 'z'
+(1, 2, 1, 3)
+((1, 2), {'x': 1})
+((1, 2), {'a': 1})
+### type errors
+for f in [lambda: ",".join([1, 2]), lambda: "a" + 1, lambda: 1 + "a", lambda: [1] + (2,), lambda: [1, 2][1.0], lambda: "a" * 1.5, lambda: {}[[1]], lambda: 1 < "a", lambda: None + 1, lambda: "abc"[5], lambda: [1][3], lambda: {"a": 1}["b"], lambda: -"a", lambda: (1)(2), lambda: 5 in 5, lambda: 1 in "a", lambda: sum(["a"]), lambda: int([1]), lambda: "x".replace("a", 1), lambda: "a".join(5), lambda: [3, "a"].sort(), lambda: len(None), lambda: abs("a"), lambda: 1 / 0, lambda: 1.0 / 0, lambda: 1 % 0, lambda: 1 // 0, lambda: 1.5 % 0, lambda: divmod(1, 0), lambda: [].pop(), lambda: {}.pop("a"), lambda: [1].remove(5), lambda: [1].index(5), lambda: "abc".index("z"), lambda: None[0], lambda: 5[0], lambda: next(iter([]))]:
+    try:
+        print(f())
+    except Exception as e:
+        print(type(e).__name__, e)
+--- prints
+TypeError sequence item 0: expected str instance, int found
+TypeError can only concatenate str (not "int") to str
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+TypeError can only concatenate list (not "tuple") to list
+TypeError list indices must be integers or slices, not float
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unhashable type: 'list'
+TypeError '<' not supported between instances of 'int' and 'str'
+TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+IndexError string index out of range
+IndexError list index out of range
+KeyError 'b'
+TypeError bad operand type for unary -: 'str'
+TypeError 'int' object is not callable
+TypeError argument of type 'int' is not iterable
+TypeError 'in <string>' requires string as left operand, not int
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'list'
+TypeError replace() argument 2 must be str, not int
+TypeError can only join an iterable
+TypeError '<' not supported between instances of 'str' and 'int'
+TypeError object of type 'NoneType' has no len()
+TypeError bad operand type for abs(): 'str'
+ZeroDivisionError division by zero
+ZeroDivisionError float division by zero
+ZeroDivisionError integer modulo by zero
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError float modulo
+ZeroDivisionError integer division or modulo by zero
+IndexError pop from empty list
+KeyError 'a'
+ValueError list.remove(x): x not in list
+ValueError 5 is not in list
+ValueError substring not found
+TypeError 'NoneType' object is not subscriptable
+TypeError 'int' object is not subscriptable
+StopIteration 
+### strings
+print("it's a TEST-case x1y".title(), "hELLO wORLD".capitalize(), "aBc".swapcase(), "abcabc".find("c", 3), "abcabc".find("a", 1, 3), "aaa".count("aa"), "abcabc".count("b", 2), "abc".startswith("b", 1), "abc".endswith("b", 0, 2), "abc".startswith(("x", "a")), "abc".find("", 5), "abc".find("", 3), "abc".rfind("b"), "".split(","), "".split(), "a  b".split(" "), "abc".partition("b"), "a.b.c".rpartition("."), "abc".partition("z"), "7".zfill(3), "-7".zfill(4), "ab".center(5), "ab".center(5, "*"), "abc".center(6, "*"), "ab".ljust(4, "."), "ab".rjust(4, "."), "a\tb".expandtabs(4), "a\nb\r\nc".splitlines(), "a\nb\n".splitlines(True), "a\n".split("\n"), "abc".replace("", "-"), "aaa".replace("a", "b", 2), "abc".removeprefix("a"), "abc".removesuffix("c"))
+print("12".isdigit(), "1.2".isdigit(), "".isdigit(), "ab1".isalnum(), "ab".isalpha(), " \t".isspace(), "AB1".isupper(), "ab".islower(), "Ab Cd".istitle(), "a b c d".split(None, 2), "a b c d".rsplit(None, 1), " a  b ".split(" "), "ß".upper(), "ΑΣ".lower())
+--- prints
+It'S A Test-Case X1Y Hello world AbC 5 -1 1 1 True True True -1 3 1 [''] [] ['a', '', 'b'] ('a', 'b', 'c') ('a.b', '.', 'c') ('abc', '', '') 007 -007   ab  **ab* *abc** ab.. ..ab a   b ['a', 'b', 'c'] ['a\n', 'b\n'] ['a', ''] -a-b-c- bba bc ab
+True False False True True True True True True ['a', 'b', 'c d'] ['a b c', 'd'] ['', 'a', '', 'b', ''] SS ας
+### eq
+class P:
+    def __init__(self, n): self.n = n
+    def __eq__(self, o): return self.n == o.n
+    def __lt__(self, o): return self.n < o.n
+    def __repr__(self): return "P(%d)" % self.n
+    def __len__(self): return self.n
+    def __add__(self, o): return P(self.n + o.n)
+    def __contains__(self, x): return x == self.n
+    def __getitem__(self, i): return i * self.n
+    def __call__(self, x): return x + self.n
+    def __iter__(self): return iter(range(self.n))
+    def __bool__(self): return self.n > 1
+    def __enter__(self): print("in"); return self
+    def __exit__(self, t, v, tb): print("out", t.__name__ if t else t, v); return self.n == 3
+a, b = P(3), P(1)
+print(a == P(3), a != b, a < b, sorted([a, b]), a in [P(3)], len(a), a + b, 3 in a, a[4], a(1), list(a), bool(b), str(a), f"{a}")
+with a as q:
+    raise ValueError("gone")
+with b:
+    print("body")
+--- prints
+True True False [P(1), P(3)] True 3 P(4) True 12 4 [0, 1, 2] False P(3) P(3)
+in
+out ValueError gone
+in
+body
+out None None
+### float mod etc
+print(-7.5 % 2, 7.5 % -2, -7.5 // 2, 5.0 // 0.3, 1e300 * 10, 2 ** -1, 2 ** 0.5, (-2) ** 3, 2 ** 100, -2 ** 2, 7 // 2.0, 10 % 3.5, 0.1 + 0.2, 1 / 3, 10 / 2, 1e5, 123456789.123, 1e-5, 0.0001, float(10**17), 5 // -2, -5 % 3, True + 1, 3 & 5, 3 | 5, 3 ^ 5, ~3, 1 << 70, -9 >> 1)
+--- prints
+0.5 -0.5 -4.0 16.0 1e+301 0.5 1.4142135623730951 -8 1267650600228229401496703205376 -4 3.0 3.0 0.30000000000000004 0.3333333333333333 5.0 100000.0 123456789.123 1e-05 0.0001 1e+17 -3 1 2 1 7 6 -4 1180591620717411303424 -5
+### type names
+print(type(1).__name__, type("a").__name__, type([]).__name__, type(None).__name__, type(1.5), type({}), type(ValueError()).__name__, type(lambda: 1).__name__, type(range(1)).__name__, int, str)
+class Q(Exception): pass
+print(type(Q()).__name__, Q("a", 1), repr(Q("a")), repr(ValueError("x", 2)), str(KeyError("k")), repr(KeyError("k")), str(Q()), Q("z").args)
+--- prints
+int str list NoneType <class 'float'> <class 'dict'> ValueError function range <class 'int'> <class 'str'>
+Q ('a', 1) Q('a') ValueError('x', 2) 'k' KeyError('k')  ('z',)
+### name error
+def f():
+    print(zz)
+try:
+    f()
+except NameError as e:
+    print(e)
+def g():
+    print(yy)
+    yy = 1
+try:
+    g()
+except UnboundLocalError as e:
+    print(e)
+--- prints
+name 'zz' is not defined
+cannot access local variable 'yy' where it is not associated with a value
+### except exception
+class NetErr(Exception):
+    def __init__(self, host, msg):
+        super().__init__(msg)
+        self.host = host
+try:
+    raise NetErr("r1", "down")
+except NetErr as e:
+    print(e, e.host, e.args)
+try:
+    raise ValueError
+except Exception as e:
+    print(repr(e), str(e) == "")
+try:
+    try:
+        raise KeyError("a")
+    except KeyError as e:
+        raise RuntimeError("b") from e
+except RuntimeError as e:
+    print(e, repr(e.__cause__))
+try:
+    raise ValueError("x") from None
+except ValueError as e:
+    print(e)
+try:
+    try:
+        1 / 0
+    except ZeroDivisionError:
+        raise
+except ArithmeticError as e:
+    print("again", e)
+--- prints
+down r1 ('down',)
+ValueError() True
+b KeyError('a')
+x
+again division by zero
+### main and inheritance
+class Base(object):
+    def __init__(self, n):
+        self.n = n
+    def show(self):
+        return "base %s" % self.n
+    @property
+    def double(self):
+        return self.n * 2
+    @double.setter
+    def double(self, v):
+        self.n = v // 2
+    @staticmethod
+    def s(x): return x + 1
+    @classmethod
+    def make(cls, n): return cls(n)
+class Kid(Base):
+    def __init__(self, n):
+        super().__init__(n + 1)
+        self.extra = 1
+    def show(self):
+        return "kid " + super().show()
+def main():
+    k = Kid.make(1)
+    print(k.show(), k.double, Kid.s(1), isinstance(k, Base), issubclass(Kid, Base), k.__class__.__name__)
+    k.double = 10
+    print(k.n)
+    try:
+        Base(1).double = 4
+        k.zz
+    except AttributeError as e:
+        print(e)
+if __name__ == "__main__":
+    main()
+--- prints
+kid base 2 4 2 True True Kid
+5
+'Kid' object has no attribute 'zz'
+### reserved js words
+var = 1; let = 2; function = 3; new = 4; this = 5; const = 6; typeof = 7; void = 8; switch = 9; case = 10; default = 11; delete = 12; undefined = 13; arguments = 14; NaN = 15; null = 16; window = 17
+print(var + let + function + new + this + const + typeof + void + switch + case + default + delete + undefined + arguments + NaN + null + window)
+def f(new, delete=2, *arguments, **this):
+    return new, delete, arguments, this
+print(f(1, 3, 4, void=5), {"constructor": 1, "__proto__": 2, "toString": 3})
+--- prints
+153
+(1, 3, (4,), {'void': 5}) {'constructor': 1, '__proto__': 2, 'toString': 3}
+### globals
+def setup():
+    global counter
+    counter = 5
+setup()
+print(counter)
+def outer():
+    n = 0
+    def inc():
+        nonlocal n
+        n += 1
+        return n
+    inc(); inc()
+    return n
+print(outer())
+--- prints
+5
+2
+### sum and float compensation
+print(sum([0.1] * 10), sum([1, 2.5]), sum([[1], [2]], []), sum([0.1, 0.2, 0.3]), sum(range(5)), sum([1e16, 1, -1e16]))
+--- prints
+1.0 3.5 [1, 2] 0.6 10 0.0
+### dict and sets
+d = {1: "a", 1.0: "b", True: "c", "1": "d", (1, 2): "e", None: "f"}
+print(d, len(d), d[(1, 2)], 1 in d, d.get("x"), d.setdefault("q", 1), list(d)[-1], d.pop("q"), d.popitem())
+for k, v in {"a": 1, "b": 2}.items(): print(k, v)
+print({"a": 1} | {"b": 2}, {"a": 1}.keys() & {"a"}, {1, 2} & {2, 3}, {1, 2} - {2}, {1} ^ {1, 2}, {1} <= {1, 2}, set(), {1: {2: 3}}[1][2], {k: v for k, v in zip("ab", [1, 2])}, dict.fromkeys("ab", 0))
+try:
+    for k in d:
+        d[k + "x" if isinstance(k, str) else "n"] = 1
+except RuntimeError as e:
+    print(e)
+--- prints
+{1: 'c', '1': 'd', (1, 2): 'e'} 4 e True None 1 q 1 (None, 'f')
+a 1
+b 2
+{'a': 1, 'b': 2} {'a'} {2} {1} {2} True set() 3 {'a': 1, 'b': 2} {'a': 0, 'b': 0}
+dictionary changed size during iteration
+### slices
+a = list(range(10))
+print(a[2:5], a[::3], a[::-2], a[-3:], a[:-3], a[5:2], a[5:2:-1], a[100:], "hello"[1:-1], (1, 2, 3)[::-1], a[None:3], range(10)[2:5])
+a[2:4] = [9, 9, 9]; print(a)
+del a[0], a[1:3]; print(a)
+a[::2] = [0] * len(a[::2]); print(a)
+a.insert(-1, 5); a.insert(100, 6); print(a, a.pop(0), a.pop(), a.index(5), a.count(0))
+--- prints
+[2, 3, 4] [0, 3, 6, 9] [9, 7, 5, 3, 1] [7, 8, 9] [0, 1, 2, 3, 4, 5, 6] [] [5, 4, 3] [] ell (3, 2, 1) [0, 1, 2] range(2, 5)
+[0, 1, 9, 9, 9, 4, 5, 6, 7, 8, 9]
+[1, 9, 4, 5, 6, 7, 8, 9]
+[0, 9, 0, 5, 0, 7, 0, 9]
+[9, 0, 5, 0, 7, 0, 5, 9] 0 6 2 3
+### print options
+import sys
+print("a", "b", sep="-", end="!\n")
+print(1, end=""); print(2)
+print("x\ny")
+sys.stdout.write("w\n")
+print(None, True, [None, "a", 1.0], ("a",), {"a": "b'c"}, sep="|")
+print("no newline", end="")
+--- prints
+a-b!
+12
+x
+y
+w
+None|True|[None, 'a', 1.0]|('a',)|{'a': "b'c"}
+no newline
+### comparisons
+print([1, 2] < [1, 3], (1, "a") < (1, "b"), "a" < "b", "Z" < "a", [1] == (1,), 1 == 1.0, "1" == 1, None == 0, True == 1, [1, [2]] == [1, [2]], 1 != 2, not 1 == 2, 1 < 2 < 3, float("nan") == float("nan"), 2 ** 53 + 1 == float(2 ** 53), "a" is "a")
+--- prints
+True True True True False True False False True True True True True False False True
+### walrus star args
+data = [1, 2, 3]
+if (n := len(data)) > 2:
+    print(n)
+print(*data, sep=","); print([*data, *"ab"], {**{"a": 1}, "b": 2}, (*data,))
+def f(a, /, b, *, c): return a + b + c
+print(f(1, b=2, c=3))
+print([y for x in data if (y := x * 2) > 2], y)
+--- prints
+3
+1,2,3
+[1, 2, 3, 'a', 'b'] {'a': 1, 'b': 2} (1, 2, 3)
+6
+[4, 6] 6
+### generators
+print(sum(x * x for x in range(4)), any(x > 2 for x in [1, 2, 3]), list(map(str, [1, 2])), list(filter(None, [0, 1, "", "a"])), list(zip([1, 2], "ab", (3, 4))), list(reversed([1, 2, 3])), ",".join(str(x) for x in range(3)), tuple(x for x in "ab"), dict(zip("ab", range(2))))
+z = zip([1, 2], [3, 4]); print(list(z), list(z))
+it = iter([1, 2]); print(next(it), next(it), next(it, "end"))
+--- prints
+14 True ['1', '2'] [1, 'a'] [(1, 'a', 3), (2, 'b', 4)] [3, 2, 1] 0,1,2 ('a', 'b') {'a': 0, 'b': 1}
+[(1, 3), (2, 4)] []
+1 2 end
+### globals lookup late
+def a(): return b()
+def b(): return "late"
+print(a())
+x = 10
+def show(): print(x)
+x = 11
+show()
+--- prints
+late
+11
+### exits
+import sys
+try:
+    sys.exit(3)
+except SystemExit as e:
+    print("code", e.code)
+print("before")
+sys.exit(0)
+print("after")
+--- prints
+code 3
+before
+### chained method on literals
+print("a-b".upper().replace("-", "_").split("_")[1].lower(), [3, 1, 2].index(2), {"a": [1, 2]}["a"][-1])
+--- prints
+b 2 2
+### assert del
+x = 1
+assert x == 1, "no"
+try:
+    assert x == 2, "msg %d" % x
+except AssertionError as e:
+    print(e)
+del x
+try:
+    x
+except NameError as e:
+    print(e)
+--- prints
+msg 1
+name 'x' is not defined
+### ternary and bool ops
+print(0 or "a", 1 and 0, None or [] or "z", not [], (1 if [] else 2), 0 == False, "" or None)
+--- prints
+a 0 z True 2 True None
+### string iteration unicode
+for c in "é😀":
+    print(c, len(c), ord(c), hex(ord(c)))
+print("😀abc".find("b"), "😀abc".index("c"), "a😀b"[::-1], "x😀".rjust(4, "."), sorted("b😀a\uffff") == ["a", "b", "\uffff", "😀"])
+--- prints
+é 1 233 0xe9
+😀 1 128512 0x1f600
+2 3 b😀a ..x😀 True
+### uncaught value error
+print("a")
+x = 5
+
+def f(v):
+    y = v
+    raise ValueError("bad %d" % v)
+
+f(x)
+--- prints
+a
+!line 6 ValueError: bad 5
+### uncaught zero
+x = [1,
+     2]
+print("a" \
+      "b")
+s = """x
+y"""
+print(1 // 0)
+--- prints
+ab
+!line 7 ZeroDivisionError: integer division or modulo by zero
+### uncaught key
+def g(d):
+    return d[
+        "nope"]
+g({})
+--- prints
+
+!line 2 KeyError: 'nope'
+### recursion
+def r(n):
+    return r(n + 1)
+try:
+    r(0)
+except RecursionError as e:
+    print("deep")
+--- prints
+deep
+### regex table
+import re
+T = "Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n"
+for p, f in [(r"^Gi(\d+)/(\d+)", 0), (r"^Gi(\d+)/(\d+)", re.M), (r"(?m)^(\S+) is (\w+), .* is (\w+)", 0), (r"(\d+\.){3}\d+", 0), (r"(?:\d+\.){3}\d+", 0), (r"\bis\b", 0), (r"up$", re.M), (r"\)$", 0), (r"[^\n]+", 0), (r"[\w./]+", 0), (r"\s+", 0), (r"a|b|", 0), (r"x*", 0), (r"\d*", 0), (r"(a)|(b)|(u)", 0), (r"GI0", re.I), (r"[]d(]", 0), (r"[^\W\d]+", 0), (r"[\D\S]", 0), (r"i.*?s", re.S), (r"(?s)Gi.*down", 0), (r"(?P<if>Gi\S+) is (?P<st>up|down)", 0), (r"(\w)\1", 0), (r"(?P<c>\w)(?P=c)", 0), (r"(?<=is )\w+", 0), (r"(?<!is )\bup", 0), (r"\Z", 0), (r"$", 0), (r"$", re.M), (r"^", re.M), (r"\d{1,2}/\d{2}", 0), (r"0{,1}/", 0), (r"\x47i|\bup", 0), (r"[a-c\-x]+", 0), (r"(?x) Gi \d / \d  # name", 0), (r"\B", 0), (r"{", 0), (r"up{a}", 0), (r"(?i:x)" if False else "u", 0), (r"\w+(?=,)", 0), (r"(?!Gi)\w+ \w+", 0), (r"(((\d)/)\d)", 0), (r"\.", 0), (r"[.]", 0), (r"\(|\)", 0), (r"()", 0), (r"(?:is (up|down).*?){2}", 0), (r"[\s,]+", 0), (r"(\d+)(?:/(\d+))?", 0), (r"a??", 0), (r"i??s?", 0), (r"\A.", 0)]:
+    try:
+        c = re.compile(p, f)
+        print(p, re.findall(p, T, f), repr(re.sub(p, "-", T, flags=f)), re.split(p, T, flags=f), [m.span() for m in re.finditer(p, T, f)], c.match(T), c.search(T), c.fullmatch(T), c.groups)
+    except Exception as e:
+        print("!", p, type(e).__name__, e)
+--- prints
+^Gi(\d+)/(\d+) [('0', '1')] '- is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', '0', '1', ' is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 5)] <re.Match object; span=(0, 5), match='Gi0/1'> <re.Match object; span=(0, 5), match='Gi0/1'> None 2
+^Gi(\d+)/(\d+) [('0', '1'), ('0', '2')] '- is up, line protocol is up\n- is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', '0', '1', ' is up, line protocol is up\n', '0', '2', ' is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 5), (33, 38)] <re.Match object; span=(0, 5), match='Gi0/1'> <re.Match object; span=(0, 5), match='Gi0/1'> None 2
+(?m)^(\S+) is (\w+), .* is (\w+) [('Gi0/1', 'up', 'up'), ('Gi0/2', 'down', 'down')] '-\n- (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', 'Gi0/1', 'up', 'up', '\n', 'Gi0/2', 'down', 'down', ' (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 32), (33, 69)] <re.Match object; span=(0, 32), match='Gi0/1 is up, line protocol is up'> <re.Match object; span=(0, 32), match='Gi0/1 is up, line protocol is up'> None 3
+(\d+\.){3}\d+ ['10.'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is -/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is ', '10.', '/24\n'] [(105, 117)] None <re.Match object; span=(105, 117), match='192.168.10.5'> None 1
+(?:\d+\.){3}\d+ ['192.168.10.5'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is -/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is ', '/24\n'] [(105, 117)] None <re.Match object; span=(105, 117), match='192.168.10.5'> None 0
+\bis\b ['is', 'is', 'is', 'is', 'is'] 'Gi0/1 - up, line protocol - up\nGi0/2 - down, line protocol - down (notconnect)\n  Internet address - 192.168.10.5/24\n' ['Gi0/1 ', ' up, line protocol ', ' up\nGi0/2 ', ' down, line protocol ', ' down (notconnect)\n  Internet address ', ' 192.168.10.5/24\n'] [(6, 8), (27, 29), (39, 41), (62, 64), (102, 104)] None <re.Match object; span=(6, 8), match='is'> None 0
+up$ ['up'] 'Gi0/1 is up, line protocol is -\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is ', '\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(30, 32)] None <re.Match object; span=(30, 32), match='up'> None 0
+\)$ [] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [] None None None 0
+[^\n]+ ['Gi0/1 is up, line protocol is up', 'Gi0/2 is down, line protocol is down (notconnect)', '  Internet address is 192.168.10.5/24'] '-\n-\n-\n' ['', '\n', '\n', '\n'] [(0, 32), (33, 82), (83, 120)] <re.Match object; span=(0, 32), match='Gi0/1 is up, line protocol is up'> <re.Match object; span=(0, 32), match='Gi0/1 is up, line protocol is up'> None 0
+[\w./]+ ['Gi0/1', 'is', 'up', 'line', 'protocol', 'is', 'up', 'Gi0/2', 'is', 'down', 'line', 'protocol', 'is', 'down', 'notconnect', 'Internet', 'address', 'is', '192.168.10.5/24'] '- - -, - - - -\n- - -, - - - - (-)\n  - - - -\n' ['', ' ', ' ', ', ', ' ', ' ', ' ', '\n', ' ', ' ', ', ', ' ', ' ', ' ', ' (', ')\n  ', ' ', ' ', ' ', '\n'] [(0, 5), (6, 8), (9, 11), (13, 17), (18, 26), (27, 29), (30, 32), (33, 38), (39, 41), (42, 46), (48, 52), (53, 61), (62, 64), (65, 69), (71, 81), (85, 93), (94, 101), (102, 104), (105, 120)] <re.Match object; span=(0, 5), match='Gi0/1'> <re.Match object; span=(0, 5), match='Gi0/1'> None 0
+\s+ [' ', ' ', ' ', ' ', ' ', ' ', '\n', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '\n  ', ' ', ' ', ' ', '\n'] 'Gi0/1-is-up,-line-protocol-is-up-Gi0/2-is-down,-line-protocol-is-down-(notconnect)-Internet-address-is-192.168.10.5/24-' ['Gi0/1', 'is', 'up,', 'line', 'protocol', 'is', 'up', 'Gi0/2', 'is', 'down,', 'line', 'protocol', 'is', 'down', '(notconnect)', 'Internet', 'address', 'is', '192.168.10.5/24', ''] [(5, 6), (8, 9), (12, 13), (17, 18), (26, 27), (29, 30), (32, 33), (38, 39), (41, 42), (47, 48), (52, 53), (61, 62), (64, 65), (69, 70), (82, 85), (93, 94), (101, 102), (104, 105), (120, 121)] None <re.Match object; span=(5, 6), match=' '> None 0
+a|b| ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'a', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] '-G-i-0-/-1- -i-s- -u-p-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -u-p-\n-G-i-0-/-2- -i-s- -d-o-w-n-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- --d-d-r-e-s-s- -i-s- -1-9-2-.-1-6-8-.-1-0-.-5-/-2-4-\n-' ['', 'G', 'i', '0', '/', '1', ' ', 'i', 's', ' ', 'u', 'p', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'u', 'p', '\n', 'G', 'i', '0', '/', '2', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', '', 'd', 'd', 'r', 'e', 's', 's', ' ', 'i', 's', ' ', '1', '9', '2', '.', '1', '6', '8', '.', '1', '0', '.', '5', '/', '2', '4', '\n', ''] [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (28, 28), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (35, 35), (36, 36), (37, 37), (38, 38), (39, 39), (40, 40), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 95), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (101, 101), (102, 102), (103, 103), (104, 104), (105, 105), (106, 106), (107, 107), (108, 108), (109, 109), (110, 110), (111, 111), (112, 112), (113, 113), (114, 114), (115, 115), (116, 116), (117, 117), (118, 118), (119, 119), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+x* ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] '-G-i-0-/-1- -i-s- -u-p-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -u-p-\n-G-i-0-/-2- -i-s- -d-o-w-n-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- -a-d-d-r-e-s-s- -i-s- -1-9-2-.-1-6-8-.-1-0-.-5-/-2-4-\n-' ['', 'G', 'i', '0', '/', '1', ' ', 'i', 's', ' ', 'u', 'p', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'u', 'p', '\n', 'G', 'i', '0', '/', '2', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', 'a', 'd', 'd', 'r', 'e', 's', 's', ' ', 'i', 's', ' ', '1', '9', '2', '.', '1', '6', '8', '.', '1', '0', '.', '5', '/', '2', '4', '\n', ''] [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (28, 28), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (35, 35), (36, 36), (37, 37), (38, 38), (39, 39), (40, 40), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 94), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (101, 101), (102, 102), (103, 103), (104, 104), (105, 105), (106, 106), (107, 107), (108, 108), (109, 109), (110, 110), (111, 111), (112, 112), (113, 113), (114, 114), (115, 115), (116, 116), (117, 117), (118, 118), (119, 119), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+\d* ['', '', '0', '', '1', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '0', '', '2', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '192', '', '168', '', '10', '', '5', '', '24', '', ''] '-G-i--/-- -i-s- -u-p-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -u-p-\n-G-i--/-- -i-s- -d-o-w-n-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- -a-d-d-r-e-s-s- -i-s- --.--.--.--/--\n-' ['', 'G', 'i', '', '/', '', ' ', 'i', 's', ' ', 'u', 'p', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'u', 'p', '\n', 'G', 'i', '', '/', '', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', 'a', 'd', 'd', 'r', 'e', 's', 's', ' ', 'i', 's', ' ', '', '.', '', '.', '', '.', '', '/', '', '\n', ''] [(0, 0), (1, 1), (2, 3), (3, 3), (4, 5), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (28, 28), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (35, 36), (36, 36), (37, 38), (38, 38), (39, 39), (40, 40), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 94), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (101, 101), (102, 102), (103, 103), (104, 104), (105, 108), (108, 108), (109, 112), (112, 112), (113, 115), (115, 115), (116, 117), (117, 117), (118, 120), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+(a)|(b)|(u) [('', '', 'u'), ('', '', 'u'), ('a', '', '')] 'Gi0/1 is -p, line protocol is -p\nGi0/2 is down, line protocol is down (notconnect)\n  Internet -ddress is 192.168.10.5/24\n' ['Gi0/1 is ', None, None, 'u', 'p, line protocol is ', None, None, 'u', 'p\nGi0/2 is down, line protocol is down (notconnect)\n  Internet ', 'a', None, None, 'ddress is 192.168.10.5/24\n'] [(9, 10), (30, 31), (94, 95)] None <re.Match object; span=(9, 10), match='u'> None 3
+GI0 ['Gi0', 'Gi0'] '-/1 is up, line protocol is up\n-/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', '/1 is up, line protocol is up\n', '/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 3), (33, 36)] <re.Match object; span=(0, 3), match='Gi0'> <re.Match object; span=(0, 3), match='Gi0'> None 0
+[]d(] ['d', 'd', '(', 'd', 'd'] 'Gi0/1 is up, line protocol is up\nGi0/2 is -own, line protocol is -own -notconnect)\n  Internet a--ress is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is ', 'own, line protocol is ', 'own ', 'notconnect)\n  Internet a', '', 'ress is 192.168.10.5/24\n'] [(42, 43), (65, 66), (70, 71), (95, 96), (96, 97)] None <re.Match object; span=(42, 43), match='d'> None 0
+[^\W\d]+ ['Gi', 'is', 'up', 'line', 'protocol', 'is', 'up', 'Gi', 'is', 'down', 'line', 'protocol', 'is', 'down', 'notconnect', 'Internet', 'address', 'is'] '-0/1 - -, - - - -\n-0/2 - -, - - - - (-)\n  - - - 192.168.10.5/24\n' ['', '0/1 ', ' ', ', ', ' ', ' ', ' ', '\n', '0/2 ', ' ', ', ', ' ', ' ', ' ', ' (', ')\n  ', ' ', ' ', ' 192.168.10.5/24\n'] [(0, 2), (6, 8), (9, 11), (13, 17), (18, 26), (27, 29), (30, 32), (33, 35), (39, 41), (42, 46), (48, 52), (53, 61), (62, 64), (65, 69), (71, 81), (85, 93), (94, 101), (102, 104)] <re.Match object; span=(0, 2), match='Gi'> <re.Match object; span=(0, 2), match='Gi'> None 0
+[\D\S] ['G', 'i', '0', '/', '1', ' ', 'i', 's', ' ', 'u', 'p', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'u', 'p', '\n', 'G', 'i', '0', '/', '2', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', 'a', 'd', 'd', 'r', 'e', 's', 's', ' ', 'i', 's', ' ', '1', '9', '2', '.', '1', '6', '8', '.', '1', '0', '.', '5', '/', '2', '4', '\n'] '-------------------------------------------------------------------------------------------------------------------------' ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16), (16, 17), (17, 18), (18, 19), (19, 20), (20, 21), (21, 22), (22, 23), (23, 24), (24, 25), (25, 26), (26, 27), (27, 28), (28, 29), (29, 30), (30, 31), (31, 32), (32, 33), (33, 34), (34, 35), (35, 36), (36, 37), (37, 38), (38, 39), (39, 40), (40, 41), (41, 42), (42, 43), (43, 44), (44, 45), (45, 46), (46, 47), (47, 48), (48, 49), (49, 50), (50, 51), (51, 52), (52, 53), (53, 54), (54, 55), (55, 56), (56, 57), (57, 58), (58, 59), (59, 60), (60, 61), (61, 62), (62, 63), (63, 64), (64, 65), (65, 66), (66, 67), (67, 68), (68, 69), (69, 70), (70, 71), (71, 72), (72, 73), (73, 74), (74, 75), (75, 76), (76, 77), (77, 78), (78, 79), (79, 80), (80, 81), (81, 82), (82, 83), (83, 84), (84, 85), (85, 86), (86, 87), (87, 88), (88, 89), (89, 90), (90, 91), (91, 92), (92, 93), (93, 94), (94, 95), (95, 96), (96, 97), (97, 98), (98, 99), (99, 100), (100, 101), (101, 102), (102, 103), (103, 104), (104, 105), (105, 106), (106, 107), (107, 108), (108, 109), (109, 110), (110, 111), (111, 112), (112, 113), (113, 114), (114, 115), (115, 116), (116, 117), (117, 118), (118, 119), (119, 120), (120, 121)] <re.Match object; span=(0, 1), match='G'> <re.Match object; span=(0, 1), match='G'> None 0
+i.*?s ['i0/1 is', 'ine protocol is', 'i0/2 is', 'ine protocol is', 'is'] 'G- up, l- up\nG- down, l- down (notconnect)\n  Internet address - 192.168.10.5/24\n' ['G', ' up, l', ' up\nG', ' down, l', ' down (notconnect)\n  Internet address ', ' 192.168.10.5/24\n'] [(1, 8), (14, 29), (34, 41), (49, 64), (102, 104)] None <re.Match object; span=(1, 8), match='i0/1 is'> None 0
+(?s)Gi.*down ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down'] '- (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', ' (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 69)] <re.Match object; span=(0, 69), match='Gi0/1 is up, line protocol is up\nGi0/2 is down, > <re.Match object; span=(0, 69), match='Gi0/1 is up, line protocol is up\nGi0/2 is down, > None 0
+(?P<if>Gi\S+) is (?P<st>up|down) [('Gi0/1', 'up'), ('Gi0/2', 'down')] '-, line protocol is up\n-, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', 'Gi0/1', 'up', ', line protocol is up\n', 'Gi0/2', 'down', ', line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 11), (33, 46)] <re.Match object; span=(0, 11), match='Gi0/1 is up'> <re.Match object; span=(0, 11), match='Gi0/1 is up'> None 2
+(\w)\1 ['n', 'd', 's'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notco-ect)\n  Internet a-re- is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notco', 'n', 'ect)\n  Internet a', 'd', 're', 's', ' is 192.168.10.5/24\n'] [(76, 78), (95, 97), (99, 101)] None <re.Match object; span=(76, 78), match='nn'> None 1
+(?P<c>\w)(?P=c) ['n', 'd', 's'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notco-ect)\n  Internet a-re- is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notco', 'n', 'ect)\n  Internet a', 'd', 're', 's', ' is 192.168.10.5/24\n'] [(76, 78), (95, 97), (99, 101)] None <re.Match object; span=(76, 78), match='nn'> None 1
+(?<=is )\w+ ['up', 'up', 'down', 'down', '192'] 'Gi0/1 is -, line protocol is -\nGi0/2 is -, line protocol is - (notconnect)\n  Internet address is -.168.10.5/24\n' ['Gi0/1 is ', ', line protocol is ', '\nGi0/2 is ', ', line protocol is ', ' (notconnect)\n  Internet address is ', '.168.10.5/24\n'] [(9, 11), (30, 32), (42, 46), (65, 69), (105, 108)] None <re.Match object; span=(9, 11), match='up'> None 0
+(?<!is )\bup [] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [] None None None 0
+\Z [''] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n-' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n', ''] [(121, 121)] None <re.Match object; span=(121, 121), match=''> None 0
+$ ['', ''] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24-\n-' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24', '\n', ''] [(120, 120), (121, 121)] None <re.Match object; span=(120, 120), match=''> None 0
+$ ['', '', '', ''] 'Gi0/1 is up, line protocol is up-\nGi0/2 is down, line protocol is down (notconnect)-\n  Internet address is 192.168.10.5/24-\n-' ['Gi0/1 is up, line protocol is up', '\nGi0/2 is down, line protocol is down (notconnect)', '\n  Internet address is 192.168.10.5/24', '\n', ''] [(32, 32), (82, 82), (120, 120), (121, 121)] None <re.Match object; span=(32, 32), match=''> None 0
+^ ['', '', '', ''] '-Gi0/1 is up, line protocol is up\n-Gi0/2 is down, line protocol is down (notconnect)\n-  Internet address is 192.168.10.5/24\n-' ['', 'Gi0/1 is up, line protocol is up\n', 'Gi0/2 is down, line protocol is down (notconnect)\n', '  Internet address is 192.168.10.5/24\n', ''] [(0, 0), (33, 33), (83, 83), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+\d{1,2}/\d{2} ['5/24'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.-\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.', '\n'] [(116, 120)] None <re.Match object; span=(116, 120), match='5/24'> None 0
+0{,1}/ ['0/', '0/', '/'] 'Gi-1 is up, line protocol is up\nGi-2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5-24\n' ['Gi', '1 is up, line protocol is up\nGi', '2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5', '24\n'] [(2, 4), (35, 37), (117, 118)] None <re.Match object; span=(2, 4), match='0/'> None 0
+\x47i|\bup ['Gi', 'up', 'up', 'Gi'] '-0/1 is -, line protocol is -\n-0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', '0/1 is ', ', line protocol is ', '\n', '0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 2), (9, 11), (30, 32), (33, 35)] <re.Match object; span=(0, 2), match='Gi'> <re.Match object; span=(0, 2), match='Gi'> None 0
+[a-c\-x]+ ['c', 'c', 'c', 'c', 'a'] 'Gi0/1 is up, line proto-ol is up\nGi0/2 is down, line proto-ol is down (not-onne-t)\n  Internet -ddress is 192.168.10.5/24\n' ['Gi0/1 is up, line proto', 'ol is up\nGi0/2 is down, line proto', 'ol is down (not', 'onne', 't)\n  Internet ', 'ddress is 192.168.10.5/24\n'] [(23, 24), (58, 59), (74, 75), (79, 80), (94, 95)] None <re.Match object; span=(23, 24), match='c'> None 0
+(?x) Gi \d / \d  # name ['Gi0/1', 'Gi0/2'] '- is up, line protocol is up\n- is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', ' is up, line protocol is up\n', ' is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 5), (33, 38)] <re.Match object; span=(0, 5), match='Gi0/1'> <re.Match object; span=(0, 5), match='Gi0/1'> None 0
+\B ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] 'G-i-0/1 i-s u-p,- l-i-n-e p-r-o-t-o-c-o-l i-s u-p\nG-i-0/2 i-s d-o-w-n,- l-i-n-e p-r-o-t-o-c-o-l i-s d-o-w-n -(n-o-t-c-o-n-n-e-c-t)-\n- - I-n-t-e-r-n-e-t a-d-d-r-e-s-s i-s 1-9-2.1-6-8.1-0.5/2-4\n-' ['G', 'i', '0/1 i', 's u', 'p,', ' l', 'i', 'n', 'e p', 'r', 'o', 't', 'o', 'c', 'o', 'l i', 's u', 'p\nG', 'i', '0/2 i', 's d', 'o', 'w', 'n,', ' l', 'i', 'n', 'e p', 'r', 'o', 't', 'o', 'c', 'o', 'l i', 's d', 'o', 'w', 'n ', '(n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't)', '\n', ' ', ' I', 'n', 't', 'e', 'r', 'n', 'e', 't a', 'd', 'd', 'r', 'e', 's', 's i', 's 1', '9', '2.1', '6', '8.1', '0.5/2', '4\n', ''] [(1, 1), (2, 2), (7, 7), (10, 10), (12, 12), (14, 14), (15, 15), (16, 16), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (28, 28), (31, 31), (34, 34), (35, 35), (40, 40), (43, 43), (44, 44), (45, 45), (47, 47), (49, 49), (50, 50), (51, 51), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (63, 63), (66, 66), (67, 67), (68, 68), (70, 70), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (82, 82), (83, 83), (84, 84), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (103, 103), (106, 106), (107, 107), (110, 110), (111, 111), (114, 114), (119, 119), (121, 121)] None <re.Match object; span=(1, 1), match=''> None 0
+{ [] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [] None None None 0
+up{a} [] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [] None None None 0
+u ['u', 'u'] 'Gi0/1 is -p, line protocol is -p\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is ', 'p, line protocol is ', 'p\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(9, 10), (30, 31)] None <re.Match object; span=(9, 10), match='u'> None 0
+\w+(?=,) ['up', 'down'] 'Gi0/1 is -, line protocol is up\nGi0/2 is -, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is ', ', line protocol is up\nGi0/2 is ', ', line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(9, 11), (42, 46)] None <re.Match object; span=(9, 11), match='up'> None 0
+(?!Gi)\w+ \w+ ['1 is', 'line protocol', 'is up', '2 is', 'line protocol', 'is down', 'Internet address', 'is 192'] 'Gi0/- up, - -\nGi0/- down, - - (notconnect)\n  - -.168.10.5/24\n' ['Gi0/', ' up, ', ' ', '\nGi0/', ' down, ', ' ', ' (notconnect)\n  ', ' ', '.168.10.5/24\n'] [(4, 8), (13, 26), (27, 32), (37, 41), (48, 61), (62, 69), (85, 101), (102, 108)] None <re.Match object; span=(4, 8), match='1 is'> None 0
+(((\d)/)\d) [('0/1', '0/', '0'), ('0/2', '0/', '0'), ('5/2', '5/', '5')] 'Gi- is up, line protocol is up\nGi- is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.-4\n' ['Gi', '0/1', '0/', '0', ' is up, line protocol is up\nGi', '0/2', '0/', '0', ' is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.', '5/2', '5/', '5', '4\n'] [(2, 5), (35, 38), (116, 119)] None <re.Match object; span=(2, 5), match='0/1'> None 3
+\. ['.', '.', '.'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192-168-10-5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192', '168', '10', '5/24\n'] [(108, 109), (112, 113), (115, 116)] None <re.Match object; span=(108, 109), match='.'> None 0
+[.] ['.', '.', '.'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192-168-10-5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192', '168', '10', '5/24\n'] [(108, 109), (112, 113), (115, 116)] None <re.Match object; span=(108, 109), match='.'> None 0
+\(|\) ['(', ')'] 'Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down -notconnect-\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down ', 'notconnect', '\n  Internet address is 192.168.10.5/24\n'] [(70, 71), (81, 82)] None <re.Match object; span=(70, 71), match='('> None 0
+() ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] '-G-i-0-/-1- -i-s- -u-p-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -u-p-\n-G-i-0-/-2- -i-s- -d-o-w-n-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- -a-d-d-r-e-s-s- -i-s- -1-9-2-.-1-6-8-.-1-0-.-5-/-2-4-\n-' ['', '', 'G', '', 'i', '', '0', '', '/', '', '1', '', ' ', '', 'i', '', 's', '', ' ', '', 'u', '', 'p', '', ',', '', ' ', '', 'l', '', 'i', '', 'n', '', 'e', '', ' ', '', 'p', '', 'r', '', 'o', '', 't', '', 'o', '', 'c', '', 'o', '', 'l', '', ' ', '', 'i', '', 's', '', ' ', '', 'u', '', 'p', '', '\n', '', 'G', '', 'i', '', '0', '', '/', '', '2', '', ' ', '', 'i', '', 's', '', ' ', '', 'd', '', 'o', '', 'w', '', 'n', '', ',', '', ' ', '', 'l', '', 'i', '', 'n', '', 'e', '', ' ', '', 'p', '', 'r', '', 'o', '', 't', '', 'o', '', 'c', '', 'o', '', 'l', '', ' ', '', 'i', '', 's', '', ' ', '', 'd', '', 'o', '', 'w', '', 'n', '', ' ', '', '(', '', 'n', '', 'o', '', 't', '', 'c', '', 'o', '', 'n', '', 'n', '', 'e', '', 'c', '', 't', '', ')', '', '\n', '', ' ', '', ' ', '', 'I', '', 'n', '', 't', '', 'e', '', 'r', '', 'n', '', 'e', '', 't', '', ' ', '', 'a', '', 'd', '', 'd', '', 'r', '', 'e', '', 's', '', 's', '', ' ', '', 'i', '', 's', '', ' ', '', '1', '', '9', '', '2', '', '.', '', '1', '', '6', '', '8', '', '.', '', '1', '', '0', '', '.', '', '5', '', '/', '', '2', '', '4', '', '\n', '', ''] [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (28, 28), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (35, 35), (36, 36), (37, 37), (38, 38), (39, 39), (40, 40), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 94), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (101, 101), (102, 102), (103, 103), (104, 104), (105, 105), (106, 106), (107, 107), (108, 108), (109, 109), (110, 110), (111, 111), (112, 112), (113, 113), (114, 114), (115, 115), (116, 116), (117, 117), (118, 118), (119, 119), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 1
+(?:is (up|down).*?){2} ['up', 'down'] 'Gi0/1 -\nGi0/2 - (notconnect)\n  Internet address is 192.168.10.5/24\n' ['Gi0/1 ', 'up', '\nGi0/2 ', 'down', ' (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(6, 32), (39, 69)] None <re.Match object; span=(6, 32), match='is up, line protocol is up'> None 1
+[\s,]+ [' ', ' ', ', ', ' ', ' ', ' ', '\n', ' ', ' ', ', ', ' ', ' ', ' ', ' ', '\n  ', ' ', ' ', ' ', '\n'] 'Gi0/1-is-up-line-protocol-is-up-Gi0/2-is-down-line-protocol-is-down-(notconnect)-Internet-address-is-192.168.10.5/24-' ['Gi0/1', 'is', 'up', 'line', 'protocol', 'is', 'up', 'Gi0/2', 'is', 'down', 'line', 'protocol', 'is', 'down', '(notconnect)', 'Internet', 'address', 'is', '192.168.10.5/24', ''] [(5, 6), (8, 9), (11, 13), (17, 18), (26, 27), (29, 30), (32, 33), (38, 39), (41, 42), (46, 48), (52, 53), (61, 62), (64, 65), (69, 70), (82, 85), (93, 94), (101, 102), (104, 105), (120, 121)] None <re.Match object; span=(5, 6), match=' '> None 0
+(\d+)(?:/(\d+))? [('0', '1'), ('0', '2'), ('192', ''), ('168', ''), ('10', ''), ('5', '24')] 'Gi- is up, line protocol is up\nGi- is down, line protocol is down (notconnect)\n  Internet address is -.-.-.-\n' ['Gi', '0', '1', ' is up, line protocol is up\nGi', '0', '2', ' is down, line protocol is down (notconnect)\n  Internet address is ', '192', None, '.', '168', None, '.', '10', None, '.', '5', '24', '\n'] [(2, 5), (35, 38), (105, 108), (109, 112), (113, 115), (116, 120)] None <re.Match object; span=(2, 5), match='0/1'> None 2
+a?? ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'a', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] '-G-i-0-/-1- -i-s- -u-p-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -u-p-\n-G-i-0-/-2- -i-s- -d-o-w-n-,- -l-i-n-e- -p-r-o-t-o-c-o-l- -i-s- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- ---d-d-r-e-s-s- -i-s- -1-9-2-.-1-6-8-.-1-0-.-5-/-2-4-\n-' ['', 'G', 'i', '0', '/', '1', ' ', 'i', 's', ' ', 'u', 'p', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'u', 'p', '\n', 'G', 'i', '0', '/', '2', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', 'i', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', 'i', 's', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', '', '', 'd', 'd', 'r', 'e', 's', 's', ' ', 'i', 's', ' ', '1', '9', '2', '.', '1', '6', '8', '.', '1', '0', '.', '5', '/', '2', '4', '\n', ''] [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (28, 28), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (35, 35), (36, 36), (37, 37), (38, 38), (39, 39), (40, 40), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (63, 63), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 94), (94, 95), (95, 95), (96, 96), (97, 97), (98, 98), (99, 99), (100, 100), (101, 101), (102, 102), (103, 103), (104, 104), (105, 105), (106, 106), (107, 107), (108, 108), (109, 109), (110, 110), (111, 111), (112, 112), (113, 113), (114, 114), (115, 115), (116, 116), (117, 117), (118, 118), (119, 119), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+i??s? ['', '', 'i', '', '', '', '', '', 'is', '', '', '', '', '', '', '', 'i', '', '', '', '', '', '', '', '', '', '', '', '', '', 'is', '', '', '', '', '', '', 'i', '', '', '', '', '', 'is', '', '', '', '', '', '', '', '', '', 'i', '', '', '', '', '', '', '', '', '', '', '', '', '', 'is', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 's', 's', '', '', 'is', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''] '-G---0-/-1- --- -u-p-,- -l---n-e- -p-r-o-t-o-c-o-l- --- -u-p-\n-G---0-/-2- --- -d-o-w-n-,- -l---n-e- -p-r-o-t-o-c-o-l- --- -d-o-w-n- -(-n-o-t-c-o-n-n-e-c-t-)-\n- - -I-n-t-e-r-n-e-t- -a-d-d-r-e--- --- -1-9-2-.-1-6-8-.-1-0-.-5-/-2-4-\n-' ['', 'G', '', '', '0', '/', '1', ' ', '', '', ' ', 'u', 'p', ',', ' ', 'l', '', '', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', '', '', ' ', 'u', 'p', '\n', 'G', '', '', '0', '/', '2', ' ', '', '', ' ', 'd', 'o', 'w', 'n', ',', ' ', 'l', '', '', 'n', 'e', ' ', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', ' ', '', '', ' ', 'd', 'o', 'w', 'n', ' ', '(', 'n', 'o', 't', 'c', 'o', 'n', 'n', 'e', 'c', 't', ')', '\n', ' ', ' ', 'I', 'n', 't', 'e', 'r', 'n', 'e', 't', ' ', 'a', 'd', 'd', 'r', 'e', '', '', ' ', '', '', ' ', '1', '9', '2', '.', '1', '6', '8', '.', '1', '0', '.', '5', '/', '2', '4', '\n', ''] [(0, 0), (1, 1), (1, 2), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (6, 8), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14), (14, 15), (15, 15), (16, 16), (17, 17), (18, 18), (19, 19), (20, 20), (21, 21), (22, 22), (23, 23), (24, 24), (25, 25), (26, 26), (27, 27), (27, 29), (29, 29), (30, 30), (31, 31), (32, 32), (33, 33), (34, 34), (34, 35), (35, 35), (36, 36), (37, 37), (38, 38), (39, 39), (39, 41), (41, 41), (42, 42), (43, 43), (44, 44), (45, 45), (46, 46), (47, 47), (48, 48), (49, 49), (49, 50), (50, 50), (51, 51), (52, 52), (53, 53), (54, 54), (55, 55), (56, 56), (57, 57), (58, 58), (59, 59), (60, 60), (61, 61), (62, 62), (62, 64), (64, 64), (65, 65), (66, 66), (67, 67), (68, 68), (69, 69), (70, 70), (71, 71), (72, 72), (73, 73), (74, 74), (75, 75), (76, 76), (77, 77), (78, 78), (79, 79), (80, 80), (81, 81), (82, 82), (83, 83), (84, 84), (85, 85), (86, 86), (87, 87), (88, 88), (89, 89), (90, 90), (91, 91), (92, 92), (93, 93), (94, 94), (95, 95), (96, 96), (97, 97), (98, 98), (99, 100), (100, 101), (101, 101), (102, 102), (102, 104), (104, 104), (105, 105), (106, 106), (107, 107), (108, 108), (109, 109), (110, 110), (111, 111), (112, 112), (113, 113), (114, 114), (115, 115), (116, 116), (117, 117), (118, 118), (119, 119), (120, 120), (121, 121)] <re.Match object; span=(0, 0), match=''> <re.Match object; span=(0, 0), match=''> None 0
+\A. ['G'] '-i0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n' ['', 'i0/1 is up, line protocol is up\nGi0/2 is down, line protocol is down (notconnect)\n  Internet address is 192.168.10.5/24\n'] [(0, 1)] <re.Match object; span=(0, 1), match='G'> <re.Match object; span=(0, 1), match='G'> None 0
+### regex errors
+import re
+for p in ["(", ")", "[a", "*a", "a**", "a{2,1}", "\\", r"\q", r"\2", "(?P<1a>x)", "(?P<a>x)(?P<a>y)", "(?<=a+)b", "(?Pa)", "[z-a]", r"[\w-z]", "a(?i)b", "(?P=x)", "(a", r"(\1)", "(?#c", "x{3}{2}", "+"]:
+    try:
+        print(p, re.compile(p) and "ok")
+    except re.error as e:
+        print(p, "error")
+--- prints
+( error
+) error
+[a error
+*a error
+a** error
+a{2,1} error
+\ error
+\q error
+\2 error
+(?P<1a>x) error
+(?P<a>x)(?P<a>y) error
+(?<=a+)b error
+(?Pa) error
+[z-a] error
+[\w-z] error
+a(?i)b error
+(?P=x) error
+(a error
+(\1) error
+(?#c error
+x{3}{2} error
++ error
+### regex templates
+import re
+print(re.sub(r"(\w)(\d)?", r"[\1|\2|\g<1>|\g<0>]", "a1 b"), re.sub("a", r"\n\t\\ \. \-", "xax"), re.sub("(?P<n>a)", r"<\g<n>>", "xax"), re.sub("a", "\\\\d", "a"), re.sub("a", lambda m: m.group().upper() + str(m.start()), "banana", count=2), re.subn("a", "", "banana"), re.sub("x", "y", "xx", 1))
+for t in [r"\2", r"\q", r"\g<x>", "\\"]:
+    try:
+        re.sub("(a)", t, "a"); print("ok")
+    except (re.error, IndexError) as e:
+        print(type(e).__name__)
+print(re.escape("a.b*c d-e/f_g:1#~&%'\""), re.split(r"(,)|;", "a,b;c"), re.split(",", "a,b,c", maxsplit=1))
+--- prints
+[a|1|a|a1] [b||b|b] x
+	\ \. \-x x<a>x \d bA1nA3na ('bnn', 3) yx
+error
+error
+IndexError
+error
+a\.b\*c\ d\-e/f_g:1\#\~\&%'" ['a', ',', 'b', None, 'c'] ['a', 'b,c']
+### match methods
+import re
+m = re.search(r"(?P<a>\w+)-(?P<b>\d+)?(x)?", "é host-12!")
+print(m.group(0), m[1], m["b"], m.group("a", 2), m.groups(), m.groups("-"), m.groupdict(), m.start(), m.end(2), m.span("b"), m.start(3), m.string, m.re.pattern, bool(m), m.expand(r"\1"), m)
+try:
+    m.group(9)
+except IndexError as e:
+    print(e)
+if m := re.match("z", "a"): print(1)
+else: print("none")
+p = re.compile("x", re.I | re.M); print(p, p.flags, re.compile("a").flags, p.sub("y", "XxX"), p.split("aXb"), p.findall("xX"))
+--- prints
+host-12 host 12 ('host', '12') ('host', '12', None) ('host', '12', '-') {'a': 'host', 'b': '12'} 2 9 (7, 9) -1 é host-12! (?P<a>\w+)-(?P<b>\d+)?(x)? True host <re.Match object; span=(2, 9), match='host-12'>
+no such group
+none
+re.compile('x', re.IGNORECASE|re.MULTILINE) 42 32 yyy ['a', 'b'] ['x', 'X']
+### regex unicode
+import re
+print(re.findall(r"\w+", "naïve café 日本 x_1"), re.findall(r"\d", "1٣"), re.findall(r"\w+", "naïve", re.A), re.findall(".", "a😀b"), re.search("b", "a😀b").start(), re.sub("(?i)É", "e", "éÉ"), re.findall(r"\bcafé\b", "café x"), re.split(r"\s", "a\u00a0b c"))
+--- prints
+['naïve', 'café', '日本', 'x_1'] ['1', '٣'] ['na', 've'] ['a', '😀', 'b'] 2 ee ['café'] ['a', 'b', 'c']
+### json
+import json
+for s in ['{"a": [1, 2.0, -3e2, true, null, "x\\u00e9\\n\\ud83d\\ude00"]}', '[]', '', '{', '{"a" 1}', '{"a": 1,}', '[1 2]', '[1,]', '1 2', '"abc', '"a\nb"', "{'a': 1}", '"\\x"', 'nul', '01', '-', '[1.0, 1E5, 12345678901234567890]', '{"a": 1, "a": 2}', ' 1 ', '"\\u12"']:
+    try:
+        print(json.loads(s))
+    except json.JSONDecodeError as e:
+        print(repr(s), e, e.pos, e.lineno, e.colno)
+    except ValueError as e:
+        print("V", e)
+for v in [{(1, 2): 3}, {1, 2}, object, float("nan"), [1.5, 1e100, 10**20], "\x7f\u2028\"\\/", (1, 2), {"b": {"a": {}}, "c": []}]:
+    try:
+        print(json.dumps(v), json.dumps(v, indent=1))
+    except TypeError as e:
+        print(e)
+try:
+    json.dumps({1, 2}, default=list)
+    print(json.dumps({1}, default=list))
+    json.dumps({"b": 1, 2: 1}, sort_keys=True)
+except TypeError as e:
+    print(e)
+--- prints
+{'a': [1, 2.0, -300.0, True, None, 'xé\n😀']}
+[]
+'' Expecting value: line 1 column 1 (char 0) 0 1 1
+'{' Expecting property name enclosed in double quotes: line 1 column 2 (char 1) 1 1 2
+'{"a" 1}' Expecting ':' delimiter: line 1 column 6 (char 5) 5 1 6
+'{"a": 1,}' Expecting property name enclosed in double quotes: line 1 column 9 (char 8) 8 1 9
+'[1 2]' Expecting ',' delimiter: line 1 column 4 (char 3) 3 1 4
+'[1,]' Expecting value: line 1 column 4 (char 3) 3 1 4
+'1 2' Extra data: line 1 column 3 (char 2) 2 1 3
+'"abc' Unterminated string starting at: line 1 column 1 (char 0) 0 1 1
+'"a\nb"' Invalid control character at: line 1 column 3 (char 2) 2 1 3
+"{'a': 1}" Expecting property name enclosed in double quotes: line 1 column 2 (char 1) 1 1 2
+'"\\x"' Invalid \escape: line 1 column 2 (char 1) 1 1 2
+'nul' Expecting value: line 1 column 1 (char 0) 0 1 1
+'01' Extra data: line 1 column 2 (char 1) 1 1 2
+'-' Expecting value: line 1 column 1 (char 0) 0 1 1
+[1.0, 100000.0, 12345678901234567890]
+{'a': 2}
+1
+'"\\u12"' Invalid \uXXXX escape: line 1 column 3 (char 2) 2 1 3
+keys must be str, int, float, bool or None, not tuple
+Object of type set is not JSON serializable
+Object of type type is not JSON serializable
+NaN NaN
+[1.5, 1e+100, 100000000000000000000] [
+ 1.5,
+ 1e+100,
+ 100000000000000000000
+]
+"\u007f\u2028\"\\/" "\u007f\u2028\"\\/"
+[1, 2] [
+ 1,
+ 2
+]
+{"b": {"a": {}}, "c": []} {
+ "b": {
+  "a": {}
+ },
+ "c": []
+}
+[1]
+'<' not supported between instances of 'int' and 'str'
+### datetime (live)
+from datetime import datetime, timedelta, date
+import datetime as dt
+a = datetime(2026, 3, 7, 14, 5, 9, 120)
+print(a, repr(a), a.isoformat(), a.isoformat(" ", "minutes"), a.date(), a.strftime("%Y-%m-%d %H:%M:%S.%f|%y %b %B %a %A %j %I %p %w %U %W %% %c %x %X"), a + timedelta(days=1, hours=2), a - timedelta(minutes=90), a - datetime(2026, 1, 1), (a - datetime(2026, 1, 1)).total_seconds(), a.weekday(), a.isoweekday(), a.replace(year=2020, microsecond=0), a.year, a.month, a.day, a.hour, a.minute, a.second, a.microsecond, f"{a:%H%M}", "{:%d}".format(a))
+print(date(2024, 2, 29) + timedelta(365), date(2024, 1, 1) - timedelta(hours=12), date(2024, 1, 1) + timedelta(hours=36), date(2024, 5, 1) > date(2024, 4, 30), repr(date(2024, 5, 1)), date(2024, 5, 1) - date(2024, 1, 1), dt.date(2020, 1, 1).strftime("%d/%m/%Y"))
+print(timedelta(days=-1, seconds=5), repr(timedelta(1, 2, 3)), timedelta(0), repr(timedelta(0)), timedelta(seconds=0.5), timedelta(hours=1) * 3, timedelta(days=1) / 2, timedelta(1) / timedelta(hours=1), timedelta(1) // timedelta(hours=5), -timedelta(1, 5), abs(timedelta(-1)), timedelta(1).days, timedelta(0, 90061).seconds, sum([timedelta(1), timedelta(2)], timedelta()), timedelta(weeks=1.5), timedelta(minutes=5) > timedelta(seconds=10))
+for s, f in [("2026-03-07 14:05", "%Y-%m-%d %H:%M"), ("Mar  7 2026", "%b %d %Y"), ("7 march 26 02 PM", "%d %B %y %I %p"), ("x", "%Y"), ("2026-02-30", "%Y-%m-%d"), ("2026 1", "%Y"), ("12:01:02.5", "%H:%M:%S.%f"), ("2026-060", "%Y-%j"), ("Sat Mar  7 14:05:09 2026", "%a %b %d %H:%M:%S %Y"), ("1", "%Q"), ("1/2/2026", "%m/%d/%Y"), ("12 AM", "%I %p")]:
+    try:
+        print(datetime.strptime(s, f))
+    except ValueError as e:
+        print(e)
+for f in [lambda: datetime(2026, 13, 1), lambda: datetime(2026, 2, 29), lambda: datetime(1, 2), lambda: a - date(2020, 1, 1), lambda: a < date(2020, 1, 1), lambda: a + 1, lambda: datetime(2026, 1, 1, 25)]:
+    try:
+        print(f())
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__)
+print(a == datetime(2026, 3, 7, 14, 5, 9, 120), {a: 1}[a], isinstance(a, date), type(a), datetime.fromtimestamp(0).year in (1969, 1970), datetime.fromtimestamp(1767000000.25), a.timestamp(), a.timetuple()[:6], a.ctime())
+now = datetime.now(); print((datetime.now() - now).days, len(str(now)) in (26, 23, 19), str(now)[:2])
+### time (live)
+import time
+t = time.localtime(1767000000)
+print(t, t.tm_year, time.strftime("%Y-%m-%d %H:%M:%S", t), time.gmtime(0), time.mktime(t), time.ctime(1767000000), time.asctime(t), len(time.strftime("%Y%m%d-%H%M%S")), time.strptime("2026-01-02", "%Y-%m-%d"), type(time.time()), time.time() > 1.7e9)
+time.sleep(0)
+try:
+    time.sleep(-1)
+except ValueError as e:
+    print(e)
+### csv
+import csv, sys
+class Out:
+    def __init__(self): self.t = ""
+    def write(self, s): self.t += s
+o = Out()
+w = csv.writer(o)
+w.writerow(["a", 1, 2.0, None, "x,y", 'q"q', "l\nm", " s ", True]); w.writerow([]); w.writerow([""]); w.writerows([[1, 2], ("a", "b")])
+csv.writer(o, delimiter=";", quoting=csv.QUOTE_ALL, lineterminator="\n").writerow([1, "a;b", None])
+d = csv.DictWriter(o, fieldnames=["a", "b"]); d.writeheader(); d.writerow({"a": 1, "b": 2}); d.writerow({"b": 3})
+try:
+    d.writerow({"z": 1})
+except ValueError as e:
+    print(e)
+print(repr(o.t))
+print(list(csv.reader(['a,"b,c",d\n', '"x""y",,\n', '"multi\n', 'line",2\n', '\n', 'a b, c', '"a"b,c', 'x"y,z'])), list(csv.reader(["a;b"], delimiter=";")), list(csv.reader(["a, b"], skipinitialspace=True)))
+print(list(csv.DictReader(["h,i\n", "1,2\n", "\n", "3\n", "4,5,6\n"])), csv.DictReader(["a,b"]).fieldnames, list(csv.DictReader(["1,2"], fieldnames=["x", "y"])))
+for r in csv.DictReader("name,ip\nr1,192.168.10.1".splitlines()): print(r["name"], r["ip"])
+--- prints
+dict contains fields not in fieldnames: 'z'
+'a,1,2.0,,"x,y","q""q","l\nm", s ,True\r\n\r\n""\r\n1,2\r\na,b\r\n"1";"a;b";""\na,b\r\n1,2\r\n,3\r\n'
+[['a', 'b,c', 'd'], ['x"y', '', ''], ['multi\nline', '2'], [], ['a b', ' c'], ['ab', 'c'], ['x"y', 'z']] [['a', 'b']] [['a', 'b']]
+[{'h': '1', 'i': '2'}, {'h': '3', 'i': None}, {'h': '4', 'i': '5', None: ['6']}] ['a', 'b'] [{'x': '1', 'y': '2'}]
+r1 192.168.10.1
+### string module
+import string
+print(string.ascii_letters, string.punctuation, string.digits, repr(string.whitespace), string.capwords("ab cD"))
+--- prints
+abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~ 0123456789 ' \t\n\r\x0b\x0c' Ab Cd
+### decorators closures
+def twice(f):
+    def w(*a, **k):
+        return f(*a, **k) * 2
+    return w
+@twice
+def g(x, y=1): return x + y
+print(g(1), g(1, y=3), g.__name__)
+def deco(n):
+    def d(f): return lambda *a: f(*a) + n
+    return d
+@deco(10)
+def h(x): return x
+print(h(1))
+--- prints
+4 8 w
+11
+### class scope
+x = 5
+class A:
+    x = x + 1
+    y = [x for _ in range(2)]
+    def get(self): return x
+print(A.x, A.y, A().get())
+class B(A):
+    pass
+b = B(); b.x = 9
+print(B.x, b.x, A.x, B.__name__, isinstance(b, A), str(B))
+--- prints
+6 [5, 5] 5
+6 9 6 B True <class '__main__.B'>
+### import tried
+try:
+    import paramiko
+except ImportError as e:
+    print("none")
+try:
+    from os import environ2
+except ImportError:
+    print("no env")
+--- prints
+none
+no env
+### iterator protocol
+class Up:
+    def __init__(self, n): self.i = 0; self.n = n
+    def __iter__(self): return self
+    def __next__(self):
+        if self.i >= self.n: raise StopIteration
+        self.i += 1
+        return self.i
+print(list(Up(3)), sum(Up(4)), [a for a in Up(2)], 2 in Up(3), max(Up(5)), next(Up(1)))
+for a in Up(2):
+    print(a)
+--- prints
+[1, 2, 3] 10 [1, 2] True 5 1
+1
+2
+### list mutated while looping
+a = [1, 2, 3, 4]
+for x in a:
+    if x % 2 == 0: a.remove(x)
+print(a)
+a = [1]
+for x in a:
+    if len(a) < 5: a.append(x + 1)
+print(a)
+--- prints
+[1, 3]
+[1, 2, 3, 4, 5]
+### nested targets
+for i, (a, b) in enumerate([(1, 2), (3, 4)]): print(i, a, b)
+print([a + b for a, (b, c) in [(1, (2, 3))]], {k: v for k, v in {"a": 1}.items()})
+a = b = []
+a.append(1); print(b)
+x = [0, 0]; i = 0
+i, x[i] = 1, 5
+print(i, x)
+d = {"n": 1}; d["n"] += 1; d["m"] = d.get("m", 0) + 1; print(d)
+class C: pass
+c = C(); c.v = 1; c.v += 2; c.l = [1]; c.l += [2]; print(c.v, c.l)
+--- prints
+0 1 2
+1 3 4
+[3] {'a': 1}
+[1]
+1 [0, 5]
+{'n': 2, 'm': 1}
+3 [1, 2]
+### try return finally
+def f():
+    try:
+        return "a"
+    finally:
+        print("f")
+def g():
+    for i in range(3):
+        try:
+            continue
+        finally:
+            print(i)
+    while True:
+        try:
+            break
+        finally:
+            print("b")
+    try:
+        raise ValueError(1)
+    except (KeyError, ValueError) as e:
+        return e.args[0]
+print(f(), g())
+--- prints
+f
+0
+1
+2
+b
+a 1
+### bigint format
+n = 2 ** 80
+print(n, f"{n:,}", "%d" % n, n // 7, n % 1000, -n // 7, n / 3, float(n), int(float(n)), hex(n), str(n)[:3], n > 1e10, n == 2.0 ** 80, 9007199254740993 * 3, 9007199254740991 + 2, 3 ** 40 - 1, round(n / 7))
+--- prints
+1208925819614629174706176 1,208,925,819,614,629,174,706,176 1208925819614629174706176 172703688516375596386596 176 -172703688516375596386597 4.029752732048764e+23 1.2089258196146292e+24 1208925819614629174706176 0x100000000000000000000 120 True True 27021597764222979 9007199254740993 12157665459056928800 172703688516375586799616
+### py2 print call
+print ("a", 1)
+print ("a" + "b")
+print("%s" % "x", end="\n")
+--- prints
+a 1
+ab
+x
+### conditional def and nested func default
+def a(n):
+    if n:
+        def b(): return 1
+    else:
+        def b(): return 2
+    return b()
+print(a(0), a(1))
+--- prints
+2 1
+### str methods chain bytes order
+print(sorted(["b", "A", "a", "B"]), sorted(["b", "A"], key=str.lower), list(map(int, "1 2 3".split())), list(map(str.strip, [" a "])), "%s" % str, max("abc"), "abc" * 2, 3 * [0], [[]] * 2, "a" in ["a"], "x".join("abc"))
+--- prints
+['A', 'B', 'a', 'b'] ['A', 'b'] [1, 2, 3] ['a'] <class 'str'> c abcabc [0, 0, 0] [[], []] True axbxc
+### with multiple
+class M:
+    def __init__(self, n): self.n = n
+    def __enter__(self): print("e", self.n); return self.n
+    def __exit__(self, *a): print("x", self.n)
+with M(1) as a, M(2) as b:
+    print(a, b)
+def f():
+    with M(3):
+        return "r"
+print(f())
+--- prints
+e 1
+e 2
+1 2
+x 2
+x 1
+e 3
+x 3
+r
+### uncaught custom
+class Oops(Exception):
+    pass
+def go():
+    # comment
+    raise Oops("it broke")
+go()
+--- prints
+
+!line 5 Oops: it broke
+### uncaught in class method
+class A:
+    def run(self):
+        return self.items[3]
+    items = [1]
+
+print("x")
+A().run()
+--- prints
+x
+!line 3 IndexError: list index out of range
+### uncaught assert
+v = 3
+assert v == 4, "v is %s" % v
+--- prints
+
+!line 2 AssertionError: v is 3
+### uncaught attr
+import re
+m = re.search("a", "b")
+print(m.group(1))
+--- prints
+
+!line 3 AttributeError: 'NoneType' object has no attribute 'group'
+### complex cond
+a, b = 3, None
+if a and not b or a > 5 and b: print("y")
+elif b is None: print("z")
+print(a if a else b, (lambda: 5)(), [i for i in range(20) if i % 2 if i % 3], [[j for j in range(i)] for i in range(3)])
+--- prints
+y
+3 5 [1, 5, 7, 11, 13, 17, 19] [[], [0], [0, 1]]
+### semicolons and one line
+a = 1; b = 2
+if a: print(a); print(b)
+for i in range(2): print(i); print("-")
+class E(Exception): pass
+def f(): return 1
+print(f())
+--- prints
+1
+2
+0
+-
+1
+-
+1
+### annotated2
+def f(x: int, y: "str" = "a") -> str:
+    z: int = 3
+    return f"{x}{y}{z}"
+print(f(1))
+--- prints
+1a3
+### type hints cont
+x: int
+x = 3
+total: float = 1.5
+print(x, total)
+--- prints
+3 1.5
+### dict order and del
+d = {"b": 1, "a": 2}
+del d["b"]; d["b"] = 3
+print(d, sorted(d), sorted(d.items(), key=lambda kv: kv[1], reverse=True), list(d.values()), "b" in d.keys(), 3 in d.values(), ("a", 2) in d.items(), len(d.items()))
+--- prints
+{'a': 2, 'b': 3} ['a', 'b'] [('b', 3), ('a', 2)] [2, 3] True True True 2
+### ints of big floats
+print(int(1e15), 1e15, 1e16, 1.0e-7, 100000000000000000000.0, 0.1, 1.10, 3.0, -1.5e-10, 1e400, int("9" * 30))
+--- prints
+1000000000000000 1000000000000000.0 1e+16 1e-07 1e+20 0.1 1.1 3.0 -1.5e-10 inf 999999999999999999999999999999
+### math checks before shortcuts
+import math
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e)
+inf, nan = math.inf, math.nan
+t(lambda: math.isclose(1, 1, rel_tol=-1))
+t(lambda: math.isclose(1, 1, abs_tol=-1))
+t(lambda: math.isclose(1, 2, rel_tol=-0.5, abs_tol=-1))
+t(lambda: math.isclose(inf, inf, rel_tol=-1))
+t(lambda: math.isclose(nan, 1, abs_tol=-1))
+t(lambda: math.isclose(1, 1, rel_tol=nan))
+t(lambda: math.isclose(1, 1.5, rel_tol=nan, abs_tol=1))
+t(lambda: math.isclose(1, 1, rel_tol="a"))
+t(lambda: math.isclose(1, 1, rel_tol=None))
+t(lambda: math.isclose("a", 1))
+t(lambda: math.isclose(1, "a", rel_tol=-1))
+t(lambda: math.isclose(1, 1, rel_tol=-0.0))
+t(lambda: math.isclose(inf, inf))
+t(lambda: math.isclose(inf, -inf, rel_tol=5))
+t(lambda: math.isclose(1, 2, rel_tol=0.5))
+t(lambda: math.isclose(1, inf, abs_tol=inf))
+kind(lambda: math.isclose(1, 1, 0.1))
+t(lambda: math.isclose(True, 1.0))
+--- prints
+ValueError tolerances must be non-negative
+ValueError tolerances must be non-negative
+ValueError tolerances must be non-negative
+ValueError tolerances must be non-negative
+ValueError tolerances must be non-negative
+True
+True
+TypeError must be real number, not str
+TypeError must be real number, not NoneType
+TypeError must be real number, not str
+TypeError must be real number, not str
+True
+True
+False
+True
+False
+TypeError
+True
+### math two arguments
+import math
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+inf, nan = math.inf, math.nan
+V = [0.0, -0.0, 1.0, -1.0, 2.5, -3.0, inf, -inf, nan]
+for x in V:
+    for y in V:
+        t(lambda: math.fmod(x, y))
+        t(lambda: math.pow(x, y))
+        t(lambda: math.copysign(x, y))
+        t(lambda: math.hypot(x, y))
+--- prints
+ValueError math domain error
+1.0
+0.0
+0.0
+ValueError math domain error
+1.0
+-0.0
+0.0
+0.0
+0.0
+0.0
+1.0
+0.0
+ValueError math domain error
+-0.0
+1.0
+0.0
+0.0
+0.0
+2.5
+0.0
+ValueError math domain error
+-0.0
+3.0
+0.0
+0.0
+0.0
+inf
+0.0
+inf
+-0.0
+inf
+nan
+nan
+0.0
+nan
+ValueError math domain error
+1.0
+0.0
+0.0
+ValueError math domain error
+1.0
+-0.0
+0.0
+-0.0
+-0.0
+0.0
+1.0
+-0.0
+ValueError math domain error
+-0.0
+1.0
+-0.0
+0.0
+0.0
+2.5
+-0.0
+ValueError math domain error
+-0.0
+3.0
+-0.0
+0.0
+0.0
+inf
+-0.0
+inf
+-0.0
+inf
+nan
+nan
+0.0
+nan
+ValueError math domain error
+1.0
+1.0
+1.0
+ValueError math domain error
+1.0
+-1.0
+1.0
+0.0
+1.0
+1.0
+1.4142135623730951
+0.0
+1.0
+-1.0
+1.4142135623730951
+1.0
+1.0
+1.0
+2.692582403567252
+1.0
+1.0
+-1.0
+3.1622776601683795
+1.0
+1.0
+1.0
+inf
+1.0
+1.0
+-1.0
+inf
+nan
+1.0
+1.0
+nan
+ValueError math domain error
+1.0
+1.0
+1.0
+ValueError math domain error
+1.0
+-1.0
+1.0
+-0.0
+-1.0
+1.0
+1.4142135623730951
+-0.0
+-1.0
+-1.0
+1.4142135623730951
+-1.0
+ValueError math domain error
+1.0
+2.692582403567252
+-1.0
+-1.0
+-1.0
+3.1622776601683795
+-1.0
+1.0
+1.0
+inf
+-1.0
+1.0
+-1.0
+inf
+nan
+nan
+1.0
+nan
+ValueError math domain error
+1.0
+2.5
+2.5
+ValueError math domain error
+1.0
+-2.5
+2.5
+0.5
+2.5
+2.5
+2.692582403567252
+0.5
+0.4
+-2.5
+2.692582403567252
+0.0
+9.882117688026186
+2.5
+3.5355339059327378
+2.5
+0.064
+-2.5
+3.905124837953327
+2.5
+inf
+2.5
+inf
+2.5
+0.0
+-2.5
+inf
+nan
+nan
+2.5
+nan
+ValueError math domain error
+1.0
+3.0
+3.0
+ValueError math domain error
+1.0
+-3.0
+3.0
+-0.0
+-3.0
+3.0
+3.1622776601683795
+-0.0
+-0.3333333333333333
+-3.0
+3.1622776601683795
+-0.5
+ValueError math domain error
+3.0
+3.905124837953327
+-0.0
+-0.037037037037037035
+-3.0
+4.242640687119285
+-3.0
+inf
+3.0
+inf
+-3.0
+0.0
+-3.0
+inf
+nan
+nan
+3.0
+nan
+ValueError math domain error
+1.0
+inf
+inf
+ValueError math domain error
+1.0
+-inf
+inf
+ValueError math domain error
+inf
+inf
+inf
+ValueError math domain error
+0.0
+-inf
+inf
+ValueError math domain error
+inf
+inf
+inf
+ValueError math domain error
+0.0
+-inf
+inf
+ValueError math domain error
+inf
+inf
+inf
+ValueError math domain error
+0.0
+-inf
+inf
+nan
+nan
+inf
+inf
+ValueError math domain error
+1.0
+inf
+inf
+ValueError math domain error
+1.0
+-inf
+inf
+ValueError math domain error
+-inf
+inf
+inf
+ValueError math domain error
+-0.0
+-inf
+inf
+ValueError math domain error
+inf
+inf
+inf
+ValueError math domain error
+-0.0
+-inf
+inf
+ValueError math domain error
+inf
+inf
+inf
+ValueError math domain error
+0.0
+-inf
+inf
+nan
+nan
+inf
+inf
+nan
+1.0
+nan
+nan
+nan
+1.0
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+nan
+inf
+nan
+nan
+nan
+inf
+nan
+nan
+nan
+nan
+### math wrong types
+import math
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+for f in (math.fmod, math.pow, math.atan2, math.copysign, math.log, math.hypot):
+    t(lambda: f("a", 1))
+    t(lambda: f(1, "a"))
+    t(lambda: f("a", None))
+    t(lambda: f(0, "a"))
+    t(lambda: f(-1, "a"))
+for f in (math.sqrt, math.exp, math.log2, math.log10, math.log, math.floor, math.ceil, math.trunc, math.fabs, math.modf, math.degrees, math.isnan, math.isfinite, math.isinf, math.factorial, math.isqrt, math.sin):
+    t(lambda: f("a"))
+    t(lambda: f(None))
+    t(lambda: f([1]))
+    t(lambda: f(True))
+--- prints
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+ValueError
+ValueError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+1.0
+TypeError
+TypeError
+TypeError
+2.718281828459045
+TypeError
+TypeError
+TypeError
+0.0
+TypeError
+TypeError
+TypeError
+0.0
+TypeError
+TypeError
+TypeError
+0.0
+TypeError
+TypeError
+TypeError
+1
+TypeError
+TypeError
+TypeError
+1
+TypeError
+TypeError
+TypeError
+1
+TypeError
+TypeError
+TypeError
+1.0
+TypeError
+TypeError
+TypeError
+(0.0, 1.0)
+TypeError
+TypeError
+TypeError
+57.29577951308232
+TypeError
+TypeError
+TypeError
+False
+TypeError
+TypeError
+TypeError
+True
+TypeError
+TypeError
+TypeError
+False
+TypeError
+TypeError
+TypeError
+1
+TypeError
+TypeError
+TypeError
+1
+TypeError
+TypeError
+TypeError
+0.8414709848078965
+### math integers
+import math
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+t(lambda: math.gcd())
+t(lambda: math.lcm())
+t(lambda: math.gcd(-6))
+t(lambda: math.lcm(-6))
+t(lambda: math.gcd(0, 0))
+t(lambda: math.lcm(0, 5))
+t(lambda: math.lcm(0, "a"))
+t(lambda: math.lcm(0, 1.5))
+t(lambda: math.gcd(1, 1.5))
+t(lambda: math.gcd(1, "a"))
+t(lambda: math.gcd("a"))
+t(lambda: math.lcm("a"))
+t(lambda: math.lcm(1.0))
+t(lambda: math.gcd(True, 4))
+t(lambda: math.factorial(-1))
+t(lambda: math.factorial(5.0))
+t(lambda: math.factorial(-1.5))
+t(lambda: math.factorial(True))
+t(lambda: math.isqrt(-1))
+t(lambda: math.isqrt(4.0))
+t(lambda: math.prod([]))
+t(lambda: math.prod([], start="a"))
+t(lambda: math.prod([2, 3], start=2))
+t(lambda: math.prod(5))
+t(lambda: math.prod(["a", 2]))
+t(lambda: math.prod(["a", "b"]))
+t(lambda: math.prod([0, "a"]))
+kind(lambda: math.prod([1, 2], 3))
+--- prints
+0
+1
+6
+6
+0
+0
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+1
+ValueError factorial() not defined for negative values
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+1
+ValueError isqrt() argument must be nonnegative
+TypeError 'float' object cannot be interpreted as an integer
+1
+'a'
+12
+TypeError 'int' object is not iterable
+'aa'
+TypeError can't multiply sequence by non-int of type 'str'
+''
+TypeError
+### math ends
+import math
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+inf, nan = math.inf, math.nan
+for f in (math.sqrt, math.exp, math.log2, math.log10, math.log, math.log1p, math.expm1, math.sin, math.cos, math.tan, math.asin, math.acos, math.atan, math.sinh, math.cosh, math.tanh, math.floor, math.ceil, math.trunc, math.modf, math.fabs, math.degrees, math.radians):
+    for x in (0.0, -0.0, -1.0, 2.0, 1000.0, inf, -inf, nan):
+        if f in (math.sin, math.cos, math.tan, math.sinh, math.cosh, math.tanh, math.log1p, math.expm1, math.atan, math.exp, math.degrees, math.radians) and x in (-1.0, 2.0, 1000.0):
+            try: f(x); print("a number")
+            except Exception as e: print(type(e).__name__, e)
+            continue
+        t(lambda: f(x))
+t(lambda: math.log(0))
+t(lambda: math.log(10, 1))
+t(lambda: math.log(10, 0))
+t(lambda: math.log(0, 1))
+t(lambda: math.log(-1, 0))
+t(lambda: math.hypot())
+t(lambda: math.hypot(nan, inf))
+t(lambda: math.hypot("a", inf))
+--- prints
+0.0
+-0.0
+ValueError math domain error
+1.4142135623730951
+31.622776601683793
+inf
+ValueError math domain error
+nan
+1.0
+1.0
+a number
+a number
+OverflowError math range error
+inf
+0.0
+nan
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+1.0
+9.965784284662087
+inf
+ValueError math domain error
+nan
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+0.3010299956639812
+3.0
+inf
+ValueError math domain error
+nan
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+0.6931471805599453
+6.907755278982137
+inf
+ValueError math domain error
+nan
+0.0
+-0.0
+ValueError math domain error
+a number
+a number
+inf
+ValueError math domain error
+nan
+0.0
+-0.0
+a number
+a number
+OverflowError math range error
+inf
+-1.0
+nan
+0.0
+-0.0
+a number
+a number
+a number
+ValueError math domain error
+ValueError math domain error
+nan
+1.0
+1.0
+a number
+a number
+a number
+ValueError math domain error
+ValueError math domain error
+nan
+0.0
+-0.0
+a number
+a number
+a number
+ValueError math domain error
+ValueError math domain error
+nan
+0.0
+-0.0
+-1.5707963267948966
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+nan
+1.5707963267948966
+1.5707963267948966
+3.141592653589793
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+nan
+0.0
+-0.0
+a number
+a number
+a number
+1.5707963267948966
+-1.5707963267948966
+nan
+0.0
+-0.0
+a number
+a number
+OverflowError math range error
+inf
+-inf
+nan
+1.0
+1.0
+a number
+a number
+OverflowError math range error
+inf
+inf
+nan
+0.0
+-0.0
+a number
+a number
+a number
+1.0
+-1.0
+nan
+0
+0
+-1
+2
+1000
+OverflowError cannot convert float infinity to integer
+OverflowError cannot convert float infinity to integer
+ValueError cannot convert float NaN to integer
+0
+0
+-1
+2
+1000
+OverflowError cannot convert float infinity to integer
+OverflowError cannot convert float infinity to integer
+ValueError cannot convert float NaN to integer
+0
+0
+-1
+2
+1000
+OverflowError cannot convert float infinity to integer
+OverflowError cannot convert float infinity to integer
+ValueError cannot convert float NaN to integer
+(0.0, 0.0)
+(-0.0, -0.0)
+(-0.0, -1.0)
+(0.0, 2.0)
+(0.0, 1000.0)
+(0.0, inf)
+(-0.0, -inf)
+(nan, nan)
+0.0
+0.0
+1.0
+2.0
+1000.0
+inf
+inf
+nan
+0.0
+-0.0
+a number
+a number
+a number
+inf
+-inf
+nan
+0.0
+-0.0
+a number
+a number
+a number
+inf
+-inf
+nan
+ValueError math domain error
+ZeroDivisionError float division by zero
+ValueError math domain error
+ValueError math domain error
+ValueError math domain error
+0.0
+inf
+TypeError must be real number, not str
+### time checks
+import time
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+t(lambda: time.sleep(-1))
+t(lambda: time.sleep("a"))
+t(lambda: time.sleep(None))
+t(lambda: time.sleep(float("nan")))
+t(lambda: time.sleep(0))
+t(lambda: time.sleep(-0.0))
+t(lambda: time.sleep(float("-inf")))
+t(lambda: time.sleep(float("inf")))
+t(lambda: time.strftime(5))
+t(lambda: time.strftime("%Y", 5))
+kind(lambda: time.strftime("%Y", (2026, 1)))
+t(lambda: time.strftime("", 5))
+kind(lambda: time.strftime("x", (2026, 13, 1, 0, 0, 0, 0, 1, 0)))
+kind(lambda: time.strptime("a", 5))
+kind(lambda: time.strptime(5, "a"))
+t(lambda: time.strptime("", ""))
+t(lambda: time.mktime(5))
+kind(lambda: time.mktime((2026, 1)))
+t(lambda: time.localtime("a"))
+t(lambda: time.localtime(float("nan")))
+t(lambda: time.localtime(float("inf")))
+t(lambda: time.gmtime("a"))
+t(lambda: time.ctime("a"))
+t(lambda: time.asctime(5))
+kind(lambda: time.asctime((2026, 1)))
+--- prints
+ValueError sleep length must be non-negative
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'NoneType' object cannot be interpreted as an integer
+ValueError Invalid value NaN (not a number)
+None
+None
+OverflowError timestamp out of range for platform time_t
+OverflowError timestamp out of range for platform time_t
+TypeError strftime() argument 1 must be str, not int
+TypeError Tuple or struct_time argument required
+TypeError
+TypeError Tuple or struct_time argument required
+ValueError
+TypeError
+TypeError
+time.struct_time(tm_year=1900, tm_mon=1, tm_mday=1, tm_hour=0, tm_min=0, tm_sec=0, tm_wday=0, tm_yday=1, tm_isdst=-1)
+TypeError Tuple or struct_time argument required
+TypeError
+TypeError 'str' object cannot be interpreted as an integer
+ValueError Invalid value NaN (not a number)
+OverflowError timestamp out of range for platform time_t
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+TypeError Tuple or struct_time argument required
+TypeError
+### date checks
+from datetime import date, datetime, timedelta
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+t(lambda: date(2026, 13, 1))
+t(lambda: date(2026, 2, 30))
+t(lambda: date(0, 13, 1))
+t(lambda: date(10000, 1, 1))
+t(lambda: date("a", 1, 1))
+t(lambda: date(2026, 1.0, 1))
+kind(lambda: date(2026, 1))
+t(lambda: date(2026, None, 1))
+t(lambda: datetime(2026, 1, 1, 24))
+t(lambda: datetime(2026, 1, 1, 0, 60))
+t(lambda: datetime(2026, 1, 1, 0, 0, 60))
+t(lambda: datetime(2026, 1, 1, 0, 0, 0, 1000000))
+t(lambda: datetime(2026, 1, 32, 25))
+t(lambda: datetime(2026, 1, 1, -1))
+t(lambda: datetime(2026, 1, 1).replace(month=13))
+t(lambda: datetime(2026, 1, 31).replace(month=2))
+t(lambda: date(2026, 1, 31).replace(day=0))
+t(lambda: date(2026, 1, 31).replace(day="a"))
+kind(lambda: date(2026, 1, 31).replace(hour=1))
+t(lambda: datetime.fromtimestamp("a"))
+t(lambda: datetime.fromtimestamp(float("nan")))
+t(lambda: datetime.strptime("2026", 5))
+t(lambda: datetime.strptime(5, "%Y"))
+t(lambda: datetime(2026, 1, 1).strftime(5))
+t(lambda: date(2026, 1, 1).strftime(""))
+t(lambda: datetime(2026, 1, 1).isoformat("ab"))
+t(lambda: datetime(2026, 1, 1).isoformat(5))
+t(lambda: datetime(2026, 1, 1).isoformat(" ", "nope"))
+t(lambda: datetime(2026, 1, 1).isoformat(timespec="minutes"))
+t(lambda: date(9999, 12, 31) + timedelta(1))
+t(lambda: date(1, 1, 1) - timedelta(1))
+kind(lambda: date(2026, 1, 1) + 1)
+kind(lambda: date(2026, 1, 1) < datetime(2026, 1, 1))
+t(lambda: date(2026, 1, 1) == datetime(2026, 1, 1))
+kind(lambda: date(2026, 1, 1) - 5)
+--- prints
+ValueError month must be in 1..12
+ValueError day is out of range for month
+ValueError year 0 is out of range
+ValueError year 10000 is out of range
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'float' object cannot be interpreted as an integer
+TypeError
+TypeError 'NoneType' object cannot be interpreted as an integer
+ValueError hour must be in 0..23
+ValueError minute must be in 0..59
+ValueError second must be in 0..59
+ValueError microsecond must be in 0..999999
+ValueError day is out of range for month
+ValueError hour must be in 0..23
+ValueError month must be in 1..12
+ValueError day is out of range for month
+ValueError day is out of range for month
+TypeError 'str' object cannot be interpreted as an integer
+TypeError
+TypeError 'str' object cannot be interpreted as an integer
+ValueError Invalid value NaN (not a number)
+TypeError strptime() argument 2 must be str, not int
+TypeError strptime() argument 1 must be str, not int
+TypeError strftime() argument 1 must be str, not int
+''
+TypeError isoformat() argument 1 must be a unicode character, not str
+TypeError isoformat() argument 1 must be a unicode character, not int
+ValueError Unknown timespec value
+'2026-01-01T00:00'
+OverflowError date value out of range
+OverflowError date value out of range
+TypeError
+TypeError
+False
+TypeError
+### timedelta checks
+from datetime import timedelta, date
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+nan, inf = float("nan"), float("inf")
+t(lambda: timedelta("a"))
+t(lambda: timedelta(days=None))
+t(lambda: timedelta(nan))
+t(lambda: timedelta(inf))
+t(lambda: timedelta(1000000000))
+t(lambda: timedelta(-1000000000))
+t(lambda: timedelta(1) / 0)
+t(lambda: timedelta(0) / 0)
+t(lambda: timedelta(1) // 0)
+kind(lambda: timedelta(1) % timedelta(0))
+t(lambda: timedelta(1) / timedelta(0))
+t(lambda: timedelta(1) // timedelta(0))
+t(lambda: divmod(timedelta(1), timedelta(0)))
+kind(lambda: timedelta(1) * "a")
+kind(lambda: timedelta(0) * "a")
+t(lambda: timedelta(1) * nan)
+t(lambda: timedelta(0) * nan)
+t(lambda: timedelta(0) * inf)
+t(lambda: timedelta(1) / nan)
+t(lambda: timedelta(1) / inf)
+kind(lambda: timedelta(1) // 1.5)
+kind(lambda: timedelta(1) + 1)
+kind(lambda: timedelta(1) < 1)
+t(lambda: timedelta(1) == 1)
+kind(lambda: sum([timedelta(1)]))
+t(lambda: sum([timedelta(1)], timedelta()))
+t(lambda: timedelta(1, 2, 3, 4, 5, 6, 7))
+kind(lambda: timedelta(1, 2, 3, 4, 5, 6, 7, 8))
+--- prints
+TypeError unsupported type for timedelta days component: str
+TypeError unsupported type for timedelta days component: NoneType
+ValueError cannot convert float NaN to integer
+OverflowError cannot convert float infinity to integer
+OverflowError days=1000000000; must have magnitude <= 999999999
+OverflowError days=-1000000000; must have magnitude <= 999999999
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError
+ZeroDivisionError division by zero
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError integer division or modulo by zero
+TypeError
+TypeError
+ValueError cannot convert NaN to integer ratio
+ValueError cannot convert NaN to integer ratio
+OverflowError cannot convert Infinity to integer ratio
+ValueError cannot convert NaN to integer ratio
+OverflowError cannot convert Infinity to integer ratio
+TypeError
+TypeError
+TypeError
+False
+TypeError
+datetime.timedelta(days=1)
+datetime.timedelta(days=50, seconds=21902, microseconds=4003)
+TypeError
+### json checks
+import json
+def kind(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__)
+def t(f):
+    try: print(repr(f()))
+    except Exception as e: print(type(e).__name__, e)
+nan, inf = float("nan"), float("inf")
+t(lambda: json.dumps({nan: 1}))
+t(lambda: json.dumps({(1, 2): 1}))
+t(lambda: json.dumps({"a": {1}}))
+t(lambda: json.dumps({1: 2, "a": 1}, sort_keys=True))
+t(lambda: json.dumps({(1, 2): 1, "a": 2}, sort_keys=True))
+t(lambda: json.dumps({None: 1, True: 2, 1.5: 3, 2: 4}))
+t(lambda: json.dumps([], indent=2))
+t(lambda: json.dumps({}, indent=2))
+t(lambda: json.dumps([1], indent=0))
+t(lambda: json.dumps([1], indent=-1))
+t(lambda: json.dumps([1], indent="ab"))
+t(lambda: json.dumps([1, 2], separators=(",", ":")))
+kind(lambda: json.dumps(print))
+t(lambda: json.dumps([], separators=(",",)))
+t(lambda: json.dumps([1, 2], separators=5))
+t(lambda: json.dumps(5, separators=5))
+t(lambda: json.dumps(5, default=5))
+t(lambda: json.dumps({1}, default=5))
+t(lambda: json.dumps({1}, default=lambda x: list(x)))
+t(lambda: json.dumps("a", sort_keys=True, ensure_ascii=False))
+a = []
+a.append(a)
+t(lambda: json.dumps(a))
+b = {}
+b["b"] = b
+t(lambda: json.dumps(b))
+t(lambda: json.loads(""))
+t(lambda: json.loads("  "))
+t(lambda: json.loads(5))
+t(lambda: json.loads(None))
+t(lambda: json.loads([]))
+t(lambda: json.loads("[1,]"))
+t(lambda: json.loads("{\"a\":1,}"))
+t(lambda: json.loads("{a:1}"))
+t(lambda: json.loads("1 2"))
+t(lambda: json.loads("01"))
+t(lambda: json.loads("NaN"))
+t(lambda: json.loads("-Infinity"))
+t(lambda: json.loads("\"a\nb\""))
+t(lambda: json.loads("\"\\x\""))
+t(lambda: json.loads("\"abc"))
+t(lambda: json.loads("\ufeff1"))
+t(lambda: json.loads("tru"))
+t(lambda: json.loads("[1 2]"))
+t(lambda: json.loads("{\"a\" 1}"))
+t(lambda: json.loads("{1: 1}"))
+--- prints
+'{"NaN": 1}'
+TypeError keys must be str, int, float, bool or None, not tuple
+TypeError Object of type set is not JSON serializable
+TypeError '<' not supported between instances of 'str' and 'int'
+TypeError '<' not supported between instances of 'str' and 'tuple'
+'{"null": 1, "true": 2, "1.5": 3, "2": 4}'
+'[]'
+'{}'
+'[\n1\n]'
+'[\n1\n]'
+'[\nab1\n]'
+'[1,2]'
+TypeError
+ValueError not enough values to unpack (expected 2, got 1)
+TypeError cannot unpack non-iterable int object
+TypeError cannot unpack non-iterable int object
+'5'
+TypeError 'int' object is not callable
+'[1]'
+'"a"'
+ValueError Circular reference detected
+ValueError Circular reference detected
+JSONDecodeError Expecting value: line 1 column 1 (char 0)
+JSONDecodeError Expecting value: line 1 column 3 (char 2)
+TypeError the JSON object must be str, bytes or bytearray, not int
+TypeError the JSON object must be str, bytes or bytearray, not NoneType
+TypeError the JSON object must be str, bytes or bytearray, not list
+JSONDecodeError Expecting value: line 1 column 4 (char 3)
+JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 8 (char 7)
+JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+JSONDecodeError Extra data: line 1 column 3 (char 2)
+JSONDecodeError Extra data: line 1 column 2 (char 1)
+nan
+-inf
+JSONDecodeError Invalid control character at: line 1 column 3 (char 2)
+JSONDecodeError Invalid \escape: line 1 column 2 (char 1)
+JSONDecodeError Unterminated string starting at: line 1 column 1 (char 0)
+JSONDecodeError Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)
+JSONDecodeError Expecting value: line 1 column 1 (char 0)
+JSONDecodeError Expecting ',' delimiter: line 1 column 4 (char 3)
+JSONDecodeError Expecting ':' delimiter: line 1 column 6 (char 5)
+JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+### timedelta parts
+from datetime import timedelta, date, datetime
+print(repr(timedelta(days=0.1)), repr(timedelta(seconds=1234567.1234565)), repr(timedelta(microseconds=0.5)), repr(timedelta(microseconds=1.5)))
+print(repr(timedelta(microseconds=2.5)), repr(timedelta(microseconds=-0.5)), repr(timedelta(milliseconds=0.0005, microseconds=0.5)))
+print(repr(timedelta(weeks=1.5, days=-0.3, hours=1e-7)), repr(timedelta(1) * 1.5), repr(0.1 * timedelta(1)), repr(timedelta(1) / 3.7))
+print(repr(timedelta(1) / -7), timedelta(microseconds=5) / 2, timedelta(microseconds=5) * 0.5, timedelta(microseconds=-5) * 0.5)
+print(repr(timedelta(days=100000.5, seconds=0.1)), timedelta(minutes=1.1), timedelta(hours=1/3))
+--- prints
+datetime.timedelta(seconds=8640) datetime.timedelta(days=14, seconds=24967, microseconds=123457) datetime.timedelta(0) datetime.timedelta(microseconds=2)
+datetime.timedelta(microseconds=2) datetime.timedelta(0) datetime.timedelta(microseconds=1)
+datetime.timedelta(days=10, seconds=17280, microseconds=360) datetime.timedelta(days=1, seconds=43200) datetime.timedelta(seconds=8640) datetime.timedelta(seconds=23351, microseconds=351351)
+datetime.timedelta(days=-1, seconds=74057, microseconds=142857) 0:00:00.000002 0:00:00.000002 -1 day, 23:59:59.999998
+datetime.timedelta(days=100000, seconds=43200, microseconds=100000) 0:01:06 0:20:00
+### hypot
+import math
+for a in (0.1, 1, 1.5, 3, 1e-5, 12345.678, 1e200, 1e-200, 5e-324, 7):
+    for b in (0.1, 2, 2.5, 4, 1e5, 0.3, 1e200, 1e-200, 5e-324, 0):
+        print(math.hypot(a, b), math.hypot(a, b, a), math.hypot(-a))
+print(math.hypot(1e308, 1e308) , math.hypot(1.7e308, 1.7e308))
+--- prints
+0.1414213562373095 0.17320508075688773 0.1
+2.0024984394500787 2.004993765576342 0.1
+2.5019992006393608 2.5039968051097827 0.1
+4.001249804748511 4.0024992192379 0.1
+100000.00000005 100000.0000001 0.1
+0.31622776601683794 0.33166247903553997 0.1
+1e+200 1e+200 0.1
+0.1 0.1414213562373095 0.1
+0.1 0.1414213562373095 0.1
+0.1 0.1414213562373095 0.1
+1.004987562112089 1.4177446878757824 1.0
+2.23606797749979 2.449489742783178 1.0
+2.692582403567252 2.8722813232690143 1.0
+4.123105625617661 4.242640687119285 1.0
+100000.000005 100000.00001 1.0
+1.044030650891055 1.445683229480096 1.0
+1e+200 1e+200 1.0
+1.0 1.4142135623730951 1.0
+1.0 1.4142135623730951 1.0
+1.0 1.4142135623730951 1.0
+1.503329637837291 2.12367605815953 1.5
+2.5 2.9154759474226504 1.5
+2.9154759474226504 3.278719262151 1.5
+4.272001872658765 4.527692569068709 1.5
+100000.00001125 100000.0000225 1.5
+1.5297058540778354 2.142428528562855 1.5
+1e+200 1e+200 1.5
+1.5 2.1213203435596424 1.5
+1.5 2.1213203435596424 1.5
+1.5 2.1213203435596424 1.5
+3.0016662039607267 4.243819034784589 3.0
+3.605551275463989 4.69041575982343 3.0
+3.905124837953327 4.924428900898052 3.0
+5.0 5.830951894845301 3.0
+100000.000045 100000.00009 3.0
+3.014962686336267 4.253234063627348 3.0
+1e+200 1e+200 3.0
+3.0 4.242640687119285 3.0
+3.0 4.242640687119285 3.0
+3.0 4.242640687119285 3.0
+0.1000000005 0.100000001 1e-05
+2.000000000025 2.00000000005 1e-05
+2.50000000002 2.50000000004 1e-05
+4.0000000000125 4.000000000025 1e-05
+100000.0 100000.0 1e-05
+0.30000000016666667 0.3000000003333333 1e-05
+1e+200 1e+200 1e-05
+1e-05 1.4142135623730951e-05 1e-05
+1e-05 1.4142135623730951e-05 1e-05
+1e-05 1.4142135623730951e-05 1e-05
+12345.678000405 17459.425264577527 12345.678
+12345.678162000013 17459.425378842454 12345.678
+12345.678253125017 17459.425443277563 12345.678
+12345.678648000036 17459.425722496373 12345.678
+100759.19692653214 101512.7161027591 12345.678
+12345.678003645 17459.42526686855 12345.678
+1e+200 1e+200 12345.678
+12345.678 17459.42526429115 12345.678
+12345.678 17459.42526429115 12345.678
+12345.678 17459.42526429115 12345.678
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1.414213562373095e+200 1.7320508075688773e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+1e+200 1.414213562373095e+200 1e+200
+0.1 0.1 1e-200
+2.0 2.0 1e-200
+2.5 2.5 1e-200
+4.0 4.0 1e-200
+100000.0 100000.0 1e-200
+0.3 0.3 1e-200
+1e+200 1e+200 1e-200
+1.414213562373095e-200 1.7320508075688772e-200 1e-200
+1e-200 1.414213562373095e-200 1e-200
+1e-200 1.414213562373095e-200 1e-200
+0.1 0.1 5e-324
+2.0 2.0 5e-324
+2.5 2.5 5e-324
+4.0 4.0 5e-324
+100000.0 100000.0 5e-324
+0.3 0.3 5e-324
+1e+200 1e+200 5e-324
+1e-200 1e-200 5e-324
+5e-324 1e-323 5e-324
+5e-324 5e-324 5e-324
+7.000714249274855 9.9 7.0
+7.280109889280518 10.099504938362077 7.0
+7.433034373659253 10.21028892833107 7.0
+8.06225774829855 10.677078252031311 7.0
+100000.000245 100000.00049 7.0
+7.006425622241344 9.904039579888602 7.0
+1e+200 1e+200 7.0
+7.0 9.899494936611665 7.0
+7.0 9.899494936611665 7.0
+7.0 9.899494936611665 7.0
+1.4142135623730951e+308 inf
+### backslash before a brace and digits that are not decimal
+x = 7
+print(rf'\{x}', rf'\{{', f'a\\{x}', rf"\d{x}\}}", rf'{x}\{x:>3}')
+print([c.isdigit() for c in "\u2460\u1369\u00bd\u00b25\u2488"], [c.isdecimal() for c in "\u2460\u0665"])
+--- prints
+\7 \{ a\7 \d7\} 7\  7
+[True, True, False, True, True, True] [False, True]

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:zestssh/features/scripting/crt_layer.dart';
+import 'package:zestssh/features/scripting/host_scope.dart' show ScopedHostDirectory;
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_approvals.dart';
 import 'package:zestssh/features/scripting/script_file_grant.dart';
@@ -100,19 +101,6 @@ class RecordingCrtDialogHandler implements CrtDialogHandler {
   void cancelPending() {}
 }
 
-/// Special key byte mappings for `crt.Screen.SendSpecial(...)`.
-const Map<String, String> _kSpecialKeys = {
-  'TN_BREAK': '\x03',
-  'SSH_BREAK': '\x03',
-  'MENU_CLEAR_SCREEN': '\x0c',
-  'VT_CURSOR_UP': '\x1b[A',
-  'VT_CURSOR_DOWN': '\x1b[B',
-  'VT_CURSOR_RIGHT': '\x1b[C',
-  'VT_CURSOR_LEFT': '\x1b[D',
-  'VT_HOME': '\x1b[H',
-  'VT_END': '\x1b[F',
-};
-
 /// A [ScriptHost] that serves BOTH standard `zest.*` calls (delegated to [inner]) AND
 /// SecureCRT `crt.*` + JScript `fso.*` calls, with shared [ScriptFileGrant] security,
 /// [ScriptApprovals] plan & per-command gates, password-prompt redaction, continuous logging,
@@ -133,9 +121,14 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
     this.scriptFullName = '',
     this.version = '6.0.0 (ZestSSH)',
     this.byAiApp = false,
-  }) {
+    this.attachedScreen,
+    this.attachedAllowed,
+    ScriptSessionSlots? slots,
+  }) : _slots = slots ?? ScriptSessionSlots() {
     if (attachedShell != null) {
-      final text = ScriptSessionText(host: attachedHost, secrets: _redactedSecrets);
+      final text = _newText(attachedHost);
+      final seen = attachedScreen?.call();
+      if (seen != null) text.seedScreen(seen);
       text.attach(attachedShell!);
       _sessions['tab1'] = _CrtSessionState(
         id: 'tab1',
@@ -167,8 +160,28 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
   final String version;
   final bool byAiApp;
 
+  /// What the terminal of the attached session shows: its text and cursor when the run starts, and its
+  /// size whenever the script reads the screen.
+  final ScriptScreen Function()? attachedScreen;
+
+  /// Whether the run may still use the attached session's host (the script's scope, read at every call).
+  /// None: it may.
+  final Future<bool> Function()? attachedAllowed;
+
+  /// The places of the run's sessions, shared with its zest.* sessions.
+  final ScriptSessionSlots _slots;
+
+  ScriptSessionText _newText(ScriptHostInfo? host) =>
+      ScriptSessionText(host: host, secrets: _redactedSecrets, keepReturns: true, withScreen: true);
+
   final _sessions = <String, _CrtSessionState>{};
-  final _redactedSecrets = <String>{};
+
+  /// The passwords the person gave the script, with those its zest.* sessions typed: one set for the run, so that
+  /// none of its sessions, questions or notes shows one the other half of it was given.
+  late final Set<String> _redactedSecrets = switch (inner) {
+    final SshScriptHost zest => zest.typedSecrets,
+    _ => <String>{},
+  };
   final _sleeps = <Completer<void>>{};
   final _stopSignal = Completer<void>();
   var _nextId = 1;
@@ -188,16 +201,7 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
   }
 
   @override
-  String redactText(String text) {
-    if (_redactedSecrets.isEmpty || text.isEmpty) return text;
-    var out = text;
-    for (final secret in _redactedSecrets) {
-      if (secret.isNotEmpty) {
-        out = out.replaceAll(secret, '[redacted]');
-      }
-    }
-    return out;
-  }
+  String redactText(String text) => maskScriptSecrets(text, _redactedSecrets, mask: '[redacted]');
 
   Future<T> _awaitDialog<T>(Future<T> future) {
     if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
@@ -207,44 +211,109 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
     ]);
   }
 
-  Future<void> _checkSendApproval(
-    ScriptCall call,
-    _CrtSessionState st,
-    String text, {
-    required bool runs,
-    ScriptCallNote? note,
-  }) async {
+  /// The session [id] of a call, open and its host still among the hosts the run may use: read again at every
+  /// call, as the zest.* calls have it (SshScriptHost). A host the scope no longer lets in has its session
+  /// closed (one the script did not open is let go of), and the call is refused.
+  Future<_CrtSessionState> _scoped(ScriptCall call, String id, ScriptCallNote? note) async {
+    final st = _requireSession(id);
+    final host = st.host;
+    note
+      ?..hostId = host?.id
+      ..hostName = host?.name;
+    bool allowed;
+    if (st.ownedByScript) {
+      final dir = hosts;
+      allowed = dir is! ScopedHostDirectory || host == null || (await dir.list()).any((h) => h.id == host.id);
+    } else {
+      allowed = await (attachedAllowed?.call() ?? Future.value(true));
+    }
+    if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
+    if (!allowed) {
+      if (identical(_sessions[id], st)) _sessions.remove(id);
+      await (st.ownedByScript ? st.text.close() : st.text.detach());
+      throw ScriptCallError('out_of_scope', '${call.signature}: ${host?.name ?? 'that host'} is not among the hosts this '
+          'script may use.');
+    }
+    if (!identical(_sessions[id], st)) throw const ScriptCallError('unknown_session', 'No active session (closed?).');
+    return st;
+  }
+
+  /// [st] just before something is typed into it: the run going, the session open, its host in scope.
+  Future<void> _stillOpen(ScriptCall call, _CrtSessionState st, ScriptCallNote? note) async {
+    final now = await _scoped(call, st.id, note);
+    if (!identical(now, st) || !st.text.isOpen) {
+      throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
+    }
+  }
+
+  /// Types [text] (each line end in it an Enter) into the session of a send, once it may be: checked, asked
+  /// about and kept in the record as a zest.* send is (SshScriptHost, session.send).
+  Future<void> _send(ScriptCall call, String sessionId, String text, ScriptCallNote? note) async {
     if (byAiApp) {
       final hidden = hiddenCharInScriptSend(text);
-      if (hidden != null) {
-        throw ScriptCallError(
-          'bad_argument',
-          '${call.signature}: $hidden',
+      if (hidden != null) throw ScriptCallError('bad_argument', '${call.signature}: $hidden');
+    }
+    if (note?.recordFull ?? false) {
+      throw ScriptCallError('limit', "${call.signature}: the run's record keeps $kScriptRecordSentKept characters "
+          'of what is typed at most.');
+    }
+    final st = await _scoped(call, sessionId, note);
+    await st.text.inWriteTurn(() async {
+      await _stillOpen(call, st, note);
+      // A password the person gave the script (crt.Dialog.Prompt) is shown and kept as its mask, as the plan
+      // showed it; what is really typed is what is checked.
+      final pending = st.text.pendingLine;
+      final shown = maskScriptTyped(pending, text, _redactedSecrets);
+      if (scriptLineAfter(pending.length, text) == null) {
+        throw ScriptCallError('limit', '${call.signature}: ${scriptLineTooLong(pending.length, text)}');
+      }
+      final gate = approvals;
+      if (gate != null) {
+        final hostName = st.host?.name ?? '';
+        final verdict = await gate.allow(
+          hostId: st.host?.id ?? '',
+          hostName: hostName,
+          hostAddress: st.host?.address ?? '',
+          text: shown.text,
+          checkText: shown.pending + shown.text,
+          exact: (line: pending + text, text: text),
+          runs: false,
+          onScreen: !st.ownedByScript,
+          note: note,
         );
+        if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
+        if (verdict == ScriptAllow.notInPlan) {
+          throw ScriptCallError('not_in_plan', '${call.signature}: the plan you approved sends nothing; nothing was typed.');
+        }
+        if (verdict == ScriptAllow.no) {
+          throw ScriptCallError('refused', '${call.signature}: not allowed on $hostName; nothing was typed.');
+        }
+        // Closed, or its host taken out of the run's hosts, while it was asked about.
+        await _stillOpen(call, st, note);
       }
+      final typed = CommandText.typed(text);
+      if (shown.text != text) {
+        st.text.secretTyped();
+        note?.notKept = ScriptNotKept.looksSecret;
+      } else {
+        st.text.typed(typed, note);
+      }
+      _writeToSession(st, Uint8List.fromList(utf8.encode(typed)));
+      st.text.pendingLine = afterLastEnter(pending + text);
+    });
+  }
+
+  /// Who shows a dialog of the script: refused in a run an AI app started, and where nobody is there.
+  CrtDialogHandler _dialogs(ScriptCall call) {
+    if (byAiApp) {
+      throw ScriptCallError('blocked', '${call.signature}: a run an AI app started shows no dialogs.');
     }
-    final fullLine = '${st.pendingLine}$text';
-    final gate = approvals;
-    if (gate != null) {
-      final hostName = st.host?.name ?? '';
-      final verdict = await gate.allow(
-        hostId: st.host?.id ?? '',
-        hostName: hostName,
-        hostAddress: st.host?.address ?? '',
-        text: text,
-        checkText: fullLine,
-        runs: runs,
-        note: note,
-      );
-      if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
-      if (verdict == ScriptAllow.notInPlan) {
-        throw ScriptCallError('not_in_plan', '${call.signature}: the plan you approved sends nothing; nothing was typed.');
-      }
-      if (verdict == ScriptAllow.no) {
-        throw ScriptCallError('refused', '${call.signature}: not allowed on $hostName; nothing was typed.');
-      }
+    final handler = dialogs;
+    if (handler == null) {
+      throw ScriptCallError('not_supported', '${call.signature}: dialogs are shown only in a run you start from ZestSSH '
+          'yourself.');
     }
-    st.pendingLine = runs ? '' : fullLine.split(RegExp(r'[\r\n]')).last;
+    return handler;
   }
 
   @override
@@ -294,32 +363,25 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         throw const ScriptCallError('__zest_clean_quit', 'Script exited cleanly.');
 
       case 'crt.dialog.messageBox':
-        final handler = dialogs;
-        if (handler == null) {
-          throw const ScriptCallError('not_supported', 'crt.Dialog.MessageBox is not available in headless runs.');
-        }
+        final handler = _dialogs(call);
+        final buttons = (args['buttons'] as int?) ?? 0;
+        final refused = crtMessageBoxRefused(buttons);
+        if (refused != null) throw ScriptCallError('not_supported', '${call.signature}: $refused');
         return _awaitDialog(handler.messageBox(
-          args['message'] as String,
-          title: (args['title'] as String?) ?? 'ZestSSH',
-          buttons: (args['buttons'] as int?) ?? 0,
+          maskScriptSecrets(args['message'] as String, _redactedSecrets),
+          title: maskScriptSecrets((args['title'] as String?) ?? '', _redactedSecrets),
+          buttons: buttons,
         ));
 
       case 'crt.dialog.prompt':
-        final handler = dialogs;
-        if (handler == null) {
-          throw const ScriptCallError('not_supported', 'crt.Dialog.Prompt is not available in headless runs.');
-        }
+        final handler = _dialogs(call);
         final isPassword = (args['isPassword'] as bool?) ?? false;
-        if (isPassword && byAiApp) {
-          throw const ScriptCallError(
-            'blocked',
-            'crt.Dialog.Prompt password input is disabled in AI-started runs.',
-          );
-        }
+        final given = (args['defaultValue'] as String?) ?? '';
         final value = await _awaitDialog(handler.prompt(
-          args['message'] as String,
-          title: (args['title'] as String?) ?? 'ZestSSH',
-          defaultValue: (args['defaultValue'] as String?) ?? '',
+          maskScriptSecrets(args['message'] as String, _redactedSecrets),
+          title: maskScriptSecrets((args['title'] as String?) ?? '', _redactedSecrets),
+          // (A password typed before is not put on screen as the answer of a plain question.)
+          defaultValue: isPassword || maskScriptSecrets(given, _redactedSecrets) == given ? given : '',
           isPassword: isPassword,
         ));
         if (isPassword && value.isNotEmpty) {
@@ -330,10 +392,11 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         return value;
 
       case 'crt.dialog.fileOpenDialog':
-        final handler = dialogs;
-        if (handler == null) {
-          throw const ScriptCallError('not_supported', 'crt.Dialog.FileOpenDialog is not available in headless runs.');
+        // Files are not given to scripts yet: only a run with a folder of its own (a test's) picks from it.
+        if (fileGrant == null) {
+          throw ScriptCallError('not_supported', '${call.signature}: scripts are given no files yet.');
         }
+        final handler = _dialogs(call);
         final picked = await _awaitDialog(handler.fileOpenDialog(
           title: (args['title'] as String?) ?? '',
           buttonLabel: (args['buttonLabel'] as String?) ?? '',
@@ -370,12 +433,13 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
 
       case 'crt.session.disconnect':
         final st = _requireSession(args['session'] as String);
-        if (st.ownedByScript) {
-          _sessions.remove(st.id);
-          await st.close();
-        } else {
-          await st.text.shell.disconnect();
-        }
+        // One that was open before the script (its person's, on screen) is not the script's to close.
+        if (!st.ownedByScript) throw ScriptCallError('refused', crtNotOurs(call));
+        note
+          ?..hostId = st.host?.id
+          ..hostName = st.host?.name;
+        _sessions.remove(st.id);
+        await st.text.close();
         return null;
 
       case 'crt.session.info':
@@ -446,48 +510,15 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         return true;
 
       case 'crt.screen.send':
-        final st = _requireSession(args['session'] as String);
-        if (!st.text.isOpen) {
-          throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
-        }
-        final rawText = args['text'] as String;
-        final containsRedacted = _redactedSecrets.any((s) => s.isNotEmpty && rawText.contains(s));
-        final typed = CommandText.typed(rawText);
-        final displayForApproval = containsRedacted ? redactText(typed) : typed;
-        await _checkSendApproval(
-          call,
-          st,
-          displayForApproval,
-          runs: typed.contains('\r') || typed.contains('\n'),
-          note: note,
-        );
-        if (containsRedacted) {
-          st.text.secretTyped();
-          note?.notKept = ScriptNotKept.looksSecret;
-        } else {
-          st.text.typed(typed, note);
-        }
-        final rawBytes = Uint8List.fromList(utf8.encode(CommandText.typed(rawText)));
-        _writeToSession(st, rawBytes);
+        await _send(call, args['session'] as String, args['text'] as String, note);
         return null;
 
       case 'crt.screen.sendSpecial':
-        final st = _requireSession(args['session'] as String);
-        if (!st.text.isOpen) {
-          throw const ScriptCallError('__zest_session_lost', 'The session disconnected.');
-        }
-        final keyName = (args['name'] as String).trim().toUpperCase();
-        final seq = _kSpecialKeys[keyName];
-        if (seq == null) {
-          throw ScriptCallError('not_supported', 'crt.Screen.SendSpecial("$keyName") is not supported.');
-        }
-        await _checkSendApproval(call, st, '[SendSpecial:$keyName]', runs: true, note: note);
-        final seqBytes = Uint8List.fromList(utf8.encode(seq));
-        _writeToSession(st, seqBytes);
+        await _send(call, args['session'] as String, crtSpecialKeyTyped(args['name'] as String), note);
         return null;
 
       case 'crt.screen.waitForString':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
         final ms = (args['timeoutMs'] as int?) ?? 0;
         final res = await st.text.waitForAny(
           [args['text'] as String],
@@ -497,13 +528,15 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
           ignoreEscape: (args['ignoreEscape'] as bool?) ?? true,
           failOnDisconnect: true,
         );
+        // (What came while it waited is given only where the host is still the run's.)
+        await _scoped(call, st.id, note);
         return {
           'matched': res['matched'] == true,
           'timedOut': res['timedOut'] == true,
         };
 
       case 'crt.screen.waitForStrings':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
         final list = _decodeStringList(args['patternsJson'] as String, 'crt.Screen.WaitForStrings');
         final ms = (args['timeoutMs'] as int?) ?? 0;
         final res = await st.text.waitForAny(
@@ -514,6 +547,8 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
           ignoreEscape: (args['ignoreEscape'] as bool?) ?? true,
           failOnDisconnect: true,
         );
+        // (What came while it waited is given only where the host is still the run's.)
+        await _scoped(call, st.id, note);
         return {
           'index': res['index'] as int,
           'match': res['match'] as String,
@@ -521,7 +556,7 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         };
 
       case 'crt.screen.readString':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
         final list = _decodeStringList(args['patternsJson'] as String, 'crt.Screen.ReadString');
         final ms = (args['timeoutMs'] as int?) ?? 0;
         final res = await st.text.waitForAny(
@@ -532,6 +567,8 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
           ignoreEscape: (args['ignoreEscape'] as bool?) ?? true,
           failOnDisconnect: true,
         );
+        // (What came while it waited is given only where the host is still the run's.)
+        await _scoped(call, st.id, note);
         return {
           'text': res['before'] as String,
           'matchIndex': res['index'] as int,
@@ -539,26 +576,31 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         };
 
       case 'crt.screen.waitForCursor':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
         final ms = (args['timeoutMs'] as int?) ?? 5000;
-        return st.text.waitForCursor(Duration(milliseconds: ms), failOnDisconnect: true);
+        final moved = await st.text.waitForCursor(Duration(milliseconds: ms), failOnDisconnect: true);
+        await _scoped(call, st.id, note);
+        return moved;
 
       case 'crt.screen.get':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
+        _screenSize(st);
         return st.text.getScreenRect(
           args['row1'] as int,
           args['col1'] as int,
           args['row2'] as int,
           args['col2'] as int,
+          lineEnds: args['lineEnds'] == true ? '\r\n' : '',
         );
 
       case 'crt.screen.clear':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
         st.text.advanceMarkToEnd();
         return null;
 
       case 'crt.screen.info':
-        final st = _requireSession(args['session'] as String);
+        final st = await _scoped(call, args['session'] as String, note);
+        _screenSize(st);
         return {
           'rows': st.text.screenRows,
           'columns': st.text.screenColumns,
@@ -570,99 +612,31 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
   }
 
   Future<Object?> _connectSession(ScriptCall call, String specRaw, ScriptCallNote? note) async {
-    final parsed = parseSecureCrtConnectSpec(specRaw);
-    if (parsed.isRefused) {
-      throw ScriptCallError('refused', parsed.refusedReason!);
-    }
-    final allHosts = await hosts.list();
+    final match = await resolveCrtConnect(hosts, specRaw);
     if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
-
-    ScriptHostInfo? match;
-    if (parsed.savedSessionName != null) {
-      final wanted = parsed.savedSessionName!.toLowerCase();
-      match = allHosts.where((h) => h.name.toLowerCase() == wanted || h.id == parsed.savedSessionName).firstOrNull;
-      if (match == null) {
-        throw ScriptCallError(
-          'unknown_host',
-          'crt.Session.Connect: no saved host named "${parsed.savedSessionName}" in this script scope.',
-        );
-      }
-    } else if (parsed.host != null) {
-      final wanted = parsed.host!.toLowerCase();
-      match = allHosts
-          .where((h) => h.address.toLowerCase() == wanted || h.name.toLowerCase() == wanted)
-          .firstOrNull;
-      if (match == null) {
-        throw ScriptCallError(
-          'out_of_scope',
-          'crt.Session.Connect: host "${parsed.host}" is not a saved host in this script scope.',
-        );
-      }
-    } else {
-      throw const ScriptCallError(
-        'bad_argument',
-        'crt.Session.Connect: specify /S "Host Name" or /SSH2 host.',
-      );
-    }
-
-    note
-      ?..hostId = match.id
-      ..hostName = match.name;
-
-    final gate = approvals;
-    if (gate != null) {
-      final verdict = await gate.allowOpen(
-        hostId: match.id,
-        hostName: match.name,
-        hostAddress: match.address,
-        note: note,
-      );
-      if (_ended) throw const ScriptCallError('stopped', 'The run has ended.');
-      if (verdict == ScriptAllow.notInPlan) {
-        throw ScriptCallError('not_in_plan', '${call.signature}: the plan you approved sends nothing; nothing was opened.');
-      }
-      if (verdict == ScriptAllow.no) {
-        throw ScriptCallError('refused', '${call.signature}: not allowed to open ${match.name}; nothing was opened.');
-      }
-    }
-
-    // Apply optional /L <username> and /PORT <port> overrides onto the scoped host metadata.
-    final effectiveMatch = (parsed.username != null || parsed.port != null)
-        ? ScriptHostInfo(
-            id: match.id,
-            name: match.name,
-            address: match.address,
-            port: parsed.port ?? match.port,
-            protocol: parsed.protocol ?? match.protocol,
-            user: parsed.username ?? match.user,
-            group: match.group,
-            groupId: match.groupId,
-            tags: match.tags,
-          )
-        : match;
-
-    final text = ScriptSessionText(host: effectiveMatch, secrets: _redactedSecrets);
-    final shell = await connector.connect(effectiveMatch, ended: () => _ended, listen: text.attach);
-    text.attach(shell);
-    if (_ended) {
-      await text.close();
-      throw const ScriptCallError('stopped', 'The run has ended.');
-    }
-
+    final text = await openScriptSession(call, match,
+        connector: connector,
+        slots: _slots,
+        ended: () => _ended,
+        text: () => _newText(match),
+        approvals: approvals,
+        note: note);
+    // As large as the screen the script reads.
+    text.shell.resize(text.screenColumns, text.screenRows);
     final id = 'crt${++_nextId}';
     _sessions[id] = _CrtSessionState(
       id: id,
       text: text,
-      host: effectiveMatch,
+      host: match,
       ownedByScript: true,
     );
     return {
       'session': id,
-      'hostname': effectiveMatch.name,
-      'port': effectiveMatch.port,
-      'username': effectiveMatch.user ?? '',
+      'hostname': match.name,
+      'port': match.port,
+      'username': match.user ?? '',
       'connected': true,
-      'path': effectiveMatch.name,
+      'path': match.name,
     };
   }
 
@@ -692,6 +666,13 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
         return grant.listDirectory(args['path'] as String);
     }
     throw ScriptCallError('not_supported', '${call.signature}: not supported.');
+  }
+
+  /// The attached session's screen is as large as its terminal is now.
+  void _screenSize(_CrtSessionState st) {
+    if (st.ownedByScript) return;
+    final seen = attachedScreen?.call();
+    if (seen != null) st.text.resizeScreen(seen.rows, seen.columns);
   }
 
   ScriptFileGrant _requireFileGrant(String where) {
@@ -767,9 +748,9 @@ class CrtScriptHost implements ScriptHost, ScriptRedactingHost {
     _sessions.clear();
     for (final st in list) {
       if (st.ownedByScript) {
-        await st.close();
+        await st.text.close();
       } else {
-        st.text.abortWaits();
+        await st.text.detach();
       }
     }
   }
@@ -789,7 +770,4 @@ class _CrtSessionState {
   final bool ownedByScript;
   var logging = false;
   String? logFileName;
-  var pendingLine = '';
-
-  Future<void> close() => text.close();
 }

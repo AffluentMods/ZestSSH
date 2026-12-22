@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart';
 import 'package:zestssh/features/cloud_import/securecrt_import.dart';
 import 'package:zestssh/features/cloud_import/securecrt_import_review.dart';
@@ -155,6 +156,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SecureCrtImportReviewSheet(
             plan: plan,
@@ -166,9 +169,9 @@ void main() {
 
     expect(find.text('Review SecureCRT import'), findsOneWidget);
     expect(find.textContaining('plain FTP'), findsWidgets);
-    expect(find.textContaining('Plaintext secrets from logon actions are masked'), findsOneWidget);
+    expect(find.textContaining('Logon actions that type a password'), findsOneWidget);
 
-    final btn = find.text('Import selected');
+    final btn = find.text('Show the hosts');
     await tester.ensureVisible(btn);
     await tester.tap(btn);
     await tester.pumpAndSettle();

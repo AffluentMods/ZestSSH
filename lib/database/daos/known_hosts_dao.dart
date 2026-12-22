@@ -129,7 +129,11 @@ class KnownHostsDao extends DatabaseAccessor<AppDatabase>
           keyType: entry.keyType,
           fingerprint: entry.fingerprint,
           publicKeyBase64: entry.publicKeyBase64,
-          firstSeen: const Value.absent(), // preserve original firstSeen
+          // When this key was first seen: another key in its place is a new
+          // one, and a later question says since when it was trusted.
+          firstSeen: entry.fingerprint.present && entry.fingerprint.value != existing.fingerprint
+              ? entry.firstSeen
+              : const Value.absent(),
           lastSeen: entry.lastSeen,
           recordedDevice: confirmedHere ? entry.recordedDevice : const Value.absent(),
           locallyVerified: confirmedHere ? const Value(true) : const Value.absent(),

@@ -318,8 +318,10 @@ void main() {
       expect(table, contains('    $monitor.retry(connectionId);'));
       expect(phone, contains('      if (asked) $monitor.retry();'));
       expect(detail, contains('    if (asked) $monitor.retry(_id);'));
+      // (One host's own refresh, in the table and on a phone's card.)
+      expect(phone, contains('.retry(conn.id);'));
       for (final screen in [table, phone, detail]) {
-        expect('.retry('.allMatches(screen).length, screen == table ? 2 : 1);
+        expect('.retry('.allMatches(screen).length, screen == detail ? 1 : 2);
       }
 
       final bar = File('lib/ui/screens/desktop/widgets/desktop_status_bar.dart').readAsStringSync();

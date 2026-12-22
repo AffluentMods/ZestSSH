@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart' show Axis;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -539,6 +541,28 @@ void main() {
       expect(onScreen(), ['s2 0,0 50x100', 's3 50,0 50x100']);
       panes.closeTabInPane('nobody', 's2');
       expect(onScreen(), ['s2 0,0 50x100', 's3 50,0 50x100']);
+    });
+
+    test('closePaneReturningOrphans reports unreferenced terminal sessions and preserves shared SFTP sessions', () {
+      joined(s(1, 2));
+      expect(panes.splitPaneWithSftp(shown()!.allLeaves.first.id, Axis.horizontal, 's1'), isTrue);
+      // Closing the docked SFTP leaf leaves s1 alive in its terminal leaf.
+      final sftpLeaf = sftpLeavesOf(shown()).single;
+      expect(panes.closePaneReturningOrphans(sftpLeaf.id), isEmpty);
+
+      // Closing the second terminal leaf orphans s2 (and any stacked tab in it),
+      // while leaving s1 in the surviving pane.
+      final secondLeaf = shown()!.allLeaves.last;
+      panes.addSessionToPane(secondLeaf.id, 's9');
+      expect(panes.closePaneReturningOrphans(secondLeaf.id, otherSessionIds: const ['s9']), ['s2']);
+
+      // Closing a focused pane in DesktopShell must end returned orphan sessions.
+      final shellSrc = File('lib/ui/screens/desktop/desktop_shell.dart').readAsStringSync();
+      final match = RegExp(r'void _closeFocusedPane\(\)\s*\{[\s\S]*?\n  \}').firstMatch(shellSrc);
+      expect(match, isNotNull);
+      final body = match!.group(0)!;
+      expect(body, contains('closePaneReturningOrphans'));
+      expect(body, contains('endSession'));
     });
   });
 }

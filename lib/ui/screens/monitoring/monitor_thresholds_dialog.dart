@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/features/monitoring/monitor_host_views.dart';
@@ -89,7 +90,7 @@ class _ThresholdsDialogState extends ConsumerState<_ThresholdsDialog> {
     final notifier = ref.read(monitorThresholdsProvider.notifier);
     final connections = (ref.watch(connectionsWithDetailsProvider).valueOrNull ??
             const <ConnectionWithDetails>[])
-        .where((c) => c.connection.protocol != 'localShell')
+        .where((c) => !ConnectionProtocol.storedIsLocal(c.connection.protocol))
         .toList();
     // A host gone since it was chosen: the defaults.
     final host = connections.where((c) => c.connection.id == _hostId).firstOrNull;

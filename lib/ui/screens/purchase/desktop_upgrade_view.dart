@@ -75,6 +75,7 @@ Color get _selectedFill => ZestTokens.brandFill;
 // ── Feature copy ────────────────────────────────────────────────────
 
 List<String> _squeezedFeatures(AppLocalizations l10n) => [
+  l10n.upgradeFeaturePluginsScripts,
   l10n.upgradeFeatureJumpServer,
   l10n.deskUpgSqueezedFeatureAutomation,
   l10n.deskUpgSqueezedFeatureSplit,
@@ -1008,6 +1009,7 @@ class _LicenseView extends StatelessWidget {
       children: [
         // Hero - headline generated from the entitlement set.
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -1207,7 +1209,7 @@ class _LicCell extends StatelessWidget {
             Text(
               sub!,
               style: TextStyle(
-                fontFamily: 'JetBrainsMono',
+                fontFamily: 'GeistSans',
                 fontSize: 11,
                 color: _t3,
               ),
@@ -1338,7 +1340,7 @@ class _PriceBlock extends StatelessWidget {
         Text(
           l10n.deskUpgOnce,
           style: TextStyle(
-            fontFamily: 'JetBrainsMono',
+            fontFamily: 'GeistSans',
             fontSize: 10.5,
             color: _t4,
           ),
@@ -1471,7 +1473,7 @@ class _SummaryBar extends StatelessWidget {
                 Text(
                   strike!,
                   style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
+                    fontFamily: 'GeistSans',
                     fontSize: 12,
                     color: _t4,
                     decoration: TextDecoration.lineThrough,
@@ -1492,7 +1494,7 @@ class _SummaryBar extends StatelessWidget {
                 Text(
                   l10n.deskUpgOnce,
                   style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
+                    fontFamily: 'GeistSans',
                     fontSize: 10.5,
                     color: _t4,
                   ),
@@ -1528,7 +1530,7 @@ class _SummaryBar extends StatelessWidget {
         Text(
           line.value!,
           style: TextStyle(
-            fontFamily: 'JetBrainsMono',
+            fontFamily: 'GeistSans',
             fontSize: 12,
             color: line.valueColor ?? _t1,
           ),
@@ -1600,7 +1602,7 @@ class _AccentBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontFamily: 'JetBrainsMono',
+          fontFamily: 'GeistSans',
           fontSize: 10,
           color: _kAccentInk,
         ),
@@ -1625,7 +1627,7 @@ class _OwnedBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontFamily: 'JetBrainsMono',
+          fontFamily: 'GeistSans',
           fontSize: 10,
           color: _kGreenText,
         ),
@@ -1649,7 +1651,7 @@ class _NeutralBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 10, color: _t3),
+        style: TextStyle(fontFamily: 'GeistSans', fontSize: 10, color: _t3),
       ),
     );
   }
@@ -1737,7 +1739,7 @@ class _PanelRow extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
+                    fontFamily: 'GeistSans',
                     fontSize: 10.5,
                     color: _t4,
                   ),
@@ -1829,7 +1831,7 @@ class _TrustCell extends StatelessWidget {
           Text(
             detail,
             style: TextStyle(
-              fontFamily: 'JetBrainsMono',
+              fontFamily: 'GeistSans',
               fontSize: 11,
               color: _t3,
             ),

@@ -32,8 +32,9 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final l10n = lookupAppLocalizations(const Locale('en'));
 
-  Future<AppDatabase> seeded() async {
+  Future<AppDatabase> seeded({bool none = false}) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
+    if (none) return db;
     final made = DateTime(2026, 11, 20, 9);
     await db.scriptsDao.insertDraft(ScriptDraftsCompanion.insert(
       id: 'd1',
@@ -133,6 +134,59 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.text(l10n.scriptsPasswordTitle), findsOneWidget);
           if (shotsEnabled) await saveShot(tester, key, 'scripts_${kind}_${tag}_password_note');
+
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 11));
+          await tester.runAsync(db.close);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          if (shotsEnabled) plainShadows();
+        }
+      });
+
+      testWidgets('with no script yet, on a $kind ($tag): starters, and one opened', (tester) async {
+        await tester.runAsync(loadShotFonts);
+        if (shotsEnabled) realShadows();
+        debugDefaultTargetPlatformOverride = kind == 'computer' ? TargetPlatform.windows : TargetPlatform.android;
+        L10nGlobal.update(l10n);
+        AppColors.applyTheme(BuiltInThemes.getById(themeId).colorScheme);
+        try {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          SharedPreferences.setMockInitialValues({});
+          final prefs = await SharedPreferences.getInstance();
+          final db = (await tester.runAsync(() => seeded(none: true)))!;
+          final key = GlobalKey();
+          await tester.pumpWidget(RepaintBoundary(
+            key: key,
+            child: ProviderScope(
+              overrides: [
+                sharedPreferencesProvider.overrideWithValue(prefs),
+                treeDatabaseProvider.overrideWithValue(db),
+                dbReadyProvider.overrideWithValue(true),
+                isProProvider.overrideWith((ref) => _Pro()),
+              ],
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: BuiltInThemes.getById(themeId).toThemeData(),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale('en'),
+                home: Scaffold(appBar: AppBar(title: Text(l10n.scriptsTitle)), body: const ScriptsView()),
+              ),
+            ),
+          ));
+          await settle(tester);
+          expect(tester.takeException(), isNull, reason: 'nothing runs over');
+          if (shotsEnabled) await saveShot(tester, key, 'scripts_${kind}_${tag}_empty');
+          expect(find.byKey(const ValueKey('scripts-new')).hitTestable(), findsOneWidget);
+          await tester.ensureVisible(find.byKey(const ValueKey('scripts-template-restartService')));
+          await tester.tap(find.byKey(const ValueKey('scripts-template-restartService')));
+          await settle(tester);
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const ValueKey('script-source')), findsOneWidget);
+          if (shotsEnabled) await saveShot(tester, key, 'scripts_${kind}_${tag}_template');
 
           await tester.pumpWidget(const SizedBox());
           await tester.pump(const Duration(seconds: 11));

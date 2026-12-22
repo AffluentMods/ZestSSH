@@ -2,6 +2,9 @@ import 'dart:io' show Platform;
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/services/local_program_failure.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/serial/serial_config.dart';
+import 'package:zestssh/features/serial/serial_fields.dart';
+import 'package:zestssh/features/serial/serial_texts.dart';
 import 'package:zestssh/features/hosts/wake_through.dart' show canWakeThrough, wolViaOf;
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/hosts/host_sign_ins.dart';
@@ -203,6 +206,10 @@ class ConnectionEditScreen extends ConsumerStatefulWidget {
   /// it is reached through, filled in ("Add a screen for this host").
   final String? initialVia;
 
+  /// For a BRAND-NEW host that is a serial port of this computer: the console
+  /// it is to save ("Save as a host" of one opened from the serial sheet).
+  final SerialPortConfig? initialSerial;
+
   const ConnectionEditScreen({
     super.key,
     this.connectionId,
@@ -214,6 +221,7 @@ class ConnectionEditScreen extends ConsumerStatefulWidget {
     this.initialLabel,
     this.initialSection,
     this.initialVia,
+    this.initialSerial,
   });
 
   /// A test's word on whether the app shows a computer's shell, where the
@@ -314,6 +322,7 @@ class ConnectionEditScreen extends ConsumerStatefulWidget {
     int? initialPort,
     String? initialLabel,
     HostEditorSection? initialSection,
+    SerialPortConfig? initialSerial,
   }) {
     return showDialog<void>(
       context: context,
@@ -337,6 +346,7 @@ class ConnectionEditScreen extends ConsumerStatefulWidget {
               initialPort: initialPort,
               initialLabel: initialLabel,
               initialSection: initialSection,
+              initialSerial: initialSerial,
               inDialog: true,
               onClose: () => Navigator.of(ctx).pop(),
             ),
@@ -547,6 +557,12 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     );
     return typed.isDefault ? typed : typed.copyWith(runsOn: _localRunsOn);
   }
+
+  /// A serial port of this computer (6.0), in place of an address and a port.
+  SerialPortConfig _serial = const SerialPortConfig(portName: '');
+
+  /// Whether the host is a serial port of this computer.
+  bool get _localSerial => _protocol == ConnectionProtocol.local_serial;
 
   // How the host is reached through a proxy (5.0): its kind, the proxy's
   // address and port, the key that signs in to it and whether that sign-in
@@ -813,8 +829,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     final isLocal = _protocol == ConnectionProtocol.localShell;
     final typedHost = _hostController.text.trim();
     final portField = int.tryParse(_portController.text);
-    final saved = isLocal || portField == null ? null : savedAddress(typedHost, portField);
-    final rawHost = saved?.host ?? typedHost;
+    final saved = isLocal || _localSerial || portField == null ? null : savedAddress(typedHost, portField);
+    // (A serial port: the port in the host's place, its speed in the port's.)
+    final rawHost = _localSerial ? _serial.portName.trim() : saved?.host ?? typedHost;
     final typedLabel = _labelController.text.trim();
     final wolMac = _wolMacController.text.trim();
     final wolBroadcast = _wolBroadcastController.text.trim();
@@ -826,7 +843,11 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           ? typedLabel
           : (isLocal ? AppLocalizations.of(context)!.connectionEditLocalShellDefault : rawHost),
       host: isLocal ? (rawHost.isEmpty ? 'localhost' : rawHost) : rawHost,
-      port: isLocal ? (int.tryParse(_portController.text.trim()) ?? 22) : saved?.port,
+      port: _localSerial
+          ? _serial.baudRate
+          : isLocal
+              ? (int.tryParse(_portController.text.trim()) ?? 22)
+              : saved?.port,
       protocol: _protocol.name,
       identityId: _identityId,
       groupId: _groupId,
@@ -835,7 +856,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       // A remote screen's options; none for any other host.
       screenOptions: _screenOptionsToSave(),
       // What a local session runs (4.2); none for any other host.
-      localProgram: _localProgramOfForm.encode(),
+      // A serial port's line settings (6.0) are kept there too.
+      localProgram: _localSerial ? _serial.encode() : _localProgramOfForm.encode(),
       // Its proxy (5.0): none is kept where none was ever set; one this
       // version cannot read as it is.
       proxy: _proxyUnreadable ? _loadedRow?.proxy : ProxySetting.toKeep(_proxyOfForm, _loadedRow?.proxy),
@@ -855,7 +877,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       keepAliveSeconds: _keepAliveSeconds,
       wolMacAddress: wolMac.isEmpty ? null : wolMac,
       wolBroadcastAddress: wolBroadcast.isEmpty ? null : wolBroadcast,
-      envVars: _serializeEnvVars(),
+      // (A serial line has no variables.)
+      envVars: _localSerial ? '' : _serializeEnvVars(),
       note: note.isEmpty ? null : note,
       startupCommand: startup.isEmpty ? null : startup,
     );
@@ -1105,6 +1128,10 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       if (widget.initialHost != null && widget.initialHost!.isNotEmpty) {
         _hostController.text = widget.initialHost!;
       }
+      if (widget.initialSerial case final serial?) {
+        _protocol = ConnectionProtocol.local_serial;
+        _serial = serial;
+      }
       if (widget.initialPort != null) {
         _portController.text = widget.initialPort.toString();
       }
@@ -1117,6 +1144,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       // it could before.
       _seeded = _labelController.text.isNotEmpty ||
           _hostController.text.isNotEmpty ||
+          widget.initialSerial != null ||
           _portController.text != '${ref.read(defaultPortProvider)}';
     }
   }
@@ -1153,6 +1181,14 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           orElse: () => ConnectionProtocol.ssh,
         );
         _savedKindClass = ConnectionProtocol.kindClassOf(connection.protocol);
+        if (_localSerial) {
+          _serial = serialConfigOf(connection);
+          _noteController.text = SerialPortConfig.noteWithoutConfig(connection.note) ?? '';
+          // The port and its speed are no address of the kind it may be
+          // turned into.
+          _hostController.clear();
+          _portController.text = '${ref.read(defaultPortProvider)}';
+        }
         if (connection.protocol == ConnectionProtocol.localShell.name) {
           final program = LocalProgram.decode(connection.localProgram);
           _localProgramController.text = program.program;
@@ -1214,7 +1250,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
 
         // Load environment variables
         _envVars.clear();
-        if (connection.envVars.isNotEmpty) {
+        if (connection.envVars.isNotEmpty && !_localSerial) {
           try {
             final Map<String, dynamic> vars =
                 jsonDecode(connection.envVars) as Map<String, dynamic>;
@@ -1337,10 +1373,17 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// went through.
   bool _closed = false;
 
+  /// Done once the editor has closed after a save that went through; null
+  /// where none did.
+  Future<void>? _closingAfterSave;
+
   /// [ConnectionEditScreen.closeDocked]: as [_confirmDiscardThenClose], and
   /// says whether the editor closed.
   Future<bool> _askToClose() async {
     await _confirmDiscardThenClose();
+    // A save that went through closes the editor a frame later, after what it
+    // asks first.
+    await _closingAfterSave;
     return _closed || !mounted;
   }
 
@@ -1603,6 +1646,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                         _inspectorPane(2, [
                           if (_screen)
                             _screenNetworkNote()
+                          else if (_localSerial)
+                            _serialNetworkNote()
                           else
                             _buildNetworkSection(
                                 connectionsAsync: connectionsAsync),
@@ -1611,13 +1656,13 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                           // all, account, key, jump hosts and proxy where it
                           // follows them); a remote screen reads none of
                           // them, so none are shown.
-                          if (!_screen) ...[
+                          if (!_screen && !_localSerial) ...[
                             const SizedBox(height: 24),
                             _buildHostNetworkOverridesSection(
                                 identitiesAsync: identitiesAsync),
                           ],
                           // (A host that is SFTP only forwards nothing.)
-                          if (widget.connectionId != null && !_filesOnly) ...[
+                          if (widget.connectionId != null && !_filesOnly && !_localSerial) ...[
                             const SizedBox(height: 24),
                             _buildPortForwardsSection(),
                           ],
@@ -1649,9 +1694,11 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                             const SizedBox(height: 24),
                             _buildSessionLogSection(),
                           ],
-                          const SizedBox(height: 24),
-                          _buildWakeOnLanSection(),
-                          if (!_filesOnly) ...[
+                          if (!_localSerial) ...[
+                            const SizedBox(height: 24),
+                            _buildWakeOnLanSection(),
+                          ],
+                          if (!_filesOnly && !_localSerial) ...[
                             const SizedBox(height: 24),
                             _buildEnvVarsSection(),
                           ],
@@ -1728,6 +1775,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                 final local = _localProgramOfForm.commandLine;
                 final sub = _protocol == ConnectionProtocol.localShell
                     ? (local.isNotEmpty ? local : l10n.localProgramSystemShell)
+                    : _localSerial && _serial.portName.isNotEmpty
+                    ? '${_serial.portName} · ${_serial.shortSummary}'
                     : host.isEmpty
                         ? l10n.connectionEditNoAddressYet
                         : _displayTarget(username, host, port);
@@ -2001,6 +2050,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         // A local shell has no address: what it runs on this device (4.2).
         if (_protocol == ConnectionProtocol.localShell)
           _buildLocalProgramFields(l10n)
+        else if (_localSerial)
+          _buildSerialFields(l10n)
         else if (_screenUnix)
           _buildScreenSocketField(l10n)
         else
@@ -2069,6 +2120,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         ConnectionProtocol.et,
         ConnectionProtocol.telnet,
         ConnectionProtocol.serial,
+        // A serial port of this computer (6.0): not in a team, as a local
+        // shell, since every member would open a port of their own.
+        ConnectionProtocol.local_serial,
         ConnectionProtocol.localShell,
       ])
         if (p == _protocol ||
@@ -2077,6 +2131,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                   // Mosh opens everywhere with the app's own client (4.0).
                   ConnectionProtocol.et => onComputer,
                   ConnectionProtocol.localShell => localShell,
+                  ConnectionProtocol.local_serial => onComputer && !ref.read(databaseProvider).isOrchard,
                   ConnectionProtocol.rdp => ref.watch(rdpOfferedProvider),
                   _ => true,
                 })
@@ -2159,6 +2214,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
     switch (p) {
       case ConnectionProtocol.serial:
         return l10n.connectionEditProtocolSerialShort;
+      case ConnectionProtocol.local_serial:
+        return l10n.connectionEditProtocolLocalSerialShort;
       case ConnectionProtocol.sftp:
         return l10n.connectionEditProtocolSftpShort;
       case ConnectionProtocol.localShell:
@@ -2246,6 +2303,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           _socketController.clear();
           _startRdpAtItsScaling();
         case ConnectionProtocol.localShell:
+        case ConnectionProtocol.local_serial:
         case ConnectionProtocol.demo:
           break;
       }
@@ -2387,7 +2445,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       );
 
   String? _validateAddress(AppLocalizations l10n, String? v) {
-    if (_protocol == ConnectionProtocol.localShell) return null;
+    if (_protocol == ConnectionProtocol.localShell || _localSerial) return null;
     // A remote screen through its carrier: at a socket there is no address,
     // and none means the carrier itself (localhost).
     if (_screenUnix || (_screen && _connectViaId != null && (v == null || v.trim().isEmpty))) return null;
@@ -2415,7 +2473,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       decoration: phone ? _phoneDecoration('22') : _fieldDecorationTall(hintText: '22'),
       keyboardType: TextInputType.number,
       validator: (v) {
-        if (_protocol == ConnectionProtocol.localShell || _screenUnix) return null;
+        if (_protocol == ConnectionProtocol.localShell || _localSerial || _screenUnix) return null;
         if (v == null || v.isEmpty) return l10n.connectionPortRequired;
         final port = int.tryParse(v);
         if (port == null || port < 1 || port > 65535) {
@@ -2921,6 +2979,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               id: widget.connectionId ?? '__new_host_preview',
               name: label.isNotEmpty
                   ? label
+                  : _localSerial && _serial.portName.isNotEmpty
+                  ? _serial.portName
                   : (host.isNotEmpty ? host : l10n.connectionPreviewNewName),
               // A remote screen: where it listens and the host it is reached
               // through (an empty address through a host is localhost).
@@ -2932,6 +2992,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                       carrier: _carrierName(),
                       via: l10n.pfPageVia,
                     )
+                  : _localSerial && _serial.portName.isNotEmpty
+                  ? '${_serial.portName} · ${_serial.shortSummary}'
                   : host.isEmpty
                   ? l10n.connectionPreviewNoAddress
                   : hostCardSubtitle(username.isEmpty ? ref.watch(defaultUsernameProvider) : username, host, _protocol.name),
@@ -3432,6 +3494,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           Text(
             _protocol == ConnectionProtocol.localShell
                 ? l10n.connectionEditAuthLocalShell
+                : _localSerial
+                ? l10n.connectionEditAuthLocalSerial
                 : l10n.connectionEditAuthNonSshOptions(_protocol.nameIn(l10n)),
             style: TextStyle(
               color: ZestTokens.textMuted,
@@ -3591,7 +3655,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
   /// a local shell, and a remote screen on its carrier (none there is the
   /// carrier itself) or at a socket on it.
   bool get _addressMissing =>
-      _hostController.text.trim().isEmpty &&
+      (_localSerial ? _serial.portName : _hostController.text).trim().isEmpty &&
       _protocol != ConnectionProtocol.localShell &&
       !_screenUnix &&
       !(_screen && _connectViaId != null);
@@ -3639,6 +3703,8 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               const SizedBox(height: 18),
               if (_protocol == ConnectionProtocol.localShell)
                 _buildLocalProgramFields(l10n, phone: true)
+              else if (_localSerial)
+                _buildSerialFields(l10n)
               else if (_screenUnix)
                 _buildScreenSocketField(l10n, phone: true)
               else
@@ -3662,35 +3728,43 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
               const SizedBox(height: 14),
               _buildPhoneNickname(l10n),
               const SizedBox(height: 18),
-              PhoneFoldCard(
-                folds: [
-                  PhoneFold(
-                    key: const ValueKey('host-form-more'),
-                    icon: LucideIcons.palette,
-                    title: l10n.hostFormMoreOptions,
-                    subtitle: l10n.hostFormMoreOptionsSub,
-                    open: moreOpen,
-                    onToggle: () => setState(() => _showMore = !moreOpen),
-                    content: (_) => _buildOrganiseSection(l10n, groupsAsync, phone: true),
-                  ),
-                  PhoneFold(
-                    key: const ValueKey('host-form-advanced'),
-                    icon: LucideIcons.slidersHorizontal,
-                    title: l10n.hostFormAdvancedOptions,
-                    // A host with no terminal has no startup command.
-                    subtitle: _filesOnly ? l10n.hostFormAdvancedOptionsFilesSub : l10n.hostFormAdvancedOptionsSub,
-                    open: _showAdvanced,
-                    onToggle: () => setState(() => _showAdvanced = !_showAdvanced),
-                    content: (_) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: _buildAdvancedSections(
-                        connectionsAsync: connectionsAsync,
-                        snippetsAsync: snippetsAsync,
-                        groupsAsync: groupsAsync,
-                        identitiesAsync: identitiesAsync,
+              // (One child of the list with what [_foldedNetworkRules] keeps:
+              // a child of its own would be built only once scrolled to.)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PhoneFoldCard(
+                    folds: [
+                      PhoneFold(
+                        key: const ValueKey('host-form-more'),
+                        icon: LucideIcons.palette,
+                        title: l10n.hostFormMoreOptions,
+                        subtitle: l10n.hostFormMoreOptionsSub,
+                        open: moreOpen,
+                        onToggle: () => setState(() => _showMore = !moreOpen),
+                        content: (_) => _buildOrganiseSection(l10n, groupsAsync, phone: true),
                       ),
-                    ),
+                      PhoneFold(
+                        key: const ValueKey('host-form-advanced'),
+                        icon: LucideIcons.slidersHorizontal,
+                        title: l10n.hostFormAdvancedOptions,
+                        // A host with no terminal has no startup command.
+                        subtitle: _filesOnly ? l10n.hostFormAdvancedOptionsFilesSub : l10n.hostFormAdvancedOptionsSub,
+                        open: _showAdvanced,
+                        onToggle: () => setState(() => _showAdvanced = !_showAdvanced),
+                        content: (_) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: _buildAdvancedSections(
+                            connectionsAsync: connectionsAsync,
+                            snippetsAsync: snippetsAsync,
+                            groupsAsync: groupsAsync,
+                            identitiesAsync: identitiesAsync,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
+                  ?_foldedNetworkRules(identitiesAsync),
                 ],
               ),
             ],
@@ -4122,7 +4196,19 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
             identitiesAsync: identitiesAsync,
           ),
         ],
+        ?_foldedNetworkRules(identitiesAsync),
       ],
+    );
+  }
+
+  /// The rules per network while the advanced options are folded, once they
+  /// were opened: kept built, out of sight. The section holds the edits to
+  /// the rules itself, and folding the options dropped them. (Its key moves
+  /// it here from the options, and back as they open.)
+  Widget? _foldedNetworkRules(AsyncValue<List<Identity>> identitiesAsync) {
+    if (_showAdvanced || _screen || _localSerial || _networkOverridesKey.currentState == null) return null;
+    return ExcludeFocus(
+      child: Offstage(child: _buildHostNetworkOverridesSection(identitiesAsync: identitiesAsync)),
     );
   }
 
@@ -4145,9 +4231,14 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       // line says why.
       _buildTerminalThemeDropdown(),
       const SizedBox(height: 24),
-      if (_screen) _screenNetworkNote() else _buildNetworkSection(connectionsAsync: connectionsAsync),
+      if (_screen)
+        _screenNetworkNote()
+      else if (_localSerial)
+        _serialNetworkNote()
+      else
+        _buildNetworkSection(connectionsAsync: connectionsAsync),
       // (No rules per network for a remote screen: it reads none of them.)
-      if (!_screen) ...[
+      if (!_screen && !_localSerial) ...[
         const SizedBox(height: 24),
         _buildHostNetworkOverridesSection(identitiesAsync: identitiesAsync),
       ],
@@ -4168,13 +4259,15 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
         const SizedBox(height: 24),
         _buildSessionLogSection(),
       ],
-      const SizedBox(height: 24),
-      _buildWakeOnLanSection(),
-      if (widget.connectionId != null && !_filesOnly) ...[
+      if (!_localSerial) ...[
+        const SizedBox(height: 24),
+        _buildWakeOnLanSection(),
+      ],
+      if (widget.connectionId != null && !_filesOnly && !_localSerial) ...[
         const SizedBox(height: 24),
         _buildPortForwardsSection(),
       ],
-      if (!_filesOnly) ...[
+      if (!_filesOnly && !_localSerial) ...[
         const SizedBox(height: 24),
         _buildEnvVarsSection(),
       ],
@@ -4729,6 +4822,35 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       ],
     );
   }
+
+  /// A serial port of this computer (6.0), where every other host has its
+  /// address: the port, its speed and how its line is set.
+  Widget _buildSerialFields(AppLocalizations l10n) => Column(
+        key: const ValueKey('host-edit-local-serial'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SerialFields(
+            transport: ref.read(serialTransportProvider),
+            config: _serial,
+            suggestPort: widget.connectionId == null,
+            onChanged: (config) {
+              setState(() => _serial = config);
+              _markDirty();
+            },
+          ),
+          _screenNote(l10n.connectionEditLocalSerialInfo),
+        ],
+      );
+
+  /// What a host that is a serial port has in place of its Network section.
+  Widget _serialNetworkNote() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ZestSectionHeader(label: AppLocalizations.of(context)!.connectionNetwork),
+          _screenNote(AppLocalizations.of(context)!.connectionEditLocalSerialNetworkNote,
+              key: const ValueKey('host-edit-serial-network')),
+        ],
+      );
 
   Widget _buildScreenSocketField(AppLocalizations l10n, {bool phone = false}) => _organiseField(
         l10n.connectionEditScreenSocket,
@@ -6414,6 +6536,24 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       }
       return;
     }
+    // A network's own port that is none is said at its field, and nothing is saved.
+    if (_networkOverridesKey.currentState?.hasInvalidPort ?? false) {
+      if (mounted) {
+        showTopSnackBar(context, AppLocalizations.of(context)!.connectionEditFixFields, isError: true);
+        setState(() {
+          if (widget.inDialog) {
+            _inspectorTab = 2;
+          } else {
+            _showAdvanced = true;
+          }
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final section = _networkOverridesKey.currentContext;
+          if (section != null && section.mounted) Scrollable.ensureVisible(section);
+        });
+      }
+      return;
+    }
     // An RD Gateway chosen with an address or port that is none (its field not drawn in this
     // layout, so not validated): never saved as a host with no gateway, which would open directly.
     if (_screen && _rdp && _throughGateway) {
@@ -6441,7 +6581,7 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
       // before a key is made below (the host's own user name with it: a name
       // typed with no key chosen is that key's, never the host's).
       final row = _rowToSave();
-      final isLocal = _protocol == ConnectionProtocol.localShell;
+      final isLocal = ConnectionProtocol.storedIsLocal(_protocol.name);
       final effectiveHost = row.host;
       // A Port that holds no number (its field refuses it before this) is
       // not saved, as before: the parse throws, and that is said below.
@@ -6534,7 +6674,9 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
           setScreenOptions: true,
           // What a local session runs (4.2); none for any other host. Kept as
           // a sync left it where the form's is still the one it read.
-          localProgram: kept(row.localProgram, (c) => LocalProgram.decode(c.localProgram).encode()),
+          localProgram: _localSerial
+              ? row.localProgram
+              : kept(row.localProgram, (c) => LocalProgram.decode(c.localProgram).encode()),
           setLocalProgram: true,
           // Its proxy (5.0): kept as a sync left it where the form's is still
           // the one it read; none is kept where none was ever set.
@@ -6662,16 +6804,22 @@ class _ConnectionEditScreenState extends ConsumerState<ConnectionEditScreen> {
                   : l10n.connectionUpdatedToast(label),
           isSuccess: true,
         );
+        final closing = Completer<void>();
+        _closingAfterSave = closing.future;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
-          if (!mounted) return;
-          // Saved while sync is off: said, over the editor, before it closes.
-          final router = GoRouter.maybeOf(context);
-          final setUp = await maybeShowSyncOffNotice(context, ref);
-          // A host that signs in with a saved key or password: the app lock is
-          // offered, once (a computer too, 4.0).
-          if (_identityId != null && mounted) await maybeOfferAppLock(context, ref);
-          if (mounted) _closeEditor();
-          if (setUp) router?.push(Routes.profile);
+          try {
+            if (!mounted) return;
+            // Saved while sync is off: said, over the editor, before it closes.
+            final router = GoRouter.maybeOf(context);
+            final setUp = await maybeShowSyncOffNotice(context, ref);
+            // A host that signs in with a saved key or password: the app lock is
+            // offered, once (a computer too, 4.0).
+            if (_identityId != null && mounted) await maybeOfferAppLock(context, ref);
+            if (mounted) _closeEditor();
+            if (setUp) router?.push(Routes.profile);
+          } finally {
+            closing.complete();
+          }
         });
       } else {
         _dirty = false;
@@ -7982,7 +8130,7 @@ class _MChoiceLabel extends StatelessWidget {
 }
 
 /// A computer's protocol choices: at most five a row and as few rows as
-/// that takes, each row as full (ten are five and five, eight four and
+/// that takes, each row as full (eleven are four, four and three, eight four and
 /// four), every tile as wide as the others.
 class _ProtocolGrid extends StatelessWidget {
   const _ProtocolGrid({super.key, required this.children});

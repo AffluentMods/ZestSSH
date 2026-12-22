@@ -38,6 +38,7 @@ void main() {
       id: 'office',
       name: 'Office',
       color: GroupColor.gray,
+      colorValue: 0xFF123456,
       icon: LucideIcons.wifi,
       triggers: [SubnetTrigger('10.50.0.0/24')],
       isFallback: false,
@@ -68,5 +69,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(repo.updated.single.bringUpVpn, 'vpn-host');
+    expect(repo.updated.single.colorValue, 0xFF123456,
+        reason: 'editing a network without changing its color must not wipe its custom colorValue');
   });
 }

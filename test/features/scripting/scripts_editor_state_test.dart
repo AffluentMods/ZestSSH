@@ -110,7 +110,8 @@ void main() {
   final s2 = find.byKey(const ValueKey('script-s2'));
   final nameField = find.byKey(const ValueKey('script-name'));
   final sourceField = find.byKey(const ValueKey('script-source'));
-  String text(WidgetTester tester, Finder field) => tester.widget<TextField>(field).controller!.text;
+  String text(WidgetTester tester, Finder field) => 
+      tester.widget<TextField>(find.descendant(of: field, matching: find.byType(TextField), matchRoot: true)).controller!.text;
   Future<SavedScript?> kept(WidgetTester tester, String id) => tester.runAsync<SavedScript?>(() => db.scriptsDao.getById(id));
 
   group('unsaved text', () {

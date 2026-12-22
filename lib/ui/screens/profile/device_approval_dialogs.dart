@@ -321,7 +321,7 @@ class _ApproveNewDeviceState extends ConsumerState<_ApproveNewDevice> {
 
 // ── The new device ─────────────────────────────────────────────────────
 
-enum _AskStep { starting, waiting, words, failed }
+enum _AskStep { starting, waiting, words, receiving, failed }
 
 class _AskForApproval extends ConsumerStatefulWidget {
   const _AskForApproval();
@@ -378,10 +378,43 @@ class _AskForApprovalState extends ConsumerState<_AskForApproval> {
         _words = words;
         _step = _AskStep.words;
       });
+      // Nothing is taken before this device's person says the words match.
+    } catch (e) {
+      _failed(e, l10n);
+    }
+  }
+
+  /// The words are the same on both screens: takes the key as it comes.
+  Future<void> _match() async {
+    final l10n = AppLocalizations.of(context)!;
+    final ask = _ask;
+    if (ask == null || _step != _AskStep.words) return;
+    ask.confirmWords();
+    setState(() => _step = _AskStep.receiving);
+    try {
       final handover = await ask.awaitHandover(wait: _poll);
       _done = true;
       if (mounted) Navigator.of(context).pop(handover);
-    } on DeviceApprovalException catch (e) {
+    } catch (e) {
+      _failed(e, l10n);
+    }
+  }
+
+  Future<void> _noMatch() async {
+    final l10n = AppLocalizations.of(context)!;
+    final ask = _ask;
+    _ask = null;
+    setState(() {
+      _step = _AskStep.failed;
+      _failure = l10n.askNoMatch;
+    });
+    try {
+      await ask?.cancel();
+    } catch (_) {/* nothing was taken either way */}
+  }
+
+  void _failed(Object e, AppLocalizations l10n) {
+    if (e is DeviceApprovalException) {
       if (e.code == 'closed') return;
       AppLogger.warning('Device approval (new device): $e');
       if (mounted) {
@@ -394,7 +427,7 @@ class _AskForApprovalState extends ConsumerState<_AskForApproval> {
                   : cloudStopped(l10n, e) ?? l10n.askFailed;
         });
       }
-    } catch (e) {
+    } else {
       AppLogger.warning('Device approval (new device): $e');
       if (mounted) {
         setState(() {
@@ -429,6 +462,15 @@ class _AskForApprovalState extends ConsumerState<_AskForApproval> {
               _text(l10n.askWordsBody),
               const SizedBox(height: 14),
               ApprovalWords(key: const ValueKey('ask-words'), words: _words!),
+            ],
+          ),
+          (label: l10n.askMatch, onPressed: _match, icon: LucideIcons.check),
+        ),
+      _AskStep.receiving => (
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ApprovalWords(key: const ValueKey('ask-words'), words: _words!),
               const SizedBox(height: 14),
               _waiting(l10n.askWaitingApproval),
             ],
@@ -444,10 +486,13 @@ class _AskForApprovalState extends ConsumerState<_AskForApproval> {
       size: ZestModalSize.standard,
       tone: ZestDialogTone.info,
       icon: LucideIcons.monitorSmartphone,
-      title: _step == _AskStep.words ? l10n.askWordsTitle : l10n.askTitle,
+      title: _step == _AskStep.words ? l10n.approveWordsTitle : l10n.askTitle,
       body: body,
       primaryAction: primary,
-      secondaryAction: (label: l10n.cancel, onPressed: cancel),
+      secondaryAction: _step == _AskStep.words
+          ? (label: l10n.approveNoMatch, onPressed: _noMatch)
+          : (label: l10n.cancel, onPressed: cancel),
+      secondaryDanger: _step == _AskStep.words,
     );
   }
 }

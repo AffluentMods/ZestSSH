@@ -462,7 +462,7 @@ void main() {
       test('a maker whose keys moved on since: the record still holds the version the code was checked over', () async {
         await letIn();
         final kept = await InviteMakerChecks(const FlutterSecureStorage())
-            .holds(orchardId, server.recordOf(orchardId), joiner: 'new-1');
+            .holds(orchardId, server.recordOf(orchardId), entries: server.entriesOf(orchardId), joiner: 'new-1');
         expect(kept, isTrue);
         final next = await AccountKeys.generate(version: ownerKeys.version + 1);
         final published = await next.publish('owner-1');
@@ -481,7 +481,7 @@ void main() {
         ], checkCopies: false);
         expect(
             await InviteMakerChecks(const FlutterSecureStorage())
-                .holds(orchardId, server.recordOf(orchardId), joiner: 'new-1'),
+                .holds(orchardId, server.recordOf(orchardId), entries: server.entriesOf(orchardId), joiner: 'new-1'),
             isTrue);
       });
 
@@ -504,8 +504,43 @@ void main() {
         await letIn();
         expect(
             await InviteMakerChecks(const FlutterSecureStorage())
-                .holds(orchardId, server.recordOf(orchardId), joiner: 'someone-else'),
+                .holds(orchardId, server.recordOf(orchardId),
+                    entries: server.entriesOf(orchardId), joiner: 'someone-else'),
             isNull);
+      });
+
+      // The maker's keys are public: a server can name them in a record it made
+      // up, signed as an owner it invented.
+      test('a record that names the maker, and that the maker signed nothing of, does not hold them', () async {
+        await letIn();
+        const madeUp = '7d9a3f52-6a0e-4c1b-9b0c-2f1f7c0f5a11';
+        final checks = InviteMakerChecks(const FlutterSecureStorage());
+        await checks.remember(madeUp, joiner: 'new-1', maker: await ownerKeys.publish('owner-1'));
+        final invented = await AccountKeys.generate();
+        final record = OrchardRecord(madeUp);
+        final entries = <RecordEntry>[];
+        Future<void> add(AccountKeys keys, String by, String type, Map<String, Object?> body) async {
+          final entry = await signRecordEntry(keys,
+              orchardId: madeUp, seq: record.seq + 1, prev: record.head, type: type, by: by, body: body);
+          await record.append(entry);
+          entries.add(entry);
+        }
+
+        await add(invented, 'x-1', RecordTypes.create, {
+          'owner': {...recordKeysBody(await invented.publish('x-1')), 'uid': 'x-1'},
+          'key_commit': base64Encode(List.filled(32, 1)),
+          'crate': {
+            'id': madeUp,
+            'owners_only': false,
+            'allow': ['forward', 'sftp'],
+            'key_commit': base64Encode(List.filled(32, 2)),
+          },
+          'roles': const <Object?>[],
+        });
+        await add(invented, 'x-1', RecordTypes.memberAdd,
+            {...recordKeysBody(await ownerKeys.publish('owner-1')), 'uid': 'owner-1', 'role': FixedRoles.admin});
+        expect(record.keysOf('owner-1', ownerKeys.version), isNotNull, reason: 'it names the real keys');
+        expect(await checks.holds(madeUp, record, entries: entries, joiner: 'new-1'), isFalse);
       });
     });
 

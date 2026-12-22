@@ -471,6 +471,7 @@ class ApprovalAsk {
   final Uint8List _nonce;
   final Uint8List commitment;
   List<int>? _approverKey;
+  bool _wordsMatch = false;
 
   String get id => request.id;
 
@@ -509,12 +510,24 @@ class ApprovalAsk {
     }
   }
 
+  /// This device's person compared the words and says they are the same.
+  void confirmWords() {
+    if (_approverKey == null) throw StateError('awaitApprover first');
+    _wordsMatch = true;
+  }
+
   /// Waits for the approving device to send the key, collects it and opens
-  /// it. Throws [DeviceApprovalException] when the request is over first or
+  /// it, once this device's person said the words match ([confirmWords]):
+  /// what sends the key may be the server itself, with a key of its own
+  /// making, and only the words tell. (The words were asked about on the
+  /// approving device alone, which such a server never lets answer, and this
+  /// device took the key two seconds after it showed them; found in the 6.1
+  /// security review.) Throws [DeviceApprovalException] when the request is over first or
   /// what arrives does not open.
   Future<SyncHandover> awaitHandover({Future<void> Function(Duration)? wait}) async {
     final approverKey = _approverKey;
     if (approverKey == null) throw StateError('awaitApprover first');
+    if (!_wordsMatch) throw StateError('confirmWords first');
     final sleep = wait ?? Future<void>.delayed;
     while ((await api.get(id)).stage != 'sealed') {
       await sleep(kDeviceApprovalPoll);

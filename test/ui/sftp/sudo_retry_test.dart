@@ -103,7 +103,7 @@ void main() {
     expect(host.commands, isEmpty, reason: 'nothing runs before the password is typed');
 
     await typePassword(tester, 'hunter2');
-    expect(host.commands.single, contains('exec mv -- "\$1" "\$2"'));
+    expect(host.commands.single, contains('mv \$n -- "\$1" "\$2"'));
     expect(host.commands.single, isNot(contains('hunter2')));
     expect(host.stdins.single, 'hunter2\n');
     expect(find.text(en.sftpSudoTitle), findsNothing);

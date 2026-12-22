@@ -23,6 +23,12 @@ What changed against 0.11.0, and nothing else:
     instead of failing the whole update, as FreeRDP does: Windows servers refer to such entries
     after a cache reset, and text regions stayed unpainted. Upstream IronRDP's own fix,
     9265fde83f (#2433), line for line; it goes with the next release made from upstream.
+  - src/progressive.rs, charge_tiles and decode_bitmap (21 December 2026): one RemoteFX Progressive
+    payload may decode, and hand out, MAX_TILE_COVER (4) times the surface's tiles (1,024 at
+    least); past it is an error. Each REGION of a payload hands out every tile the frame has so
+    far that its rectangles touch, 16 KiB each, all kept until the payload is read: some 510
+    regions of 26 bytes on a 4K surface came to about 16 GiB, which ends the app. Found by
+    reading; two tests in src/progressive.rs hold it.
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - Six long dashes in comments (src/dwt_extrapolate.rs, src/progressive.rs,

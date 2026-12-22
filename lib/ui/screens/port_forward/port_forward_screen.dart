@@ -11,6 +11,7 @@ import 'package:zestssh/features/orchards/move/item_transfer.dart' show Transfer
 import 'package:zestssh/features/orchards/move/move_copy_menu.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
+import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/services/port_forward_messages.dart'
     show forwardStartFailureReport, forwardStartFailureSentence, runningForwardName;
@@ -140,7 +141,16 @@ class PortForwardScreen extends ConsumerStatefulWidget {
 }
 
 class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
+  /// The host's forwards as they are saved; [_asItRuns] is what is started.
   final List<PortForward> _forwards = [];
+
+  /// The forwards other devices may reach ("Allow other devices on my
+  /// network", set on a computer), by id.
+  final Set<String> _gatewayPorts = {};
+
+  /// The forwards starting or stopping now: a second press does nothing. (The
+  /// button stays on: a press on one turned off opened the row's editor.)
+  final Set<String> _busy = {};
   bool _loaded = false;
 
   @override
@@ -177,8 +187,34 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
     if (!mounted) return;
     setState(() {
       _forwards.addAll(forwards);
+      _gatewayPorts.addAll([for (final r in rules) if (r.gatewayPorts) r.id]);
       _loaded = true;
     });
+  }
+
+  /// [forward] as it is started, on this device's or the host's every address
+  /// where other devices may reach it, as a session starts it by itself.
+  PortForward _asItRuns(PortForward forward) {
+    final gateway = _gatewayPorts.contains(forward.id);
+    return PortForward(
+      id: forward.id,
+      type: forward.type,
+      bindAddress: PortForwardService.bindAddressFor(forward.type, forward.bindAddress, gatewayPorts: gateway),
+      bindPort: forward.bindPort,
+      remoteHost: PortForwardService.remoteHostFor(forward.type, forward.remoteHost, gatewayPorts: gateway),
+      remotePort: forward.remotePort,
+      label: forward.label,
+      autoStart: forward.autoStart,
+    );
+  }
+
+  /// Stops [forward] where it runs or is starting.
+  Future<void> _stopIfRunning(PortForward forward) async {
+    final starting = _busy.remove(forward.id);
+    if (!starting && !widget.portForwardService.isActive(forward.id)) return;
+    final sessions = ref.read(activeSessionsProvider.notifier);
+    await widget.portForwardService.stopForward(forward.id);
+    sessions.refreshForwardStatus();
   }
 
   @override
@@ -320,7 +356,7 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
         final hasLabel = forward.label != null && forward.label!.isNotEmpty;
         // Recording mode: a nickname may embed a host; the description always
         // embeds the addresses.
-        final description = _describeForDisplay(forward, ref);
+        final description = _describeForDisplay(_asItRuns(forward), ref);
         final title = hasLabel
             ? Redactable.freeText(forward.label!).displayIn(ref)
             : description;
@@ -489,7 +525,7 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
 
       // Persist to database
       if (widget.connectionId != null) {
-        _persistRule(_fromResult(result));
+        await _persistRule(added);
       }
     }
   }
@@ -529,24 +565,23 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
       final edited = _fromResult(result);
       // One that other devices on the network can reach, where it did not
       // listen so before: asked first.
+      final gateway = _gatewayPorts.contains(forward.id);
       if (!mounted ||
           !await confirmNetworkBind(context,
-              listensOn: forwardListensOn(edited.type, edited.bindAddress),
+              listensOn: forwardListensOn(edited.type, edited.bindAddress, gatewayPorts: gateway),
               port: edited.bindPort,
-              before: forwardListensOn(forward.type, forward.bindAddress))) {
+              before: forwardListensOn(forward.type, forward.bindAddress, gatewayPorts: gateway))) {
         return;
       }
-      // Stop old forward if active
-      if (widget.portForwardService.isActive(forward.id)) {
-        await widget.portForwardService.stopForward(forward.id);
-      }
+      if (!mounted) return;
+      await _stopIfRunning(forward);
       final updated = edited;
       if (!mounted) return;
       setState(() => _forwards[index] = updated);
 
       // Update in database
       if (widget.connectionId != null) {
-        _persistRule(updated, isUpdate: true);
+        await _persistRule(updated, isUpdate: true);
       }
     }
   }
@@ -567,27 +602,41 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
       remotePort: Value(result.remotePort),
       autoStart: Value(result.autoStart),
       label: Value(result.label),
-      createdAt: Value(DateTime.now()),
+      createdAt: isUpdate ? const Value.absent() : Value(DateTime.now()),
     );
 
-    if (isUpdate) {
-      await dao.updateRule(companion);
-    } else {
-      await dao.insertRule(companion);
+    try {
+      if (isUpdate) {
+        await dao.updateRule(companion);
+      } else {
+        await dao.insertRule(companion);
+      }
+    } catch (e) {
+      // Listed here, but gone the next time: said now.
+      if (mounted) {
+        showTopSnackBar(context, AppLocalizations.of(context)!.portForwardNotSaved, isError: true, details: '$e');
+      }
     }
   }
 
-  Future<void> _toggleForward(PortForward forward) async {
+  Future<void> _toggleForward(PortForward saved) async {
+    if (_busy.contains(saved.id)) return;
+    final forward = _asItRuns(saved);
     final isActive = widget.portForwardService.isActive(forward.id);
+    final sessions = ref.read(activeSessionsProvider.notifier);
 
+    setState(() => _busy.add(forward.id));
     try {
       if (isActive) {
         await widget.portForwardService.stopForward(forward.id);
       } else {
         await widget.portForwardService.startForward(forward);
       }
-      if (mounted) setState(() {}); // Refresh UI
+      // What else shows which forwards run (the list of every host's) follows.
+      sessions.refreshForwardStatus();
     } catch (e) {
+      // Changed or deleted while it was starting: nothing failed.
+      if (!_busy.contains(forward.id)) return;
       // Why, as the computer's forwards say it, with the details to copy
       // (22 October 2026: it said only "Failed to update port forward").
       if (mounted) {
@@ -600,6 +649,9 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
           details: forwardStartFailureReport(forward, e),
         );
       }
+    } finally {
+      _busy.remove(forward.id);
+      if (mounted) setState(() {});
     }
   }
 
@@ -623,9 +675,7 @@ class _PortForwardScreenState extends ConsumerState<PortForwardScreen> {
   }
 
   Future<void> _removeForward(PortForward forward) async {
-    if (widget.portForwardService.isActive(forward.id)) {
-      await widget.portForwardService.stopForward(forward.id);
-    }
+    await _stopIfRunning(forward);
     if (!mounted) return;
     setState(() => _forwards.remove(forward));
 

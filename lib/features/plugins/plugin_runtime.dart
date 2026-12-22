@@ -18,6 +18,7 @@ import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_host.dart';
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/features/scripting/script_runner.dart';
+import 'package:zestssh/utils/error_kind.dart';
 
 /// Default per-event CPU budget for plugin execution (B1/B2 watchdog).
 const Duration kPluginEventCpuBudget = Duration(milliseconds: 2000);
@@ -25,6 +26,12 @@ const Duration kPluginEventCpuBudget = Duration(milliseconds: 2000);
 /// What a plugin call answers where the plan has no plugins: every plugin is
 /// free, using them is part of Personal Pro - Squeezed.
 const String kPluginsNeedSqueezed = 'Using plugins needs Personal Pro - Squeezed.';
+
+/// Whether version [a] of a plugin comes after version [b].
+bool isNewerPluginVersion(String a, String b) => _compareSemver(a, b) > 0;
+
+/// How long a run may last with the waits on the person and on servers.
+const Duration kPluginRunLimit = Duration(hours: 1);
 
 /// Consecutive watchdog violations before a plugin is automatically disabled.
 const int kPluginMaxWatchdogViolations = 3;
@@ -81,6 +88,9 @@ abstract interface class PluginHostBackend {
   /// if [sessionId] does not exist. Authorization for `terminal.read` ALWAYS binds to this
   /// trusted hostId rather than trusting any caller-supplied hostId argument.
   Future<String?> hostIdForSession(String sessionId);
+
+  /// The terminals open now on [allowedHostIds], and no others.
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds);
   Future<String> readTerminal(String sessionId, {required int lines});
   Future<void> writeSftp(String hostId, String remotePath, String content);
   Future<void> managePortForward(String hostId, Map<String, Object?> spec);
@@ -126,6 +136,11 @@ class InstalledPlugin {
   })  : grantedPermissions = grantedPermissions ?? <PluginPermission>{},
         grantedHostIds = grantedHostIds ?? <String>{},
         approvedDomains = approvedDomains ?? <String>{};
+
+  /// Whether it was off, and why, in what was saved, where that could not be
+  /// checked ([PluginRuntimeManager.startConsentOver] keeps it off).
+  bool savedAsOff = false;
+  String? savedOffReason;
 
   VerifiedPluginPackage package;
   bool enabled;
@@ -237,6 +252,16 @@ const List<ScriptCall> kPluginBridgeCalls = [
     needsYes: true,
   ),
   ScriptCall(
+    name: 'plugin.terminal.sessions',
+    kind: ScriptCallKind.function,
+    params: [],
+    returns: '{ id, hostId, title }[]',
+    about: 'Lists the terminals open on scoped hosts.',
+    readsOnly: true,
+    sendsToServer: false,
+    needsYes: false,
+  ),
+  ScriptCall(
     name: 'plugin.terminal.read',
     kind: ScriptCallKind.function,
     params: [
@@ -297,6 +322,7 @@ const List<ScriptCall> kPluginBridgeCalls = [
       ScriptParam('url', ScriptParamType.string, 'HTTPS URL.', maxLength: 2048),
       ScriptParam('method', ScriptParamType.string, 'HTTP method.', required: false, positional: false, maxLength: 16),
       ScriptParam('body', ScriptParamType.string, 'Optional request body.', required: false, positional: false, maxLength: 512 * 1024),
+      ScriptParam('headersJson', ScriptParamType.string, 'JSON request headers.', required: false, positional: false, maxLength: 16384),
     ],
     returns: '{ status, body }',
     about: 'Makes an SSRF-guarded HTTPS call strictly to an approved domain.',
@@ -312,8 +338,11 @@ final Map<String, ScriptCall> kPluginBridgeCallsByName = {
 
 /// JavaScript API v2 prelude injected inside the plugin QuickJS-ng sandbox.
 /// Notice `pluginId` is NEVER passed from JS: the host derives identity strictly from the handle!
-String pluginSandboxPrelude() => r'''
+/// [event]: the panel action that started this run, null for the person's Run.
+String pluginSandboxPrelude({String? event}) => '''
 (function() {
+  const __runEvent = ${jsonEncode(event)};
+''' + r'''
   const __callPlugin = (name, args) => __zestCall(name, __stringify(args || {}));
   const __handlers = new Map();
   globalThis.__zestDispatchEvent = async (eventName, payload) => {
@@ -335,6 +364,7 @@ String pluginSandboxPrelude() => r'''
       delete: (key) => __callPlugin('plugin.storage.delete', { key: __String(key) }),
       list: () => __callPlugin('plugin.storage.list', {}),
     }),
+    run: __freeze({ event: __runEvent }),
     events: __freeze({
       on: (event, fn) => {
         const k = __String(event);
@@ -351,6 +381,7 @@ String pluginSandboxPrelude() => r'''
       write: (hostId, patch) => __callPlugin('plugin.hosts.write', { hostId: __String(hostId), patchJson: __stringify(patch) }),
     }),
     terminal: __freeze({
+      sessions: () => __callPlugin('plugin.terminal.sessions', {}),
       read: (hostId, sessionId, lines) => __callPlugin('plugin.terminal.read', {
         hostId: __String(hostId),
         sessionId: __String(sessionId),
@@ -375,6 +406,7 @@ String pluginSandboxPrelude() => r'''
         url: __String(url),
         ...(init && init.method ? { method: __String(init.method) } : {}),
         ...(init && init.body ? { body: __String(init.body) } : {}),
+        ...(init && init.headers ? { headersJson: __stringify(init.headers) } : {}),
       }),
     }),
   });
@@ -428,6 +460,63 @@ class PluginRuntimeManager {
   Future<void> _registryWriteChain = Future<void>.value();
   Future<void>? _initFuture;
   var _consentUnverified = false;
+  var _closed = false;
+  final _runs = <String, ScriptRun>{};
+
+  /// What of the saved file could not be read as a plugin this app may run
+  /// (a package this build does not trust): kept in the file as it was.
+  final _kept = <Map<String, Object?>>[];
+
+  /// Why what was changed last is not saved, null where it is.
+  String? get saveError => _saveError;
+  String? _saveError;
+
+  /// Whether [pluginId] is running now.
+  bool isRunning(String pluginId) => _runs.containsKey(pluginId);
+
+  /// Ends this runtime (the profile closed, ZestSSH locked): what runs is
+  /// stopped, and nothing is saved by it any more.
+  void close() {
+    _closed = true;
+    for (final run in _runs.values.toList()) {
+      run.stop();
+    }
+  }
+
+  /// Reads the saved plugins again after [consentUnverified]: the keychain may
+  /// be open now. True where what was allowed could be checked.
+  Future<bool> retryConsent() async {
+    if (!_consentUnverified) return true;
+    _consentUnverified = false;
+    _installed.clear();
+    _packageBytesById.clear();
+    _sideloadIdsById.clear();
+    await kvStore.loadFromDisk();
+    await loadInstalledFromDisk();
+    return !_consentUnverified;
+  }
+
+  /// Gives up on what was allowed before, where its key is gone for good: the
+  /// plugins stay, with every permission off, no host chosen and no data.
+  /// [newKey] puts a new key in the place of the lost one.
+  Future<void> startConsentOver(Future<void> Function() newKey) async {
+    await newKey();
+    await kvStore.startOver();
+    for (final p in _installed.values) {
+      // (One that was off before stays off.)
+      p.enabled = !p.savedAsOff;
+      p.disabledReason = p.savedAsOff ? p.savedOffReason : null;
+      p.watchdogViolations = 0;
+      p.grantedPermissions.clear();
+      p.grantedHostIds.clear();
+      p.approvedDomains.clear();
+      p.authRevision++;
+    }
+    _consentUnverified = false;
+    recheckInstalledAgainstBlocklist(persist: false);
+    _persistRegistrySync();
+    await flushRegistry();
+  }
 
   /// True when persisted plugin consent could not be authenticated (e.g. keychain locked or
   /// replaced key). While true, persisted records on disk are preserved untouched and plugins
@@ -444,6 +533,11 @@ class PluginRuntimeManager {
     await blocklist.loadFromStateFile();
     await kvStore.loadFromDisk();
     await loadInstalledFromDisk();
+    // The key opened what was allowed, and not the plugins' data: that file is
+    // damaged, and would refuse everything a plugin keeps from now on.
+    if (kvStore.isDamaged && !_consentUnverified && _installed.values.any((p) => p.enabled)) {
+      await kvStore.startOver();
+    }
   }
 
   /// Waits for all pending authenticated registry writes to finish flushing to disk.
@@ -485,10 +579,9 @@ class PluginRuntimeManager {
   /// any installed plugin that is now blocked by the updated revocation list.
   Future<({bool accepted, String? reason})> applyBlocklistUpdate(String rawJson) async {
     final res = await blocklist.applyUpdate(rawJson);
-    if (res.accepted) {
-      _bumpAllAuthRevisions();
-      recheckInstalledAgainstBlocklist();
-    }
+    // Only a plugin the list now stops has its open questions voided: the same
+    // list again, fetched as the page opens, changes nothing for the others.
+    if (res.accepted) recheckInstalledAgainstBlocklist();
     return res;
   }
 
@@ -498,6 +591,7 @@ class PluginRuntimeManager {
   /// existing revocations until a newer signed list arrives.
   int recheckInstalledAgainstBlocklist({bool persist = true}) {
     var pausedCount = 0;
+    var backOn = false;
     for (final plugin in _installed.values) {
       final blocked = blocklist.checkAllowed(
         pluginId: plugin.manifest.id,
@@ -513,9 +607,14 @@ class PluginRuntimeManager {
         plugin.disabledReason = blocked;
         plugin.authRevision++;
         pausedCount++;
+      } else if (blocked == null && !plugin.enabled && plugin.disabledReason == kPluginBlocklistUnreadable) {
+        // Off only because the list could not be read: it can be now.
+        plugin.enabled = true;
+        plugin.disabledReason = null;
+        backOn = true;
       }
     }
-    if (pausedCount > 0 && persist) {
+    if ((pausedCount > 0 || backOn) && persist) {
       _persistRegistrySync();
     }
     return pausedCount;
@@ -536,12 +635,19 @@ class PluginRuntimeManager {
     return 'local-${List<int>.generate(16, (_) => rnd.nextInt(256)).map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
   }
 
+  /// Whether a download is the plugin the person chose ([expectId]).
+  static void _isThe(String? expectId, VerifiedPluginPackage pkg) {
+    if (expectId == null || expectId == pkg.manifest.id) return;
+    throw PluginVerificationException('other_plugin', 'The marketplace answered with another plugin (${pkg.manifest.id}).');
+  }
+
   /// Installs a verified `.zestplugin` archive. ALL Tier 1 risky permissions start OFF and
   /// `HostScope` starts empty (zero host visibility).
   Future<InstalledPlugin> install(
     Uint8List zipBytes, {
     bool allowSideload = false,
     String? sideloadInstallId,
+    String? expectId,
   }) async {
     if (!(mayUsePlugins?.call() ?? true)) {
       throw const PluginVerificationException('needs_squeezed', kPluginsNeedSqueezed);
@@ -562,6 +668,8 @@ class PluginRuntimeManager {
       sideloadInstallId: sideloadInstallId,
       revokedKeyIds: blocklist.current?.revokedKeyIds ?? const {},
     );
+
+    _isThe(expectId, pkg);
 
     if (_installed.containsKey(pkg.manifest.id)) {
       throw PluginVerificationException(
@@ -602,16 +710,22 @@ class PluginRuntimeManager {
     return entry;
   }
 
+  /// What was allowed, and to exactly which package: one put in its place in
+  /// the saved file is another, though the same publisher signed it.
   static String _canonicalConsentRecord({
     required String lineageKey,
+    required String packageDigest,
+    required String tier,
     required bool enabled,
     required List<String> grantedPermissions,
     required List<String> grantedHostIds,
     required List<String> approvedDomains,
   }) =>
       jsonEncode({
-        'domain': 'zestssh-plugin-consent-v1',
+        'domain': 'zestssh-plugin-consent-v2',
         'lineage': lineageKey,
+        'package': packageDigest,
+        'tier': tier,
         'enabled': enabled,
         'grantedPermissions': [...grantedPermissions]..sort(),
         'grantedHostIds': [...grantedHostIds]..sort(),
@@ -636,7 +750,12 @@ class PluginRuntimeManager {
   /// so a locked keychain never wipes saved plugin consent records.
   void _persistRegistrySync() {
     final file = registryFile;
-    if (file == null || _consentUnverified) return;
+    if (file == null || _closed) return;
+    if (_consentUnverified) {
+      // Kept as it was, and what was just changed is not: said, not lost in silence.
+      _saveError = 'KeychainLocked';
+      return;
+    }
     final snapshot = <Map<String, Object?>>[];
     for (final p in _installed.values) {
       final zipBytes = _packageBytesById[p.manifest.id];
@@ -647,6 +766,8 @@ class PluginRuntimeManager {
       snapshot.add({
         'id': p.manifest.id,
         'lineage': p.lineage.storageKey,
+        'package': p.package.packageDigestSha256,
+        'tier': p.trustTier.name,
         'zipBase64': base64Encode(zipBytes),
         'allowSideload': p.trustTier == PluginTrustTier.sideload,
         if (_sideloadIdsById[p.manifest.id] != null) 'sideloadInstallId': _sideloadIdsById[p.manifest.id],
@@ -658,11 +779,14 @@ class PluginRuntimeManager {
         'approvedDomains': domains,
       });
     }
+    final kept = [..._kept];
     _registryWriteChain = _registryWriteChain.then((_) async {
       try {
         for (final item in snapshot) {
           final canonical = _canonicalConsentRecord(
             lineageKey: item['lineage'] as String,
+            packageDigest: item['package'] as String,
+            tier: item['tier'] as String,
             enabled: item['enabled'] == true,
             grantedPermissions: (item['grantedPermissions'] as List).cast<String>(),
             grantedHostIds: (item['grantedHostIds'] as List).cast<String>(),
@@ -675,14 +799,13 @@ class PluginRuntimeManager {
         }
         await file.parent.create(recursive: true);
         final tmp = File('${file.path}.tmp');
-        await tmp.writeAsString(jsonEncode({'v': 1, 'plugins': snapshot}), flush: true);
-        if (await file.exists()) {
-          try {
-            await file.delete();
-          } catch (_) {}
-        }
+        await tmp.writeAsString(jsonEncode({'v': 1, 'plugins': [...snapshot, ...kept]}), flush: true);
+        // (In the old one's place at once: never a moment with neither.)
         await tmp.rename(file.path);
-      } catch (_) {}
+        _saveError = null;
+      } catch (e) {
+        _saveError = errorKind(e);
+      }
     });
   }
 
@@ -692,6 +815,7 @@ class PluginRuntimeManager {
   /// permissions and EMPTY HostScope!
   Future<int> loadInstalledFromDisk() async {
     final file = registryFile;
+    _kept.clear();
     if (file == null || !file.existsSync()) return 0;
     try {
       final raw = jsonDecode(await file.readAsString());
@@ -711,7 +835,9 @@ class PluginRuntimeManager {
             zipBytes,
             allowSideload: allowSideload,
             sideloadInstallId: sideloadId,
-            revokedKeyIds: blocklist.current?.revokedKeyIds ?? const {},
+            // A revoked key pauses the plugin below, with the reason shown;
+            // left out here it would be gone from the page without a word.
+            alreadyInstalled: true,
           );
           final rawPerms = [for (final r in (item['grantedPermissions'] as List? ?? const [])) '$r'];
           final rawHosts = [for (final h in (item['grantedHostIds'] as List? ?? const [])) '$h'];
@@ -724,6 +850,8 @@ class PluginRuntimeManager {
             final expectedMac = await _computeConsentMac(
               _canonicalConsentRecord(
                 lineageKey: pkg.lineage.storageKey,
+                packageDigest: pkg.packageDigestSha256,
+                tier: pkg.trustTier.name,
                 enabled: enabled,
                 grantedPermissions: rawPerms,
                 grantedHostIds: rawHosts,
@@ -731,13 +859,11 @@ class PluginRuntimeManager {
               ),
             );
             final storedMac = item['consentMac'] as String?;
-            if (expectedMac == null) {
-              _consentUnverified = true;
-            }
+            // No key: nothing can be checked, and nothing is saved over it. A
+            // key, and a record it did not make: that one plugin starts from
+            // nothing allowed, and the others are not held up by it.
+            if (expectedMac == null) _consentUnverified = true;
             consentAuthentic = expectedMac != null && storedMac != null && storedMac == expectedMac;
-            if (!consentAuthentic && (rawPerms.isNotEmpty || rawHosts.isNotEmpty || storedMac != null)) {
-              _consentUnverified = true;
-            }
           }
 
           final grantedPerms = <PluginPermission>{};
@@ -763,7 +889,9 @@ class PluginRuntimeManager {
           )
             ..disabledReason = consentAuthentic
                 ? (item['disabledReason'] as String?)
-                : 'Plugin consent could not be verified. Re-verify keychain or re-grant permissions.'
+                : 'What you allowed it could not be checked, so it starts with nothing allowed. Turn it on and choose again.'
+            ..savedAsOff = !enabled
+            ..savedOffReason = item['disabledReason'] as String?
             ..watchdogViolations = (item['watchdogViolations'] as num?)?.toInt() ?? 0;
 
           _installed[pkg.manifest.id] = entry;
@@ -771,7 +899,8 @@ class PluginRuntimeManager {
           if (sideloadId != null) _sideloadIdsById[pkg.manifest.id] = sideloadId;
           loaded++;
         } catch (_) {
-          // Skip tampered, revoked, or expired persisted archives safely.
+          // Not one this app may run (changed, or signed for another build).
+          _kept.add(Map<String, Object?>.from(item));
         }
       }
       if (loaded > 0) {
@@ -786,17 +915,20 @@ class PluginRuntimeManager {
   /// Updates an existing installed plugin, strictly verifying publisher-bound lineage.
   /// - Refuses sideloads overwriting an existing ID.
   /// - Refuses any package from a DIFFERENT `publisherId` (zero inherited grants or KV).
-  /// - Returns [PluginUpdateConsentDiff] and requires [freshConsentGranted] when downgraded from
-  ///   Verified to Unverified or when new permissions or new domains are added.
+  /// - Where it goes from Verified to Unverified, or its manifest names a permission or a domain the
+  ///   installed one does not, [askConsent] is asked with that ([PluginUpdateConsentDiff], read from
+  ///   the verified package itself); without a yes nothing changes. What is new starts off.
   Future<({InstalledPlugin plugin, PluginUpdateConsentDiff diff})> update(
     Uint8List zipBytes, {
-    bool freshConsentGranted = false,
+    Future<bool> Function(PluginUpdateConsentDiff diff)? askConsent,
+    String? expectId,
   }) async {
     final pkg = await verifier.verify(
       zipBytes,
       allowSideload: false,
       revokedKeyIds: blocklist.current?.revokedKeyIds ?? const {},
     );
+    _isThe(expectId, pkg);
     final existing = _installed[pkg.manifest.id];
     if (existing == null) {
       throw PluginVerificationException('not_installed', 'Plugin "${pkg.manifest.id}" is not installed.');
@@ -814,27 +946,30 @@ class PluginRuntimeManager {
       );
     }
 
-    final blocked = blocklist.checkAllowed(
-      pluginId: pkg.manifest.id,
-      trustTier: pkg.trustTier,
-      packageDigestSha256: pkg.packageDigestSha256,
-      publisherKeyId: pkg.publisherKeyId,
-      publisherPublicKeySha256: pkg.publisherPublicKeySha256,
-      marketplaceKeyId: pkg.marketplaceKeyId,
-      officialKeyId: pkg.officialKeyId,
-    );
-    if (blocked != null) {
-      throw PluginVerificationException('blocklisted', blocked);
+    void notBlocked() {
+      final blocked = blocklist.checkAllowed(
+        pluginId: pkg.manifest.id,
+        trustTier: pkg.trustTier,
+        packageDigestSha256: pkg.packageDigestSha256,
+        publisherKeyId: pkg.publisherKeyId,
+        publisherPublicKeySha256: pkg.publisherPublicKeySha256,
+        marketplaceKeyId: pkg.marketplaceKeyId,
+        officialKeyId: pkg.officialKeyId,
+      );
+      if (blocked != null) throw PluginVerificationException('blocklisted', blocked);
     }
 
-    final policyErr = teamPolicy?.evaluate(
-      manifest: pkg.manifest,
-      tier: pkg.trustTier,
-      effectivePermissions: existing.grantedPermissions.intersection(pkg.manifest.permissionSet),
-    );
-    if (policyErr != null) {
-      throw PluginVerificationException('team_policy_denied', policyErr);
+    void notDenied() {
+      final policyErr = teamPolicy?.evaluate(
+        manifest: pkg.manifest,
+        tier: pkg.trustTier,
+        effectivePermissions: existing.grantedPermissions.intersection(pkg.manifest.permissionSet),
+      );
+      if (policyErr != null) throw PluginVerificationException('team_policy_denied', policyErr);
     }
+
+    notBlocked();
+    notDenied();
 
     if (_compareSemver(pkg.manifest.version, existing.manifest.version) < 0) {
       throw PluginVerificationException(
@@ -847,13 +982,22 @@ class PluginRuntimeManager {
       downgradedFromVerified:
           existing.trustTier == PluginTrustTier.verified && pkg.trustTier == PluginTrustTier.unverified,
       addedPermissions: pkg.manifest.permissionSet.difference(existing.manifest.permissionSet),
-      addedDomains: pkg.manifest.domains.toSet().difference(existing.approvedDomains),
+      addedDomains: pkg.manifest.domains.toSet().difference(existing.manifest.domains.toSet()),
     );
-    if (diff.requiresFreshConsent && !freshConsentGranted) {
-      throw const PluginVerificationException(
-        'consent_required',
-        'Update requires fresh explicit consent (trust tier changed or new permissions/domains requested).',
-      );
+    if (diff.requiresFreshConsent) {
+      final from = existing.package;
+      if (askConsent == null || !await askConsent(diff)) {
+        throw const PluginVerificationException(
+          'consent_required',
+          'Update requires fresh explicit consent (trust tier changed or new permissions/domains requested).',
+        );
+      }
+      // It may have been removed, updated, blocked or denied by a team's policy while the question was open.
+      if (_closed || !identical(_installed[pkg.manifest.id], existing) || !identical(existing.package, from)) {
+        throw const PluginVerificationException('changed_meanwhile', 'The plugin was changed meanwhile. Try the update again.');
+      }
+      notBlocked();
+      notDenied();
     }
 
     // Revoke any previously granted permissions that are no longer declared in the new manifest.
@@ -939,7 +1083,7 @@ class PluginRuntimeManager {
     }
 
     final outcome = await stepUp.verifyStepUp(
-      pluginName: plugin.manifest.name,
+      pluginId: plugin.manifest.id,
       permission: permission,
       teamRequiresStepUp: teamPolicy?.requireStepUpAuth ?? false,
     );
@@ -984,6 +1128,9 @@ class PluginRuntimeManager {
     String? dispatchEvent,
     Object? eventPayload,
   }) async {
+    // The plugins' data could not be read as ZestSSH started (a file held by
+    // another program, a keychain that did not answer): it may be now.
+    if (kvStore.isLockedOrCorrupted && !kvStore.isDamaged) await kvStore.loadFromDisk();
     final plugin = _installed[pluginId];
     if (plugin == null) {
       return const ScriptRunResult(
@@ -999,6 +1146,16 @@ class PluginRuntimeManager {
       );
     }
 
+    // One at a time: two would share the panel and the person's questions.
+    if (_runs.containsKey(pluginId)) {
+      return const ScriptRunResult(
+        status: ScriptRunStatus.refused,
+        error: ScriptRunError(name: 'ZestError', message: 'It is still running.'),
+      );
+    }
+    // What Run shows is this run's: never the last one's panel after a failure.
+    if (dispatchEvent == null) plugin.renderedPanels.clear();
+
     final host = _PluginDispatchHost(manager: this, plugin: plugin);
     final rawSrc = plugin.package.entrySource;
     final eventCall = dispatchEvent == null
@@ -1012,13 +1169,16 @@ class PluginRuntimeManager {
     final run = _runner.start(
       source,
       host,
-      timeout: eventCpuBudget + const Duration(minutes: 5),
-      extraPrelude: pluginSandboxPrelude(),
+      // Its own time is measured below. This is the end of a run nobody
+      // answers: the questions of a long list of servers fit well inside it.
+      timeout: kPluginRunLimit,
+      extraPrelude: pluginSandboxPrelude(event: dispatchEvent),
       extraCalls: kPluginBridgeCallsByName,
       allowExtraLanguages: true,
     );
     // Measured, not counted in ticks: a tick the app misses (a busy screen, a
     // computer that slept) during a wait is not the plugin's time.
+    _runs[pluginId] = run;
     host.activeTime.start();
     final ticker = Timer.periodic(const Duration(milliseconds: 25), (t) {
       if (host.awaitingApproval) return;
@@ -1028,23 +1188,28 @@ class PluginRuntimeManager {
         run.stop();
       }
     });
-    final rawRes = await run.done;
+    final ScriptRunResult rawRes;
+    try {
+      rawRes = await run.done;
+    } finally {
+      _runs.remove(pluginId);
+    }
     ticker.cancel();
     host.activeTime.stop();
 
     final res = watchdogTimedOut
         ? const ScriptRunResult(
             status: ScriptRunStatus.timeout,
-            error: ScriptRunError(name: 'TimeoutError', message: 'Plugin exceeded CPU execution budget.'),
+            error: ScriptRunError(name: 'TimeoutError', message: 'It took more than its 2 seconds, and was stopped.'),
           )
         : rawRes;
 
-    if (res.status == ScriptRunStatus.timeout) {
+    if (watchdogTimedOut) {
       plugin.watchdogViolations++;
       if (plugin.watchdogViolations >= kPluginMaxWatchdogViolations) {
         plugin.enabled = false;
         plugin.disabledReason =
-            'Auto-disabled after $kPluginMaxWatchdogViolations CPU watchdog timeouts (${eventCpuBudget.inMilliseconds} ms limit).';
+            'Switched off after it took more than its 2 seconds $kPluginMaxWatchdogViolations times.';
       }
       _persistRegistrySync();
     }
@@ -1135,12 +1300,12 @@ class _PluginDispatchHost implements ScriptHost {
 
       case 'plugin.storage.set':
         _kvCall(() => manager.kvStore.set(plugin.lineage, args['key'] as String, args['value'] as String));
-        await manager.kvStore.flush();
+        await _awaitExternalIo(manager.kvStore.flush);
         return null;
 
       case 'plugin.storage.delete':
         _kvCall(() => manager.kvStore.delete(plugin.lineage, args['key'] as String));
-        await manager.kvStore.flush();
+        await _awaitExternalIo(manager.kvStore.flush);
         return null;
 
       case 'plugin.storage.list':
@@ -1149,14 +1314,15 @@ class _PluginDispatchHost implements ScriptHost {
       // ---- Tier 1: Risky (strict permission + HostScope + per-action confirmation) ----
       case 'plugin.hosts.list':
         _requirePermission(PluginPermission.hostsRead);
-        return manager.backend.listHosts(plugin.grantedHostIds, query: args['query'] as String?);
+        // (Waits on the database: like a server's, not the plugin's time.)
+        return _awaitExternalIo(() => manager.backend.listHosts(plugin.grantedHostIds, query: args['query'] as String?));
 
       case 'plugin.commands.run':
         _requirePermission(PluginPermission.commandsRun);
         final hostId = _requireHostInScope(args['hostId'] as String);
         final cmd = args['command'] as String;
         final snapRev = plugin.authRevision;
-        await _requirePerActionApproval('commands.run', hostId, 'Run command: $cmd');
+        await _requirePerActionApproval('commands.run', hostId, cmd);
         _reverifyAfterApproval(
           permission: PluginPermission.commandsRun,
           hostId: hostId,
@@ -1173,11 +1339,15 @@ class _PluginDispatchHost implements ScriptHost {
         );
         return out;
 
+      case 'plugin.terminal.sessions':
+        _requirePermission(PluginPermission.terminalRead);
+        return _awaitExternalIo(() => manager.backend.listSessions(plugin.grantedHostIds));
+
       case 'plugin.terminal.read':
         _requirePermission(PluginPermission.terminalRead);
         final sessionId = args['sessionId'] as String;
         final claimedHostId = args['hostId'] as String?;
-        final resolvedHostId = await manager.backend.hostIdForSession(sessionId);
+        final resolvedHostId = await _awaitExternalIo(() => manager.backend.hostIdForSession(sessionId));
         if (resolvedHostId == null || resolvedHostId.isEmpty) {
           throw ScriptCallError(
             'session_not_found',
@@ -1197,9 +1367,11 @@ class _PluginDispatchHost implements ScriptHost {
         }
         _requirePermission(PluginPermission.terminalRead);
         _requireHostInScope(resolvedHostId);
-        final text = await manager.backend.readTerminal(
-          sessionId,
-          lines: (args['lines'] as int?) ?? 100,
+        final text = await _awaitExternalIo(
+          () => manager.backend.readTerminal(
+            sessionId,
+            lines: (args['lines'] as int?) ?? 100,
+          ),
         );
         manager._recordActivity(
           pluginId: plugin.manifest.id,
@@ -1222,7 +1394,7 @@ class _PluginDispatchHost implements ScriptHost {
           snapshotRevision: snapRev,
           callName: 'sftp.write',
         );
-        await manager.backend.writeSftp(hostId, path, args['content'] as String);
+        await _awaitExternalIo(() => manager.backend.writeSftp(hostId, path, args['content'] as String));
         manager._recordActivity(
           pluginId: plugin.manifest.id,
           callName: 'sftp.write',
@@ -1243,22 +1415,38 @@ class _PluginDispatchHost implements ScriptHost {
           throw const ScriptCallError('bad_argument', 'hosts.write patch must include at least one allowed field.');
         }
         for (final k in patch.keys) {
-          if (!_kAllowedHostPatchKeys.contains(k.toLowerCase())) {
+          if (!_kAllowedHostPatchKeys.contains(k)) {
             throw ScriptCallError(
               'permission_denied',
               'hosts.write field "$k" is not in the allowed metadata fields (${_kAllowedHostPatchKeys.join(', ')}). Security, connection, and credential fields are immutable to plugins.',
             );
           }
         }
+        final name = patch['name'];
+        final notes = patch['notes'];
+        if (patch.containsKey('name') &&
+            (name is! String || name.trim().isEmpty || name.length > 200 || _containsControlOrNewline(name))) {
+          throw const ScriptCallError('bad_argument', 'hosts.write: the name must be one line of 1 to 200 characters.');
+        }
+        if (patch.containsKey('notes') && (notes is! String || notes.length > 10000)) {
+          throw const ScriptCallError('bad_argument', 'hosts.write: the notes must be a text of at most 10000 characters.');
+        }
         final snapRev = plugin.authRevision;
-        await _requirePerActionApproval('hosts.write', hostId, 'Edit host fields: ${patch.keys.join(', ')}');
+        await _requirePerActionApproval(
+          'hosts.write',
+          hostId,
+          [
+            if (name != null) 'Change its name to: $name',
+            if (notes != null) 'Replace its notes with: $notes',
+          ].join('\n'),
+        );
         _reverifyAfterApproval(
           permission: PluginPermission.hostsWrite,
           hostId: hostId,
           snapshotRevision: snapRev,
           callName: 'hosts.write',
         );
-        await manager.backend.writeHost(hostId, patch);
+        await _awaitExternalIo(() => manager.backend.writeHost(hostId, patch));
         manager._recordActivity(
           pluginId: plugin.manifest.id,
           callName: 'hosts.write',
@@ -1334,7 +1522,7 @@ class _PluginDispatchHost implements ScriptHost {
           snapshotRevision: snapRev,
           callName: 'keys.manage',
         );
-        final res = await manager.backend.manageKey(hostId, sanitizedAction);
+        final res = await _awaitExternalIo(() => manager.backend.manageKey(hostId, sanitizedAction));
         manager._recordActivity(
           pluginId: plugin.manifest.id,
           callName: 'keys.manage',
@@ -1346,23 +1534,43 @@ class _PluginDispatchHost implements ScriptHost {
 
       case 'plugin.network.fetch':
         _requirePermission(PluginPermission.network);
+        final headers = _requestHeaders(args['headersJson'] as String?);
+        final snapRev = plugin.authRevision;
+        // Asked again after every wait: turned off or taken back meanwhile, it
+        // sends nothing.
+        void stillAllowed() {
+          final stopped = manager._checkPluginRunnable(plugin);
+          if (stopped != null ||
+              _stopped ||
+              plugin.authRevision != snapRev ||
+              !identical(manager.getPlugin(plugin.manifest.id), plugin)) {
+            throw ScriptCallError('authorization_changed', stopped ?? 'What the plugin may do was changed meanwhile.');
+          }
+        }
+
         final guard = PluginNetworkGuard(
           allowedDomains: plugin.approvedDomains,
           lookup: manager.dnsLookup,
         );
         final ({Uri uri, List<InternetAddress> addresses}) validated;
         try {
-          validated = await guard.validateAndResolve(args['url'] as String);
+          validated = await _awaitExternalIo(() => guard.validateAndResolve(args['url'] as String));
         } on PluginNetworkBlockedException catch (e) {
           throw ScriptCallError(e.code, e.message);
         }
+        stillAllowed();
         final resp = await _awaitExternalIo(
           () => manager.backend.fetchHttps(
             validated.uri,
             method: (args['method'] as String?) ?? 'GET',
+            headers: headers,
             body: args['body'] as String?,
             vettedAddresses: validated.addresses,
-            validateRedirect: (nextTarget) => guard.validateAndResolve(nextTarget.toString()),
+            validateRedirect: (nextTarget) async {
+              final next = await guard.validateAndResolve(nextTarget.toString());
+              stillAllowed();
+              return next;
+            },
           ),
         );
         manager._recordActivity(
@@ -1376,6 +1584,37 @@ class _PluginDispatchHost implements ScriptHost {
     }
 
     throw ScriptCallError('unknown_call', 'Unsupported plugin call "${call.name}".');
+  }
+
+  /// The headers of a plugin's request: names and values in one line each, and
+  /// none that says where the request goes or how it is framed.
+  Map<String, String>? _requestHeaders(String? json) {
+    if (json == null) return null;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(json);
+    } on FormatException {
+      throw const ScriptCallError('bad_headers', 'network.fetch headers must be an object of names and texts.');
+    }
+    if (decoded is! Map || decoded.length > 32) {
+      throw const ScriptCallError('bad_headers', 'network.fetch headers must be an object of at most 32 names and texts.');
+    }
+    final out = <String, String>{};
+    for (final entry in decoded.entries) {
+      final name = '${entry.key}'.toLowerCase();
+      final value = entry.value;
+      if (value is! String ||
+          !RegExp(r"^[a-z0-9!#$%&'*+.^_`|~-]{1,64}$").hasMatch(name) ||
+          RegExp(r'[\x00-\x08\x0A-\x1F\x7F]').hasMatch(value)) {
+        throw ScriptCallError('bad_headers', 'network.fetch: the header "$name" cannot be sent.');
+      }
+      const framing = {'host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'expect', 'keep-alive'};
+      if (framing.contains(name) || name.startsWith('proxy-')) {
+        throw ScriptCallError('bad_headers', 'network.fetch: a plugin cannot set the header "$name".');
+      }
+      out[name] = value;
+    }
+    return out;
   }
 
   T _kvCall<T>(T Function() fn) {
@@ -1428,19 +1667,37 @@ class _PluginDispatchHost implements ScriptHost {
     }
   }
 
+  /// The question open now: the next waits for its answer. Calls made at once
+  /// would otherwise put up a dialog each, one on top of the other.
+  Future<void> _asking = Future<void>.value();
+
+  /// Whether the person said no in this run: what it asks after that is
+  /// refused without a question, so that it cannot ask again and again.
+  var _declined = false;
+
   Future<void> _requirePerActionApproval(String callName, String hostId, String summary) async {
     _waitBegins();
-    final bool approved;
+    final before = _asking;
+    final answered = Completer<void>();
+    _asking = answered.future;
+    var approved = false;
+    var asked = false;
     try {
-      approved = await manager.approver.confirmAction(
-        pluginId: plugin.manifest.id,
-        pluginName: plugin.manifest.name,
-        trustTier: plugin.trustTier,
-        callName: callName,
-        hostId: hostId,
-        summary: summary,
-      );
+      await before;
+      if (!_declined && !_stopped) {
+        asked = true;
+        approved = await manager.approver.confirmAction(
+          pluginId: plugin.manifest.id,
+          pluginName: plugin.manifest.name,
+          trustTier: plugin.trustTier,
+          callName: callName,
+          hostId: hostId,
+          summary: summary,
+        );
+        if (!approved) _declined = true;
+      }
     } finally {
+      answered.complete();
       _waitEnds();
     }
     if (!approved) {
@@ -1451,7 +1708,12 @@ class _PluginDispatchHost implements ScriptHost {
         outcome: 'refused',
         summary: summary,
       );
-      throw ScriptCallError('refused', 'User declined plugin action "$callName" on host "$hostId".');
+      throw ScriptCallError(
+        'refused',
+        asked
+            ? 'User declined plugin action "$callName" on host "$hostId".'
+            : 'Not asked: the person said no to this plugin earlier in this run ("$callName" on host "$hostId").',
+      );
     }
   }
 

@@ -30,14 +30,14 @@ void main() {
     // 1. ceremony.mjs MUST refuse an --out directory inside the git repository.
     final insideRepo = Process.runSync(
       'node',
-      ['tool/plugins/marketplace_backend/ceremony.mjs', '--out', 'tool/plugins/ceremony-out'],
+      ['tool/plugins/marketplace_backend/ceremony.mjs', '--new-keys', '--out', 'tool/plugins/ceremony-out'],
     );
     expect(insideRepo.exitCode, isNot(0), reason: 'ceremony.mjs must refuse output inside the git repo');
 
     // 2. Run ceremony.mjs into an external temp directory and verify zero private-key output.
     final run = Process.runSync(
       'node',
-      ['tool/plugins/marketplace_backend/ceremony.mjs', '--out', tmp.path],
+      ['tool/plugins/marketplace_backend/ceremony.mjs', '--new-keys', '--out', tmp.path],
     );
     expect(run.exitCode, 0, reason: 'stderr=${run.stderr}\nstdout=${run.stdout}');
     final combinedOut = '${run.stdout}\n${run.stderr}';
@@ -51,9 +51,11 @@ void main() {
     expect(rootPub.type, KeyPairType.ed25519);
 
     // 4. Verify the Node-signed official SSH Access Auditor .zestplugin verifies as Official in Dart.
-    final zipBytes = File(
-      p.join(tmp.path, 'r2-upload', 'packages', 'com.affluentlabs.ssh-access-auditor', '1.0.0.zestplugin'),
-    ).readAsBytesSync();
+    final zipBytes = Directory(p.join(tmp.path, 'r2-upload', 'packages', 'com.affluentlabs.ssh-access-auditor'))
+        .listSync()
+        .whereType<File>()
+        .single
+        .readAsBytesSync();
 
     final verifier = PluginPackageVerifier(pinnedRootPublicKey: rootPub);
     final verified = await verifier.verify(zipBytes);

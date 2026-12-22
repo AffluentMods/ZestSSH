@@ -1,0 +1,6 @@
+{
+  "com.affluentlabs.ssh-access-auditor": "Security",
+  "com.affluentlabs.server-health": "Monitoring",
+  "com.affluentlabs.certificate-expiry": "Security",
+  "com.affluentlabs.containers": "Monitoring"
+}

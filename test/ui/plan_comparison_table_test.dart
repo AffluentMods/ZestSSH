@@ -85,8 +85,10 @@ void main() {
 
   test("the phone's card for Squeezed lists what Squeezed unlocks, nothing every tier has", () {
     final screen = File('lib/ui/screens/purchase/upgrade_screen.dart').readAsStringSync();
-    expect('l10n.upgradeFeatureUnlimitedMonitors,'.allMatches(screen), hasLength(2));
-    expect('l10n.deskUpgSqueezedFeatureAutomation,'.allMatches(screen), hasLength(2));
+    expect('_squeezedFeatures(l10n),'.allMatches(screen), hasLength(2));
+    for (final named in ['upgradeFeatureUnlimitedMonitors', 'deskUpgSqueezedFeatureAutomation', 'upgradeFeaturePluginsScripts']) {
+      expect('l10n.$named,'.allMatches(screen), hasLength(1), reason: named);
+    }
     expect(screen, isNot(contains('l10n.upgradeFeatureUnlimitedSnippets')));
     expect(screen, isNot(contains('l10n.upgradeFeatureVariableSubstitution')));
     // Port forwarding is every tier's, and Juiced names its 7 devices.

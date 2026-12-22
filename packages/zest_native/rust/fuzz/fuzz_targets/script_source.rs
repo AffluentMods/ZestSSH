@@ -38,6 +38,7 @@ fuzz_target!(|data: &[u8]| {
         language: Language::JavaScript,
         prelude: PRELUDE.into(),
         timeout_ms: 300,
+        untimed_calls: vec![],
     };
     // On a thread of the app's (THREAD_STACK), as every run is (mod.rs open): the fuzzer's own is 1 MB on
     // Windows, less than a run's JavaScript stack and the frames under it, so a deep recursion overflowed

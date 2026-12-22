@@ -180,6 +180,12 @@ void main() {
         )));
     await tester.pump(kDeviceApprovalPoll);
     await settle(tester);
+    // Nothing is taken before this device's person says the words match.
+    expect((await tester.runAsync(storage.readAll))!['sync_dek'], isNull);
+    await tester.tap(find.text(l10n.askMatch));
+    await tester.pump();
+    await tester.pump(kDeviceApprovalPoll);
+    await settle(tester);
 
     late List<String> hosts;
     await tester.runAsync(() async => hosts = (await phoneDb.connectionsDao.getAll()).map((c) => c.id).toList());

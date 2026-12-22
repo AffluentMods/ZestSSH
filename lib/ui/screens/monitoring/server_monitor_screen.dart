@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' show NumberFormat;
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/features/monitoring/monitor_host_alerts.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
@@ -10,8 +11,10 @@ import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/core/latency_format.dart';
 import 'package:zestssh/utils/error_translator.dart';
 import 'package:zestssh/features/monitoring/monitor_evaluation.dart';
+import 'package:zestssh/features/monitoring/monitor_host_views.dart' show monitorNeedsReboot;
 import 'package:zestssh/features/monitoring/monitor_state_ui.dart';
 import 'package:zestssh/features/monitoring/monitor_status.dart';
+import 'package:zestssh/features/monitoring/monitor_thresholds.dart' show MonitorMetric;
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/monitor_thresholds_provider.dart';
 import 'package:zestssh/ui/screens/monitoring/monitor_thresholds_dialog.dart';
@@ -334,6 +337,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
         final healthNotifier = ref.read(connectionHealthProvider.notifier);
         await healthNotifier.checkAll(conns, asked: asked);
       }
+      if (!mounted) return;
       // Asked for: Server Monitor tries again now the hosts it had stopped
       // trying, or that wait for their next try.
       if (asked) ref.read(agentlessMonitorPollerProvider.notifier).retry();
@@ -375,7 +379,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
     List<ConnectionWithDetails> connections,
     Map<String, HostStatus> statusMap,
     Map<String, ServerStats> statsMap,
-    Map<String, MonitorBucket?> bucketMap,
+    Map<String, MonitorHostView> viewMap,
   ) {
     var list = connections.toList();
 
@@ -390,7 +394,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
     // Filter: summary-strip bucket (the unified issue-#1 taxonomy).
     final bucket = _bucketFilter;
     if (bucket != null) {
-      list = list.where((c) => bucketMap[c.connection.id] == bucket).toList();
+      list = list.where((c) => viewMap[c.connection.id]?.bucket == bucket).toList();
     }
 
     String nameOf(ConnectionWithDetails c) => (c.connection.label.isNotEmpty
@@ -398,15 +402,27 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
             : c.connection.host)
         .toLowerCase();
 
+    // As a computer's Status sort, by the limits and alert choices of each
+    // host; a host nothing is known of comes last.
+    int rankOf(String id) {
+      final view = viewMap[id];
+      if (view == null || (statusMap[id]?.severity == HostSeverity.unknown && !monitorNeedsAttention(view))) {
+        return MonitorBucket.values.length + 1;
+      }
+      return monitorProblemRank(view.bucket, needsReboot: monitorNeedsReboot(statsMap[id], view));
+    }
+
+    final alertPrefs = ref.read(hostAlertPrefsProvider);
+    double ramOf(String id) =>
+        statsMap[id]?.ramPercentWith(arcAsFree: alertPrefs[id]?.countArcAsFree ?? false) ?? -1;
+
     list.sort((a, b) {
       final aId = a.connection.id;
       final bId = b.connection.id;
 
       switch (_sortMode) {
         case _SortMode.severity:
-          final sa = statusMap[aId]?.severity ?? HostSeverity.unknown;
-          final sb = statusMap[bId]?.severity ?? HostSeverity.unknown;
-          final cmp = sa.index.compareTo(sb.index);
+          final cmp = rankOf(aId).compareTo(rankOf(bId));
           return cmp != 0 ? cmp : nameOf(a).compareTo(nameOf(b));
         case _SortMode.nameAsc:
           return nameOf(a).compareTo(nameOf(b));
@@ -416,8 +432,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
           return (statsMap[bId]?.cpuPercent ?? -1)
               .compareTo(statsMap[aId]?.cpuPercent ?? -1);
         case _SortMode.ramDesc:
-          return (statsMap[bId]?.ramPercent ?? -1)
-              .compareTo(statsMap[aId]?.ramPercent ?? -1);
+          return ramOf(bId).compareTo(ramOf(aId));
         case _SortMode.diskDesc:
           return (statsMap[bId]?.diskPercent ?? -1)
               .compareTo(statsMap[aId]?.diskPercent ?? -1);
@@ -691,7 +706,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
         data: (connections) {
           // Filter out local shells.
           final sshOnly = connections
-              .where((c) => c.connection.protocol != 'localShell')
+              .where((c) => !ConnectionProtocol.storedIsLocal(c.connection.protocol))
               .toList();
 
           if (sshOnly.isEmpty) {
@@ -731,7 +746,6 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
           final now = DateTime.now();
           final statusMap = <String, HostStatus>{};
           final viewMap = <String, MonitorHostView>{};
-          final bucketMap = <String, MonitorBucket?>{};
           final counts = <MonitorBucket, int>{};
           for (final c in sshOnly) {
             final id = c.connection.id;
@@ -748,6 +762,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
               now: now,
             );
             statusMap[id] = status;
+            final alertPrefs = ref.watch(hostAlertPrefsProvider);
             final view = resolveMonitorHost(
               history: ref.read(serverStatsHistoryProvider(id)),
               stats: statsMap[id],
@@ -756,19 +771,18 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
               hasActiveSession: hasActiveSession,
               thresholds: config.resolveFor(id),
               // The host's own alert choices (its panel's Alert menu).
-              silenced: ref.read(hostAlertPrefsProvider)[id]?.silencedAt(now) ?? const {},
-              countArcAsFree: ref.read(hostAlertPrefsProvider)[id]?.countArcAsFree ?? false,
+              silenced: alertPrefs[id]?.silencedAt(now) ?? const {},
+              countArcAsFree: alertPrefs[id]?.countArcAsFree ?? false,
               debounceReadings: config.global.debounceReadings,
               staleAfter: threshold,
               now: now,
             );
             viewMap[id] = view;
-            bucketMap[id] = view.bucket;
             counts[view.bucket] = (counts[view.bucket] ?? 0) + 1;
           }
 
           final sshConnections =
-              _sortAndFilter(sshOnly, statusMap, statsMap, bucketMap);
+              _sortAndFilter(sshOnly, statusMap, statsMap, viewMap);
 
           final showSortChip = _sortMode != _SortMode.severity ||
               _hideUnmonitored ||
@@ -923,19 +937,18 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                       },
                     );
                   },
-                  onRefresh: hasActiveSession
-                      ? () {
-                          ref
-                              .read(serverStatsProvider.notifier)
-                              .refreshOne(conn.id);
-                        }
-                      : () async {
-                          // No active session - at least re-check health
-                          // (where those checks are on: Settings).
-                          await ref
-                              .read(connectionHealthProvider.notifier)
-                              .checkHealth(conn);
-                        },
+                  onRefresh: () async {
+                    await ref
+                        .read(connectionHealthProvider.notifier)
+                        .checkAll([conn], asked: true);
+                    if (!mounted) return;
+                    ref
+                        .read(agentlessMonitorPollerProvider.notifier)
+                        .retry(conn.id);
+                    await ref
+                        .read(serverStatsProvider.notifier)
+                        .refreshOne(conn.id);
+                  },
                 );
               },
             );
@@ -1253,7 +1266,6 @@ class _ServerCard extends ConsumerWidget {
     final isOffline = health?.status == ConnectionHealth.offline;
 
     final statsStale = status.statsStale;
-    final healthStale = status.healthStale;
     final isStale = status.isStale;
 
     // Which mechanism produced the current data + any recent collection
@@ -1270,7 +1282,17 @@ class _ServerCard extends ConsumerWidget {
     // Per-host metric history for the sparklines (Doc-3 B6).
     final history = ref.watch(serverStatsHistoryProvider(conn.id));
     final cpuHistory = history.map((s) => s.cpuPercent).toList();
-    final ramHistory = history.map((s) => s.ramPercent).toList();
+    // ZFS's cache counts as free memory where the host's alert menu says so.
+    final arcAsFree = ref.watch(hostAlertPrefsProvider.select((p) => p[conn.id]?.countArcAsFree ?? false));
+    final ramHistory = history.map((s) => s.ramPercentWith(arcAsFree: arcAsFree)).toList();
+    final ramUsedMB = stats?.ramUsedMBWith(arcAsFree: arcAsFree);
+    // The colour of a figure follows the host's own limits, as its status
+    // does: [MetricEval.severity].
+    MetricSeverity severityOf(MonitorMetric m) => view.metricEval(m)?.severity ?? MetricSeverity.healthy;
+    // The round trip its status goes by; past its time, the last one, muted.
+    // Shown where the host answers a check of whether it can be reached.
+    final latencyLive = view.metricEval(MonitorMetric.latency)?.value;
+    final latencyMs = health?.latencyMs == null ? null : latencyLive?.round() ?? health!.latencyMs;
 
     // Cached (stats from a previous session) but not yet fully stale.
     final isCachedStats = stats != null && !hasActiveSession && !isStale;
@@ -1407,7 +1429,13 @@ class _ServerCard extends ConsumerWidget {
                           if (collectedWhen != null)
                             Row(mainAxisSize: MainAxisSize.min, children: [
                               if (!isTouchLayout || sourceLabel != null) Text(' · ', style: metaStyle),
-                              Text(collectedWhen, key: ValueKey('monitor-collected-${conn.id}'), style: metaStyle),
+                              Flexible(
+                                child: Text(collectedWhen,
+                                    key: ValueKey('monitor-collected-${conn.id}'),
+                                    style: metaStyle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis),
+                              ),
                             ]),
                         ],
                       ),
@@ -1417,25 +1445,25 @@ class _ServerCard extends ConsumerWidget {
 
                 // Latency - muted when the health sample is stale. Plain text
                 // on a phone and a tablet (coloured only past its limit).
-                if (health?.latencyMs != null && isTouchLayout)
+                if (latencyMs != null && isTouchLayout)
                   Text(
-                    '${latencyText(health!.latencyMs)} ms',
+                    '${latencyText(latencyMs)} ms',
                     key: ValueKey('monitor-latency-text-${conn.id}'),
                     style: TextStyle(
                       fontSize: _cardSize(12),
                       fontFeatures: const [FontFeature.tabularFigures()],
-                      color: healthStale || health!.latencyMs! <= kLatencyWarnMs
+                      color: latencyLive == null || severityOf(MonitorMetric.latency) == MetricSeverity.healthy
                           ? AppColors.textSecondary
-                          : _latencyColor(health!.latencyMs!),
+                          : _severityColor(severityOf(MonitorMetric.latency)),
                     ),
                   )
-                else if (health?.latencyMs != null)
+                else if (latencyMs != null)
                   _InfoChip(
-                    label: '${latencyText(health!.latencyMs)}ms',
+                    label: '${latencyText(latencyMs)}ms',
                     icon: LucideIcons.activity,
-                    color: healthStale
+                    color: latencyLive == null
                         ? AppColors.onSurfaceDim
-                        : _latencyColor(health!.latencyMs!),
+                        : _severityColor(severityOf(MonitorMetric.latency)),
                   ),
 
                 const SizedBox(width: 8),
@@ -1545,6 +1573,7 @@ class _ServerCard extends ConsumerWidget {
                     child: _GaugeBar(
                       label: l10n.monitorCpu,
                       value: stats!.cpuPercent,
+                      severity: severityOf(MonitorMetric.cpu),
                       icon: LucideIcons.cpu,
                       stale: statsStale,
                       history: cpuHistory,
@@ -1554,10 +1583,10 @@ class _ServerCard extends ConsumerWidget {
                   Expanded(
                     child: _GaugeBar(
                       label: l10n.monitorRam,
-                      value: stats!.ramPercent,
-                      subtitle: stats!.ramUsedMB != null &&
-                              stats!.ramTotalMB != null
-                          ? _ramSubtitle(l10n, stats!.ramUsedMB!, stats!.ramTotalMB!)
+                      value: stats!.ramPercentWith(arcAsFree: arcAsFree),
+                      severity: severityOf(MonitorMetric.ram),
+                      subtitle: ramUsedMB != null && stats!.ramTotalMB != null
+                          ? _ramSubtitle(l10n, ramUsedMB, stats!.ramTotalMB!)
                           : null,
                       icon: LucideIcons.circuitBoard,
                       stale: statsStale,
@@ -1572,6 +1601,7 @@ class _ServerCard extends ConsumerWidget {
                     child: _GaugeBar(
                       label: l10n.monitorDisk,
                       value: stats!.diskPercent,
+                      severity: severityOf(MonitorMetric.disk),
                       subtitle: _diskSubtitle(l10n, stats!.filesystems),
                       icon: LucideIcons.hardDrive,
                       stale: statsStale,
@@ -1759,17 +1789,6 @@ class _ServerCard extends ConsumerWidget {
     );
   }
 
-  Color _latencyColor(int ms) {
-    // Calibrated for real SSH (Doc-3 B3): LAN + regional round-trips
-    // (~60-100ms) are perfectly normal and must NOT read as caution - the
-    // old <50/<150 bands flagged a healthy 61-70ms link amber. Interactive
-    // SSH stays comfortable to ~100ms; 100-250ms is noticeable but usable;
-    // above that it genuinely drags.
-    if (ms <= kLatencyWarnMs) return AppColors.success;
-    if (ms <= kLatencyCriticalMs) return AppColors.warning;
-    return AppColors.error;
-  }
-
   /// Muted "via {mechanism}" label for the source chip (Doc-3 B5), or null
   /// when the source is unknown (legacy cache) - nothing is rendered then.
   String? _sourceLabel(AppLocalizations l10n, MetricSource source) {
@@ -1888,9 +1907,19 @@ String abbreviateUptime(String raw) {
 // Gauge Bar
 // ══════════════════════════════════════════════════════════════════════
 
+/// The colour of a figure that stands so against its limits.
+Color _severityColor(MetricSeverity severity) => switch (severity) {
+      MetricSeverity.healthy => AppColors.success,
+      MetricSeverity.warning => AppColors.warning,
+      MetricSeverity.critical => AppColors.error,
+    };
+
 class _GaugeBar extends StatelessWidget {
   final String label;
   final double? value;
+
+  /// Where [value] stands against the host's limits.
+  final MetricSeverity severity;
   final String? subtitle;
   final IconData icon;
   final String? notAvailableLabel;
@@ -1906,6 +1935,7 @@ class _GaugeBar extends StatelessWidget {
   const _GaugeBar({
     required this.label,
     required this.value,
+    required this.severity,
     this.subtitle,
     required this.icon,
     // ignore: unused_element_parameter
@@ -1917,7 +1947,7 @@ class _GaugeBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final displayValue = value?.clamp(0.0, 100.0);
-    final liveColor = _gaugeColor(displayValue);
+    final liveColor = displayValue == null ? AppColors.onSurfaceDim : _severityColor(severity);
     final color = stale ? AppColors.onSurfaceDim : liveColor;
 
     final hist = history;
@@ -2007,13 +2037,6 @@ class _GaugeBar extends StatelessWidget {
         ],
       ],
     );
-  }
-
-  Color _gaugeColor(double? value) {
-    if (value == null) return AppColors.onSurfaceDim;
-    if (value < kGaugeWarn) return AppColors.success;
-    if (value < kGaugeCritical) return AppColors.warning;
-    return AppColors.error;
   }
 }
 

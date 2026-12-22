@@ -91,6 +91,7 @@ class ScriptPlan {
     this.endedEarly,
     this.askEveryCommand = false,
     this.lines,
+    this.asksPerson = false,
   });
 
   /// [steps] of a dry run ([DryRunScriptHost.steps]) as a plan. [result] is how the dry run ended:
@@ -103,6 +104,7 @@ class ScriptPlan {
     bool checkDangers = true,
     bool askEveryCommand = false,
     Duration checkBudget = kScriptPlanCheckBudget,
+    bool asksPerson = false,
   }) {
     final hosts = <String>[];
     final hostIds = <String>[];
@@ -120,6 +122,13 @@ class ScriptPlan {
       final id = step.hostId ?? '';
       final name = step.hostName ?? names[id] ?? '';
       final address = step.hostAddress ?? addresses[id] ?? '';
+      // The session on screen the script was started on: it uses it without opening it.
+      if (step.call.startsWith('crt.') && step.call != 'crt.session.connect' && id.isNotEmpty && !hostIds.contains(id)) {
+        hostIds.add(id);
+        hosts.add(scriptHostShown(name, address));
+        addresses[id] = address;
+        names[id] = name;
+      }
       switch (step.call) {
         case 'session.open' || 'crt.session.connect':
           // By its id: two hosts of one name are two hosts, each shown with its address.
@@ -130,9 +139,9 @@ class ScriptPlan {
             names[id] = name;
           }
         case 'session.send' || 'session.run' || 'crt.screen.send' || 'crt.screen.sendSpecial':
-          final runs = step.call == 'session.run' || step.call == 'crt.screen.sendSpecial';
+          final runs = step.call == 'session.run';
           final text = step.call == 'crt.screen.sendSpecial'
-              ? '[SendSpecial:${step.detail['name'] ?? ''}]'
+              ? crtSpecialKeyTyped('${step.detail['name'] ?? ''}')
               : '${step.detail[step.call == 'session.run' ? 'command' : 'text'] ?? ''}';
           final before = pending[id] ?? '';
           // A text the dry run kept cut (past kDryRunStepKept) is not shown whole: it is asked
@@ -173,8 +182,13 @@ class ScriptPlan {
       sendsAnything: sends,
       endedEarly: result.status == ScriptRunStatus.ok ? null : (result.error?.toString() ?? result.status.name),
       askEveryCommand: askEveryCommand,
+      asksPerson: asksPerson,
     );
   }
+
+  /// The script asks its person something while it runs (crt.Dialog), and what it types next can depend on
+  /// the answer: what the plan did not show is asked about, even where the plan sends nothing.
+  final bool asksPerson;
 
   /// The hosts it connects to, in the order it opens them: each as the plan shows it (its name with
   /// its address, [scriptHostShown]), one for each id in [hostIds], so that two hosts of one name
@@ -339,8 +353,9 @@ Future<ScriptPlan> planScript(
   Duration timeout = kScriptDryRunTimeout,
   void Function(ScriptRun run)? started,
   ScriptHostInfo? attachedHost,
+  Future<bool> Function()? attachedAllowed,
 }) async {
-  final dry = DryRunScriptHost(hosts, attachedHost: attachedHost);
+  final dry = DryRunScriptHost(hosts, attachedHost: attachedHost, attachedAllowed: attachedAllowed);
   final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
   final usesCrt = lang == ScriptLanguage.python || lang == ScriptLanguage.jscript || source.contains('crt.');
   final run = (runner ?? ScriptRunner()).start(
@@ -354,5 +369,6 @@ Future<ScriptPlan> planScript(
   );
   started?.call(run);
   final result = await run.done;
-  return ScriptPlan.of(dry.steps, result, checkDangers: checkDangers, askEveryCommand: askEveryCommand);
+  return ScriptPlan.of(dry.steps, result,
+      checkDangers: checkDangers, askEveryCommand: askEveryCommand, asksPerson: dry.asksPerson);
 }

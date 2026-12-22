@@ -195,6 +195,30 @@ void main() {
     await finish(tester);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
+  for (final (protocol, program, label, line) in [
+    ('localShell', '', en.localProgramProgram, en.localProgramSystemShell),
+    ('vnc', '', en.hpanelAddress, null),
+    ('telnet', '', en.hpanelAddress, null),
+  ]) {
+    testWidgets('a $protocol host: no Files on its page, and what it is in place of an address it has not',
+        (tester) async {
+      await (db.update(db.connections)..where((c) => c.id.equals('h1')))
+          .write(ConnectionsCompanion(protocol: Value(protocol), localProgram: Value(program)));
+      await pump(tester);
+      await openDetails(tester);
+      expect(find.byType(PhoneHostPage), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-host-page-connect')), findsOneWidget);
+      expect(find.byKey(const ValueKey('phone-host-page-files')), findsNothing);
+      await tester.scrollUntilVisible(find.text(label), 100);
+      expect(find.text(label), findsOneWidget);
+      if (line != null) {
+        expect(find.text(line), findsWidgets);
+        expect(find.textContaining('192.168.10.21'), findsNothing);
+      }
+      await finish(tester);
+    });
+  }
+
   testWidgets("the computer's host card has no more button (its panel opens beside it)", (tester) async {
     await pump(
       tester,

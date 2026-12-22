@@ -61,6 +61,9 @@ class FlutterWindow : public Win32Window {
       deep_link_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       starting_channel_;
+  // A copied secret, kept out of the clipboard history (secret_clipboard.dart).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      secret_clipboard_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       graphics_channel_;
 

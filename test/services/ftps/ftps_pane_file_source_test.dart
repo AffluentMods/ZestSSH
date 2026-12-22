@@ -442,6 +442,17 @@ void main() {
     expect(native.requests.where((r) => r['op'] == 'get'), isEmpty);
   });
 
+  test('a server that sends more than the size it gave is stopped there, and nothing is left', () async {
+    native.files['/home/demo/more.bin'] = List.filled(5000, 1);
+    native.wrongSize['/home/demo/more.bin'] = 1000;
+    await expectLater(
+      fs.downloadFile('/home/demo/more.bin', '${tmp.path}/more.bin'),
+      throwsA(isA<SftpIntegrityException>().having((e) => e.expected, 'expected', 1000)),
+    );
+    expect(native.requests.singleWhere((r) => r['op'] == 'get')['maxBytes'], 1000);
+    expect(tmp.listSync(), isEmpty);
+  });
+
   test('a download the server breaks off with an error is not put in place', () async {
     native.files['/home/demo/short.bin'] = List.filled(50, 1);
     final target = '${tmp.path}/short.bin';

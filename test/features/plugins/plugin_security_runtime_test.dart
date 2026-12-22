@@ -62,6 +62,9 @@ class _FakeBackend implements PluginHostBackend {
   }
 
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => sessionToHost[sessionId];
 
   @override
@@ -158,10 +161,12 @@ void main() {
       expect(prompt, contains(b.type));
     }
     for (final p in PluginPermission.values) {
-      expect(dts, contains("'${p.id}'"));
-      expect(schemaJson, contains('"${p.id}"'));
-      expect(refDoc, contains('`${p.id}`'));
-      expect(prompt, contains(p.id));
+      // What this version does not carry out is not offered to authors.
+      final offered = p.available ? contains : (Object x) => isNot(contains(x));
+      expect(dts, offered("'${p.id}'"));
+      expect(schemaJson, offered('"${p.id}"'));
+      expect(refDoc, offered('`${p.id}`'));
+      expect(prompt, offered('`${p.id}`'));
     }
     for (final text in [dts, schemaJson, refDoc, prompt]) {
       expect(text, isNot(contains('\u2014')));
@@ -400,7 +405,7 @@ const c4 = await tryCode(() => zest.storage.set("big", "X".repeat(600)));
       marketplaceKeyId: 'mkt-1',
     );
     await expectLater(
-      manager.update(hijackZip, freshConsentGranted: true),
+      manager.update(hijackZip, askConsent: (_) async => true),
       throwsA(isA<PluginVerificationException>().having((e) => e.code, 'code', 'publisher_mismatch')),
     );
 
@@ -437,10 +442,10 @@ const okRun = await tryCode(() => zest.commands.run("h1", "uptime"));
       marketplaceKeyId: 'mkt-1',
     );
     await expectLater(
-      manager.update(downgradeZip, freshConsentGranted: false),
+      manager.update(downgradeZip, askConsent: (_) async => false),
       throwsA(isA<PluginVerificationException>().having((e) => e.code, 'code', 'consent_required')),
     );
-    await manager.update(downgradeZip, freshConsentGranted: true);
+    await manager.update(downgradeZip, askConsent: (diff) async => diff.downgradedFromVerified);
 
     // Grant commands.run & hosts.write + scope h1 ONLY
     expect((await manager.grantPermission('com.example.ops', PluginPermission.commandsRun)).approved, isTrue);
@@ -587,11 +592,13 @@ const okRun = await tryCode(() => zest.commands.run("h1", "uptime"));
       MaterialApp(
         theme: ThemeData.dark(),
         home: Scaffold(
-          body: PluginPanelRenderer(
-            pluginName: 'SSH Access Auditor',
-            trustTier: PluginTrustTier.official,
-            tree: tree,
-            onAction: (id, _) => firedAction = id,
+          body: SingleChildScrollView(
+            child: PluginPanelRenderer(
+              pluginName: 'SSH Access Auditor',
+              trustTier: PluginTrustTier.official,
+              tree: tree,
+              onAction: (id, _) => firedAction = id,
+            ),
           ),
         ),
       ),
@@ -602,6 +609,8 @@ const okRun = await tryCode(() => zest.commands.run("h1", "uptime"));
     expect(find.text('Official'), findsOneWidget);
     expect(find.text('Audit Overview'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Review'));
+    await tester.pump();
     await tester.tap(find.text('Review'));
     await tester.pump();
     expect(firedAction, 'review_keys');
@@ -620,7 +629,7 @@ const okRun = await tryCode(() => zest.commands.run("h1", "uptime"));
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Invalid plugin panel schema'), findsOneWidget);
+    expect(find.textContaining('cannot be shown'), findsOneWidget);
   });
 
   test('B9 security regressions: terminal session binding, stale confirmation invalidation, blocklist rollback on corruption, vetted DNS transport, zip size cap, durable KV wipe',
@@ -989,7 +998,7 @@ const c4 = await tryCode(() => zest.keys.manage("h1", {
     );
     expect(await bridge.requestPersonalStepUp('com.example.demo', PluginPermission.commandsRun), isFalse);
 
-    bridge.attach(
+    final attached = bridge.attach(
       confirmAction: ({
         required pluginId,
         required pluginName,
@@ -1015,7 +1024,22 @@ const c4 = await tryCode(() => zest.keys.manage("h1", {
     expect(await bridge.requestPersonalStepUp('com.example.demo', PluginPermission.hostsRead), isTrue);
     expect(await bridge.requestOsStepUp('com.example.demo', PluginPermission.hostsRead), isFalse);
 
-    bridge.detach();
+    // A page that went away after another took its place takes nothing with it.
+    final second = bridge.attach(
+      confirmAction: ({
+        required pluginId,
+        required pluginName,
+        required trustTier,
+        required callName,
+        required hostId,
+        required summary,
+      }) async =>
+          true,
+      personalStepUp: (_, _) async => true,
+    );
+    bridge.detach(attached);
+    expect(await bridge.requestPersonalStepUp('com.example.demo', PluginPermission.hostsRead), isTrue);
+    bridge.detach(second);
     expect(await bridge.requestPersonalStepUp('com.example.demo', PluginPermission.hostsRead), isFalse);
   });
 

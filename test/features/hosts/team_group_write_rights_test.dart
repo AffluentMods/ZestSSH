@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -16,7 +18,9 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/sync_providers.dart';
+import 'package:zestssh/ui/widgets/selection_bar.dart' show SelectionMoreButton;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/zest_color_picker.dart';
 import 'package:zestssh/utils/redactor.dart';
 
 /// Group changes in a team's vault the role does not allow:
@@ -192,6 +196,74 @@ void main() {
     expect(selected(), {'h4'});
     await finish(tester);
   });
+
+  /// Each of the bar's other changes to the hosts themselves, made on the
+  /// selection from the compact bar's More menu.
+  Future<void> change(WidgetTester tester, String what) async {
+    await tester.tap(find.byType(SelectionMoreButton));
+    await settle(tester);
+    await tester.tap(find.text(what).last);
+    await settle(tester);
+  }
+
+  final changes = <String, (Future<void> Function(WidgetTester), Future<Set<String>> Function())>{
+    'Add tag': (
+      (tester) async {
+        final bar = tester.state<HostBulkActionBarState>(find.byType(HostBulkActionBar));
+        unawaited(bar.tagSelected());
+        await settle(tester);
+        await tester.enterText(find.byType(TextField).last, 'prod');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await settle(tester);
+      },
+      () async => {
+            for (final id in const ['h1', 'h2', 'h3', 'h4'])
+              if ((await db.connectionTagsDao.getTagsForConnection(id)).contains('prod')) id,
+          },
+    ),
+    'the color label': (
+      (tester) async {
+        await change(tester, l10n.zestHostFieldColor);
+        tester.widget<ZestColorPicker>(find.byType(ZestColorPicker)).onChanged(const Color(0xFF3366CC));
+        await settle(tester);
+      },
+      () async => {
+            for (final c in await db.connectionsDao.getAll())
+              if (c.colorValue != null) c.id,
+          },
+    ),
+    'the icon color': (
+      (tester) async {
+        await change(tester, l10n.hostIconColorLabel);
+        await tester.tap(find.byKey(const ValueKey('bulk-icon-color-group')));
+        await settle(tester);
+      },
+      () async => {
+            for (final c in await db.connectionsDao.getAll())
+              if (c.iconColor != null) c.id,
+          },
+    ),
+  };
+  for (final MapEntry(key: what, value: (act, changed)) in changes.entries) {
+    testWidgets('$what: the hosts the role may change change, and the rest is said', (tester) async {
+      await pump(tester, {'h1', 'h2'});
+      await act(tester);
+      expect(await tester.runAsync(changed), {'h1'});
+      expect(find.text(l10n.orchardWriteNotAllowed), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await finish(tester);
+    });
+
+    testWidgets('$what: a change the database refuses is said, and the host stays selected', (tester) async {
+      await pump(tester, {'h4'});
+      await act(tester);
+      expect(await tester.runAsync(changed), isEmpty);
+      expect(find.text(l10n.orchardWriteNotAllowed), findsOneWidget);
+      expect(selected(), {'h4'});
+      expect(tester.takeException(), isNull);
+      await finish(tester);
+    });
+  }
 
   testWidgets('New group from a selection the role may not move asks no name and makes no group', (tester) async {
     await pump(tester, {'h2'});

@@ -426,7 +426,7 @@ List<ParsedVariable> parseVariablesWithOptions(String command) {
   //   ${WORD:-default}    - free text with default (group 3 = name, 4 = default)
   //   ${WORD:secret} / ${WORD:password} - masked free-text input (group 5)
   final regex = RegExp(
-    r'\$\[([^\]]+)\]|\$\{\[([^\]]+)\]\}|\$\{(\w+)(?::-([^}]*))?(?::(secret|password))?\}',
+    r'\$\[([^\]]+)\]|\$\{\[([^\]]+)\]\}|\$\{(\w+)(?::-([^}]*?))?(?::(secret|password))?\}',
   );
   final matches = regex.allMatches(command);
   final seen = <String>{};
@@ -564,16 +564,18 @@ String resolveVariablesShown(String command, Map<String, String> values) => reso
 /// updated so the command stays internally consistent.
 String setVariableDefault(String command, String name, String? defaultValue) {
   final pattern = RegExp(
-      r'\$\{' + RegExp.escape(name) + r'(?::-[^}]*)?(?::(?:secret|password))?\}');
-  // A literal '}' terminates the ${NAME:-…} placeholder, so it cannot appear
+      r'\$\{' + RegExp.escape(name) + r'(?::-[^}]*?)?(:(?:secret|password))?\}');
+  // A literal '}' terminates the ${NAME:-...} placeholder, so it cannot appear
   // inside a baked default. Strip it here - the single write choke point for
   // the Default cell - rather than let it truncate the placeholder and corrupt
   // the rest of the command the next time it is parsed.
   final cleaned = defaultValue?.replaceAll('}', '');
-  final replacement = (cleaned == null || cleaned.isEmpty)
-      ? '\${$name}'
-      : '\${$name:-$cleaned}';
-  return command.replaceAll(pattern, replacement);
+  return command.replaceAllMapped(pattern, (m) {
+    final suffix = m.group(1) ?? '';
+    return (cleaned == null || cleaned.isEmpty)
+        ? '\${$name$suffix}'
+        : '\${$name:-$cleaned$suffix}';
+  });
 }
 
 /// The variables that still need a value from the user at run time: every

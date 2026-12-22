@@ -249,8 +249,10 @@ class PluginPackageVerifier {
       }
       if (rawName.endsWith('/')) continue; // directory entry
 
-      if (rawName.isEmpty || rawName.contains('\x00')) {
-        throw const PluginVerificationException('bad_path', 'Archive contains an empty or NUL path.');
+      // (A tab or a line break in a name would make the table that is signed read as another
+      // package's: one name could stand for a file, its length and its digest.)
+      if (rawName.isEmpty || _control.hasMatch(rawName)) {
+        throw const PluginVerificationException('bad_path', 'Archive contains an empty path or one with control characters.');
       }
       if (rawName.contains(r'\') || rawName.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(rawName)) {
         throw PluginVerificationException('bad_path', 'Archive entry "$rawName" uses backslashes, drive letter, or absolute path.');
@@ -329,6 +331,8 @@ class PluginPackageVerifier {
     return files;
   }
 
+  static final _control = RegExp(r'[\x00-\x1f\x7f]');
+
   /// Inflates raw DEFLATE bytes in 8 KiB chunks with a hard byte ceiling on actual decompressed output.
   static Uint8List _inflateBounded(Uint8List src, int start, int end, int maxBytes) {
     final sink = _BoundedByteSink(maxBytes);
@@ -376,6 +380,7 @@ class PluginPackageVerifier {
     bool allowSideload = false,
     String? sideloadInstallId,
     Set<String> revokedKeyIds = const {},
+    bool alreadyInstalled = false,
   }) async {
     final files = extractSafeZip(zipBytes);
     final manifestJson = utf8.decode(files['manifest.json']!, allowMalformed: false);
@@ -433,6 +438,9 @@ class PluginPackageVerifier {
 
     if (publisherId.isEmpty ||
         publisherKeyId.isEmpty ||
+        // Each is a line of what is signed.
+        _control.hasMatch(publisherId) ||
+        _control.hasMatch(publisherKeyId) ||
         publisherPublicKeyB64.isEmpty ||
         publisherSigB64.isEmpty ||
         mktCert == null ||
@@ -453,8 +461,12 @@ class PluginPackageVerifier {
       throw const PluginVerificationException('revoked_key', 'Plugin signing key has been revoked.');
     }
 
+    // A certificate's end is for what is newly installed. A package installed
+    // while it was good stays good, as signed code does: without this every
+    // installed plugin would stop on the day the certificate ends. A key that
+    // must not be trusted any more is revoked by the blocklist instead.
     final now = _clock();
-    if (now.isAfter(mktCert.expiresAtUtc)) {
+    if (!alreadyInstalled && now.isAfter(mktCert.expiresAtUtc)) {
       throw const PluginVerificationException('expired_key', 'Marketplace operational signing certificate has expired.');
     }
     if (mktCert.role != 'marketplace_review') {
@@ -521,7 +533,7 @@ class PluginPackageVerifier {
       if (officialCert == null ||
           officialCert.role != 'official_publisher' ||
           officialCert.publicKeyBase64 != publisherPublicKeyB64 ||
-          now.isAfter(officialCert.expiresAtUtc) ||
+          (!alreadyInstalled && now.isAfter(officialCert.expiresAtUtc)) ||
           revokedKeyIds.contains(officialCert.keyId)) {
         throw const PluginVerificationException(
           'bad_official_cert',

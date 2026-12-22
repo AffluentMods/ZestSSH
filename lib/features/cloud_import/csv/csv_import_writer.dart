@@ -13,6 +13,7 @@ import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/orchards/record/local_record.dart' show latestRecordIn;
 import 'package:zestssh/features/orchards/sync/crate_placement.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart';
+import 'package:zestssh/features/serial/serial_config.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
 
@@ -222,6 +223,8 @@ Future<CsvImportOutcome> applyCsvImport(
   }
 
   Future<String?> keyOf(CsvHostRow row) async {
+    // (Nothing signs in to a serial port.)
+    if (row.isSerial) return null;
     if (place.passwordKeyOf(row, userKeyLabel: target.userKeyLabel) != null && !passwordsAllowed.contains(row.line)) {
       return null;
     }
@@ -283,7 +286,10 @@ Future<CsvImportOutcome> applyCsvImport(
               csvIsScreen(row.protocol) ? Value(importedScreenOptions(row, gateway: target.rdpGateway)) : const Value.absent(),
           note: Value(row.note),
           proxy: Value(proxy),
-          compatibilityMode: Value(target.compatibilityMode),
+          localProgram: row.isSerial
+              ? Value(SerialPortConfig.sanitizeFor(row.serial, host: row.host, port: row.port))
+              : const Value.absent(),
+          compatibilityMode: Value(target.compatibilityMode && !row.isSerial),
           createdAt: Value(now()),
           updatedAt: Value(now()),
         ));

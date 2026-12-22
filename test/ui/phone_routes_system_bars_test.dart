@@ -159,7 +159,6 @@ void main() {
     'guide': 'an AppBar on a phone; its picture viewer in a SafeArea',
     'shareView': 'its own SafeArea (share_view_screen.dart)',
     'plugins': 'an AppBar on a phone (router.dart)',
-    'serial': 'an AppBar on a phone (router.dart)',
     'transcriptView': 'an AppBar on a phone',
     'sftpRemote': 'an AppBar on a phone, its body in a SafeArea at the bottom (sftp/phone_files_system_bars_test.dart)',
     'workflowEditor': 'an AppBar on a phone',

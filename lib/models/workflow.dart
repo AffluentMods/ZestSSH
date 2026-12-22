@@ -692,6 +692,7 @@ class Workflow {
     String? id,
     String? name,
     String? description,
+    bool clearDescription = false,
     List<WorkflowStep>? steps,
     String? scheduleExpression,
     bool? enabled,
@@ -704,7 +705,7 @@ class Workflow {
     return Workflow(
       id: id ?? this.id,
       name: name ?? this.name,
-      description: description ?? this.description,
+      description: clearDescription ? null : (description ?? this.description),
       steps: steps ?? this.steps,
       scheduleExpression: scheduleExpression ?? this.scheduleExpression,
       enabled: enabled ?? this.enabled,

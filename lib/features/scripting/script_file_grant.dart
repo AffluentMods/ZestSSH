@@ -260,8 +260,10 @@ class ScriptFileGrant {
         );
       } else {
         ScriptFileHandleOps.appendBytesWindows(
-          file.path,
+          parentReal,
+          p.basename(file.path),
           bytes,
+          authorizeParentDirPath: (finalPath) => _isWithinRoot(_normalizeCanonical(finalPath)),
           authorizePath: (finalPath) {
             final norm = _normalizeCanonical(finalPath);
             return _isWithinRoot(norm) && (exactFileCanonical == null || _pathsEqual(norm, exactFileCanonical!));

@@ -258,7 +258,16 @@ Future<ProxmoxConsole> _openProxmoxConsole({
   }
   // Binary frames only: a text frame is not VNC.
   final input = ws.where((m) => m is List<int>).map((m) => m is Uint8List ? m : Uint8List.fromList(m as List<int>));
-  return ProxmoxConsole(channel: ScreenChannel(input, _WebSocketSink(ws)), password: secret, kind: kind);
+  return ProxmoxConsole(channel: ScreenChannel(input, _WebSocketSink(ws), abort: () => _giveUp(ws)), password: secret, kind: kind);
+}
+
+/// Ends [ws] while it still has bytes to send that nobody reads.
+void _giveUp(WebSocket ws) {
+  try {
+    unawaited(ws.close().then<void>((_) {}, onError: (Object _) {}));
+  } catch (_) {
+    // Its sink is still bound to the engine's bytes: the close it began ends the connection.
+  }
 }
 
 /// What the engine writes, as binary frames of the websocket.
@@ -273,11 +282,8 @@ class _WebSocketSink implements StreamSink<List<int>> {
   void addError(Object error, [StackTrace? stackTrace]) => ws.addError(error, stackTrace);
 
   @override
-  Future<void> addStream(Stream<List<int>> stream) async {
-    await for (final data in stream) {
-      add(data);
-    }
-  }
+  Future<void> addStream(Stream<List<int>> stream) =>
+      ws.addStream(stream.map((data) => data is Uint8List ? data : Uint8List.fromList(data)));
 
   @override
   Future<void> close() => ws.close();

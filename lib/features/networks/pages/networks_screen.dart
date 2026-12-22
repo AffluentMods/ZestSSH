@@ -144,8 +144,14 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
     final l10n = AppLocalizations.of(context)!;
     final nameErr = _controller.validateName(l10n);
     final triggersErr = _controller.validateTriggers(l10n);
-    if (nameErr != null || triggersErr != null) {
+    final overridesErr = _controller.validateOverrides(l10n);
+    if (nameErr != null || triggersErr != null || overridesErr != null) {
       _controller.setErrors(name: nameErr, triggers: triggersErr);
+      if (overridesErr != null) {
+        // The hosts' own addresses and ports are edited in Advanced.
+        _controller.setMode(EditorMode.advanced);
+        showTopSnackBar(context, overridesErr, isError: true);
+      }
       return false;
     }
 
@@ -196,9 +202,9 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
     ref.invalidate(hostNetworkOverridesProvider);
   }
 
-  Future<void> _delete() async {
+  Future<bool> _delete() async {
     final net = _controller.original;
-    if (net == null || net.isFallback) return;
+    if (net == null || net.isFallback) return false;
     final l10n = AppLocalizations.of(context)!;
     final count = ref
             .read(overrideCountsByNetworkProvider)
@@ -215,18 +221,19 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
       confirmLabel: l10n.networksDelete,
       cancelLabel: l10n.networkEditorCancel,
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
     try {
       await ref.read(networkRepositoryProvider).delete(net.id);
     } catch (e) {
       if (mounted) showTopSnackBar(context, l10n.networkNotDeleted, isError: true, details: '$e');
-      return;
+      return false;
     }
-    if (!mounted) return;
+    if (!mounted) return false;
     // Reset to a blank new network so the deleted network's now-stale draft
     // can't later prompt a spurious "save?" and re-insert orphan override rows.
     _controller.bind(null, overrideRows: const [], mode: EditorMode.simple);
     setState(() => _selectedId = _kNewSelection);
+    return true;
   }
 
   void _onModeChanged(EditorMode mode) {
@@ -273,10 +280,8 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
               }
             },
             onDelete: () async {
-              await _delete();
-              // _delete nulls _selectedId on success; pop the route directly
-              // (bypassing PopScope) so it can't linger on the deleted network.
-              if (_selectedId == null && routeContext.mounted) {
+              final deleted = await _delete();
+              if (deleted && routeContext.mounted) {
                 Navigator.of(routeContext).pop();
               }
             },

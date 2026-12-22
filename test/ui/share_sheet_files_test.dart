@@ -185,7 +185,7 @@ void main() {
 
     final key = body('lib/ui/screens/identity/identity_edit_screen.dart', 'Future<void> _exportPrivateKey() async {');
     expect(key, contains('ConnectionShareService.shareFiles('));
-    expect(key, contains('publicKeyLineOf(pem, comment: label)'));
+    expect(key, contains('publicKeyLineOf(pem, passphrase: await crud.getKeyPassphrase(widget.identityId!), comment: label)'));
     final snippets = body('lib/ui/screens/snippets/snippets_screen.dart', 'Future<void> _exportSnippets() async {');
     expect(snippets, contains('ConnectionShareService.shareFiles('));
     expect(snippets, contains('l10n.snippetsExportedChooseTarget(snippets.length)'));

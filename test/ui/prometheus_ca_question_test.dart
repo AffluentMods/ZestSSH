@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:lucide_icons/lucide_icons.dart';
@@ -45,6 +46,25 @@ class _Picker extends FilePicker {
   }
 }
 
+/// Keeps what it is given only once [go] is completed.
+class _Slow extends PrometheusSecureSettings {
+  _Slow() : super(const FlutterSecureStorage());
+
+  final go = Completer<void>();
+
+  @override
+  Future<void> setCaPem(String? pem) async {
+    await go.future;
+    await super.setCaPem(pem);
+  }
+
+  @override
+  Future<void> setBearerToken(String? token) async {
+    await go.future;
+    await super.setBearerToken(token);
+  }
+}
+
 /// A Prometheus connection's own certificate authority comes from a file or
 /// is pasted, and the question that asks which is the app's own dialog (3.0):
 /// it was a plain Material one, the last of that shape in
@@ -55,8 +75,10 @@ void main() {
   const pem = '-----BEGIN CERTIFICATE-----\nMIIBfakeCAfortests\n-----END CERTIFICATE-----';
   late Directory dir;
   late _Picker picker;
+  late ValueNotifier<bool> open;
 
   setUp(() {
+    open = ValueNotifier(true);
     dir = Directory.systemTemp.createTempSync('zest_prom_ca_');
     final file = File('${dir.path}${Platform.pathSeparator}ca.pem')..writeAsStringSync('$pem\n');
     picker = _Picker(file.path);
@@ -67,12 +89,13 @@ void main() {
 
   /// The sheet with its TLS settings unfolded, on a computer's window or a
   /// phone's screen; and where the certificate is kept.
-  Future<PrometheusSecureSettings> pump(WidgetTester tester, {bool phone = false}) async {
+  Future<PrometheusSecureSettings> pump(WidgetTester tester,
+      {bool phone = false, PrometheusSecureSettings? store}) async {
     await tester.runAsync(loadShotFonts);
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final secure = PrometheusSecureSettings(const FlutterSecureStorage());
+    final secure = store ?? PrometheusSecureSettings(const FlutterSecureStorage());
     tester.view.physicalSize = phone ? const Size(400, 860) : const Size(1200, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -85,7 +108,13 @@ void main() {
         theme: AppTheme.dark(),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const Scaffold(body: PrometheusConfigSheet()),
+        // Shown until [open] is off, as the settings are until closed.
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: open,
+            builder: (_, on, _) => on ? const PrometheusConfigSheet() : const SizedBox(),
+          ),
+        ),
       ),
     ));
     await tester.pumpAndSettle();
@@ -144,6 +173,51 @@ void main() {
     expect(await kept(tester, secure), pem);
     expect(picker.asked, 0, reason: 'a paste opens no file');
     expect(find.text(en.monitorPrometheusCaCertLoaded), findsOneWidget);
+  });
+
+  for (final (what, asked) in [
+    ('Save', find.byKey(const ValueKey('prometheus-save'))),
+    ('Test connection', find.byKey(const ValueKey('prometheus-test'))),
+  ]) {
+    testWidgets('closed while $what still keeps its fields: they are kept, and nothing goes wrong', (tester) async {
+      final store = _Slow();
+      final secure = await pump(tester, store: store);
+      final container = ProviderScope.containerOf(tester.element(find.byType(PrometheusConfigSheet)));
+      var read = 0;
+      container.listen(prometheusConfigCacheProvider, (_, _) => read++);
+      await tester.pumpAndSettle();
+      read = 0;
+      await tester.tap(asked);
+      await tester.pump();
+      open.value = false;
+      await tester.pump();
+      store.go.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(read, greaterThan(0), reason: 'the connection is made again with what was kept');
+      expect(await tester.runAsync(secure.getBearerToken), isNull);
+    });
+  }
+
+  testWidgets('closed while a pasted certificate is being kept: kept, and nothing goes wrong', (tester) async {
+    final store = _Slow();
+    final secure = await pump(tester, store: store);
+    await ask(tester);
+    await tester.tap(answer(en.monitorPrometheusCaCertPaste));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('prometheus-ca-paste'));
+    final controller = tester.widget<TextField>(field).controller!;
+    await tester.enterText(field, pem);
+    await tester.tap(find.descendant(
+        of: find.ancestor(of: field, matching: find.byType(ZestDialogShell)).first, matching: find.text(en.save)));
+    await tester.pumpAndSettle();
+    expect(() => controller.addListener(() {}), throwsFlutterError, reason: "the paste's field is let go");
+    open.value = false;
+    await tester.pump();
+    store.go.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(await kept(tester, secure), pem);
   });
 
   testWidgets('a file: what it holds is kept', (tester) async {

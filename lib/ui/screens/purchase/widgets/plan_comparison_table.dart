@@ -42,6 +42,7 @@ class PlanComparisonTable extends StatelessWidget {
       _FeatureRow(l10n.planRowSessions, _unlimited, _unlimited, _unlimited),
       _FeatureRow(l10n.pricingFeatureZestAi, _yes, _yes, _yes),
       // What Squeezed unlocks.
+      _FeatureRow(l10n.upgradeFeaturePluginsScripts, _no, _yes, _no),
       _FeatureRow(l10n.pricingFeatureAiProfiles, _no, _yes, _no),
       _FeatureRow(l10n.pricingFeatureMcpApps, _no, _yes, _no),
       _FeatureRow(l10n.planRowMonitors, '$freeMonitorLimit', _unlimited, '$freeMonitorLimit'),

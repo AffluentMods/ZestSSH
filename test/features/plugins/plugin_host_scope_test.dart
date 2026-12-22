@@ -51,6 +51,9 @@ class _ScopedTestBackend implements PluginHostBackend {
   }
 
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => null;
 
   @override

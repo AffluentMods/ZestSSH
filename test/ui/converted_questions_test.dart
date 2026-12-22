@@ -151,7 +151,7 @@ void main() {
     expect(await count(), 3);
 
     Future<void> askToClear() async {
-      final menu = find.byType(PopupMenuButton<String>);
+      final menu = find.descendant(of: find.byType(AppBar), matching: find.byType(PopupMenuButton<String>));
       if (menu.evaluate().isNotEmpty) {
         await tester.tap(menu.first);
         await settle(tester);

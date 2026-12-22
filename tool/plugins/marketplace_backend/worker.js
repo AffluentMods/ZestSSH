@@ -120,7 +120,8 @@ async function parseSafeZip(zipBytes) {
     if (((extAttrs >>> 16) & 0xf000) === 0xa000) throw new Error('symlink_rejected');
     const name = td.decode(nameBytes);
     if (name.endsWith('/')) continue;
-    if (!name || name.includes('\0') || name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name)) {
+    // (No control characters: a tab or a line break would make the signed table read as another package's.)
+    if (!name || /[\x00-\x1f\x7f]/.test(name) || name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name)) {
       throw new Error('bad_path');
     }
     const segs = name.split('/');
@@ -277,6 +278,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // A person who opens the address in a browser: to the page about plugins.
+    if ((request.method === 'GET' || request.method === 'HEAD') && path === '/') {
+      return Response.redirect('https://docs.zestssh.com/features/automation/plugins/', 302);
+    }
+
     if (request.method === 'GET' && path === '/v1/catalog.json') {
       const obj = await env.PLUGINS_BUCKET.get('catalog.json');
       if (!obj) return new Response(JSON.stringify({ listings: [] }), { headers: { 'content-type': 'application/json' } });
@@ -386,6 +392,12 @@ export default {
 
       // Compute canonical digest DIRECTLY from validated upload members and verify publisher Ed25519 signature!
       const publisherKeyId = String(pubSigObj.publisherKeyId || '').trim();
+      if (!/^[A-Za-z0-9._-]{1,128}$/.test(publisherKeyId) || /[\x00-\x1f\x7f]/.test(publisherId)) {
+        return new Response(JSON.stringify({ error: 'Invalid publisher or key id.' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       const { memberTable, packageDigest } = await computeCanonicalMembers(files);
       const pubValid = await verifyPublisherSignature({
         pubKeyBase64: pubSigObj.publisherPublicKey,
@@ -441,7 +453,7 @@ export default {
       });
       const completeSignature = {
         publisherId,
-        publisherKeyId: String(pubSigObj.publisherKeyId || ''),
+        publisherKeyId,
         publisherPublicKey: pubSigObj.publisherPublicKey,
         publisherRole: 'publisher',
         publisherSignature: pubSigObj.publisherSignature,

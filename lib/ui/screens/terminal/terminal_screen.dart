@@ -1,3 +1,4 @@
+import 'package:zestssh/features/serial/serial_texts.dart' show isUnsavedConnection, unsavedSerialConfig;
 import 'package:zestssh/features/ai/widgets/ai_panel.dart' show aiPanelOpenProvider, aiPendingSelectionProvider, showAiSheet;
 import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiWindowTakesOpen;
 import 'dart:async';
@@ -471,7 +472,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       if (closesByItself(prev, next)) {
         _autoCloseTimer?.cancel();
         _autoCloseTimer = Timer(const Duration(seconds: 5), () {
-          if (mounted) context.pop();
+          if (!mounted) return;
+          widget.paneControls != null ? _leavePane() : context.pop();
         });
       } else if (staysToBeRead(next)) {
         // Why a connection dropped is said a moment after it did, when the
@@ -785,12 +787,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                         // from the session instead of trying to load a blank.
                         final cid = sessionState.connectionId;
                         final ephemeral =
-                            cid == null || cid.startsWith('quick_');
+                            cid == null || isUnsavedConnection(cid);
+                        final console =
+                            unsavedSerialConfig(ref.read(activeSessionsProvider.notifier).unsavedHost(cid));
                         ConnectionEditScreen.showModal(
                           context,
                           connectionId: ephemeral ? null : cid,
-                          initialHost: ephemeral ? sessionState.host : null,
-                          initialPort: ephemeral ? sessionState.port : null,
+                          initialSerial: console,
+                          initialHost: ephemeral && console == null ? sessionState.host : null,
+                          initialPort: ephemeral && console == null ? sessionState.port : null,
                           initialLabel: ephemeral &&
                                   sessionState.connectionLabel.isNotEmpty
                               ? sessionState.connectionLabel
@@ -827,7 +832,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
                   onSessionSelected: (sessionId) {
                     if (sessionId != widget.sessionId) {
                       haptic(ref, Haptic.light);
-                      context.pushReplacement('/terminal/$sessionId');
+                      _showInPlace(sessionId);
                     }
                   },
                   onSessionClose: (sessionId) {
@@ -1595,20 +1600,21 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
             final newId = ref.read(sessionStateProvider(widget.sessionId)) != null
                 ? await sessions.openAgain(widget.sessionId)
                 : await sessions.openHostAgain(connId, account: _account);
-            // Use pushReplacement so home is still underneath for back navigation
-            if (newId != null && mounted) context.pushReplacement('/terminal/$newId');
+            if (newId != null && mounted) _showInPlace(newId);
           },
           onEditConnection: () {
             final cid = sessionState.connectionId;
             if (cid == null) return;
             // Docked adaptive editor; pre-fill from the session for an
             // ephemeral quick-connect (`quick_` id) instead of loading a blank.
-            final ephemeral = cid.startsWith('quick_');
+            final ephemeral = isUnsavedConnection(cid);
+            final console = unsavedSerialConfig(ref.read(activeSessionsProvider.notifier).unsavedHost(cid));
             ConnectionEditScreen.showModal(
               context,
               connectionId: ephemeral ? null : cid,
-              initialHost: ephemeral ? sessionState.host : null,
-              initialPort: ephemeral ? sessionState.port : null,
+              initialSerial: console,
+              initialHost: ephemeral && console == null ? sessionState.host : null,
+              initialPort: ephemeral && console == null ? sessionState.port : null,
               initialLabel: ephemeral && sessionState.connectionLabel.isNotEmpty
                   ? sessionState.connectionLabel
                   : null,
@@ -1624,7 +1630,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
             } catch (_) {
               // Don't let cleanup errors block navigation
             }
-            if (mounted) context.go(Routes.home);
+            if (!mounted) return;
+            widget.paneControls != null ? _leavePane() : context.go(Routes.home);
           },
         );
 
@@ -1786,9 +1793,23 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
   Future<void> _manualReconnect(SessionState sessionState) async {
     if (sessionState.connectionId == null) return;
     final newId = await ref.read(activeSessionsProvider.notifier).openAgain(widget.sessionId);
-    // Use pushReplacement so home is still underneath for back navigation
-    if (newId != null && mounted) context.pushReplacement('/terminal/$newId');
+    if (newId != null && mounted) _showInPlace(newId);
   }
+
+  /// Shows the session [sessionId] where this one is: in the split's second
+  /// pane where this is that pane, else in this screen's place, with home
+  /// still underneath for back.
+  void _showInPlace(String sessionId) {
+    if (widget.paneControls != null) {
+      ref.read(mobileSplitSecondarySessionProvider.notifier).state = sessionId;
+    } else {
+      context.pushReplacement('/terminal/$sessionId');
+    }
+  }
+
+  /// Leaves the session shown here, which is over: the split's second pane
+  /// goes to another session, and the first stays as it is.
+  void _leavePane() => ref.read(mobileSplitSecondarySessionProvider.notifier).state = null;
 
   /// Check if the current session is an SSH connection (not telnet/local shell).
   bool _isSshSession(SessionState? state) {

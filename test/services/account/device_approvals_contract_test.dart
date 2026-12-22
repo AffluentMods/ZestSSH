@@ -81,6 +81,7 @@ void main() {
     final onDesktop = await give.awaitReveal(wait: poll);
     expect(onDesktop, onPhone);
     await give.send(handover);
+    ask.confirmWords();
     final got = await ask.awaitHandover(wait: poll);
     expect(got.dek, handover.dek);
     expect(got.verificationHash, handover.verificationHash);

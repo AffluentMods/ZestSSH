@@ -139,7 +139,15 @@ enum ConnectionProtocol {
   /// version from before it never sees such a host: sync carries RDP hosts in
   /// a list of their own, `rdp_hosts`, and a team's record of one is of a
   /// format older versions refuse.
-  rdp('RDP');
+  rdp('RDP'),
+
+  /// A serial port of the computer itself (6.0): `host` is the port (COM3,
+  /// /dev/ttyUSB0), `port` its speed, and the rest of the line's settings
+  /// are JSON in `localProgram` (SerialPortConfig). Kept on the device it
+  /// was made on: never synced or shared, but in its backups
+  /// (SyncDataService.gatherAll). 6.0.0 stored this string already.
+  // ignore: constant_identifier_names
+  local_serial('Serial port');
 
   const ConnectionProtocol(this.englishName);
 
@@ -148,6 +156,10 @@ enum ConnectionProtocol {
 
   /// Whether this host opens a remote screen (VNC or RDP).
   bool get isScreen => this == vnc || this == rdp;
+
+  /// Whether [protocol], as stored, opens something of the device itself (a
+  /// local shell, a serial port): there is no host on a network behind it.
+  static bool storedIsLocal(String? protocol) => protocol == localShell.name || protocol == local_serial.name;
 
   /// Whether [protocol], as stored, is FTPS (explicit or implicit).
   static bool storedIsFtps(String? protocol) => protocol == ftps.name || protocol == ftpsImplicit.name;

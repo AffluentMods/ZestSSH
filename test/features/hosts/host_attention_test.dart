@@ -289,4 +289,63 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(hours: 1));
   });
+
+  testWidgets('Clear filters appears and resets Needs attention and Open now filters when empty', (tester) async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.fluttercommunity.plus/connectivity'), (call) async => ['wifi']);
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2026, 9, 24);
+    await db.into(db.connections).insert(ConnectionsCompanion.insert(
+          id: 'c0',
+          label: 'CalmHost',
+          host: '192.168.10.21',
+          createdAt: now,
+          updatedAt: now,
+        ));
+    final c = ProviderContainer(overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      databaseProvider.overrideWithValue(db),
+      treeDatabaseProvider.overrideWithValue(db),
+      healthChecksEnabledProvider.overrideWith((ref) => false),
+    ]);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: HostsHomePage(onConnectTo: (_) {})),
+      ),
+    ));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('CalmHost'), findsWidgets);
+
+    // Enable "Needs attention" filter when no host needs attention.
+    await tester.tap(find.byKey(const ValueKey('hosts-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filter-attention')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CalmHost'), findsNothing);
+    expect(find.text(l10n.hostsClearFilters), findsOneWidget);
+    await tester.tap(find.text(l10n.hostsClearFilters));
+    await tester.pumpAndSettle();
+    expect(find.text('CalmHost'), findsWidgets);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(hours: 1));
+  });
 }

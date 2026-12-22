@@ -4,11 +4,10 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:zestssh/l10n/time_ago.dart' show timeAgoShort;
+import 'package:zestssh/features/serial/serial_connect_sheet.dart';
 import 'package:zestssh/features/hosts/connect_as.dart';
 import 'package:zestssh/features/hosts/delete_host.dart';
 import 'package:zestssh/features/hosts/quick_target.dart';
@@ -675,7 +674,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                       via: AppLocalizations.of(context)!.pfPageVia)
               // A local host: what it runs, not an address it has none of
               // (4.2).
-              : conn.protocol == 'localShell'
+              : ConnectionProtocol.storedIsLocal(conn.protocol)
                   ? '${localHostLine(conn, AppLocalizations.of(context)!)} \u00b7 $protoSuffix'
               : protoSuffix == null
                   ? '$user@${conn.host}'
@@ -1574,7 +1573,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
       case 'serial':
         await ConnectionEditScreen.showAdaptive(context, initialProtocol: ConnectionProtocol.serial);
       case 'local_serial':
-        if (mounted) await context.push(Routes.serial);
+        if (mounted) await showSerialConsole(context, ref);
       case 'import':
         await openImportHosts(context);
       case 'shared':
@@ -1890,9 +1889,10 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     final to = ids.indexOf(targetId);
     if (from < 0 || to < 0 || from == to) return;
     final moved = ids.removeAt(from);
-    // Drop onto the target takes the target's slot (before it when moving
-    // right, in its place when moving left).
-    ids.insert(from < to ? to - 1 : to, moved);
+    // Drop onto the target card places the dragged host into the target's
+    // slot (after removing `from`, `to` is the exact card slot whether moving
+    // left or right, including the final slot).
+    ids.insert(to, moved);
     final byId = {for (final c in shownCards) c.data.id: c};
     final rows = [
       for (var idx = 0; idx < ids.length; idx++)
@@ -2441,7 +2441,10 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     final noHostsAtAll = totalHostCount == 0;
     final filtersActive = _searchQuery.isNotEmpty ||
         _selectedGroupId != null ||
-        ref.watch(activeTagFiltersProvider).isNotEmpty;
+        ref.watch(activeTagFiltersProvider).isNotEmpty ||
+        _kinds.isNotEmpty ||
+        _openOnly ||
+        _attentionOnly;
     // An empty page must offer the primary actions directly. When the list is
     // empty only because of filters, offer to clear them instead of the
     // get-connected paths (which wouldn't explain the emptiness). Otherwise
@@ -2494,6 +2497,9 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     setState(() {
       _searchQuery = '';
       _selectedGroupId = null;
+      _kinds.clear();
+      _openOnly = false;
+      _attentionOnly = false;
     });
   }
 
@@ -2590,7 +2596,7 @@ String _kindOf(String protocol) {
 }
 
 /// The order kinds are offered in.
-const _kindOrder = ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo'];
+const _kindOrder = ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'local_serial', 'localShell', 'demo'];
 
 /// A kind's name in the person's language.
 String _kindName(AppLocalizations l10n, String kind) => switch (kind) {
@@ -2600,6 +2606,7 @@ String _kindName(AppLocalizations l10n, String kind) => switch (kind) {
       'et' => 'Eternal Terminal',
       'telnet' => 'Telnet',
       'serial' => l10n.connectionEditProtocolSerialShort,
+      'local_serial' => l10n.protocolNameLocalSerial,
       'localShell' => l10n.protocolNameLocalShell,
       'demo' => l10n.protocolNameDemo,
       _ => kind,

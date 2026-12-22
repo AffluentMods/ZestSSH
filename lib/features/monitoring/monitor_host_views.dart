@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/features/monitoring/monitor_evaluation.dart';
 import 'package:zestssh/features/monitoring/monitor_host_alerts.dart';
@@ -20,7 +21,7 @@ import 'package:zestssh/services/server_stats_service.dart';
 /// are only looked at where they are already running, never started for this.
 final monitorHostViewsProvider = Provider<Map<String, MonitorHostView>>((ref) {
   final hosts = (ref.watch(connectionsWithDetailsProvider).valueOrNull ?? const <ConnectionWithDetails>[])
-      .where((c) => c.connection.protocol != 'localShell');
+      .where((c) => !ConnectionProtocol.storedIsLocal(c.connection.protocol));
   final health = ref.watch(connectionHealthProvider);
   final stats = ref.watch(serverStatsProvider);
   final sessions = ref.watch(activeSessionsProvider);

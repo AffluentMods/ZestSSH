@@ -84,6 +84,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
   // ── Field state ─────────────────────────────────────────────────
   late final TextEditingController _nameController;
   late GroupColor _color;
+  int? _colorValue;
   late IconData _icon;
   late final List<_TriggerDraft> _triggers;
   late bool _matchAll;
@@ -110,6 +111,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
 
     _nameController = TextEditingController(text: _initialName);
     _color = n?.color ?? GroupColor.blue;
+    _colorValue = n?.colorValue;
     _icon = n?.icon ?? LucideIcons.network;
     _matchAll = n?.matchAll ?? false;
     _exclusive = n?.exclusive ?? false;
@@ -221,6 +223,7 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
       id: widget.network?.id ?? const Uuid().v4(),
       name: name,
       color: _isDefault ? GroupColor.gray : _color,
+      colorValue: _isDefault ? null : _colorValue,
       icon: _icon,
       triggers: triggers,
       matchAll: _isDefault ? false : _matchAll,
@@ -299,7 +302,10 @@ class _NetworkEditorPageState extends ConsumerState<NetworkEditorPage> {
           const SizedBox(height: 8),
           _ColorPicker(
             selected: _color,
-            onChanged: (c) => setState(() => _color = c),
+            onChanged: (c) => setState(() {
+              _color = c;
+              _colorValue = null;
+            }),
           ),
           const SizedBox(height: 20),
         ],

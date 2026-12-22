@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show SecretKey;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
@@ -140,6 +141,17 @@ class BackupService {
   /// A backup of [bytes] would be more than a restore takes: not written, and said so.
   static BackupResult _tooLarge(int bytes) =>
       BackupResult(success: false, error: gl10n.backupSvcTooLargeToRestore((bytes / (1024 * 1024)).ceil()));
+
+  /// What [source] gives, or null once it gives more than [limit] bytes: reading ends there.
+  @visibleForTesting
+  static Future<Uint8List?> readAtMost(Stream<List<int>> source, int limit) async {
+    final out = BytesBuilder(copy: false);
+    await for (final part in source) {
+      if (out.length + part.length > limit) return null;
+      out.add(part);
+    }
+    return out.takeBytes();
+  }
 
   static String tooLargeDetail(int size) => 'The file is $size bytes; the most a restore reads is $maxBackupBytes.';
 
@@ -355,7 +367,16 @@ class BackupService {
       ));
     }
 
-    final bytes = await file.readAsBytes();
+    // Read no further than one byte past the limit: a file that grew since it was measured, or
+    // one on a share that says another size, is refused too.
+    final bytes = await readAtMost(file.openRead(0, maxBackupBytes + 1), maxBackupBytes);
+    if (bytes == null) {
+      return no(BackupResult(
+        success: false,
+        error: gl10n.backupSvcFileTooLarge,
+        detail: tooLargeDetail(maxBackupBytes + 1),
+      ));
+    }
 
     // What stops a backup from opening is said as what it is (3.4.2: all
     // of it was "wrong password or corrupted backup", with nothing to copy),

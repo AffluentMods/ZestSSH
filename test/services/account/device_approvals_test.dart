@@ -54,6 +54,9 @@ void main() {
     expect(approverWords, newWords, reason: 'both screens show the same words');
 
     await give.send(_handover());
+    // Nothing is collected before this device's person said the words match.
+    await expectLater(ask.awaitHandover(wait: _noWait), throwsA(isA<StateError>()));
+    ask.confirmWords();
     final got = await ask.awaitHandover(wait: _noWait);
     expect(got.dek, _handover().dek);
     expect(got.verificationHash, _handover().verificationHash);
@@ -113,6 +116,7 @@ void main() {
     await give.send(_handover());
     final row = server.rows[ask.id]!;
     row.sealed![row.sealed!.length - 1] ^= 0x01;
+    ask.confirmWords();
     await expectLater(ask.awaitHandover(wait: _noWait),
         throwsA(isA<DeviceApprovalException>().having((e) => e.code, 'code', 'bad-seal')));
   });

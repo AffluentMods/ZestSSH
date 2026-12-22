@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:zestssh/database/database.dart';
-import 'package:zestssh/features/scripting/host_scope.dart' show hostOutOfScope;
-import 'package:zestssh/features/scripting/crt_layer.dart' show parseSecureCrtConnectSpec;
+import 'package:zestssh/features/scripting/host_scope.dart' show ScopedHostDirectory, hostOutOfScope;
+import 'package:zestssh/features/scripting/crt_layer.dart' show crtSpecialKeyTyped, parseSecureCrtConnectSpec;
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/utils/command_text.dart';
@@ -180,6 +180,111 @@ String scriptLineTooLong(int pending, String text) {
 String scriptHostShown(String name, String address) =>
     address.isEmpty || address == name ? name : (name.isEmpty ? address : '$name ($address)');
 
+/// The saved host a `crt.Session.Connect` ([spec]) opens, or why it opens none: the same in a dry run as in
+/// a run. The host is opened as it is saved, so a user, a port or a protocol in [spec] that is not the
+/// saved host's is refused, never left out; and so is a name more than one saved host has.
+Future<ScriptHostInfo> resolveCrtConnect(ScriptHostDirectory hosts, String spec) async {
+  final parsed = parseSecureCrtConnectSpec(spec);
+  if (parsed.isRefused) throw ScriptCallError('refused', parsed.refusedReason!);
+  const where = 'crt.Session.Connect';
+  final wanted = parsed.savedSessionName ?? parsed.host;
+  if (wanted == null || wanted.trim().isEmpty) {
+    throw const ScriptCallError('bad_argument', '$where: name a saved host, with /S "Host name" or /SSH2 and its address.');
+  }
+  final low = wanted.trim().toLowerCase();
+  bool named(ScriptHostInfo h) =>
+      h.id == wanted || h.name.toLowerCase() == low || parsed.savedSessionName == null && h.address.toLowerCase() == low;
+  final within = (await hosts.list()).where(named).toList();
+  // What is wrong with the name or the switches is said first, of a host the script may not use too.
+  final found = within.isEmpty && hosts is ScopedHostDirectory ? (await hosts.keptOut()).where(named).toList() : within;
+  if (found.isEmpty) throw ScriptCallError('unknown_host', '$where: no saved host is named "$wanted".');
+  bool as(ScriptHostInfo h) =>
+      (parsed.protocol == null || parsed.protocol == h.protocol) &&
+      (parsed.port == null || parsed.port == h.port) &&
+      (parsed.username == null || parsed.username == h.user);
+  final fitting = found.where(as).toList();
+  if (fitting.length > 1) {
+    throw ScriptCallError('ambiguous_host', '$where: ${fitting.length} saved hosts are named "$wanted"; give each a name of '
+        'its own.');
+  }
+  if (fitting.isEmpty) {
+    final h = found.first;
+    final asked = [
+      if (parsed.protocol != null && parsed.protocol != h.protocol) 'by ${parsed.protocol}',
+      if (parsed.username != null && parsed.username != h.user) 'as ${parsed.username}',
+      if (parsed.port != null && parsed.port != h.port) 'on port ${parsed.port}',
+    ].join(' ');
+    throw ScriptCallError('refused', '$where: "$wanted" is not saved to be opened $asked. ZestSSH opens a host as it is '
+        'saved; change the saved host, or the script.');
+  }
+  if (within.isEmpty) {
+    throw ScriptCallError('out_of_scope', '$where: "$wanted" is not among the hosts this script may use.');
+  }
+  return fitting.single;
+}
+
+/// What stands for the answer of a `crt.Dialog.Prompt` in a dry run, where nobody is asked: what a plan shows
+/// typed is typed so only where the person answers that. For a password it is the mask the run shows and
+/// keeps in its place, so that a plan shows where it is typed.
+String crtDryPromptAnswer({required bool isPassword, String defaultValue = ''}) =>
+    isPassword ? kScriptSecretMask : (defaultValue.isEmpty ? '(what you type)' : defaultValue);
+
+/// What stands where a password a run typed, or was given, was printed back or is shown: the same for every
+/// password, so that it says nothing of one (not its length either).
+const kScriptSecretMask = '********';
+
+/// [text] with each of [secrets] in it written as [mask], the longest first: one that holds another is masked
+/// whole.
+String maskScriptSecrets(String text, Iterable<String> secrets, {String mask = kScriptSecretMask}) {
+  if (text.isEmpty || secrets.isEmpty) return text;
+  return maskScriptTyped('', text, secrets, mask: mask).text;
+}
+
+/// What is typed ([text]) after what the line holds already ([pending]), as it is shown, planned and recorded:
+/// each of [secrets] in the two together written as [mask]. One typed in pieces, some of it in [pending] and the
+/// rest in [text], is masked in both, so that they never show it side by side.
+({String pending, String text}) maskScriptTyped(String pending, String text, Iterable<String> secrets,
+    {String mask = kScriptSecretMask}) {
+  final longestFirst = [
+    for (final s in secrets)
+      if (s.isNotEmpty) s,
+  ]..sort((a, b) => b.length.compareTo(a.length));
+  if (longestFirst.isEmpty) return (pending: pending, text: text);
+  final line = pending + text;
+  final before = StringBuffer();
+  final typed = StringBuffer();
+  var from = 0;
+  void plain(int to) {
+    final split = pending.length.clamp(from, to);
+    before.write(line.substring(from, split));
+    typed.write(line.substring(split, to));
+  }
+
+  // Where each is next, from where the last one masked ended: looked for again only once that is behind
+  // (each looked for anew at every one masked made a text with a password on every line take time as its
+  // square, on the app's own thread).
+  final next = [for (final s in longestFirst) line.indexOf(s)];
+  while (from < line.length) {
+    var at = -1;
+    var length = 0;
+    for (var k = 0; k < longestFirst.length; k++) {
+      var found = next[k];
+      if (found >= 0 && found < from) found = next[k] = line.indexOf(longestFirst[k], from);
+      if (found >= 0 && (at < 0 || found < at)) {
+        at = found;
+        length = longestFirst[k].length;
+      }
+    }
+    if (at < 0) break;
+    plain(at);
+    if (at < pending.length) before.write(mask);
+    if (at + length > pending.length) typed.write(mask);
+    from = at + length;
+  }
+  plain(line.length);
+  return (pending: '$before', text: '$typed');
+}
+
 /// One thing a dry run would have done.
 class DryRunStep {
   const DryRunStep(this.call, {this.hostId, this.hostName, this.hostAddress, this.detail = const {}});
@@ -217,10 +322,41 @@ class DryRunStep {
 /// [kDryRunSteps] steps and [kDryRunKept] characters of them at most: a call past them is refused
 /// with code limit.
 class DryRunScriptHost implements ScriptHost {
-  DryRunScriptHost(this.hosts, {this.attachedHost});
+  DryRunScriptHost(this.hosts, {this.attachedHost, this.attachedAllowed});
 
   final ScriptHostDirectory hosts;
+
+  /// The host of the session on screen the script was started on, where it was, and whether the script may
+  /// use it (its scope).
   final ScriptHostInfo? attachedHost;
+  final Future<bool> Function()? attachedAllowed;
+
+  /// The script asked the person something (crt.Dialog): what it does next can depend on the answer, which
+  /// the dry run does not have.
+  var asksPerson = false;
+
+  /// The crt sessions whose screen was read, each listed once.
+  final _screenRead = <String>{};
+
+  /// What each crt session was sent since its last wait, and how its waits went, so that a loop on a
+  /// device's prompts ends as it does with a device ([_waitAgain]).
+  final _sentSince = <String, StringBuffer>{};
+  final _waits = <String, ({String sent, int times})>{};
+
+  /// How many times in a row the same wait came after the same text sent (0 the first time): a loop that
+  /// pages (--More--, then a space) waits for the same words after the same space until the device is done.
+  int _waitAgain(String session, String what) {
+    final sent = '${_sentSince.remove(session) ?? ''}';
+    final key = jsonEncode([session, what]);
+    final before = _waits[key];
+    final times = before != null && before.sent == sent ? before.times + 1 : 0;
+    _waits[key] = (sent: sent, times: times);
+    return times;
+  }
+
+  /// After this many times the same single wait does not find its text, once.
+  static const _kWaitsFound = 4;
+
   final steps = <DryRunStep>[];
   final _sessions = <String, ScriptHostInfo?>{};
   final _hostIds = <String, String>{};
@@ -245,11 +381,20 @@ class DryRunScriptHost implements ScriptHost {
     if (session != null && !_sessions.containsKey(session)) {
       throw ScriptCallError('unknown_session', '${call.signature}: no such session.');
     }
+    if (session == 'dry_tab1' && attachedAllowed != null && !await attachedAllowed!()) {
+      throw ScriptCallError(
+          'out_of_scope', '${call.signature}: ${attachedHost?.name} is not among the hosts this script may use.');
+    }
     // What the run refuses of a line, refused here too, before it is listed: the plan shows only
     // what a run may type.
     int? lineAfter;
-    if (call.name == 'session.send' || call.name == 'session.run') {
-      final text = arguments[call.name == 'session.run' ? 'command' : 'text'] as String;
+    if (call.name == 'session.send' ||
+        call.name == 'session.run' ||
+        call.name == 'crt.screen.send' ||
+        call.name == 'crt.screen.sendSpecial') {
+      final text = call.name == 'crt.screen.sendSpecial'
+          ? crtSpecialKeyTyped(arguments['name'] as String)
+          : arguments[call.name == 'session.run' ? 'command' : 'text'] as String;
       final pending = _pending[session] ?? 0;
       lineAfter = scriptLineAfter(pending, text);
       if (lineAfter == null) {
@@ -369,66 +514,77 @@ class DryRunScriptHost implements ScriptHost {
         }
         return {'session': '', 'arguments': const <String>[], 'scriptFullName': '', 'version': '6.0.0 (ZestSSH)'};
       case 'crt.session.connect':
-        final rawSpec = '${arguments['spec'] ?? ''}'.trim();
-        final parsed = parseSecureCrtConnectSpec(rawSpec);
-        final target = (parsed.savedSessionName ?? parsed.host ?? '').trim().toLowerCase();
-        final all = await hosts.list();
-        ScriptHostInfo? found;
-        if (target.isNotEmpty) {
-          for (final h in all) {
-            if (h.id.toLowerCase() == target ||
-                h.name.toLowerCase() == target ||
-                h.address.toLowerCase() == target) {
-              found = h;
-              break;
-            }
-          }
-          if (found == null && await hostOutOfScope(hosts, target)) {
-            throw ScriptCallError(
-              'out_of_scope',
-              '${call.signature}: that host is not among the hosts this run may use.',
-            );
-          }
+        final found = await resolveCrtConnect(hosts, arguments['spec'] as String);
+        if (found.protocol != 'ssh') {
+          throw ScriptCallError('not_supported', '${call.signature}: ${found.name} is a ${found.protocol} host; SSH only for now.');
         }
         final id = 'dry_crt_${_sessions.length + 1}';
         _sessions[id] = found;
-        if (found != null) {
-          _hostIds[id] = found.id;
-        }
+        _hostIds[id] = found.id;
         step(on: found);
         return {
           'session': id,
-          'hostname': found?.address ?? parsed.host ?? 'dry-host',
-          'port': found?.port ?? parsed.port ?? 22,
-          'username': found?.user ?? parsed.username ?? '',
+          'hostname': found.name,
+          'port': found.port,
+          'username': found.user ?? '',
           'connected': true,
-          'path': found?.name ?? parsed.savedSessionName ?? '',
+          'path': found.name,
         };
+      case 'crt.session.disconnect' when session == 'dry_tab1':
+        throw ScriptCallError('refused', crtNotOurs(call));
       case 'crt.session.disconnect' || 'crt.screen.clear' || 'crt.quit' || 'crt.sleep' || 'crt.clipboard.set':
         step();
         return null;
       case 'crt.session.info':
-        return {'connected': true, 'hostname': '', 'port': 22, 'username': '', 'logging': false, 'logFileName': '', 'path': '', 'remoteAddress': ''};
+        return {
+          'connected': true,
+          'hostname': host?.name ?? '',
+          'port': host?.port ?? 22,
+          'username': host?.user ?? '',
+          'logging': false,
+          'logFileName': '',
+          'path': host?.name ?? '',
+          'remoteAddress': host?.address ?? '',
+        };
       case 'crt.screen.send' || 'crt.screen.sendSpecial':
         step(on: host);
+        _pending[session!] = lineAfter!;
+        (_sentSince[session] ??= StringBuffer()).write(arguments['text'] ?? arguments['name']);
         return null;
       case 'crt.screen.waitForString':
         step(on: host);
-        return {'matched': true, 'timedOut': false};
+        final missed = _missedNow(session!, arguments, '${arguments['text']}');
+        return {'matched': !missed, 'timedOut': missed};
       case 'crt.screen.waitForStrings':
         step(on: host);
-        return {'index': 1, 'match': '', 'timedOut': false};
+        final index = _indexNow(session!, arguments);
+        return {'index': index, 'match': '', 'timedOut': index == 0};
       case 'crt.screen.readString':
         step(on: host);
-        return {'text': '', 'matchIndex': 1, 'timedOut': false};
+        final index = _indexNow(session!, arguments);
+        return {'text': '', 'matchIndex': index, 'timedOut': index == 0};
       case 'crt.screen.waitForCursor':
         return true;
-      case 'crt.screen.get' || 'crt.clipboard.get' || 'crt.dialog.prompt' || 'crt.dialog.fileOpenDialog' || 'crt.session.setLogFileName':
+      case 'crt.screen.get':
+        if (_screenRead.add(session!)) step(on: host);
+        return '';
+      case 'crt.dialog.prompt':
+        asksPerson = true;
+        return crtDryPromptAnswer(
+            isPassword: (arguments['isPassword'] as bool?) ?? false, defaultValue: (arguments['defaultValue'] as String?) ?? '');
+      case 'crt.dialog.fileOpenDialog':
+        throw ScriptCallError('not_supported', '${call.signature}: scripts are given no files yet.');
+      case 'crt.clipboard.get' || 'crt.session.setLogFileName':
         return '';
       case 'crt.screen.info':
+        if (_screenRead.add(session!)) step(on: host);
         return {'rows': 24, 'columns': 80, 'currentRow': 1, 'currentColumn': 1};
       case 'crt.dialog.messageBox':
-        return 1;
+        final buttons = (arguments['buttons'] as int?) ?? 0;
+        final refused = crtMessageBoxRefused(buttons);
+        if (refused != null) throw ScriptCallError('not_supported', '${call.signature}: $refused');
+        asksPerson = true;
+        return crtDryButton(buttons);
       case 'crt.session.log':
         return true;
       case 'fso.readText':
@@ -445,6 +601,21 @@ class DryRunScriptHost implements ScriptHost {
     throw ScriptCallError('not_supported', '${call.signature}: not in this step.');
   }
 
+  /// Which of the strings of [arguments] a wait finds: the first, and the next each time a loop comes back
+  /// with the same wait after the same text sent.
+  int _indexNow(String session, Map<String, Object?> arguments) {
+    final decoded = jsonDecode(arguments['patternsJson'] as String);
+    final count = decoded is List ? decoded.length : 1;
+    if (count <= 1) return _missedNow(session, arguments, '${arguments['patternsJson']}') ? 0 : 1;
+    return _waitAgain(session, '${arguments['patternsJson']}') % count + 1;
+  }
+
+  /// Whether a wait with a timeout for the same text, after the same text sent, comes to nothing this time.
+  bool _missedNow(String session, Map<String, Object?> arguments, String what) {
+    final times = _waitAgain(session, what);
+    return ((arguments['timeoutMs'] as int?) ?? 0) > 0 && times > 0 && times % _kWaitsFound == 0;
+  }
+
   @override
   void stop() {
     for (final s in _sleeps.toList()) {
@@ -455,6 +626,41 @@ class DryRunScriptHost implements ScriptHost {
   @override
   Future<void> runEnded() async => stop();
 }
+
+/// Why a script may not close the session on screen it was started on.
+String crtNotOurs(ScriptCall call) => '${call.signature}: this session was open before the script started, so the script '
+    'may not close it.';
+
+/// How many buttons each number of a `crt.Dialog.MessageBox`'s low digit puts up, from 0 (OK) to 5 (Retry and
+/// Cancel).
+const _kCrtButtonCounts = [1, 2, 3, 3, 2, 2];
+
+/// Which of a `crt.Dialog.MessageBox`'s buttons Enter answers, from 0: the first, or the one 256 or 512 asks for.
+int crtDefaultButton(int buttons) => (buttons >> 8) & 0xf;
+
+/// Why a `crt.Dialog.MessageBox` of [buttons] cannot be shown as it asks to be, or null where it can: buttons
+/// there are none of, an icon there is none of, Enter on a button it does not have, or anything else asked for.
+/// It is refused, never shown as another box than the script asked for.
+String? crtMessageBoxRefused(int buttons) {
+  final kind = buttons & 0xf;
+  if (buttons < 0 || kind >= _kCrtButtonCounts.length) return 'there are no buttons for the number $buttons.';
+  if ((buttons & 0xf0) > 0x40) {
+    return 'there is no icon for the number $buttons (16, 32, 48 and 64 are the icons).';
+  }
+  if (buttons > 0xfff) {
+    return 'the number $buttons asks for more than buttons, an icon and a default button, which is not supported.';
+  }
+  final byDefault = crtDefaultButton(buttons);
+  final count = _kCrtButtonCounts[kind];
+  if (byDefault >= count) {
+    return 'the number $buttons makes button ${byDefault + 1} the default, and the box has $count.';
+  }
+  return null;
+}
+
+/// The button a dry run takes of a `crt.Dialog.MessageBox` of [buttons], where nobody is asked: the one that goes
+/// on (OK, Yes, Ignore), and Cancel where the other is Retry, which would ask again for ever.
+int crtDryButton(int buttons) => switch (buttons & 0xf) { 2 => 5, 3 || 4 => 6, 5 => 2, _ => 1 };
 
 /// The most steps a dry run lists.
 const kDryRunSteps = 10000;

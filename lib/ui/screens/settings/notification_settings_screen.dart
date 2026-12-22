@@ -19,12 +19,10 @@ import 'package:zestssh/ui/widgets/setting_help.dart' show FoldedHelpTitle;
 ///
 /// The switches of what a phone tells of (each reads and writes the settings
 /// the rest of the app uses, and sync carries them): a server's resources and
-/// whether it can be reached, a session's connection lost, and security alerts
-/// (a key's certificate running out; on a computer a server's host key
-/// changed too). (3.0, 16 October 2026: security alerts had no switch on a
-/// phone, nor did sync carry a computer's, so a phone told of every
-/// certificate always; and "Transfer complete" was here, which a phone tells
-/// of on the screen of the transfer itself, so it changed nothing here.)
+/// whether it can be reached, a session's connection lost, a transfer that
+/// finished or failed (the files page is a computer's too, and tells of both
+/// in the notification center), and security alerts (a key's certificate
+/// running out; on a computer a server's host key changed too).
 class NotificationSettingsScreen extends ConsumerWidget {
   const NotificationSettingsScreen({super.key});
 
@@ -88,6 +86,28 @@ class NotificationSettingsScreen extends ConsumerWidget {
               secondary: const PhoneIconTile(LucideIcons.wifiOff),
               value: ref.watch(notifyConnectionLostProvider),
               onChanged: (v) => updater.setNotifyConnectionLost(v),
+            ),
+          ),
+          // A phone's files page tells of its transfers by these too.
+          _Section(
+            title: l10n.settingsInlineNotifTransfersSection,
+            child: Column(
+              children: [
+                SwitchListTile(
+                  key: const ValueKey('settings-transfer-complete'),
+                  title: FoldedHelpTitle(setting: l10n.notifPrefsTransferComplete, help: l10n.notifPrefsTransferCompleteDesc),
+                  secondary: const PhoneIconTile(LucideIcons.cloud),
+                  value: ref.watch(notifyTransferCompleteProvider),
+                  onChanged: (v) => updater.setNotifyTransferComplete(v),
+                ),
+                SwitchListTile(
+                  key: const ValueKey('settings-transfer-failed'),
+                  title: FoldedHelpTitle(setting: l10n.notifPrefsTransferFailed, help: l10n.notifPrefsTransferFailedDesc),
+                  secondary: const PhoneIconTile(LucideIcons.alertCircle),
+                  value: ref.watch(notifyTransferFailedProvider),
+                  onChanged: (v) => updater.setNotifyTransferFailed(v),
+                ),
+              ],
             ),
           ),
           _Section(

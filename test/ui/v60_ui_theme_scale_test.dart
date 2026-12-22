@@ -43,6 +43,9 @@ class _NoopBackend implements PluginHostBackend {
   @override
   Future<Map<String, Object?>> runCommand(String hostId, String command) async => {'output': '', 'exitCode': 0};
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => null;
   @override
   Future<String> readTerminal(String sessionId, {required int lines}) async => '';
@@ -138,7 +141,7 @@ void main() {
       ),
       locale: const Locale('de'),
     );
-    expect(find.textContaining('Installiert'), findsOneWidget);
+    expect(find.text('Installiert'), findsOneWidget);
     expect(find.text('Lokale Datei installieren'), findsOneWidget);
     // Open the localized sideload security warning dialog at 1.5x text scale in German!
     await tester.tap(find.byKey(const ValueKey('plugins-sideload')));
@@ -234,7 +237,7 @@ S:"Username"=netops
       final l10n = lookupAppLocalizations(locale);
       final values = [
         l10n.secureCrtReviewTitle,
-        l10n.secureCrtImportSessions,
+        l10n.secureCrtUseChoices,
         l10n.secureCrtMaskPasswordsNote,
         l10n.secureCrtIdentityPathsConsent,
         l10n.scriptsConvertVbScript,
@@ -258,7 +261,6 @@ S:"Username"=netops
         l10n.pluginsRunButton,
         l10n.pluginsAllowOnceButton,
         l10n.pluginsGrantPermissionButton,
-        l10n.clarityScriptsOneLiner,
       ];
       for (final v in values) {
         expect(v.trim(), isNotEmpty, reason: 'Empty 6.0 l10n string in $locale');

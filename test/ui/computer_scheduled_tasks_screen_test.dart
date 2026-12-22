@@ -16,9 +16,11 @@ import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/scheduled_task_providers.dart';
 import 'package:zestssh/router/router.dart' show scheduledTasksPage;
 import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/services/task_scheduler_service.dart';
 import 'package:zestssh/ui/screens/automation/scheduled_tasks_screen.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/automation_view.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart' show debugTopSnackBarOnPhone;
 
 import '../a11y/a11y_checks.dart';
 import '../a11y/hosts_a11y_harness.dart' hide a11yFailures;
@@ -94,11 +96,12 @@ void main() {
   /// Automation with its Schedules tab open; Run now and Try again hand
   /// their task to [ran].
   Future<A11yScreen> schedules(WidgetTester tester,
-      {AppDatabase? db, List<String>? ran, String themeId = 'graphite', double textScale = 1}) async {
+      {AppDatabase? db, List<String>? ran, String themeId = 'graphite', double textScale = 1, Size size = const Size(1440, 900)}) async {
     final screen = await pumpA11y(tester, const AutomationView(),
         db: db,
         themeId: themeId,
         textScale: textScale,
+        size: size,
         overrides: [
           runScheduledTaskNowProvider.overrideWithValue((task) async {
             ran?.add(task.id);
@@ -266,6 +269,117 @@ void main() {
     await a11ySettle(tester);
     expect(find.text(en.schedDetailsTitle('Weekly log clean-up')), findsOneWidget);
     expect(find.byType(CopyDetailsButton), findsOneWidget);
+    await finishA11y(tester);
+  });
+
+  testWidgets('a window too narrow for the table: its cards run a task now, try a failed one again, and delete',
+      (tester) async {
+    final db = (await tester.runAsync(withTasks))!;
+    final ran = <String>[];
+    await schedules(tester, db: db, ran: ran, size: const Size(700, 1400));
+    expect(find.byKey(const ValueKey('sched-row-t-dump')), findsNothing, reason: 'cards, not the table');
+    final run = find.byKey(const ValueKey('sched-task-run-t-dump'));
+    expect(find.descendant(of: run, matching: find.text(en.schedRunNow)), findsOneWidget);
+    final again = find.byKey(const ValueKey('sched-task-run-t-logs'));
+    expect(find.descendant(of: again, matching: find.text(en.schedTryAgain)), findsOneWidget);
+    await tester.ensureVisible(run);
+    await tester.tap(run);
+    await tester.ensureVisible(again);
+    await tester.tap(again);
+    await a11ySettle(tester);
+    expect(ran, ['t-dump', 't-logs']);
+
+    final delete = find.byKey(const ValueKey('sched-task-delete-t-dump'));
+    await tester.ensureVisible(delete);
+    await tester.tap(delete);
+    await a11ySettle(tester);
+    await tester.tap(find.text(en.delete).last);
+    await a11ySettle(tester);
+    expect(await tester.runAsync(() => db.scheduledTasksDao.getById('t-dump')), isNull);
+    await finishA11y(tester);
+  });
+
+  /// A phone's page, its Run now handing the task to [ran].
+  Future<void> phone(WidgetTester tester, AppDatabase db, {List<String>? ran}) async {
+    debugTopSnackBarOnPhone = true;
+    addTearDown(() => debugTopSnackBarOnPhone = null);
+    await pumpA11y(
+      tester,
+      const ScheduledTasksScreen(),
+      db: db,
+      scaffold: false,
+      size: const Size(390, 1400),
+      touch: true,
+      overrides: [
+        runScheduledTaskNowProvider.overrideWithValue((task) async {
+          ran?.add(task.id);
+          return true;
+        }),
+      ],
+    );
+  }
+
+  testWidgets("a phone's cards have Run now, Try again after a failure, and neither while the task is off",
+      (tester) async {
+    ScheduledTasksScreen.debugHere = ScheduledTasksHere.android;
+    final db = (await tester.runAsync(withTasks))!;
+    await tester.runAsync(() => db.scheduledTasksDao.setEnabled('t-api', false));
+    final ran = <String>[];
+    await phone(tester, db, ran: ran);
+    await tester.tap(find.byKey(const ValueKey('sched-task-run-t-dump')));
+    await tester.tap(find.byKey(const ValueKey('sched-task-run-t-logs')));
+    await tester.tap(find.byKey(const ValueKey('sched-task-run-t-api')), warnIfMissed: false);
+    await a11ySettle(tester);
+    expect(ran, ['t-dump', 't-logs']);
+    await finishA11y(tester);
+  });
+
+  testWidgets('a task whose key is gone is not turned on, and says it needs one', (tester) async {
+    ScheduledTasksScreen.debugHere = ScheduledTasksHere.android;
+    final db = (await tester.runAsync(withTasks))!;
+    await tester.runAsync(() => (db.update(db.scheduledTasks)..where((t) => t.id.equals('t-dump')))
+        .write(const ScheduledTasksCompanion(enabled: Value(false), apiKeyId: Value('k-gone'))));
+    await phone(tester, db);
+    expect(find.text(en.schedTaskNeedsApiKey), findsOneWidget, reason: 'on its card');
+    await tester.tap(find.byKey(const ValueKey('sched-task-on-t-dump')));
+    await a11ySettle(tester);
+    expect(find.text(en.schedTaskNeedsApiKey), findsNWidgets(2), reason: 'and said when it is tapped');
+    expect((await tester.runAsync(() => db.scheduledTasksDao.getById('t-dump')))!.enabled, isFalse);
+    await finishA11y(tester);
+  });
+
+  testWidgets('a new task the scheduler refuses: the sheet stays with what was filled in, and says so', (tester) async {
+    ScheduledTasksScreen.debugHere = ScheduledTasksHere.android;
+    TaskSchedulerService.debugAvailable = true;
+    const channel = MethodChannel('com.affluentlabs.zestssh/scheduler');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel, (call) async => throw PlatformException(code: 'SCHEDULER', message: 'not enqueued'));
+    addTearDown(() {
+      TaskSchedulerService.debugAvailable = null;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+    final db = (await tester.runAsync(fleetDatabase))!;
+    await phone(tester, db);
+    await tester.tap(find.byType(FloatingActionButton));
+    await a11ySettle(tester);
+    await tester.enterText(find.byType(TextField).first, 'Check disk space');
+    Future<void> pick(String hint, String value) async {
+      await tester.ensureVisible(find.text(hint));
+      await tester.tap(find.text(hint));
+      await a11ySettle(tester);
+      await tester.tap(find.text(value).last);
+      await a11ySettle(tester);
+    }
+
+    await pick(en.schedTaskSelectConnection, 'web-01');
+    await tester.enterText(find.byType(TextField).last, 'df -h /');
+    await pick(en.schedTaskSelectApiKey, 'This computer');
+    await tester.tap(find.byKey(const ValueKey('sched-task-schedule')));
+    await a11ySettle(tester);
+    expect(find.text(en.schedTaskNotSaved), findsOneWidget);
+    expect(find.text(en.schedTaskScheduledConfirm('Check disk space')), findsNothing);
+    expect(find.text('Check disk space'), findsOneWidget, reason: 'still in its field, to be tried again');
+    expect(await tester.runAsync(() => db.scheduledTasksDao.getAll()), isEmpty);
     await finishA11y(tester);
   });
 

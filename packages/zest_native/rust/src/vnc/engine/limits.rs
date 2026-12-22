@@ -66,6 +66,35 @@ pub(crate) fn subrects(drawn: usize, area: usize) -> Result<(), VncError> {
     Ok(())
 }
 
+/// Ours: a server's changes of its screen's size are followed this many times a second: each makes
+/// a new picture. What comes faster waits (someone dragging the size of a shared desktop's window
+/// does that), and with it the server, whose updates are not read meanwhile.
+pub(crate) const MAX_RESIZES_A_SECOND: u32 = 8;
+
+/// Ours: the changes of the screen's size in the second that began at the first of them.
+#[derive(Default)]
+pub(crate) struct ResizePace {
+    since: Option<std::time::Instant>,
+    count: u32,
+}
+
+impl ResizePace {
+    /// One more change, at [now]: how long to wait after it, where the second has had them all.
+    pub(crate) fn one_more(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
+        const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+        let since = match self.since {
+            Some(since) if now.duration_since(since) < SECOND => since,
+            _ => {
+                self.since = Some(now);
+                self.count = 0;
+                now
+            }
+        };
+        self.count += 1;
+        (self.count >= MAX_RESIZES_A_SECOND).then(|| SECOND - now.duration_since(since))
+    }
+}
+
 /// Ours: what one framebuffer update has cost so far (from a security review).
 #[derive(Default)]
 pub(crate) struct UpdateWork {
@@ -102,3 +131,20 @@ impl UpdateWork {
 /// Ours: the largest cursor shape kept, on either side (from a security review). Real cursors are
 /// 32 to 64 pixels, 128 or 256 on a large display; a larger one is hidden, not drawn.
 pub(crate) const MAX_CURSOR: u16 = 256;
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_server_that_changes_its_screens_size_all_the_time_waits() {
+        let mut pace = ResizePace::default();
+        let start = Instant::now();
+        for _ in 1..MAX_RESIZES_A_SECOND {
+            assert_eq!(pace.one_more(start), None);
+        }
+        assert_eq!(pace.one_more(start + Duration::from_millis(400)), Some(Duration::from_millis(600)));
+        assert_eq!(pace.one_more(start + Duration::from_secs(1)), None, "a new second");
+    }
+}

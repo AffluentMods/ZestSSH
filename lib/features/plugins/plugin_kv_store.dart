@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:zestssh/features/plugins/plugin_manifest.dart';
@@ -74,11 +75,17 @@ class PluginKvStore {
   final _namespaces = <String, Map<String, String>>{};
   final _usedBytes = <String, int>{};
   var _decryptFailed = false;
+  var _damaged = false;
   Future<void> _persistChain = Future<void>.value();
 
   /// True when an existing encrypted [backingFile] could not be decrypted; writes refuse
   /// rather than silently overwriting unreadable user data.
   bool get isLockedOrCorrupted => _decryptFailed;
+
+  /// True where [backingFile] was read, with the key, and is not what this
+  /// store wrote: it will never open. False where only the key or the file
+  /// could not be had for now ([loadFromDisk] again may open it).
+  bool get isDamaged => _decryptFailed && _damaged;
 
   Future<SecretKey?> _getKey() async {
     if (encryptionKey != null) return encryptionKey;
@@ -89,6 +96,17 @@ class PluginKvStore {
     return _resolvedKey;
   }
 
+  /// Leaves behind data whose key is gone for good, and starts empty.
+  Future<void> startOver() async {
+    _namespaces.clear();
+    _usedBytes.clear();
+    _resolvedKey = null;
+    _decryptFailed = false;
+    _damaged = false;
+    final file = backingFile;
+    if (file != null && file.existsSync()) await file.delete();
+  }
+
   /// Decrypts and reloads persisted namespaces from [backingFile] (if present and authentic).
   /// Sets [isLockedOrCorrupted] true if the file exists on disk but cannot be decrypted.
   Future<bool> loadFromDisk() async {
@@ -97,13 +115,23 @@ class PluginKvStore {
       _decryptFailed = false;
       return false;
     }
+    final SecretKey? key;
+    final Uint8List bytesRead;
+    _damaged = false;
     try {
-      final key = await _getKey();
-      if (key == null) {
-        _decryptFailed = true;
-        return false;
-      }
-      final env = jsonDecode(await file.readAsString());
+      key = await _getKey();
+      bytesRead = await file.readAsBytes();
+    } catch (_) {
+      _decryptFailed = true;
+      return false;
+    }
+    if (key == null) {
+      _decryptFailed = true;
+      return false;
+    }
+    _damaged = true;
+    try {
+      final env = jsonDecode(utf8.decode(bytesRead));
       if (env is! Map<String, Object?> || env['v'] != 1 || env['alg'] != 'aes-256-gcm') {
         _decryptFailed = true;
         return false;
@@ -136,6 +164,7 @@ class PluginKvStore {
         _usedBytes[entry.key] = bytes;
       }
       _decryptFailed = false;
+      _damaged = false;
       return true;
     } catch (_) {
       _decryptFailed = true;
@@ -167,11 +196,7 @@ class PluginKvStore {
         await file.parent.create(recursive: true);
         final tmp = File('${file.path}.tmp');
         await tmp.writeAsString(envelope, flush: true);
-        if (await file.exists()) {
-          try {
-            await file.delete();
-          } catch (_) {}
-        }
+        // (In the old one's place at once: never a moment with neither.)
         await tmp.rename(file.path);
       } catch (_) {
         // Never poison _persistChain permanently after one transient keychain or I/O error.

@@ -43,6 +43,7 @@ import 'package:zestssh/providers/sync_health_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/desktop_status_bar.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 
 import '../../visual/shots_util.dart';
@@ -81,6 +82,9 @@ class _Repo extends Fake implements NetworkRepository {
 
   @override
   Future<void> update(Network network) async => saved.add(network);
+
+  @override
+  Future<void> delete(String id) async => throw StateError('disk I/O error');
 }
 
 const _switchExclusive = ValueKey('network-exclusive-switch');
@@ -409,6 +413,26 @@ void main() {
       expect(second.dy, lessThan(tester.getTopLeft(find.text('Work VPN')).dy));
       expect(find.text(en.networksEvalOrderHint), findsOneWidget);
       expect(en.networksEvalOrderHint, contains('priority'));
+    });
+
+    testWidgets('a network that could not be deleted is said', (tester) async {
+      view(tester, const Size(420, 1200));
+      debugTopSnackBarOnPhone = true;
+      addTearDown(() => debugTopSnackBarOnPhone = null);
+      await tester.pumpWidget(app(
+        NetworksListView(networks: [_home, _default], onEdit: (_) {}),
+        with_: [...overrides(inUse: [_home]), networkRepositoryProvider.overrideWithValue(_Repo())],
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(en.networksDelete));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.networksDelete).last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.takeException(), isNull);
+      expect(find.text(en.networkNotDeleted), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 10));
     });
 
     testWidgets('one in use: In use, no line above the list', (tester) async {

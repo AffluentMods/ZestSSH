@@ -47,7 +47,7 @@ fuzz_target!(|data: &[u8]| {
         rest = tail;
         answers.push((mode % 2 == 0, String::from_utf8_lossy(piece).into_owned()));
     }
-    let request = OpenRequest { source: SOURCE.into(), language: Language::JavaScript, prelude: PRELUDE.into(), timeout_ms: 5_000 };
+    let request = OpenRequest { source: SOURCE.into(), language: Language::JavaScript, prelude: PRELUDE.into(), timeout_ms: 5_000, untimed_calls: vec![] };
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     let mut host = Answers { tx, answers };

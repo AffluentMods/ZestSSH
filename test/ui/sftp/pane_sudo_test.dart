@@ -105,7 +105,7 @@ void main() {
     final listed = fs.listed.length;
     await retryWith(tester, c, 'hunter2');
     expect(host.commands.single, endsWith("sh '/etc/nginx/nginx.conf' '/etc/nginx/nginx.conf.bak'"));
-    expect(host.commands.single, contains('exec mv -- '));
+    expect(host.commands.single, contains(r'mv $n -- '));
     expect(host.stdins.single, 'hunter2\n');
     expect(fs.listed.length, greaterThan(listed), reason: 'the folder is listed again');
     expect(notice(c).title, en.sftpSudoDone(en.sftpItemCount(1)));

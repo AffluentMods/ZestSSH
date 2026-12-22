@@ -308,6 +308,8 @@ void main() {
       );
       expect(s.state, ScreenSessionState.connected);
       expect(native.sessions.single.request['tls_pin'], sha);
+      // Its certificate was accepted before: nothing without TLS is taken in its place.
+      expect(native.sessions.single.request['require_tls'], isTrue);
       expect(trust.asked, isEmpty);
       s.close();
     });
@@ -335,10 +337,62 @@ void main() {
       expect(s.state, ScreenSessionState.connected);
       expect(channels, 2);
       expect(native.sessions.map((x) => x.request['tls_pin']), [null, sha]);
+      expect(native.sessions.map((x) => x.request['require_tls']), [false, true]);
       expect(trust.asked.single.$1.sha256, sha);
       expect(trust.asked.single.$2, isNull);
       expect(trust.remembered.single.subject, 'CN=vnc.example.test');
       s.close();
+    });
+
+    test('connectTrusting: a console whose certificate is not the screen\'s own is taken without TLS', () async {
+      final native = FakeScreenNative()..onOpen = (s) => s.connect(security: 'VncAuth');
+      final s = await ScreenSession.connectTrusting(
+        const ScreenConnectOptions.vnc(password: 'p'),
+        openChannel: () async => FakeChannel().channel(),
+        trust: FakeTrust(pin: sha),
+        pinNeedsTls: false,
+        native: native,
+      );
+      expect(native.sessions.single.request['require_tls'], isFalse);
+      s.close();
+    });
+
+    test('a server that stops reading and goes on asking ends its session; one that reads does not', () async {
+      for (final reads in [true, false]) {
+        final native = FakeScreenNative();
+        final s = ScreenSession.open(const ScreenConnectOptions.vnc(), native: native);
+        final output = StreamController<List<int>>();
+        final sub = output.stream.listen((_) {});
+        if (!reads) sub.pause();
+        s.attach(const Stream<Uint8List>.empty(), output.sink);
+        for (var i = 0; i < 20 && !s.isClosed; i++) {
+          native.sessions.single.send(Uint8List(1 << 20));
+          await settle(1);
+        }
+        expect(s.isClosed, !reads);
+        if (!reads) expect(s.closedWith!.message, contains('stopped reading'));
+        s.close();
+        sub.resume();
+        await output.done.timeout(const Duration(seconds: 5));
+      }
+    });
+
+    test('a session that is over ends a connection nobody reads from, and leaves one that took everything', () async {
+      for (final reads in [true, false]) {
+        final native = FakeScreenNative();
+        final s = ScreenSession.open(const ScreenConnectOptions.vnc(), native: native);
+        final output = StreamController<List<int>>();
+        final sub = output.stream.listen((_) {});
+        if (!reads) sub.pause();
+        var aborted = 0;
+        s.attach(const Stream<Uint8List>.empty(), output.sink, abort: () => aborted++);
+        native.sessions.single.send(Uint8List(8));
+        await settle(1);
+        s.close();
+        await Future<void>.delayed(const Duration(milliseconds: 5400));
+        expect(aborted, reads ? 0 : 1);
+        await sub.cancel();
+      }
     });
 
     test('connectTrusting: a changed certificate is asked about with the old one; a no stops it, nothing kept', () async {

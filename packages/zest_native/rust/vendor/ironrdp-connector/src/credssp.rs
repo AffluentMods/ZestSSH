@@ -46,9 +46,18 @@ const CREDSSP_TS_REQUEST_HINT: CredsspTsRequestHint = CredsspTsRequestHint;
 
 impl PduHint for CredsspTsRequestHint {
     fn find_size(&self, bytes: &[u8]) -> ironrdp_core::DecodeResult<Option<(bool, usize)>> {
+        // ZestSSH: a TSRequest is a DER SEQUENCE of at most 64 KiB, its tag and length at most 4
+        // bytes. sspi says "more bytes are needed" of anything else too, and the reader then kept
+        // whatever the server sent.
+        const HEADER: usize = 4;
+        let sequence = bytes.first().is_none_or(|tag| *tag == 0x30);
+        let length = bytes.get(1).is_none_or(|form| matches!(*form, 0..=0x7f | 0x81 | 0x82));
+        if !sequence || !length {
+            return Err(other_err!("CredsspTsRequestHint", "not a TSRequest"));
+        }
         match credssp::TsRequest::read_length(bytes) {
             Ok(length) => Ok(Some((true, length))),
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && bytes.len() < HEADER => Ok(None),
             Err(e) => Err(other_err!("CredsspTsRequestHint", source: e)),
         }
     }
@@ -273,4 +282,24 @@ fn write_credssp_request(ts_request: credssp::TsRequest, output: &mut WriteBuf) 
     output.advance(length);
 
     Ok(length)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ZestSSH: what is no TSRequest is refused at its first bytes, not read on for ever.
+    #[test]
+    fn what_is_no_ts_request_is_refused_at_once() {
+        let hint = CredsspTsRequestHint;
+        for refused in [&[0x31][..], &[0x00, 0x00], &[0x30, 0x80], &[0x30, 0x83, 0, 0, 1], &[0x30, 0x84], &[0x30, 0x82, 0xff, 0xff]] {
+            assert!(hint.find_size(refused).is_err(), "{refused:02x?}");
+        }
+        for unfinished in [&[][..], &[0x30], &[0x30, 0x81], &[0x30, 0x82, 0xff]] {
+            assert!(matches!(hint.find_size(unfinished), Ok(None)), "{unfinished:02x?}");
+        }
+        for sized in [&[0x30, 0x37, 0, 0][..], &[0x30, 0x81, 0x90, 0], &[0x30, 0x82, 0xff, 0xfb]] {
+            assert!(matches!(hint.find_size(sized), Ok(Some((true, size))) if size <= 65_535), "{sized:02x?}");
+        }
+    }
 }

@@ -17,7 +17,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:zestssh/ui/screens/sync/cloud_device_room.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart' show McpStatus, mcpServerProvider;
 import 'package:zestssh/features/plugins/plugin_providers.dart'
-    show isValidMarketplaceBaseUrl, pluginBlocklistSyncProvider, pluginMarketplaceBaseUrlProvider;
+    show isValidMarketplaceBaseUrl, pluginBlocklistSyncProvider, pluginMarketplaceBaseUrlProvider, pluginStorageReadyProvider;
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart' show answerMcpRequests;
 import 'package:zestssh/features/scripting/dev_run_script.dart' show runScriptFileIfAsked;
 import 'package:zestssh/features/password_managers/password_manager_providers.dart';
@@ -860,11 +860,13 @@ class _ZestSSHAppState extends ConsumerState<ZestSSHApp>
     // URL is configured. Fire-and-forget, never blocks startup or SSH, and
     // carries no account, device, or plugin identifiers.
     if (isValidMarketplaceBaseUrl(ref.read(pluginMarketplaceBaseUrlProvider))) {
-      try {
-        ref.read(pluginBlocklistSyncProvider).syncInBackground();
-      } catch (_) {
-        // Silent: blocklist refresh must never affect startup or SSH.
-      }
+      // Silent whatever happens: it must never affect the start or SSH.
+      unawaited(() async {
+        try {
+          await ref.read(pluginStorageReadyProvider.future);
+          if (mounted) ref.read(pluginBlocklistSyncProvider).syncInBackground();
+        } catch (_) {}
+      }());
     }
     // A computer's scheduled tasks run while the app is open or in the tray,
     // and unlocked (4.0): what was missed while it was locked runs once.

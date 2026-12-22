@@ -1,31 +1,26 @@
-// Example 04: Scoped command execution (per-action confirmation enforced by host).
-async function render(output) {
-  const hosts = (await zest.hosts.list()) || [];
-  const options = hosts.map(function (h) { return h.id; });
-  await zest.panels.render("main", {
-    type: "section",
-    title: "Host Uptime Check",
-    children: [
-      {
-        type: "form",
-        id: "uptime",
-        submitLabel: "Check Uptime",
-        fields: [
-          { name: "hostId", label: "Target Host", type: "select", options: options }
-        ]
-      },
-      { type: "code", title: "Output", text: output || "Select a host and click Check Uptime." }
-    ]
-  });
+// Example 04: a command on the server that is tapped. The person is asked before it runs.
+async function show(output) {
+  const hosts = (await zest.hosts.list()).filter((h) => h.protocol === 'ssh');
+  const children = [
+    {
+      type: 'list',
+      title: 'Tap a server',
+      items: hosts.map((h) => ({ title: h.name, subtitle: h.address, actionId: 'uptime', hostId: h.id })),
+    },
+  ];
+  if (output) children.push({ type: 'code', title: 'Answer', text: output });
+  await zest.panels.render('main', { type: 'section', title: 'Uptime', children });
 }
 
-zest.events.on("action", async function (payload) {
-  const hostId = payload && payload.values && payload.values.hostId;
-  if (hostId) {
-    const res = await zest.commands.run(hostId, "uptime");
-    await render((res && res.output) || "(no output)");
+// A tap on an item sends the item itself as the payload.
+zest.events.on('panel.action', async (action) => {
+  if (action.actionId !== 'uptime') return;
+  try {
+    const result = await zest.commands.run(action.payload.hostId, 'uptime');
+    await show(result.exitCode === 0 ? result.output : result.stderr);
+  } catch (error) {
+    await show(error.message);
   }
 });
 
-await render("");
-"ok";
+if (zest.run.event === null) await show();

@@ -2,9 +2,12 @@ package com.affluentlabs.zestssh
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.view.KeyEvent
 import com.affluentlabs.zestssh.fido.FidoChannel
 import com.affluentlabs.zestssh.devicekeys.DeviceKeysChannel
@@ -142,6 +145,25 @@ class MainActivity : FlutterFragmentActivity() {
         // The app's last crashes and ANRs as Android records them, read by the app into local
         // crash reports (CrashRecordsChannel.kt).
         CrashRecordsChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+
+        // A copied secret (lib/utils/secret_clipboard.dart): marked as one, so that Android 13 and
+        // later do not show it in the preview of what was copied.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zestssh/secret_clipboard").setMethodCallHandler { call, result ->
+            val text = call.argument<String>("text")
+            if (call.method != "copy" || text == null) {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            try {
+                val clip = ClipData.newPlainText("", text)
+                // ClipDescription.EXTRA_IS_SENSITIVE, by its value: the name is from Android 13.
+                clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                result.success(true)
+            } catch (e: Exception) {
+                result.success(false)
+            }
+        }
 
         // Volume keys method channel (for enabling/disabling interception)
         val volumeMethodChannel = MethodChannel(

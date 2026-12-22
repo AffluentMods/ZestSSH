@@ -39,6 +39,9 @@ class _StubBackend implements PluginHostBackend {
   Future<Map<String, Object?>> runCommand(String hostId, String command) async => const {};
 
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => null;
 
   @override

@@ -324,8 +324,8 @@ void main() {
     await closePage(tester);
   });
 
-  test('the History page runs a command again literally, never as a snippet with questions', () {
-    final source = File('lib/ui/screens/command_history/desktop_history_page.dart').readAsStringSync();
+  test('the History pages run a command again literally, never as a snippet with questions', () {
+    final source = File('lib/features/command_history/history_actions.dart').readAsStringSync();
     expect(source, contains('runCommandOnHost(context, ref, host: host, command: command, literal: true)'));
   });
 

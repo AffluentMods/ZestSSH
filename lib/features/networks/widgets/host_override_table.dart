@@ -104,7 +104,8 @@ class _HostOverrideTableState extends ConsumerState<HostOverrideTable> {
                 controller: controller,
                 draft: draft,
                 labels: labels,
-                expanded: _expanded.contains(draft.hostId),
+                // (One whose port cannot be saved stays open, to say so.)
+                expanded: _expanded.contains(draft.hostId) || draft.portError(l10n) != null,
                 onToggle: () => setState(() {
                   if (!_expanded.remove(draft.hostId)) {
                     _expanded.add(draft.hostId);
@@ -428,6 +429,7 @@ class _OverrideRow extends ConsumerWidget {
               controller: draft.portController,
               placeholder: l10n.hostNetworksPortPlaceholder(hostLabel),
               isMono: true,
+              errorText: draft.portError(l10n),
               onChanged: (_) => controller.markDirty(),
             ),
             const SizedBox(height: 12),

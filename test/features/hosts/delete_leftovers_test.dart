@@ -349,12 +349,19 @@ void main() {
               final item = all.where((c) => c.connection.id == 'h1').firstOrNull;
               if (item == null) return const SizedBox();
               final actions = phoneHostActionsFor(context, ref, item, onConnect: (_) {});
-              return Center(
-                child: TextButton(
-                  key: const ValueKey('phone-delete'),
-                  onPressed: actions.delete,
-                  child: const Text('delete'),
-                ),
+              return Wrap(
+                children: [
+                  TextButton(
+                    key: const ValueKey('phone-delete'),
+                    onPressed: actions.delete,
+                    child: const Text('delete'),
+                  ),
+                  TextButton(
+                    key: const ValueKey('phone-duplicate'),
+                    onPressed: actions.duplicate,
+                    child: const Text('duplicate'),
+                  ),
+                ],
               );
             }),
           ),
@@ -377,6 +384,22 @@ void main() {
 
       expect(tester.takeException(), isNull, reason: 'the refusal is caught');
       expect(find.text(l10n.orchardWriteNotAllowed), findsOneWidget);
+      expect(await hostsLeft(tester), ['h1']);
+      await finish(tester);
+    });
+
+    testWidgets("on a phone, the host's own Duplicate: a copy that could not be made is said", (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await setUpTeam(tester, crud: _FailingHosts.new);
+      await pumpPhoneDelete(tester);
+
+      await tester.tap(find.byKey(const ValueKey('phone-duplicate')));
+      await settle(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(l10n.hostsHomeDuplicateError), findsOneWidget);
       expect(await hostsLeft(tester), ['h1']);
       await finish(tester);
     });
@@ -406,4 +429,7 @@ class _FailingHosts extends ConnectionCrudNotifier {
 
   @override
   Future<void> delete(String id) async => throw StateError('disk I/O error');
+
+  @override
+  Future<String> duplicate(Connection source, {required String label}) async => throw StateError('disk I/O error');
 }

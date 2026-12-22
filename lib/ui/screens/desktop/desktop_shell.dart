@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart' show Terminal, TerminalView;
+import 'package:zestssh/features/serial/serial_connect_sheet.dart';
 import 'package:zestssh/features/ai/widgets/ai_panel.dart' show AiDock, aiPanelOpenProvider, aiPendingSelectionProvider;
 import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiWindowProvider, aiWindowTakesOpen;
 import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
@@ -59,6 +60,7 @@ import 'package:zestssh/features/workspaces/widgets/workspace_open_dialog.dart';
 import 'package:zestssh/features/workspaces/workspaces_kept_aside_notice.dart';
 import 'package:zestssh/providers/saved_tab_groups_provider.dart'
     show SavedWorkspacesKeptAside, savedTabGroupsProvider, savedWorkspacesKeptAsideProvider;
+import 'package:zestssh/features/plugins/ui/plugins_section.dart';
 import 'package:zestssh/router/link_pages.dart' show openAutomationTab, openShellSection;
 import 'package:zestssh/features/automation/automation_tab.dart' show AutomationTab;
 import 'package:zestssh/ui/screens/desktop/right_docks.dart';
@@ -1282,6 +1284,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// session for it (the failed one was ended when the dialog opened), which
   /// the tabs give a tab of its own as they do every new session.
   void _retryConnection(String connectionId) {
+    // One that is saved nowhere (a Quick connect, a serial console): as it was
+    // opened.
+    final sessions = ref.read(activeSessionsProvider.notifier);
+    if (sessions.unsavedHost(connectionId) != null) {
+      unawaited(sessions.openHostAgain(connectionId));
+      return;
+    }
     ref.read(connectionsWithDetailsProvider).whenData((connections) {
       final match = connections.where((c) => c.connection.id == connectionId).firstOrNull;
       if (match == null) return;
@@ -1380,6 +1389,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       });
     });
     ref.listen(monitorThresholdsProvider, (_, _) => _pushTrayHealth());
+    ref.listen(hostAlertPrefsProvider, (_, _) => _pushTrayHealth());
     // Keeps count of which host's session was last in front, for what lists
     // hosts with their last used first.
     ref.listen(hostUseProvider, (_, _) {});
@@ -2284,6 +2294,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             const HistoryView(),
                             // 10: NavSection.team (while an Orchard is open)
                             const TeamView(),
+                            // 11: NavSection.plugins
+                            PluginsSection(titled: true, active: activeNav == NavSection.plugins),
                           ],
                         ),
                         ),
@@ -3381,7 +3393,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (!_onTouch) {
       add(l10n.desktopConnections, l10n.newTabTitle, LucideIcons.search, _openNewTab, desc: l10n.newTabPaletteDesc);
       add(l10n.desktopConnections, l10n.serialConsoleTitle, LucideIcons.usb,
-          () => context.push(Routes.serial), desc: l10n.serialConsoleDesc);
+          () => showSerialConsole(context, ref), desc: l10n.serialConsoleDesc);
     }
     add(l10n.desktopConnections, l10n.hostsNewHost, LucideIcons.plus,
         () => ConnectionEditScreen.showAdaptive(context),
@@ -3580,7 +3592,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     add(l10n.desktopCmdCategoryNavigate, l10n.desktopServerMonitor,
         LucideIcons.activity, () => _openNavSection(NavSection.monitor), desc: l10n.paletteDescGoMonitor);
     add(l10n.desktopCmdCategoryNavigate, l10n.pluginsTitle,
-        LucideIcons.puzzle, () => context.push(Routes.plugins), desc: l10n.pluginsSettingsDesc);
+        LucideIcons.puzzle, () => _openNavSection(NavSection.plugins), desc: l10n.pluginsSettingsDesc);
     // Settings and About as the rest of the shell opens them: the pop-up
     // its key opens, the About the menu and Help show. (They pushed a
     // phone's pages over the shell.)
@@ -3735,15 +3747,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       for (final t in closing) t.id: List.of(t.sessionIds),
     };
 
+    // (The shell went while its question was up: the tabs stay.)
+    if (!mounted) return;
     for (final t in closing) {
       ref.read(workTabsProvider.notifier).markPendingClose(t.id);
-    }
-
-    if (!mounted) {
-      // Shell already gone - finalize immediately so we don't leak
-      // sessions waiting for a snackbar that won't appear.
-      _finalizePendingCloses(captured);
-      return;
     }
 
     final l10n = AppLocalizations.of(context)!;
@@ -3757,6 +3764,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         : l10n.desktopShellTabsClosedWithSessions(tabCount, n);
 
     var undone = false;
+    // Read through the scope from here on: the shell can be gone before the
+    // notice is (the app locked), and the tabs still close.
+    final read = ProviderScope.containerOf(context, listen: false).read;
     // showTopSnackBar already calls clearSnackBars() so any prior undo
     // toast resolves its `closed` future and finalizes its tabs.
     final controller = showTopSnackBar(
@@ -3767,7 +3777,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       onAction: () {
         undone = true;
         for (final tabId in captured.keys) {
-          ref.read(workTabsProvider.notifier).cancelPendingClose(tabId);
+          read(workTabsProvider.notifier).cancelPendingClose(tabId);
         }
       },
     );
@@ -3776,42 +3786,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // If the user clicked Undo, the cancelPendingClose calls already
     // restored the tabs and `undone` is true - skip finalization.
     if (undone) return;
-    _finalizePendingCloses(captured);
-  }
-
-  /// For each captured tab still marked `pendingClose` (i.e. the user
-  /// didn't undo), close registered SFTP services, end SSH sessions,
-  /// and remove the WorkTab. Tabs the user undid are skipped because
-  /// `cancelPendingClose` cleared their flag.
-  void _finalizePendingCloses(Map<String, List<String>> captured) {
-    final sftpNotifier = ref.read(sftpSessionsProvider.notifier);
-    final sessionsNotifier = ref.read(activeSessionsProvider.notifier);
-    final state = ref.read(workTabsProvider);
-
-    for (final entry in captured.entries) {
-      final tab = state.tabs
-          .where((t) => t.id == entry.key)
-          .firstOrNull;
-      if (tab == null) continue; // already closed via another path
-      if (!tab.pendingClose) continue; // user clicked Undo
-
-      // Each session once: its terminal and its SFTP pane share its id.
-      for (final sid in entry.value.toSet()) {
-        // Reopened one by one, the last closed first (Ctrl+Shift+T). (Only a
-        // tab closed from the keyboard was remembered.)
-        final connectionId = ref.read(activeSessionsProvider)[sid]?.connectionId;
-        if (connectionId != null) ref.read(recentlyClosedTabsProvider.notifier).add(connectionId);
-        final sftp = sftpNotifier.get(sid);
-        if (sftp != null) {
-          sftpNotifier.unregister(sid);
-          // ignore: discarded_futures
-          sftp.close();
-        }
-        // ignore: discarded_futures
-        sessionsNotifier.endSession(sid);
-      }
-      ref.read(workTabsProvider.notifier).closeTab(tab.id);
-    }
+    finalizePendingCloses(read, captured);
   }
 
   /// Show a destructive confirmation dialog if any of [tabs] is a
@@ -4191,10 +4166,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
 
-    // Start the duplicate asynchronously - startSession needs a
-    // Connection record from the DAO. We split the tree only after the
-    // new session id is known, so the new pane gets its own terminal.
-    ref.read(connectionsDaoProvider).getById(sourceConnId).then((conn) {
+    // Start the duplicate asynchronously - startSession needs the host's
+    // record, from the space the session works in, or as it was opened where
+    // it was never saved. We split the tree only after the new session id is
+    // known, so the new pane gets its own terminal.
+    ref.read(activeSessionsProvider.notifier).hostOfSession(sourceSessionId).then((conn) {
       if (!mounted) return;
       if (conn == null) {
         showTopSnackBar(context, l10n.desktopShellConnectionRecordNotFound);
@@ -4243,12 +4219,26 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     });
   }
 
-  /// Close the currently focused pane in the tree.
-  /// If it is the last pane, the tree becomes null (showing single terminal).
+  /// Close the currently focused pane in the tree, ending any sessions that
+  /// belonged only to that pane so closing a split never leaks live SSH
+  /// connections. Docked SFTP panes that share a session with a remaining
+  /// terminal pane leave that session alive.
   void _closeFocusedPane() {
     final focusedLeaf = ref.read(focusedPaneProvider);
-    if (focusedLeaf != null) {
-      ref.read(paneTreeProvider.notifier).closePane(focusedLeaf);
+    if (focusedLeaf == null) return;
+    final workTabs = ref.read(workTabsProvider);
+    final activeTabId = workTabs.activeTabId;
+    final otherSessionIds = <String>{
+      for (final tab in workTabs.tabs)
+        if (tab.id != activeTabId)
+          for (final leaf in tab.paneTree.allLeaves) ...leaf.sessionIds,
+    };
+    final orphaned = ref
+        .read(paneTreeProvider.notifier)
+        .closePaneReturningOrphans(focusedLeaf, otherSessionIds: otherSessionIds);
+    final sessions = ref.read(activeSessionsProvider.notifier);
+    for (final sid in orphaned) {
+      unawaited(sessions.endSession(sid));
     }
   }
 
@@ -5184,4 +5174,40 @@ class _EditorBesidePage extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_EditorBesidePage oldDelegate) => oldDelegate.wanted != wanted || oldDelegate.shown != shown;
+}
+
+/// For each captured tab still marked `pendingClose` (i.e. the user
+/// didn't undo), close registered SFTP services, end SSH sessions,
+/// and remove the WorkTab. Tabs the user undid are skipped because
+/// `cancelPendingClose` cleared their flag.
+@visibleForTesting
+void finalizePendingCloses(T Function<T>(ProviderListenable<T>) read, Map<String, List<String>> captured) {
+  final sftpNotifier = read(sftpSessionsProvider.notifier);
+  final sessionsNotifier = read(activeSessionsProvider.notifier);
+  final state = read(workTabsProvider);
+
+  for (final entry in captured.entries) {
+    final tab = state.tabs
+        .where((t) => t.id == entry.key)
+        .firstOrNull;
+    if (tab == null) continue; // already closed via another path
+    if (!tab.pendingClose) continue; // user clicked Undo
+
+    // Each session once: its terminal and its SFTP pane share its id.
+    for (final sid in entry.value.toSet()) {
+      // Reopened one by one, the last closed first (Ctrl+Shift+T). (Only a
+      // tab closed from the keyboard was remembered.)
+      final connectionId = read(activeSessionsProvider)[sid]?.connectionId;
+      if (connectionId != null) read(recentlyClosedTabsProvider.notifier).add(connectionId);
+      final sftp = sftpNotifier.get(sid);
+      if (sftp != null) {
+        sftpNotifier.unregister(sid);
+        // ignore: discarded_futures
+        sftp.close();
+      }
+      // ignore: discarded_futures
+      sessionsNotifier.endSession(sid);
+    }
+    read(workTabsProvider.notifier).closeTab(tab.id);
+  }
 }

@@ -1,5 +1,6 @@
 import 'package:zestssh/ui/screens/settings/widgets/settings_section.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -10,6 +11,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../../models/automation_api_key.dart';
 import '../../../models/redactable.dart';
 import '../../../providers/automation_provider.dart';
+import '../../../providers/connection_providers.dart';
 import '../../../providers/purchase_providers.dart';
 import '../purchase/plan_popover.dart' show PlanChip;
 import '../../../providers/settings_providers.dart';
@@ -17,12 +19,13 @@ import '../../../router/routes.dart';
 import '../../../theme/app_colors.dart';
 import '../../../theme/desktop_dimensions.dart';
 import '../../../utils/platform_utils.dart';
+import '../../widgets/connection_picker_dialog.dart';
 import '../../widgets/redacted_text.dart';
 import '../../widgets/responsive_scaffold.dart';
 import '../../widgets/top_snackbar.dart';
 import '../../widgets/zest_dialog.dart';
 import '../../widgets/zest_empty_state.dart';
-import 'package:zestssh/features/automation/widgets/automation_shared.dart' show automationKeyExpiry;
+import 'package:zestssh/features/automation/widgets/automation_shared.dart' show automationDate, automationKeyExpiry;
 import 'package:zestssh/features/automation/widgets/api_key_once_dialog.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/ui/widgets/phone_list.dart';
@@ -213,7 +216,7 @@ class _ApiKeyManagementScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(LucideIcons.plus),
             tooltip: l10n.settingsMobCreateApiKey,
-            onPressed: () => _showCreateDialog(context, ref),
+            onPressed: () => _showCreateDialog(context),
           ),
         ],
       ),
@@ -223,7 +226,7 @@ class _ApiKeyManagementScreen extends ConsumerWidget {
               title: l10n.apiKeysEmptyTitle,
               message: l10n.apiKeysEmptyMessage,
               actionLabel: l10n.apiKeysEmptyAction,
-              onAction: () => _showCreateDialog(context, ref),
+              onAction: () => _showCreateDialog(context),
             )
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -237,120 +240,197 @@ class _ApiKeyManagementScreen extends ConsumerWidget {
     );
   }
 
-  void _showCreateDialog(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context)!;
-    final labelController = TextEditingController();
-    String expiryOption = 'never';
-
-    void create(BuildContext ctx) {
-      final label = labelController.text.trim();
-      if (label.isEmpty) return;
-
-      DateTime? expiresAt;
-      if (expiryOption == '30') {
-        expiresAt = DateTime.now().add(const Duration(days: 30));
-      } else if (expiryOption == '60') {
-        expiresAt = DateTime.now().add(const Duration(days: 60));
-      } else if (expiryOption == '90') {
-        expiresAt = DateTime.now().add(const Duration(days: 90));
-      } else if (expiryOption != 'never' && expiryOption != 'custom') {
-        expiresAt = DateTime.tryParse(expiryOption);
-      }
-
-      final created = ref.read(automationKeysProvider.notifier).createKey(label, expiresAt: expiresAt);
-      Navigator.pop(ctx);
-      // The one time the key is shown: only its hash is kept. (The next step,
-      // once this one is closed: not a dialog over it.)
-      showApiKeyOnceDialog(context, apiKey: created.key, secret: created.secret);
-    }
-
-    showZestModal<void>(
+  Future<void> _showCreateDialog(BuildContext context) async {
+    final dialog = GlobalKey<_CreateApiKeyDialogState>();
+    final created = await showZestModal<({AutomationApiKey key, String secret})>(
       context: context,
       size: ZestModalSize.compact,
-      child: StatefulBuilder(
-        builder: (ctx, setDialogState) => ZestDialogShell(
-          size: ZestModalSize.compact,
-          tone: ZestDialogTone.neutral,
-          icon: LucideIcons.keyRound,
-          title: l10n.settingsMobCreateApiKey,
-          body: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      onSubmit: () => dialog.currentState?._create(),
+      child: _CreateApiKeyDialog(key: dialog),
+    );
+    if (created == null || !context.mounted) return;
+    // The one time the key is shown: only its hash is kept. (The next step,
+    // once this one is closed: not a dialog over it.)
+    await showApiKeyOnceDialog(context, apiKey: created.key, secret: created.secret);
+  }
+}
+
+/// Names a new key, with the day it runs out and the host it is kept to, as a
+/// computer's dialog does (triggers_view.dart).
+class _CreateApiKeyDialog extends ConsumerStatefulWidget {
+  const _CreateApiKeyDialog({super.key});
+
+  @override
+  ConsumerState<_CreateApiKeyDialog> createState() => _CreateApiKeyDialogState();
+}
+
+class _CreateApiKeyDialogState extends ConsumerState<_CreateApiKeyDialog> {
+  final _labelController = TextEditingController();
+
+  /// Days until it runs out; null: never, or [_customExpiry].
+  int? _expiresInDays;
+
+  /// The day picked with Custom.
+  DateTime? _customExpiry;
+
+  /// The one host it works for; null: every host.
+  String? _scopeConnectionId;
+  String? _scopeLabel;
+
+  /// What is wrong with the name, under its field.
+  String? _labelError;
+  var _closing = false;
+
+  @override
+  void dispose() {
+    _labelController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickExpiry() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _customExpiry ?? now.add(const Duration(days: 30)),
+      firstDate: now.add(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _customExpiry = picked;
+      _expiresInDays = null;
+    });
+  }
+
+  Future<void> _pickScope() async {
+    final res = await ConnectionPickerDialog.show(
+      context,
+      title: AppLocalizations.of(context)!.zestAutoScopeChoose,
+    );
+    final picked = res.connection;
+    if (picked == null || !mounted) return;
+    setState(() {
+      _scopeConnectionId = picked.connection.id;
+      _scopeLabel = picked.connection.label;
+    });
+  }
+
+  void _create() {
+    if (_closing) return;
+    final l10n = AppLocalizations.of(context)!;
+    final label = _labelController.text.trim();
+    if (label.isEmpty) {
+      setState(() => _labelError = l10n.triggersViewLabelRequired);
+      return;
+    }
+    _closing = true;
+    final days = _expiresInDays;
+    final created = ref.read(automationKeysProvider.notifier).createKey(
+          label,
+          expiresAt: days == null ? _customExpiry : DateTime.now().add(Duration(days: days)),
+          scopeConnectionId: _scopeConnectionId,
+        );
+    Navigator.of(context).pop(created);
+  }
+
+  Widget _chip(String label, {required bool selected, required VoidCallback onTap, Key? key}) => ChoiceChip(
+        key: key,
+        label: Text(label, style: const TextStyle(fontSize: 12)),
+        selected: selected,
+        onSelected: (_) => onTap(),
+        showCheckmark: false,
+        visualDensity: VisualDensity.compact,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final custom = _customExpiry;
+    final small = TextStyle(fontSize: 12, color: AppColors.textSecondary);
+    final heading = TextStyle(fontSize: 13, color: AppColors.textSecondary);
+    return ZestDialogShell(
+      size: ZestModalSize.compact,
+      tone: ZestDialogTone.neutral,
+      icon: LucideIcons.keyRound,
+      title: l10n.settingsMobCreateApiKey,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _labelController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            inputFormatters: [LengthLimitingTextInputFormatter(64)],
+            onChanged: (_) {
+              if (_labelError != null) setState(() => _labelError = null);
+            },
+            onSubmitted: (_) => _create(),
+            decoration: InputDecoration(
+              labelText: l10n.settingsMobLabel,
+              hintText: l10n.settingsMobApiKeyLabelHint,
+              errorText: _labelError,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(l10n.settingsMobExpiration, style: heading),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              TextField(
-                controller: labelController,
-                autofocus: true,
-                textCapitalization: TextCapitalization.words,
-                decoration: InputDecoration(
-                  labelText: l10n.settingsMobLabel,
-                  hintText: l10n.settingsMobApiKeyLabelHint,
-                  border: const OutlineInputBorder(),
+              for (final days in const [null, 30, 60, 90])
+                _chip(
+                  days == null ? l10n.settingsMobNever : l10n.settingsMobExpiryDays(days),
+                  selected: custom == null && _expiresInDays == days,
+                  onTap: () => setState(() {
+                    _expiresInDays = days;
+                    _customExpiry = null;
+                  }),
                 ),
+              _chip(
+                l10n.settingsMobCustom,
+                key: const ValueKey('create-api-key-custom'),
+                selected: custom != null,
+                onTap: _pickExpiry,
               ),
-              const SizedBox(height: 16),
-              Text(l10n.settingsMobExpiration,
-                  style: TextStyle(
-                      fontSize: 13, color: AppColors.textSecondary)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final opt in [
-                    ('never', l10n.settingsMobNever),
-                    ('30', l10n.settingsMobExpiryDays(30)),
-                    ('60', l10n.settingsMobExpiryDays(60)),
-                    ('90', l10n.settingsMobExpiryDays(90)),
-                    ('custom', l10n.settingsMobCustom),
-                  ])
-                    ChoiceChip(
-                      label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
-                      selected: expiryOption == opt.$1,
-                      onSelected: (selected) async {
-                        if (opt.$1 == 'custom' && selected) {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate:
-                                DateTime.now().add(const Duration(days: 30)),
-                            firstDate:
-                                DateTime.now().add(const Duration(days: 1)),
-                            lastDate:
-                                DateTime.now().add(const Duration(days: 365)),
-                          );
-                          if (picked != null) {
-                            setDialogState(() =>
-                                expiryOption = picked.toIso8601String());
-                          }
-                        } else {
-                          setDialogState(() => expiryOption = opt.$1);
-                        }
-                      },
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                ],
-              ),
-              if (expiryOption != 'never' &&
-                  expiryOption != '30' &&
-                  expiryOption != '60' &&
-                  expiryOption != '90' &&
-                  expiryOption != 'custom')
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    l10n.settingsMobExpiresOn(DateTime.parse(expiryOption)
-                        .toString()
-                        .substring(0, 10)),
-                    style: TextStyle(
-                        fontSize: 12, color: AppColors.textSecondary),
-                  ),
-                ),
             ],
           ),
-          secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.pop(ctx)),
-          primaryAction: (label: l10n.create, icon: null, onPressed: () => create(ctx)),
-        ),
+          if (custom != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(l10n.settingsMobExpiresOn(automationDate(l10n, custom)), style: small),
+            ),
+          const SizedBox(height: 16),
+          Text(l10n.zestAutoScopeLabel, style: heading),
+          const SizedBox(height: 2),
+          Text(l10n.zestAutoScopeHelp, style: small),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _chip(
+                l10n.zestAutoScopeAll,
+                selected: _scopeConnectionId == null,
+                onTap: () => setState(() {
+                  _scopeConnectionId = null;
+                  _scopeLabel = null;
+                }),
+              ),
+              _chip(
+                _scopeLabel == null ? l10n.zestAutoScopeSpecific : Redactable.host(_scopeLabel!).displayIn(ref),
+                key: const ValueKey('create-api-key-one-host'),
+                selected: _scopeConnectionId != null,
+                onTap: _pickScope,
+              ),
+            ],
+          ),
+        ],
       ),
+      secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
+      primaryAction: (label: l10n.create, icon: null, onPressed: _create),
     );
   }
 }
@@ -363,6 +443,20 @@ class _ApiKeyCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    // The one host it works for, or every host, as a computer's row says.
+    final scopeId = apiKey.scopeConnectionId;
+    final scopeHost = scopeId == null
+        ? null
+        : ref
+            .watch(connectionsWithDetailsProvider)
+            .valueOrNull
+            ?.where((c) => c.connection.id == scopeId)
+            .firstOrNull;
+    final scope = scopeId == null
+        ? l10n.zestAutoScopeAll
+        : scopeHost == null
+            ? l10n.schedHostGone
+            : Redactable.host(scopeHost.connection.label).displayIn(ref);
     return Card(
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
@@ -436,6 +530,12 @@ class _ApiKeyCard extends ConsumerWidget {
                               ? AppColors.warning
                               : AppColors.textSecondary,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    scope,
+                    key: ValueKey('api-key-scope-${apiKey.id}'),
+                    style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
                   ),
                 ],
               ),

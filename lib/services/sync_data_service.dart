@@ -10,6 +10,7 @@ import 'package:zestssh/features/highlights/highlight_sets.dart'
 import 'package:zestssh/features/highlights/highlight_style.dart' show TriggerHighlightStyle;
 import 'package:zestssh/features/triggers/trigger_action.dart' show TriggerAct;
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/serial/serial_config.dart' show SerialConfigProblem, SerialPortConfig;
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/features/hosts/host_sign_ins.dart';
 import 'package:zestssh/features/hosts/sign_in_username.dart';
@@ -148,6 +149,12 @@ String? _validateHost(dynamic v) {
   return s;
 }
 
+/// Validate the name of a serial port of this computer, as its editor does.
+String? _validateSerialPort(dynamic v) {
+  final s = v?.toString() ?? '';
+  return SerialPortConfig(portName: s).problem == SerialConfigProblem.port ? null : s;
+}
+
 /// Validate a port number: 1-65535.
 int? _validatePort(dynamic v) {
   final p = _int(v);
@@ -275,7 +282,14 @@ String? _screenOptionsOpt(dynamic v, String protocol) =>
 /// restored as a Local shell ([protocol] is the validated one), and only as
 /// what `LocalProgram` reads from it, within its bounds; anything else
 /// restores as none, and the host opens the system's own shell.
-String? _localProgramOpt(dynamic v, String protocol) => protocol == 'localShell' ? LocalProgram.sanitize(v) : null;
+///
+/// A host that is a serial port (6.0) keeps the settings of its line there,
+/// and always has some ([host] is the port, [port] its speed).
+String? _localProgramOpt(dynamic v, String protocol, {String host = '', int port = 0}) => switch (protocol) {
+      'localShell' => LocalProgram.sanitize(v),
+      'local_serial' => SerialPortConfig.sanitizeFor(v, host: host, port: port),
+      _ => null,
+    };
 
 /// A Local shell host's program as a host from the blob ([map]) writes it
 /// over the one here. A version before 4.2 does not know the field and sends
@@ -283,10 +297,10 @@ String? _localProgramOpt(dynamic v, String protocol) => protocol == 'localShell'
 /// any change): the key missing is no word on the program, which stays as it
 /// is here (absent). An explicit null clears it, as any value replaces it; a
 /// host that is no local shell has none.
-Value<String?> _localProgramFrom(Map<dynamic, dynamic> map, String protocol) =>
+Value<String?> _localProgramFrom(Map<dynamic, dynamic> map, String protocol, {String host = '', int port = 0}) =>
     protocol == 'localShell' && !map.containsKey('localProgram')
         ? const Value.absent()
-        : Value(_localProgramOpt(map['localProgram'], protocol));
+        : Value(_localProgramOpt(map['localProgram'], protocol, host: host, port: port));
 
 /// A host's or a network rule's proxy as a row from the blob ([map]) writes
 /// it over the one here (5.0). A version before 5.0 does not know the field
@@ -654,6 +668,7 @@ class SyncDataService {
       ...rows(ftpsHostsKey),
       ...rows(screenHostsKey),
       ...rows(rdpHostsKey),
+      ...rows(localSerialHostsKey),
     ]) {
       final id = _str(row['id']);
       if (id.isNotEmpty) yield (name: 'connections/$id', row: row, extra: {'tags': tags[id], 'accounts': accounts[id]});
@@ -1008,6 +1023,13 @@ class SyncDataService {
     ]);
 
     final connections = results[0] as List<Connection>;
+    // A serial port is this computer's own: what the store gets says nothing
+    // of its host, nor of what goes with it ([localSerialHostsKey]).
+    final staysHere = {
+      if (forSync)
+        for (final c in connections)
+          if (c.protocol == ConnectionProtocol.local_serial.name) c.id,
+    };
     // A key in this device's secure hardware (5.3) stays here: never in a
     // sync blob, a backup or a profile's copy, which all come from here.
     final identities = [
@@ -1151,9 +1173,14 @@ class SyncDataService {
       'connections': [
         for (final c in connections)
           if (ConnectionProtocol.kindClassOf(c.protocol) == ConnectionProtocol.kindClassShell &&
-              c.protocol != 'local_serial')
+              c.protocol != ConnectionProtocol.local_serial.name)
             hostJson(c),
       ],
+      if (!forSync)
+        localSerialHostsKey: [
+          for (final c in connections)
+            if (c.protocol == ConnectionProtocol.local_serial.name) hostJson(c),
+        ],
       'ftps_hosts': [
         for (final c in connections)
           if (ConnectionProtocol.storedIsFtps(c.protocol)) hostJson(c),
@@ -1264,7 +1291,10 @@ class SyncDataService {
       // port-forward overrides). Added to the sync/backup payload in blob
       // schema_version 6.
       'networks': networks.map(networkJson).toList(),
-      'host_network_overrides': hostNetworkOverrides.map(overrideJson).toList(),
+      'host_network_overrides': [
+        for (final o in hostNetworkOverrides)
+          if (!staysHere.contains(o.connectionId)) overrideJson(o),
+      ],
       'port_forward_network_overrides':
           portForwardNetworkOverrides.map((o) => o.toJson()).toList(),
       // Delete-propagation tombstones (blob schema_version 10).
@@ -1287,11 +1317,17 @@ class SyncDataService {
       // trip. Tags ride the connection: restore only applies them to
       // connections that survive tombstones, and deleting a host clears its
       // tags via the existing delete path.
-      'connection_tags': tagAssignments,
+      'connection_tags': {
+        for (final e in tagAssignments.entries)
+          if (!staysHere.contains(e.key)) e.key: e.value,
+      },
       // A host's other accounts (blob v22): `{connectionId: [identityIds]}`,
       // in their order, for every host that has any; the default account is
       // the host's own `identityId`. Deterministic, like the tags.
-      'host_accounts': await _database.hostAccountsDao.getAllAssignments(),
+      'host_accounts': {
+        for (final e in (await _database.hostAccountsDao.getAllAssignments()).entries)
+          if (!staysHere.contains(e.key)) e.key: e.value,
+      },
       'account_keys':
           await AccountKeyStore(_secureStorage, tree: () => _database).exportForSync(account: _accountUid()),
     });
@@ -1467,7 +1503,7 @@ class SyncDataService {
   /// Each kind of row with fields in [rowExtrasKey]: the lists its rows
   /// travel in, and the fields.
   static const _rowExtras = <(String, List<String>, List<String>)>[
-    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly', 'wolViaHostId']),
+    ('connections', ['connections', ftpsHostsKey, screenHostsKey, rdpHostsKey, localSerialHostsKey], ['proxy', 'logonActions', 'sessionLog', 'username', 'signIns', 'networksAllowOnly', 'wolViaHostId']),
     ('connection_groups', ['connection_groups'], ['sessionLog']),
     ('networks', ['networks'], ['matchAll', 'exclusive', 'overlay']),
     ('host_network_overrides', ['host_network_overrides'], ['proxy']),
@@ -1781,10 +1817,19 @@ class SyncDataService {
       _joined(data, rdpHostsKey, (p) => ConnectionProtocol.kindClassOf(p) == ConnectionProtocol.kindClassRdp);
 
   /// Every list of hosts put together in `connections` ([withFtpsHostsJoined],
-  /// [withScreenHostsJoined], [withRdpHostsJoined]), where a restore looks for
-  /// hosts.
-  static Map<String, dynamic> withHostListsJoined(Map<String, dynamic> data) =>
-      withRdpHostsJoined(withScreenHostsJoined(withFtpsHostsJoined(data)));
+  /// [withScreenHostsJoined], [withRdpHostsJoined], [localSerialHostsKey]),
+  /// where a restore looks for hosts.
+  static Map<String, dynamic> withHostListsJoined(Map<String, dynamic> data) => _joined(
+      withRdpHostsJoined(withScreenHostsJoined(withFtpsHostsJoined(data))),
+      localSerialHostsKey,
+      (p) => p == ConnectionProtocol.local_serial.name);
+
+  /// The list hosts that are a serial port of this computer (6.0) go in, in
+  /// a backup and in what is moved between profiles on this device only: the
+  /// store never holds it ([gatherAll], for sync), as COM3 of one computer is
+  /// nothing on another. A version that does not know the list passes over it
+  /// and never takes one of its hosts for an SSH host.
+  static const localSerialHostsKey = 'local_serial_hosts';
 
   static Map<String, dynamic> _joined(Map<String, dynamic> data, String key, bool Function(String?) isOfList) {
     final listed = data[key];
@@ -2014,6 +2059,9 @@ class SyncDataService {
           case 'connections':
             await (db.delete(db.connections)..where((t) =>
                     t.id.equals(id) &
+                    // (A serial port's host is this device's own: one
+                    // deleted elsewhere came there from a backup.)
+                    t.protocol.equals(ConnectionProtocol.local_serial.name).not() &
                     t.updatedAt.isSmallerOrEqualValue(deletedAt)))
                 .go();
           case 'snippets':
@@ -2212,7 +2260,10 @@ class SyncDataService {
     // reconcile prompt. Child override tables ride their parent connection.
     await diff('connections', () async => [
           for (final e in await _connectionsDao.getAll())
-            if ((ftpsHostsHeld || !ConnectionProtocol.storedIsFtps(e.protocol)) &&
+            // (A serial port's host is never in the store: it is not
+            // missing there.)
+            if (e.protocol != ConnectionProtocol.local_serial.name &&
+                (ftpsHostsHeld || !ConnectionProtocol.storedIsFtps(e.protocol)) &&
                 (screenHostsHeld ||
                     ConnectionProtocol.kindClassOf(e.protocol) != ConnectionProtocol.kindClassScreen) &&
                 (rdpHostsHeld || ConnectionProtocol.kindClassOf(e.protocol) != ConnectionProtocol.kindClassRdp))
@@ -2362,6 +2413,9 @@ class SyncDataService {
     final thereHashes = itemHashes(data, key);
     var hosts = 0, keys = 0, snippets = 0, other = 0, replaces = 0;
     final acting = <(String, Set<HostActsAlone>)>[];
+    // The hosts of [acting], and the snippets here that the backup changes.
+    final named = <String>{};
+    final changedSnippets = <String>{};
     // A forward set On for a network starts by itself: a remote one lets its
     // host reach whatever this device can.
     final hostOfForward = {
@@ -2387,6 +2441,7 @@ class SyncDataService {
       final mine = hereHashes[item.name];
       final changed = mine != thereHashes[item.name];
       if (mine != null && changed) replaces++;
+      if (kind == 'snippets' && mine != null && changed) changedSnippets.add(_str(item.row['id']));
       final row = item.row;
       final starts = kind == 'connections' && startsForward.contains(_str(row['id']));
       if (kind != 'connections' || (!changed && !starts)) continue;
@@ -2407,7 +2462,19 @@ class SyncDataService {
         if (_bool(row['monitored'])) HostActsAlone.monitored,
         if (_bool(row['compatibilityMode'])) HostActsAlone.compatibilityMode,
       };
-      if (acts.isNotEmpty) acting.add((_str(row['label']), acts));
+      if (acts.isNotEmpty) {
+        acting.add((_str(row['label']), acts));
+        named.add(_str(row['id']));
+      }
+    }
+    // A host here that the backup leaves alone, but whose snippet it changes,
+    // does something else by itself too.
+    for (final host in changedSnippets.isEmpty ? const <Connection>[] : await _connectionsDao.getAll()) {
+      if (!changedSnippets.contains(host.snippetId) || named.contains(host.id)) continue;
+      acting.add((
+        host.label,
+        {host.protocol == ConnectionProtocol.localShell.name ? HostActsAlone.runsHere : HostActsAlone.runsSnippet},
+      ));
     }
     // The hosts whose keys it would trust that this device has not confirmed:
     // each would connect the first time with a passing notice, not a question
@@ -2563,8 +2630,14 @@ class SyncDataService {
   /// [withDeviceKeys]: [data] is another profile's on this same device ([gatherAll]'s
   /// withDeviceKeys), so a key in this device's chip in it stays one. From anywhere else
   /// such a key is taken as no device key: a blob cannot make one.
+  ///
+  /// [sameDevice]: [data] is of this very device (another profile, an older version's data; so is
+  /// one with [withDeviceKeys]). Only such data and a backup bring a local serial host or change
+  /// one that is here: sync never carries them, so one that comes that way is not taken, and
+  /// neither is another host in the place of one.
   Future<SyncRestoreResult> restoreAll(Map<String, dynamic> data,
-      {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false}) async {
+      {SyncMergeBase? merge, bool asBackup = false, bool withDeviceKeys = false, bool sameDevice = false}) async {
+    final bringsLocalSerial = asBackup || withDeviceKeys || sameDevice;
     // FTPS hosts (3.4) and remote screens (4.0) are restored as the hosts
     // they are, and every row with what 5.0 added to it ([rowExtrasKey]).
     data = withHostListsJoined(withRowExtrasJoined(data));
@@ -2899,20 +2972,31 @@ class SyncDataService {
             if (id.isEmpty || id.length > 128) continue; // skip malformed id
 
             // Validate critical fields from untrusted backup data.
-            final host = _validateHost(map['host']);
+            final protocol = _validateProtocol(map['protocol']);
+            final onSerial = protocol == ConnectionProtocol.local_serial.name;
+            if (!bringsLocalSerial &&
+                (onSerial || (await _connectionsDao.getById(id))?.protocol == ConnectionProtocol.local_serial.name)) {
+              continue;
+            }
+            // (A port's path may be longer than a host's name can.)
+            final host = onSerial ? _validateSerialPort(map['host']) : _validateHost(map['host']);
             if (host == null) {
               AppLogger.warning(
                   'Restore: skipping connection $id - invalid host');
               continue;
             }
-            final port = _validatePort(map['port']);
+            // A serial port's "port" is its speed.
+            final speed = _int(map['port']);
+            final port = onSerial
+                ? (speed >= SerialPortConfig.minBaudRate && speed <= SerialPortConfig.maxBaudRate ? speed : null)
+                : _validatePort(map['port']);
             if (port == null) {
               AppLogger.warning(
                   'Restore: skipping connection $id - invalid port');
               continue;
             }
-            final protocol = _validateProtocol(map['protocol']);
-            final envVars = _sanitizeEnvVars(_str(map['envVars'] ?? ''));
+            // (Nothing is set on a serial line: it has no variables.)
+            final envVars = onSerial ? '' : _sanitizeEnvVars(_str(map['envVars'] ?? ''));
 
             // Sanitise startupCommand: reject null bytes and cap length.
             String? startupCmd = _strOpt(map['startupCommand']);
@@ -3000,7 +3084,7 @@ class SyncDataService {
                 iconColor: Value(HostIconColor.fromOutside(map['iconColor'])),
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
-                localProgram: _localProgramFrom(map, protocol),
+                localProgram: _localProgramFrom(map, protocol, host: host, port: port),
                 proxy: _proxyFrom(map),
                 logonActions: _logonActionsFrom(map),
                 sessionLog: _sessionLogFrom(map),
@@ -3055,7 +3139,7 @@ class SyncDataService {
                 iconColor: Value(HostIconColor.fromOutside(map['iconColor'])),
                 cloudSource: Value(_cloudSourceOpt(map['cloudSource'])),
                 screenOptions: Value(_screenOptionsOpt(map['screenOptions'], protocol)),
-                localProgram: Value(_localProgramOpt(map['localProgram'], protocol)),
+                localProgram: Value(_localProgramOpt(map['localProgram'], protocol, host: host, port: port)),
                 proxy: Value(ProxySetting.keepFromOutside(map['proxy'])),
                 logonActions: Value(LogonActions.sanitize(map['logonActions'])),
                 sessionLog: Value(HostLogSetting.sanitize(map['sessionLog'])),

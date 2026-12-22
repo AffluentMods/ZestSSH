@@ -21,6 +21,7 @@ import 'package:zestssh/features/plugins/plugin_schema.dart';
 import 'package:zestssh/features/plugins/ui/plugins_page.dart';
 import 'package:zestssh/features/scripting/script_runner.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
 
 /// Using plugins is part of Squeezed; a plugin's two seconds are its own time,
 /// never the person's or a server's; and the question before a command names
@@ -60,7 +61,7 @@ void main() {
   });
   tearDown(() => db.close());
 
-  Future<Uint8List> signed(String id, String js, {Map<String, Uint8List>? files, PluginTrustTier? tier}) =>
+  Future<Uint8List> signed(String id, String js, {Map<String, Uint8List>? files, PluginTrustTier? tier, String version = '1.0.0'}) =>
       buildSignedPluginZip(
         files: files ??
             {
@@ -80,7 +81,7 @@ void main() {
             },
         pluginId: id,
         publisherId: 'affluentlabs',
-        version: '1.0.0',
+        version: version,
         reviewTier: tier ?? PluginTrustTier.verified,
         rootKeyPair: root,
         publisherKeyPair: publisher,
@@ -177,6 +178,85 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a permission of the highest risk: said in red, then given only once it is the person', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final bridge = PluginUiApprovalBridge();
+    final rt = PluginRuntimeManager(
+      verifier: PluginPackageVerifier(pinnedRootPublicKey: rootPub),
+      blocklist: PluginBlocklistStore(pinnedRootPublicKey: rootPub),
+      kvStore: PluginKvStore(),
+      stepUp: StandardStepUpAuthenticator(
+        hasOsOrAppLockAuth: false,
+        onOsAuth: bridge.requestOsStepUp,
+        onPersonalLocalConfirm: bridge.requestPersonalStepUp,
+      ),
+      approver: bridge,
+      backend: ZestAppPluginBackend(),
+    );
+    const id = 'org.example.ask';
+    await tester.runAsync(() async => rt.install(await signed(id, '', files: {
+          'manifest.json': utf8.encode(jsonEncode({
+            'id': id,
+            'name': 'Check',
+            'version': '1.0.0',
+            'apiVersion': kPluginApiVersion,
+            'entry': 'main.js',
+            'description': 'A plugin for a test.',
+            'author': 'Test',
+            'domains': ['status.example.com'],
+            'permissions': [
+              {'name': 'commands.run', 'reason': 'Run a command on the chosen host.'},
+              {'name': 'network', 'reason': 'Send the result to the status page.'},
+            ],
+          })),
+          'main.js': utf8.encode('1;'),
+        })));
+    final asked = <String>[];
+    var isThem = false;
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: PluginsPage(
+          runtime: rt,
+          approvalBridge: bridge,
+          verifyPerson: (_, plugin) async {
+            asked.add(plugin);
+            return isThem;
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> turnOn(PluginPermission p, {required bool yes}) async {
+      final on = find.byKey(ValueKey('plugin-permission-$id-${p.name}'));
+      await tester.ensureVisible(on);
+      await tester.tap(on);
+      await tester.pumpAndSettle();
+      final warning = tester.widget<Text>(find.byKey(const ValueKey('plugin-permission-warning')));
+      expect(warning.style!.color == ZestTokens.statusCritical, p.highestRisk);
+      if (p == PluginPermission.network) expect(warning.data, contains('status.example.com'));
+      await tester.tap(find.text(yes ? l10n.pluginsGrantPermissionButton : l10n.cancel).last);
+      await tester.pumpAndSettle();
+    }
+
+    Set<PluginPermission> given() => rt.getPlugin(id)!.grantedPermissions;
+    await turnOn(PluginPermission.commandsRun, yes: false);
+    expect(asked, isEmpty);
+    await turnOn(PluginPermission.commandsRun, yes: true);
+    expect(asked, ['Check']);
+    expect(given(), isEmpty, reason: 'it was not them');
+    isThem = true;
+    await turnOn(PluginPermission.commandsRun, yes: true);
+    expect(given(), {PluginPermission.commandsRun});
+    await turnOn(PluginPermission.network, yes: true);
+    expect(asked, hasLength(2), reason: 'only the highest risk is checked');
+    expect(given(), {PluginPermission.commandsRun, PluginPermission.network});
+  });
+
   testWidgets('the question before a command names the server, never its id', (tester) async {
     final bridge = PluginUiApprovalBridge();
     final rt = runtime(approver: bridge);
@@ -199,7 +279,7 @@ void main() {
       trustTier: PluginTrustTier.verified,
       callName: 'commands.run',
       hostId: 'host-a',
-      summary: 'Run command: uptime',
+      summary: 'uptime',
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Web Alpha (192.0.2.10:22)'), findsOneWidget);
@@ -243,7 +323,8 @@ void main() {
     );
     const id = 'com.affluentlabs.ssh-access-auditor';
     const folder = 'tool/plugins/official/ssh-access-auditor';
-    final zip = await signed(id, '', tier: PluginTrustTier.official, files: {
+    final version = (jsonDecode(File('$folder/manifest.json').readAsStringSync()) as Map)['version'] as String;
+    final zip = await signed(id, '', tier: PluginTrustTier.official, version: version, files: {
       for (final f in ['manifest.json', 'main.js']) f: File('$folder/$f').readAsBytesSync(),
     });
     final plugin = await rt.install(zip);

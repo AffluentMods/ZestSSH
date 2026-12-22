@@ -45,6 +45,7 @@ extension ConnectionProtocolName on ConnectionProtocol {
         // Said with what it is for: files, and no terminal.
         ConnectionProtocol.sftp => l10n.protocolNameSftp,
         ConnectionProtocol.localShell => l10n.protocolNameLocalShell,
+        ConnectionProtocol.local_serial => l10n.protocolNameLocalSerial,
         ConnectionProtocol.demo => l10n.protocolNameDemo,
         ConnectionProtocol.ftpsImplicit => l10n.protocolNameFtpsImplicit,
         ConnectionProtocol.ssh ||

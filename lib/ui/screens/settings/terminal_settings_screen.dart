@@ -1,5 +1,6 @@
 import 'package:zestssh/ui/screens/settings/widgets/settings_section.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -268,6 +269,29 @@ class _TerminalSettingsScreenState
                       l10n.settingsMobKeepaliveHelpBody),
                   onTap: () => _showKeepaliveDialog(context, ref),
                 ),
+                SwitchListTile(
+                  key: const ValueKey('settings-auto-reconnect'),
+                  title: FoldedHelpTitle(setting: l10n.settingsInlineAutoReconnect, help: l10n.settingsInlineAutoReconnectDesc),
+                  secondary: const PhoneIconTile(LucideIcons.refreshCw),
+                  value: ref.watch(autoReconnectEnabledProvider),
+                  onChanged: (v) => updater.setAutoReconnectEnabled(v),
+                ),
+                ListTile(
+                  key: const ValueKey('settings-connection-timeout'),
+                  title: Text(l10n.settingsInlineConnectionTimeout),
+                  subtitle: Text(l10n.settingsInlineSecondsOption(ref.watch(connectionTimeoutProvider))),
+                  leading: const PhoneIconTile(LucideIcons.timer),
+                  onTap: () => _showConnectionTimeoutDialog(context, ref),
+                ),
+                // What a new connection starts with, as a computer's
+                // Connection defaults.
+                ListTile(
+                  key: const ValueKey('settings-default-port'),
+                  title: Text(l10n.settingsInlineDefaultSshPort),
+                  subtitle: Text('${ref.watch(defaultPortProvider)}'),
+                  leading: const PhoneIconTile(LucideIcons.plug),
+                  onTap: () => _editDefaultPort(context, ref),
+                ),
                 // Whom a host with no key chosen signs in as (a computer's
                 // Settings had it; a phone could not change it from root).
                 ListTile(
@@ -328,6 +352,46 @@ class _TerminalSettingsScreenState
       validator: (v) => v.trim().isEmpty ? l10n.identityUsernameRequired : null,
     );
     if (name != null) await ref.read(settingsUpdaterProvider).setDefaultUsername(name);
+  }
+
+  Future<void> _editDefaultPort(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context)!;
+    int? portIn(String v) {
+      final port = int.tryParse(v.trim());
+      return port == null || port < 1 || port > 65535 ? null : port;
+    }
+
+    final typed = await showZestInputDialog(
+      context: context,
+      title: l10n.settingsInlineDefaultSshPort,
+      icon: LucideIcons.plug,
+      fieldLabel: l10n.settingsInlineDefaultSshPort,
+      initialValue: '${ref.read(defaultPortProvider)}',
+      confirmLabel: l10n.save,
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      validator: (v) => portIn(v) == null ? l10n.connectionEditPortRange1To65535 : null,
+    );
+    final port = typed == null ? null : portIn(typed);
+    if (port != null && context.mounted) await ref.read(settingsUpdaterProvider).setDefaultPort(port);
+  }
+
+  Future<void> _showConnectionTimeoutDialog(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context)!;
+    final current = ref.read(connectionTimeoutProvider);
+    final v = await showZestChoice<int>(
+      context,
+      title: l10n.settingsInlineConnectionTimeout,
+      icon: LucideIcons.timer,
+      selected: current,
+      choices: [
+        // With the one in use, which a computer can set to any number.
+        for (final seconds in {5, 10, 15, 30, 60, 120, current}.toList()..sort())
+          ZestChoice(value: seconds, label: l10n.settingsInlineSecondsOption(seconds)),
+      ],
+    );
+    if (v == null || v == current || !context.mounted) return;
+    await ref.read(settingsUpdaterProvider).setConnectionTimeout(v);
   }
 
   // ── Help tooltip (copied from settings_screen.dart) ─────────────

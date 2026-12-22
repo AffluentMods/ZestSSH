@@ -408,12 +408,12 @@ class ScreenConnectOptions {
   final bool rdpHostSecret;
 
   /// [gatewayPin]: the gateway's pin ([ScreenGatewayOptions.tlsPin]).
-  ScreenConnectOptions copyWith({String? tlsPin, String? gatewayPin}) => ScreenConnectOptions(
+  ScreenConnectOptions copyWith({String? tlsPin, String? gatewayPin, bool requireTls = false}) => ScreenConnectOptions(
     protocol: protocol,
     username: username,
     password: password,
     tlsPin: tlsPin ?? this.tlsPin,
-    requireTls: requireTls,
+    requireTls: this.requireTls || requireTls,
     shared: shared,
     tileSize: tileSize,
     encodings: encodings,
@@ -560,12 +560,16 @@ class VncSecurityOfferFilter {
 
 /// The byte channel a session runs over: an SSH channel's stream and sink (or a socket's).
 class ScreenChannel {
-  const ScreenChannel(this.input, this.output, {this.connectionDone});
+  const ScreenChannel(this.input, this.output, {this.connectionDone, this.abort});
   final Stream<Uint8List> input;
   final StreamSink<List<int>> output;
 
   /// The SSH connection's `done`, so a channel ending with its connection is reported as that.
   final Future<void>? connectionDone;
+
+  /// Ends the connection where [output] cannot be closed: a server that is connected and reads
+  /// nothing keeps what waits for it, and the connection, until then.
+  final void Function()? abort;
 }
 
 /// A server's TLS certificate a session refused (not the pinned one, or none was pinned).
@@ -939,7 +943,21 @@ class ScreenSession {
   final _events = StreamController<ScreenEvent>.broadcast(sync: true);
   final _connected = Completer<ScreenConnected>();
   StreamSubscription<Uint8List>? _input;
-  StreamSink<List<int>>? _output;
+  StreamController<Uint8List>? _output;
+
+  /// Bytes the engine wrote that its channel has not taken yet.
+  int _unsent = 0;
+
+  // Ends the connection, until all the engine wrote is sent ([ScreenChannel.abort]).
+  void Function()? _abort;
+  Timer? _abortTimer;
+
+  /// How long what waits may still be sent once the session is over.
+  static const _lastWords = Duration(seconds: 5);
+
+  /// More than this unsent, and the server is not reading: its session ends. What it asks to be
+  /// answered (fences, the clipboard) would otherwise wait here for as long as it goes on asking.
+  static const unsentLimit = 16 << 20;
   ScreenSessionState _state = ScreenSessionState.connecting;
   ScreenClosed? _closedWith;
   bool _paused = false;
@@ -1079,6 +1097,8 @@ class ScreenSession {
   /// [handshakeTimeout]: how long each try may take from its channel to connected. A server that
   /// takes the connection and then says nothing (or stops half way) is closed then, its engine
   /// and channel with it, with [ScreenCloseReason.network] and the detail [handshakeTimedOut].
+  /// [pinNeedsTls]: a screen whose certificate was accepted before, or a moment ago, is not
+  /// taken without TLS (a VNC server's place taken by something that offers none).
   /// [onSession] is given each try's session as soon as it is open, so whoever started it can
   /// close it before it has connected (a Disconnect while it is still connecting).
   static Future<ScreenSession> connectTrusting(
@@ -1088,6 +1108,7 @@ class ScreenSession {
     ScreenTrust? gatewayTrust,
     ScreenNative? native,
     Duration? handshakeTimeout,
+    bool pinNeedsTls = true,
     void Function(ScreenSession session)? onSession,
   }) async {
     final pinned = await trust.pinned();
@@ -1095,7 +1116,7 @@ class ScreenSession {
     // on its own: the gateway's (the engine says `gateway` of it) and the PC's. Each is asked
     // about once a try; a gateway without [gatewayTrust] is never trusted by a question.
     final gatewayPinned = options.gateway == null ? null : await gatewayTrust?.pinned();
-    var tryWith = options.copyWith(tlsPin: pinned, gatewayPin: gatewayPinned);
+    var tryWith = options.copyWith(tlsPin: pinned, gatewayPin: gatewayPinned, requireTls: pinNeedsTls && pinned != null);
     final askedAbout = <bool>{};
     while (true) {
       try {
@@ -1111,7 +1132,7 @@ class ScreenSession {
         // (VeNCrypt sends them only inside TLS, after this check; the gateway's sign-in goes
         // only inside its TLS).
         await ask.remember(shown);
-        tryWith = forGateway ? tryWith.copyWith(gatewayPin: shown.sha256) : tryWith.copyWith(tlsPin: shown.sha256);
+        tryWith = forGateway ? tryWith.copyWith(gatewayPin: shown.sha256) : tryWith.copyWith(tlsPin: shown.sha256, requireTls: pinNeedsTls);
       }
     }
   }
@@ -1135,7 +1156,7 @@ class ScreenSession {
       await channel.output.close();
       rethrow;
     }
-    session.attach(channel.input, channel.output, connectionDone: channel.connectionDone);
+    session.attach(channel.input, channel.output, connectionDone: channel.connectionDone, abort: channel.abort);
     onSession?.call(session);
     if (handshakeTimeout == null) {
       await session.connected;
@@ -1180,6 +1201,7 @@ class ScreenSession {
     Stream<Uint8List> input,
     StreamSink<List<int>> output, {
     Future<void>? connectionDone,
+    void Function()? abort,
     Duration settle = const Duration(milliseconds: 150),
   }) {
     if (isReader) throw StateError('a reader has no channel: its session is another engine\'s');
@@ -1188,7 +1210,22 @@ class ScreenSession {
       unawaited(output.close());
       return;
     }
-    _output = output;
+    // The channel takes the bytes as it can send them, so what waits is known ([_unsent]).
+    final out = _output = StreamController<Uint8List>(sync: true);
+    _abort = abort;
+    unawaited(output
+        .addStream(out.stream.map((bytes) {
+          _unsent -= bytes.length;
+          return bytes;
+        }))
+        // A channel that failed says so on its input.
+        .then<void>((_) {}, onError: (Object _) {})
+        .then((_) {
+          _abortTimer?.cancel();
+          _abort = null;
+          return output.close();
+        })
+        .then<void>((_) {}, onError: (Object _) {}));
     Object? connectionError;
     var connectionClosed = false;
     // Typed void with block bodies: an arrow body's value as onError's result threw
@@ -1402,7 +1439,14 @@ class ScreenSession {
       case ScreenEventKind.send:
         if (bytes == null) return;
         bytesOut += bytes.length;
-        _output?.add(bytes);
+        final out = _output;
+        // (Nobody takes them once the channel has failed.)
+        if (out == null || !out.hasListener) return;
+        _unsent += bytes.length;
+        out.add(bytes);
+        if (_unsent > unsentLimit) {
+          _finish(const ScreenClosed(ScreenCloseReason.network, 'the server stopped reading what it asked for'));
+        }
       case ScreenEventKind.connected:
         final info = _json(bytes) ?? const <String, Object?>{};
         final e = ScreenConnected(info);
@@ -1467,7 +1511,9 @@ class ScreenSession {
       // and what comes before it is ignored now.
       _native.close(_handle);
     }
-    unawaited(_output?.close().catchError((Object _) {}));
+    unawaited(_output?.close());
+    final abort = _abort;
+    if (abort != null) _abortTimer = Timer(_lastWords, abort);
     if (!_connected.isCompleted) _connected.completeError(ScreenConnectException(closed));
     _events.add(closed);
     unawaited(_events.close());

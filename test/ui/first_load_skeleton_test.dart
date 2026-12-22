@@ -178,8 +178,8 @@ void main() {
 
     // The cards that come stand where their shapes stood: a card with its
     // readings is the shapes' height, to a few pixels.
-    await pumpMonitor(tester, const ServerMonitorScreen(), loading: false, size: size);
-    final card = find.ancestor(of: find.text('hypervisor-b'), matching: find.byType(Card)).first;
+    await pumpMonitor(tester, const ServerMonitorScreen(), loading: false, size: const Size(390, 2400));
+    final card = find.ancestor(of: find.text('db-primary'), matching: find.byType(Card)).first;
     expect(tester.getSize(card).height - 12, closeTo(kMonitorCardSkeletonHeight, 6), reason: 'a card is its margin of 12 over its shapes');
     await unpump(tester);
   });

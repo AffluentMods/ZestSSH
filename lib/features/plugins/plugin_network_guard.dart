@@ -42,6 +42,21 @@ bool isBlockedPluginIp(InternetAddress address) {
     if (isV4Compat) {
       return _isBlockedIpv4Bytes(b.sublist(12, 16));
     }
+    // NAT64 64:ff9b::/96 (RFC 6052): a gateway on the network dials the IPv4 address in its
+    // last 4 bytes, one on the person's own network as well.
+    final isNat64 = b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b.sublist(4, 12).every((x) => x == 0);
+    if (isNat64) {
+      return _isBlockedIpv4Bytes(b.sublist(12, 16));
+    }
+    // Local-use NAT64 64:ff9b:1::/48 (RFC 8215): where the IPv4 address sits depends on the
+    // network's own prefix length, so none of it is dialed.
+    if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4] == 0x00 && b[5] == 0x01) return true;
+    // 6to4 2002::/16 (RFC 3056): the IPv4 address in bytes 2 to 5.
+    if (b[0] == 0x20 && b[1] == 0x02) {
+      return _isBlockedIpv4Bytes(b.sublist(2, 6));
+    }
+    // Teredo 2001::/32 (RFC 4380): a tunnel to an IPv4 address, refused as a whole.
+    if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;
     // Unique Local Addresses fc00::/7 (fc00..fdff)
     if ((b[0] & 0xfe) == 0xfc) return true;
     // Link-local fe80::/10
@@ -160,6 +175,41 @@ class PluginNetworkGuard {
 /// Maximum number of HTTP redirects followed by [GuardedPluginHttpClient].
 const int kPluginMaxHttpRedirects = 5;
 
+/// What a redirect to another server takes along of a request's headers.
+const _headersForAnyServer = {'accept', 'accept-language', 'content-type', 'user-agent'};
+
+/// The headers of a request redirected [from] one address [to] another: what was for one server (a
+/// token, a key in a header of its own name) is not sent to another.
+Map<String, String>? pluginHeadersAfterRedirect(Map<String, String>? headers, Uri from, Uri to) =>
+    headers == null || from.origin == to.origin
+        ? headers
+        : {
+            for (final e in headers.entries)
+              if (_headersForAnyServer.contains(e.key.toLowerCase())) e.key: e.value,
+          };
+
+/// The request that follows a redirect ([status]) [from] one address [to] another. What a plugin
+/// sends one server is not sent on to another because that one says so: with a body still to send,
+/// a redirect to another server is refused, and the plugin may ask the new address itself.
+({String method, String? body, Map<String, String>? headers}) pluginRequestAfterRedirect({
+  required int status,
+  required Uri from,
+  required Uri to,
+  required String method,
+  String? body,
+  Map<String, String>? headers,
+}) {
+  final asGet = status == HttpStatus.seeOther;
+  final left = asGet ? null : body;
+  if (left != null && left.isNotEmpty && from.origin != to.origin) {
+    throw PluginNetworkBlockedException(
+      'redirect_with_body',
+      '${from.host} redirected a request that sends data to another server (${to.host}). Send it to that address itself.',
+    );
+  }
+  return (method: asGet ? 'GET' : method, body: left, headers: pluginHeadersAfterRedirect(headers, from, to));
+}
+
 /// Guarded HTTPS transport that pins TCP connections strictly to pre-vetted [InternetAddress]es
 /// from [PluginNetworkGuard], disables automatic redirects, and re-validates every 3xx redirect
 /// hop against [PluginNetworkGuard] before dialing (stopping DNS-rebinding & redirect-to-SSRF).
@@ -186,6 +236,7 @@ class GuardedPluginHttpClient {
     var currentAddrs = initialAddresses;
     var currentMethod = method.toUpperCase();
     var currentBody = body;
+    var currentHeaders = headers;
 
     for (var hop = 0; hop <= maxRedirects; hop++) {
       if (currentAddrs.isEmpty) {
@@ -224,7 +275,7 @@ class GuardedPluginHttpClient {
         final req = await client.openUrl(currentMethod, currentUri).timeout(timeout);
         req.followRedirects = false;
         req.persistentConnection = false;
-        headers?.forEach((k, v) => req.headers.set(k, v));
+        currentHeaders?.forEach((k, v) => req.headers.set(k, v));
         if (currentBody != null && currentMethod != 'GET' && currentMethod != 'HEAD') {
           req.add(utf8.encode(currentBody));
         }
@@ -237,7 +288,7 @@ class GuardedPluginHttpClient {
             resp.statusCode == 308;
         if (isRedirect) {
           final location = resp.headers.value(HttpHeaders.locationHeader);
-          await resp.drain<void>();
+          // Its body is not read: the connection is closed below, whatever it goes on sending.
           if (location == null || location.isEmpty) {
             throw const PluginNetworkBlockedException('bad_redirect', 'HTTP redirect missing Location header.');
           }
@@ -246,12 +297,19 @@ class GuardedPluginHttpClient {
           }
           final nextTarget = currentUri.resolve(location);
           final nextValidated = await validateRedirect(nextTarget);
+          final next = pluginRequestAfterRedirect(
+            status: resp.statusCode,
+            from: currentUri,
+            to: nextValidated.uri,
+            method: currentMethod,
+            body: currentBody,
+            headers: currentHeaders,
+          );
+          currentMethod = next.method;
+          currentBody = next.body;
+          currentHeaders = next.headers;
           currentUri = nextValidated.uri;
           currentAddrs = nextValidated.addresses;
-          if (resp.statusCode == 303) {
-            currentMethod = 'GET';
-            currentBody = null;
-          }
           continue;
         }
 

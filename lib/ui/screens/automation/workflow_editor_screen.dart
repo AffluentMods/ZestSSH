@@ -119,11 +119,11 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
         // Over the workflow as the list has it now (its on/off switch and its last run may have
         // changed since this page opened), not the copy the page was opened with.
         final current = notifier.getById(widget.workflow!.id) ?? widget.workflow!;
+        final desc = _descriptionController.text.trim();
         final updated = current.copyWith(
           name: name,
-          description: _descriptionController.text.trim().isNotEmpty
-              ? _descriptionController.text.trim()
-              : null,
+          description: desc.isNotEmpty ? desc : null,
+          clearDescription: desc.isEmpty,
           steps: _steps,
           notifyOnFailure: _notifyOnFailure,
           notifyOnSuccess: _notifyOnSuccess,

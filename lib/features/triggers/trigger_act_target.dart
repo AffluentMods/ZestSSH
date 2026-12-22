@@ -8,6 +8,7 @@ import 'package:zestssh/features/activity/activity_log.dart';
 import 'package:zestssh/features/automation/workflow_run_gate.dart';
 import 'package:zestssh/features/button_bar/zest_action.dart';
 import 'package:zestssh/features/notifications/notification_center.dart';
+import 'package:zestssh/features/scripting/script_record.dart' show ScriptStarter;
 import 'package:zestssh/features/scripting/script_service.dart';
 import 'package:zestssh/features/snippets/run_snippet.dart';
 import 'package:zestssh/features/snippets/state/snippet_usage_provider.dart';
@@ -291,7 +292,7 @@ class AppTriggerActTarget implements TriggerActTarget {
         // so the trigger runs it again only once this run is over.
         _scriptGoing = true;
         try {
-          final outcome = await startScript(ctx, script, attachedSessionId: sessionId);
+          final outcome = await startScript(ctx, script, startedBy: ScriptStarter.alert, attachedSessionId: sessionId);
           return outcome?.result == null ? TriggerActOutcome.refused : TriggerActOutcome.done;
         } finally {
           _scriptGoing = false;

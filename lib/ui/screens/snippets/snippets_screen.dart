@@ -16,13 +16,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart' show kCsvMaxBytes;
 import 'package:zestssh/features/cloud_import/import_away.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/hosts/host_list_layout.dart' show HostListPlace;
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/snippet_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/services/dangerous_command_service.dart';
 import 'package:zestssh/services/connection_share_service.dart';
+import 'package:zestssh/features/snippets/run_snippet.dart' show defaultHostOf, runCommandOnPicked;
 import 'package:zestssh/features/snippets/save_snippet.dart';
 import 'package:zestssh/features/snippets/snippet_category_color.dart';
 import 'package:zestssh/theme/app_colors.dart';
@@ -32,6 +36,7 @@ import 'package:zestssh/ui/screens/snippets/widgets/snippet_variable_dialog.dart
 // folder menu and the desktop right-click menu open the identical editor.
 import 'package:zestssh/ui/screens/desktop/widgets/snippets_library_view.dart'
     show showSnippetCategoryEditor;
+import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_bottom_nav.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
@@ -219,6 +224,12 @@ class SnippetsScreenState extends ConsumerState<SnippetsScreen> {
     // Persisted per-category metadata (accent colour / hidden). Drives the
     // folder header colour so a recolour from the long-press menu shows here.
     final categoryMeta = ref.watch(snippetCategoryMetaMapProvider);
+    // The hosts a snippet's default host is one of ([_runLabel]).
+    if (widget.onExecute == null) {
+      ref.watch(connectionsWithDetailsProvider);
+      ref.watch(recordingModeProvider);
+      ref.watch(recordingRedactLevelProvider);
+    }
 
     // Use SafeArea top padding when embedded in a tab (no AppBar above us)
     final topPad = MediaQuery.of(context).padding.top;
@@ -624,12 +635,57 @@ class SnippetsScreenState extends ConsumerState<SnippetsScreen> {
                       tooltip: l10n.snippetsExecuteTooltip,
                       visualDensity: VisualDensity.compact,
                     ),
+                  )
+                // Outside a session: on its default host, or one picked.
+                else if (!selecting)
+                  IconButton(
+                    key: ValueKey('phone-snippet-run-${snippet.id}'),
+                    icon: Icon(LucideIcons.play, color: AppColors.success),
+                    onPressed: () => unawaited(_runOnHost(snippet)),
+                    tooltip: _runLabel(l10n, snippet),
                   ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  ConnectionWithDetails? _defaultHost(Snippet snippet) =>
+      defaultHostOf(ref.read(connectionsWithDetailsProvider).valueOrNull ?? const [], snippet.metadata);
+
+  /// What [_runOnHost] does with [snippet]: the host it names, or a choice.
+  String _runLabel(AppLocalizations l10n, Snippet snippet) {
+    final host = _defaultHost(snippet);
+    return host == null
+        ? l10n.zestSnippetsRunOn
+        : l10n.docCheckSnippetRunOnHost(Redactable.host(host.connection.label).display);
+  }
+
+  /// Runs [snippet] on its default host, or on one picked, as a computer's
+  /// snippet library does.
+  Future<void> _runOnHost(Snippet snippet) async {
+    final l10n = AppLocalizations.of(context)!;
+    final host = _defaultHost(snippet);
+    final result = host != null
+        ? ConnectionPickerResult.connection(host)
+        : await ConnectionPickerDialog.show(
+            context,
+            title: l10n.zestSnippetsRunOnTitle,
+            needsTerminal: true,
+            place: HostListPlace.runSnippet,
+            includeLocalTerminal: true,
+          );
+    if (!mounted) return;
+    await runCommandOnPicked(
+      context,
+      ref,
+      result,
+      command: snippet.command,
+      label: snippet.label,
+      confirmFirst: snippet.confirmBeforeRun,
+      snippetId: snippet.id,
     );
   }
 
@@ -711,6 +767,16 @@ class SnippetsScreenState extends ConsumerState<SnippetsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (widget.onExecute == null)
+              ListTile(
+                key: const ValueKey('snippet-sheet-run'),
+                leading: const Icon(LucideIcons.play),
+                title: Text(_runLabel(l10n, snippet)),
+                onTap: () {
+                  Navigator.pop(context);
+                  unawaited(_runOnHost(snippet));
+                },
+              ),
             ListTile(
               leading: const Icon(LucideIcons.pencil),
               title: Text(l10n.edit),

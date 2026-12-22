@@ -74,6 +74,8 @@ void main() {
       p.join(database.path, AppDatabase.resetAsideFolder),
       // The device's local crash reports (docs/crash-reports.md).
       p.join(database.path, 'crash-reports'),
+      // The plugins, what they may reach and their data.
+      p.join(database.path, 'plugins'),
     ]);
     expect(targets.ownedFiles.any((set) => set.matches('zestssh_logs_1.txt')), isTrue);
   });

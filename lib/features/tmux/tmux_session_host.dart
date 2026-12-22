@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zest_ssh_core/dartssh2.dart';
+import 'package:zestssh/features/serial/serial_texts.dart' show isUnsavedConnection;
 import 'package:zestssh/features/orchards/sessionlogs/team_session_logs.dart';
 import 'package:zestssh/features/tmux/tmux_controller.dart';
 import 'package:zestssh/features/tmux/tmux_session_counts.dart';
@@ -156,7 +157,7 @@ class TmuxSessionHost extends ChangeNotifier {
   /// tab badges.
   void _publishCount(int count) {
     final id = _connectionId;
-    if (id == null || id.startsWith('quick_')) return;
+    if (id == null || isUnsavedConnection(id)) return;
     _ref.read(tmuxSessionCountsProvider.notifier).set(id, count);
   }
 

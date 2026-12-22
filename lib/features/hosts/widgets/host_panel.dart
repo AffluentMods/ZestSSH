@@ -354,7 +354,9 @@ class HostPanel extends ConsumerWidget {
                 // value on the right, in mono where it is typed.
                 _KVTable(rows: [
                   // A local host has no address: what it runs (4.2).
-                  if (conn.protocol == 'localShell')
+                  if (conn.protocol == ConnectionProtocol.local_serial.name)
+                    (k: l10n.serialPortLabel, v: localHostLine(conn, l10n), mono: true)
+                  else if (conn.protocol == 'localShell')
                     (k: l10n.localProgramProgram, v: localHostLine(conn, l10n), mono: true)
                   else
                     (k: l10n.hpanelAddress, v: address, mono: true),
@@ -381,7 +383,7 @@ class HostPanel extends ConsumerWidget {
                 // limit: said before anyone presses Connect.
                 HostCrateClosedNote(connectionId: conn.id),
                 // (A local host has no key to know: nothing is connected to.)
-                if (conn.protocol != 'localShell') ...[
+                if (!ConnectionProtocol.storedIsLocal(conn.protocol)) ...[
                   _Head(label: l10n.sessionDetailsHostKey),
                   _HostKeyBox(host: conn.host, port: conn.port, changed: card.hasChangedHostKey),
                 ],
@@ -458,7 +460,7 @@ class HostPanel extends ConsumerWidget {
               children: [
                 // SFTP runs over SSH: a local shell's host has none, and
                 // neither has a Telnet host (as in the host's menu).
-                if (!const {'localshell', 'telnet'}.contains(conn.protocol.toLowerCase())) ...[
+                if (!const {'localshell', 'local_serial', 'telnet'}.contains(conn.protocol.toLowerCase())) ...[
                   Expanded(
                     child: _FooterButton(
                       key: const ValueKey('host-panel-sftp'),

@@ -690,7 +690,7 @@ class ServerStatsNotifier extends StateNotifier<Map<String, ServerStats>> {
       final connections = connectionsAsync.valueOrNull ?? [];
       if (connections.isNotEmpty) {
         final sshConnections = connections
-            .where((c) => c.connection.protocol != 'localShell')
+            .where((c) => !ConnectionProtocol.storedIsLocal(c.connection.protocol))
             .toList();
         _smartMatchTargets(targets, sshConnections);
       }

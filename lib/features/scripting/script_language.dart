@@ -11,18 +11,21 @@ import 'package:zestssh/features/scripting/script_api.dart' show kScriptApiVersi
 /// of language is a change of the text (its mark, which a workflow's approval is held to). The
 /// Scripts page's picker writes and removes it.
 enum ScriptLanguage {
-  javascript('javascript', 'JavaScript'),
-  typescript('typescript', 'TypeScript'),
-  jscript('jscript', 'JScript'),
-  python('python', 'Python');
+  javascript('javascript', 'JavaScript', 'JS'),
+  typescript('typescript', 'TypeScript', 'TS'),
+  jscript('jscript', 'JScript', 'JSc'),
+  python('python', 'Python', 'Py');
 
-  const ScriptLanguage(this.id, this.label);
+  const ScriptLanguage(this.id, this.label, this.short);
 
   /// As the language line, the engine's request and MCP say it.
   final String id;
 
   /// Its name, the same in every language of the app.
   final String label;
+
+  /// Its name in a list's small tile.
+  final String short;
 
   static ScriptLanguage? byId(String? id) => switch (id?.trim().toLowerCase()) {
         'javascript' || 'js' => ScriptLanguage.javascript,
@@ -35,9 +38,12 @@ enum ScriptLanguage {
 
 final _languageLine = RegExp(r'^\s*(?://|#)\s*zest-language\s*:\s*(\S*)\s*$');
 final _secureCrtLanguageLine = RegExp(
-  r'^\s*(?://|#)\s*\$language\s*=\s*["\x27]([^"\x27]+)["\x27]',
+  r'^\s*(?://|#|\x27)\s*\$language\s*=\s*["\x27]([^"\x27]+)["\x27]',
   caseSensitive: false,
 );
+
+/// The line a JavaScript script carries where another header would name another language.
+const kJavaScriptLine = '// zest-language: javascript';
 
 /// The line a TypeScript script carries.
 const kTypeScriptLine = '// zest-language: typescript';
@@ -47,6 +53,26 @@ const kJScriptLine = '// zest-language: jscript';
 
 /// The line a Python script carries.
 const kPythonLine = '# zest-language: python';
+
+/// A line only VBScript has: a block's end, a Dim, a Set, an error setting.
+final _vbScriptLine = RegExp(
+  r'^\s*(?:end\s+(?:sub|function|if|select)|on\s+error\s+(?:resume\s+next|goto\s+0)|option\s+explicit|'
+  r'dim\s+[a-z]\w*(?:\s*\([\d\s,]*\))?(?:\s*,\s*[a-z]\w*(?:\s*\([\d\s,]*\))?)*|sub\s+[a-z]\w*\s*(?:\([^)]*\))?)'
+  "\\s*(?:'.*)?\$",
+  caseSensitive: false,
+);
+
+/// Whether [source] is VBScript, by SecureCRT's `$language` header or, where it says no language, by a line only
+/// VBScript has. ZestSSH does not run it: the Scripts page converts it (vbscript_converter_service.dart).
+bool isVbScript(String source) {
+  final lines = source.split('\n');
+  if (_languageLineIndex(lines) != null) return false;
+  for (var i = 0; i < lines.length && i < kScriptApiVersionLines; i++) {
+    final said = _secureCrtLanguageLine.firstMatch(lines[i].replaceAll('\r', ''))?.group(1);
+    if (said != null) return said.trim().toLowerCase() == 'vbscript';
+  }
+  return lines.any((l) => _vbScriptLine.hasMatch(l.replaceAll('\r', '')));
+}
 
 /// Where [source]'s language line is: its index among the lines (split at \n), or null where it has
 /// none among its first [kScriptApiVersionLines].
@@ -58,7 +84,7 @@ int? _languageLineIndex(List<String> lines) {
 }
 
 /// The language [source] says it is written in: JavaScript where it says none, null where its line
-/// names one this ZestSSH does not run. Also detects SecureCRT `# $language = "Python"` and
+/// names one this ZestSSH does not run (VBScript, [isVbScript], too). Also detects SecureCRT `# $language = "Python"` and
 /// `// $language = "JScript"` headers when no explicit zest-language header is present.
 ScriptLanguage? scriptLanguageOf(String source) {
   final lines = source.split('\n');
@@ -74,25 +100,28 @@ ScriptLanguage? scriptLanguageOf(String source) {
       if (raw == 'jscript') return ScriptLanguage.jscript;
     }
   }
-  return ScriptLanguage.javascript;
+  return isVbScript(source) ? null : ScriptLanguage.javascript;
 }
 
 /// What [source]'s language line says, as written (for an error that names it), or null.
 String? scriptLanguageWords(String source) {
   final lines = source.split('\n');
   final at = _languageLineIndex(lines);
-  return at == null ? null : _languageLine.firstMatch(lines[at].replaceAll('\r', ''))!.group(1);
+  if (at == null) return isVbScript(source) ? 'VBScript' : null;
+  return _languageLine.firstMatch(lines[at].replaceAll('\r', ''))!.group(1);
 }
 
 /// [source] said to be in [language]: writes or updates the language header in place; JavaScript
-/// removes the header. Nothing else of the text changes.
+/// removes it, unless a SecureCRT `$language` header names another language, over which only a line of
+/// ours stands. Nothing else of the text changes.
 String withScriptLanguage(String source, ScriptLanguage language) {
   final lines = source.split('\n');
   final at = _languageLineIndex(lines);
   if (language == ScriptLanguage.javascript) {
-    if (at == null) return source;
-    lines.removeAt(at);
-    return lines.join('\n');
+    if (at != null) lines.removeAt(at);
+    final bare = lines.join('\n');
+    if (scriptLanguageOf(bare) == ScriptLanguage.javascript) return bare;
+    return '$kJavaScriptLine${bare.contains('\r\n') ? '\r\n' : '\n'}$bare';
   }
   final header = switch (language) {
     ScriptLanguage.typescript => kTypeScriptLine,
@@ -136,17 +165,16 @@ await s.close();
 ''',
       ScriptLanguage.jscript => '''$kJScriptLine
 // zest-api: 1
-// JScript compatibility mode with SecureCRT crt.* and scoped Scripting.FileSystemObject.
+// JScript, with SecureCRT's crt object: crt.Session, crt.Screen and crt.Dialog.
 
 crt.Session.Connect("/SSH2 web-01");
 crt.Screen.Synchronous = true;
 crt.Screen.Send("show version\\r");
 crt.Screen.WaitForString("#", 10);
-// Or use zest.session.open(...) directly.
 ''',
       ScriptLanguage.python => '''$kPythonLine
 # zest-api: 1
-# Python 3 sandbox with SecureCRT crt.* compatibility and zest.session.open(...).
+# Python 3, with SecureCRT's crt object: crt.Session, crt.Screen and crt.Dialog.
 
 crt.Session.Connect("/SSH2 web-01")
 crt.Screen.Synchronous = True

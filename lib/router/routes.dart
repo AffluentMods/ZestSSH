@@ -68,8 +68,6 @@ abstract final class Routes {
   /// The Plugins & Marketplace management page (6.0 B4, B8).
   static const plugins = '/plugins';
 
-  /// Local Serial Console connection sheet (6.0 A10).
-  static const serial = '/serial';
   static const help = '/help';
   static const report = '/report';
   static const tickets = '/tickets';

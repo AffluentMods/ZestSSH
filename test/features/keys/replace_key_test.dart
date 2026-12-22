@@ -242,6 +242,21 @@ void main() {
     expect(r.running, isFalse);
   });
 
+  test('a stop during key generation does not start any host', () async {
+    final a = await host('a', '$oldLine\n');
+    final old = (await db.identitiesDao.getById('id-old'))!;
+    final notifier = container.read(replaceKeyRunProvider.notifier);
+    final future = notifier.start(old, [a], type: KeyType.ed25519, newLabel: 'deploy (new)');
+    expect(container.read(replaceKeyRunProvider)!.running, isTrue);
+    notifier.stop();
+    await future;
+    final r = container.read(replaceKeyRunProvider)!;
+    expect(r.running, isFalse);
+    expect(of(r, 'a').step, ReplaceStep.stopped);
+    expect(hosts['a']!.commands, isEmpty);
+    expect((await db.connectionsDao.getById('a'))!.identityId, 'id-old');
+  });
+
   test('the kind of new key matches the old one', () {
     Identity id(String? type) => Identity(
           id: 'x',

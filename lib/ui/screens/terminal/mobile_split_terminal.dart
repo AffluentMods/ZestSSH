@@ -149,7 +149,10 @@ class _MobileSplitLayoutState extends ConsumerState<_MobileSplitLayout> {
   @override
   Widget build(BuildContext context) {
     final isHorizontal = _shouldSplitHorizontally(context);
-    final secondarySessionId = ref.watch(mobileSplitSecondarySessionProvider);
+    // Never the session of the first pane in both: one terminal cannot be
+    // drawn twice (the first pane was changed to the one shown here).
+    final picked = ref.watch(mobileSplitSecondarySessionProvider);
+    final secondarySessionId = picked == widget.primarySessionId ? null : picked;
 
     // Get the list of other connected sessions for the picker.
     final sessions = ref.watch(activeSessionsProvider);
@@ -181,9 +184,9 @@ class _MobileSplitLayoutState extends ConsumerState<_MobileSplitLayout> {
     // its own toolbar, with the split's controls (the session in this pane,
     // swap, close) at its end; it had the split's strip over it as well.
     Widget secondaryPane;
-    final secondaryIsTerminal = secondarySessionId != null &&
-        sessions.containsKey(secondarySessionId) &&
-        sessions[secondarySessionId]!.status == SessionStatus.connected;
+    // Connecting, dropped or failed too: the terminal's own screen says how it
+    // is, with Reconnect (the pane span, or went to another session).
+    final secondaryIsTerminal = secondarySessionId != null && sessions.containsKey(secondarySessionId);
     if (secondaryIsTerminal) {
       secondaryPane = TerminalScreen(
         sessionId: secondarySessionId,

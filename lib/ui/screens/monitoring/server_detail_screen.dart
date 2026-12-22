@@ -81,6 +81,7 @@ class _ServerDetailScreenState extends ConsumerState<ServerDetailScreen> {
           .read(connectionHealthProvider.notifier)
           .checkAll([match.connection], asked: asked);
     }
+    if (!mounted) return;
     // Asked for: Server Monitor tries it again now, where it had stopped.
     if (asked) ref.read(agentlessMonitorPollerProvider.notifier).retry(_id);
     await ref.read(serverStatsProvider.notifier).refreshOne(_id);
@@ -159,6 +160,7 @@ class _ServerDetailScreenState extends ConsumerState<ServerDetailScreen> {
           (s) => s.connectionId == _id && s.status == SessionStatus.connected,
         );
 
+        final alertPrefs = ref.watch(hostAlertPrefsProvider);
         final view = resolveMonitorHost(
           history: ref.read(serverStatsHistoryProvider(_id)),
           stats: statsMap[_id],
@@ -167,8 +169,8 @@ class _ServerDetailScreenState extends ConsumerState<ServerDetailScreen> {
           hasActiveSession: hasActiveSession,
           thresholds: config.resolveFor(_id),
           // The host's own alert choices (its panel's Alert menu).
-          silenced: ref.read(hostAlertPrefsProvider)[_id]?.silencedAt(DateTime.now()) ?? const {},
-          countArcAsFree: ref.read(hostAlertPrefsProvider)[_id]?.countArcAsFree ?? false,
+          silenced: alertPrefs[_id]?.silencedAt(DateTime.now()) ?? const {},
+          countArcAsFree: alertPrefs[_id]?.countArcAsFree ?? false,
           debounceReadings: config.global.debounceReadings,
           staleAfter: staleAfter,
           now: DateTime.now(),

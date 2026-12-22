@@ -212,7 +212,7 @@ class _ApiKeyRowState extends ConsumerState<_ApiKeyRow> {
         }
       }
       scopeChip = AutomationStatusBadge(
-        label: matchLabel ?? scopeId,
+        label: matchLabel == null ? l10n.schedHostGone : Redactable.host(matchLabel).displayIn(ref),
         color: AppColors.v3TextSecondary,
       );
     }
@@ -652,7 +652,7 @@ class _CreateApiKeyDialogState extends ConsumerState<_CreateApiKeyDialog> {
               _ExpiryChip(
                 label: _scopeConnectionId == null
                     ? l10n.zestAutoScopeSpecific
-                    : _scopeLabel!,
+                    : Redactable.host(_scopeLabel!).displayIn(ref),
                 selected: _scopeConnectionId != null,
                 onTap: _pickScope,
               ),

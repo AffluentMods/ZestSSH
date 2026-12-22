@@ -16,6 +16,7 @@ import 'package:zestssh/features/cloud_import/ui/import_file.dart';
 import 'package:zestssh/features/cloud_import/ui/import_hosts_dialog.dart';
 import 'package:zestssh/features/screens/model/rdp_gateway_offered.dart';
 import 'package:zestssh/features/screens/model/rdp_offered.dart';
+import 'package:zestssh/features/serial/serial_config.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/list_names.dart';
 import 'package:zestssh/models/enums.dart';
@@ -199,8 +200,11 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
     final file = read.file;
     final app = hostFileAppIn(widget.kind, l10n);
     _readAs = read.kind;
+    // What was chosen for a file before this one was chosen for that one.
+    _secureCrtSelection = null;
     if (read.kind == HostFileKind.securecrt) {
-      final raw = utf8.decode(picked.bytes, allowMalformed: true);
+      // As the hosts were read: SecureCRT also writes UTF-16.
+      final raw = decodeCsvBytes(picked.bytes);
       _secureCrtRawText = raw;
       _secureCrtPlan = parseSecureCrtExport(raw);
     } else {
@@ -228,8 +232,36 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
       case null:
         _fileName = picked.name;
         _chosen.clear();
-        await _plan(file);
+        // Only sessions that wait for a choice: the review is what comes next.
+        if (await _plan(file) && file.rows.isEmpty && file.undecided > 0 && mounted) await _reviewSecureCrt();
     }
+  }
+
+  /// The review of a SecureCRT export, and its hosts again as chosen there.
+  Future<void> _reviewSecureCrt() async {
+    final plan = _secureCrtPlan;
+    final raw = _secureCrtRawText;
+    if (plan == null || raw == null) return;
+    final choice = await showZestInPlace<SecureCrtImportSelection>(
+      context: context,
+      size: ZestModalSize.standard,
+      builder: (review) => SecureCrtImportReviewSheet(
+        plan: plan,
+        initialSelection: _secureCrtSelection,
+        onConfirm: (choice) => zestDialogPop(review, choice),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    _secureCrtSelection = choice;
+    // (Each host keeps its line, and with it what was ticked for it.)
+    final file = readSecureCrtHosts(
+      raw,
+      allowPlainFtpAsFtps: choice.importPlainFtpAsFtps,
+      includeSerial: choice.importSerialSessions,
+      keepIdentityKeyReferences: choice.keepIdentityKeyReferences,
+    );
+    if (file.problem != null) return _fail(AppLocalizations.of(context)!.migrateNotThisApp('SecureCRT'));
+    await _plan(file);
   }
 
   /// What an import does with each host of [file] in the destination chosen;
@@ -242,7 +274,9 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
       final place = await CsvPlace.of(db, crateId: _destination.crateId);
       final seen = <String>{};
       final statuses = [
-        for (final r in file.rows) csvRowStatus(r, place.addresses, seen),
+        for (final r in file.rows)
+          // (A port of this computer is no other member's.)
+          r.isSerial && !_destination.isTree ? CsvRowStatus.problem : csvRowStatus(r, place.addresses, seen),
       ];
       if (!mounted) return false;
       setState(() {
@@ -393,6 +427,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
         _statuses = const [];
         _ticked.clear();
         _passwordsAllowed.clear();
+        _secureCrtSelection = null;
         _problem = null;
         _problemDetail = null;
       });
@@ -555,7 +590,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
           ),
           const SizedBox(height: 8),
         ],
-        if (_secureCrtPlan case final crtPlan?) ...[
+        if (_secureCrtPlan != null) ...[
           Align(
             alignment: Alignment.centerLeft,
             child: ZestButton(
@@ -563,32 +598,18 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
               label: l10n.secureCrtReviewTitle,
               icon: LucideIcons.slidersHorizontal,
               variant: ZestButtonVariant.secondary,
-              onPressed: _busy
-                  ? null
-                  : () async {
-                      final sel = await showZestModal<SecureCrtImportSelection>(
-                        context: context,
-                        size: ZestModalSize.standard,
-                        child: SecureCrtImportReviewSheet(
-                          plan: crtPlan,
-                          initialSelection: _secureCrtSelection,
-                          onConfirm: (choice) => Navigator.of(context, rootNavigator: true).pop(choice),
-                        ),
-                      );
-                      if (sel == null || !mounted || _secureCrtRawText == null) return;
-                      _secureCrtSelection = sel;
-                      final reParsed = readSecureCrtHosts(
-                        _secureCrtRawText!,
-                        allowPlainFtpAsFtps: sel.importPlainFtpAsFtps,
-                        includeSerial: sel.importSerialSessions,
-                        keepIdentityKeyReferences: sel.keepIdentityKeyReferences,
-                      );
-                      if (reParsed.problem == null) {
-                        await _plan(reParsed);
-                      }
-                    },
+              onPressed: _busy ? null : _reviewSecureCrt,
             ),
           ),
+          if (file.undecided > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                l10n.secureCrtUndecidedFtp(file.undecided),
+                key: const ValueKey('securecrt-undecided'),
+                style: TextStyle(fontSize: 12, height: 1.45, color: ZestTokens.statusWarning),
+              ),
+            ),
           const SizedBox(height: 8),
         ],
         if (_destinations.length > 1) ...[
@@ -813,6 +834,8 @@ class _HostRow extends ConsumerWidget {
             CsvRowProblem.noHost => l10n.csvImpNoHost,
             CsvRowProblem.badHost => l10n.csvImpBadHost,
             CsvRowProblem.badPort => l10n.csvImpBadPort,
+            CsvRowProblem.badSerial => l10n.csvImpBadSerial,
+            null when row.isSerial => l10n.csvImpSerialHere,
             CsvRowProblem.badProtocol || null => l10n.csvImpBadProtocol,
           }
         ),
@@ -832,6 +855,11 @@ class _HostRow extends ConsumerWidget {
       if (row.tags.isNotEmpty) Redactable.freeText(row.tags.join(', ')).displayIn(ref),
       if (row.isFtps)
         row.wasPlainFtp ? l10n.csvImpFtpAsFtps(_ftpsName(row.protocol, l10n)) : _ftpsName(row.protocol, l10n)
+      else if (row.isSerial)
+        [
+          ConnectionProtocol.local_serial.nameIn(l10n),
+          if (SerialPortConfig.tryDecode(row.serial) case final config?) config.shortSummary,
+        ].join(' ')
       else if (row.protocol != 'ssh')
         row.protocol,
     ].join(' · ');

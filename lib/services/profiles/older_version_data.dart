@@ -108,7 +108,7 @@ class OlderVersionData {
       final payload = await old.gatherAll()
         ..remove('settings')
         ..remove('account_keys');
-      final result = await into.restoreAll(payload);
+      final result = await into.restoreAll(payload, sameDevice: true);
       if (!result.success) throw StateError('It could not be brought in');
       // A key whose saved password or private key secure storage did not take
       // here: what is there stays, as it holds the only copy of it, and can be

@@ -103,11 +103,18 @@ class TestConnector implements ScriptConnector {
   final shells = <ShellService>[];
   var asked = 0;
 
+  /// Told of a shell once the run listens to it.
+  void Function(ShellService shell)? onListen;
+
   @override
   Future<ShellService> connect(ScriptHostInfo host, {bool Function()? ended, void Function(ShellService shell)? listen}) async {
     asked++;
     final s = await make(host);
     shells.add(s);
+    if (onListen != null) {
+      listen?.call(s);
+      onListen!(s);
+    }
     return s;
   }
 }

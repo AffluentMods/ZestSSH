@@ -20,8 +20,16 @@ String unbracketHost(String host) {
   return h.length > 2 && h.startsWith('[') && h.endsWith(']') ? h.substring(1, h.length - 1) : h;
 }
 
-/// [host] and [port] as one, as a person reads them and a URL takes them.
-String hostWithPort(String host, int port) => '${bracketIpv6(host)}:$port';
+/// Whether [host] names a serial port of this computer (COM3, /dev/ttyUSB0)
+/// in place of an address: what is written after it is a speed.
+bool isSerialPortName(String host) => host.startsWith('/dev/') || _comPort.hasMatch(host);
+
+final _comPort = RegExp(r'^COM[0-9]+$');
+
+/// [host] and [port] as one, as a person reads them and a URL takes them. A
+/// serial port with its speed is no address, and is not written as one.
+String hostWithPort(String host, int port) =>
+    isSerialPortName(host) ? '$host ($port)' : '${bracketIpv6(host)}:$port';
 
 /// The host of [text] and the port written after it, if one is: "host",
 /// "host:port", "[2001:db8::1]", "[2001:db8::1]:port", or an IPv6 address

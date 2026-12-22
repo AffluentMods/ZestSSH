@@ -16,6 +16,7 @@ import 'package:zestssh/features/cloud_import/csv/csv_hosts.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_import_view.dart';
 import 'package:zestssh/features/cloud_import/csv/csv_import_writer.dart' show CsvImportOutcome;
 import 'package:zestssh/features/cloud_import/csv/other_app_hosts.dart';
+import 'package:zestssh/features/cloud_import/securecrt_import_review.dart';
 import 'package:zestssh/features/cloud_import/ui/import_hosts_dialog.dart' show ImportCompatibilityOption, ImportSourceTile;
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
@@ -197,6 +198,79 @@ void main() {
         id: 'mine', label: 'My builder', host: 'Builder.Example.com', createdAt: at, updatedAt: at));
   }
 
+  /// A SecureCRT export of [sessions] (a name, and its fields by theirs).
+  String crt(Map<String, Map<String, Object>> sessions) => [
+        '<?xml version="1.0" encoding="UTF-8"?>\n<VanDyke version="3.0"><key name="Sessions">',
+        for (final s in sessions.entries) ...[
+          '<key name="${s.key}">',
+          for (final f in s.value.entries)
+            f.value is int ? '<dword name="${f.key}">${f.value}</dword>' : '<string name="${f.key}">${f.value}</string>',
+          '</key>',
+        ],
+        '</key></VanDyke>',
+      ].join('\n');
+  Map<String, Object> ftp(String host) => {'Protocol Name': 'FTP', 'Hostname': host, '[FTP] Port': 21};
+  CsvPicked utf16(String name, String text) =>
+      (name: name, bytes: [0xFF, 0xFE, for (final u in text.codeUnits) ...[u & 0xFF, u >> 8]]);
+
+  testWidgets('SecureCRT: a file with only plain FTP opens the review by itself, and what was chosen there is not kept '
+      'for the next file', (tester) async {
+    files = [
+      utf16('ftp.xml', crt({'files': ftp('files.example.com'), 'pub': ftp('pub.example.com')})),
+      named('two.xml', crt({'other': ftp('other.example.com')})),
+    ];
+    await open(tester, kind: HostFileKind.securecrt);
+    await tester.tap(find.byKey(const ValueKey('csv-choose')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SecureCrtImportReviewSheet), findsOneWidget);
+    expect(find.text(l10n.secureCrtImportPlainFtp(2)), findsOneWidget, reason: 'UTF-16 is read for the review too');
+    await tester.tap(find.text(l10n.secureCrtImportPlainFtp(2)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.secureCrtUseChoices));
+    await tester.pumpAndSettle();
+    expect(find.byType(SecureCrtImportReviewSheet), findsNothing);
+    expect(find.text('files.example.com:21'), findsOneWidget);
+    expect(find.byKey(const ValueKey('securecrt-undecided')), findsNothing);
+
+    // Another file: asked again, from the start; left, it says what waits.
+    await tester.tap(find.text(l10n.csvImpAnother));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('csv-choose')));
+    await tester.pumpAndSettle();
+    final box = tester.widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile, l10n.secureCrtImportPlainFtp(1)));
+    expect(box.value, isFalse);
+    await tester.tap(find.descendant(of: find.byType(SecureCrtImportReviewSheet), matching: find.text(l10n.cancel)));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.secureCrtUndecidedFtp(1)), findsOneWidget);
+  });
+
+  testWidgets('SecureCRT: what was unticked stays unticked when the options change, and stays with its session',
+      (tester) async {
+    files = [
+      named('mixed.xml', crt({
+        'files': ftp('files.example.com'),
+        'core': {'Protocol Name': 'Serial', 'Com Port': 'COM4', 'Baud Rate': 115200},
+        'web': {'Protocol Name': 'SSH2', 'Hostname': 'web.example.com', '[SSH2] Port': 22},
+      })),
+    ];
+    await open(tester, kind: HostFileKind.securecrt);
+    await tester.tap(find.byKey(const ValueKey('csv-choose')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SecureCrtImportReviewSheet), findsNothing);
+    expect(find.text('COM4 (115200)'), findsOneWidget);
+    expect(find.text('${l10n.protocolNameLocalSerial} 115200 8N1'), findsOneWidget);
+    await tester.tap(find.text('core'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('securecrt-review-options')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.secureCrtImportPlainFtp(1)));
+    await tester.tap(find.text(l10n.secureCrtUseChoices));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.cloudImpImportN(2)));
+    await tester.pumpAndSettle();
+    expect({for (final c in await db.connectionsDao.getAll()) c.label}, {'files', 'web'});
+  });
+
   testWidgets('a key that would send a host your password asks, for that host alone, naming the address', (tester) async {
     await db.identitiesDao.insertIdentity(
         IdentitiesCompanion.insert(id: 'k-root', label: 'root', username: 'root', authMethod: 'password', createdAt: at));
@@ -232,7 +306,7 @@ void main() {
     await db.identitiesDao.insertIdentity(
         IdentitiesCompanion.insert(id: 'k-root', label: 'root', username: 'root', authMethod: 'password', createdAt: at));
     FlutterSecureStorage.setMockInitialValues({'identity_password_k-root': 'made-up-password'});
-    files.add(named('hosts.csv', 'name,host,key\nEvil,evil.example.com,root\n'));
+    files.add(named('hosts.csv', 'name,host,key,protocol\nEvil,evil.example.com,root,\nBench,COM3,,local_serial\n'));
     await open(tester, more: [
       orchardSummariesProvider.overrideWith((ref) async => [summary]),
       orchardDatabasesProvider.overrideWith((ref) => _OneOrchard(orchard)),
@@ -246,10 +320,14 @@ void main() {
     expect(tester.widget<CheckboxListTile>(tick).value, isTrue);
 
     // Into the team's Crate, and back.
+    expect(said(tester, rowOf(3)), contains(l10n.cloudImpStNew));
     await tester.tap(find.byKey(const ValueKey('csv-destination-$kFixtureOrchardId/$_ops')));
     await tester.pumpAndSettle();
+    // (A serial port of this computer is no other member's.)
+    expect(said(tester, rowOf(3)), contains(l10n.csvImpSerialHere));
     await tester.tap(find.byKey(const ValueKey('csv-destination-$kCloudTreeSpace')));
     await tester.pumpAndSettle();
+    expect(said(tester, rowOf(3)), contains(l10n.cloudImpStNew));
     expect(tester.widget<CheckboxListTile>(tick).value, isFalse, reason: 'asked anew for the place it goes');
   });
 

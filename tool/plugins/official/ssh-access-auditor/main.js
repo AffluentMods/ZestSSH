@@ -3,6 +3,8 @@
 // Preserves read errors (never uses || true), distinguishes complete/partial/unreadable hosts,
 // and detects Include/Match blocks or uses effective sshd -T output when available.
 
+const ROOT_LOGIN = ['yes', 'no', 'prohibit-password', 'without-password', 'forced-commands-only'];
+
 function parseSshdFlags(text, isEffectiveDump) {
   const flags = {
     permitRootLogin: 'unknown',
@@ -15,7 +17,8 @@ function parseSshdFlags(text, isEffectiveDump) {
   for (const raw of lines) {
     const line = raw.replace(/#.*$/, '').trim();
     if (!line) continue;
-    const parts = line.split(/\s+/);
+    // (sshd takes "Name value", "Name=value" and a value in quotes.)
+    const parts = line.replace(/"/g, '').split(/[\s=]+/);
     if (parts.length < 2) continue;
     const k = parts[0].toLowerCase();
     const v = parts[1].toLowerCase();
@@ -59,9 +62,18 @@ function parseKeyLines(text) {
   return out;
 }
 
+/// A command whose refusal is an answer like any other: that part is unreadable.
+async function ask(hostId, command) {
+  try {
+    return await zest.commands.run(hostId, command);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function runAudit() {
-  const hosts = await zest.hosts.list();
-  if (!hosts || hosts.length === 0) {
+  const hosts = ((await zest.hosts.list()) || []).filter((h) => h.protocol === 'ssh');
+  if (hosts.length === 0) {
     await zest.panels.render('main', {
       type: 'empty_state',
       title: 'No hosts in scope',
@@ -79,16 +91,42 @@ async function runAudit() {
 
   for (const h of hosts) {
     // Never suppress errors with || true: inspect exitCode explicitly!
-    const keysRes = await zest.commands.run(h.id, 'cat ~/.ssh/authorized_keys');
+    let keysRes;
+    try {
+      keysRes = await zest.commands.run(h.id, 'cat ~/.ssh/authorized_keys');
+    } catch (e) {
+      // Not reached, or not allowed: this server is not audited, the others are.
+      hostsUnreadable++;
+      const why = String((e && e.message) || e);
+      findings.push({ host: h.name, hostId: h.id, severity: 'high', kind: 'not_audited', detail: why });
+      hostRows.push([h.name, 'not audited', '', '', '']);
+      continue;
+    }
     const keysOk = keysRes && keysRes.exitCode === 0;
 
     // Prefer effective policy via sshd -T when available; fall back to raw /etc/ssh/sshd_config.
-    const effRes = await zest.commands.run(h.id, 'sshd -T');
+    const effRes = await ask(h.id, 'sshd -T');
     const effOk = effRes && effRes.exitCode === 0 && String(effRes.output || '').trim().length > 0;
-    const cfgRes = effOk ? effRes : await zest.commands.run(h.id, 'cat /etc/ssh/sshd_config');
+    const cfgRes = effOk ? effRes : await ask(h.id, 'cat /etc/ssh/sshd_config');
     const cfgOk = cfgRes && cfgRes.exitCode === 0;
 
-    const scanState = (keysOk && cfgOk) ? 'complete' : ((keysOk || cfgOk) ? 'partial' : 'unreadable');
+    const parsed = cfgOk ? parseSshdFlags(cfgRes.output, effOk) : null;
+    // What was read says how each setting stands: sshd -T names every one, and
+    // a file without a line for it leaves OpenSSH's default.
+    const inconclusive = [];
+    if (parsed) {
+      if (!ROOT_LOGIN.includes(parsed.permitRootLogin)) {
+        if (effOk || parsed.permitRootLogin !== 'unknown' || parsed.hasIncludeOrMatch) inconclusive.push('PermitRootLogin');
+        else parsed.permitRootLogin = 'not set, so keys only';
+      }
+      if (!['yes', 'no'].includes(parsed.passwordAuthentication)) {
+        if (effOk || parsed.passwordAuthentication !== 'unknown' || parsed.hasIncludeOrMatch) inconclusive.push('PasswordAuthentication');
+        else parsed.passwordAuthentication = 'not set, so yes';
+      }
+    }
+    const cfgRead = cfgOk && inconclusive.length === 0;
+
+    const scanState = (keysOk && cfgRead) ? 'complete' : ((keysOk || cfgOk) ? 'partial' : 'unreadable');
     if (scanState === 'complete') hostsComplete++;
     else if (scanState === 'partial') hostsPartial++;
     else hostsUnreadable++;
@@ -113,9 +151,16 @@ async function runAudit() {
     }
 
     const parsedKeys = keysOk ? parseKeyLines(keysRes.output) : [];
-    const sshd = cfgOk
-      ? parseSshdFlags(cfgRes.output, effOk)
-      : { permitRootLogin: 'unreadable', passwordAuthentication: 'unreadable', hasIncludeOrMatch: false, policySource: 'unreadable' };
+    if (inconclusive.length) {
+      findings.push({
+        host: h.name,
+        hostId: h.id,
+        severity: 'medium',
+        kind: 'inconclusive_config',
+        detail: `Could not tell how it is set: ${inconclusive.join(', ')}`,
+      });
+    }
+    const sshd = parsed || { permitRootLogin: 'unreadable', passwordAuthentication: 'unreadable', hasIncludeOrMatch: false, policySource: 'unreadable' };
 
     if (cfgOk && sshd.hasIncludeOrMatch) {
       findings.push({
@@ -135,13 +180,13 @@ async function runAudit() {
         detail: `PermitRootLogin yes (${sshd.policySource})`,
       });
     }
-    if (sshd.passwordAuthentication === 'yes') {
+    if (sshd.passwordAuthentication === 'yes' || sshd.passwordAuthentication === 'not set, so yes') {
       findings.push({
         host: h.name,
         hostId: h.id,
         severity: 'medium',
         kind: 'password_auth_enabled',
-        detail: `PasswordAuthentication yes (${sshd.policySource})`,
+        detail: `PasswordAuthentication ${sshd.passwordAuthentication} (${sshd.policySource})`,
       });
     }
 
@@ -230,10 +275,8 @@ async function runAudit() {
 }
 
 zest.events.on('panel.action', async (ev) => {
-  if (!ev) return;
-  if (ev.actionId === 'rerun_audit') {
-    await runAudit();
-  }
+  if (ev && ev.actionId === 'rerun_audit') await runAudit();
 });
 
-await runAudit();
+// A button of the panel runs this file again, and then the handler above: one audit, not two.
+if (!zest.run || !zest.run.event) await runAudit();

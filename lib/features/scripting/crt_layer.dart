@@ -23,7 +23,7 @@ const List<ScriptCall> kCrtCompatCalls = [
     name: 'crt.screen.sendSpecial',
     kind: ScriptCallKind.sessionLayer,
     params: [
-      ScriptParam('name', ScriptParamType.string, 'SecureCRT special key name (e.g. TN_BREAK, SSH_BREAK).', maxLength: 64),
+      ScriptParam('name', ScriptParamType.string, 'SecureCRT special key name (e.g. VT_CURSOR_UP).', maxLength: 64),
     ],
     returns: 'null',
     about: 'Sends a SecureCRT special key sequence to the session.',
@@ -105,9 +105,11 @@ const List<ScriptCall> kCrtCompatCalls = [
     kind: ScriptCallKind.sessionLayer,
     params: [
       ScriptParam('row1', ScriptParamType.integer, 'Top 1-based row.', min: 1, max: 500),
-      ScriptParam('col1', ScriptParamType.integer, 'Left 1-based column.', min: 1, max: 512),
+      ScriptParam('col1', ScriptParamType.integer, 'Left 1-based column (0 is the first too).', min: 0, max: 512),
       ScriptParam('row2', ScriptParamType.integer, 'Bottom 1-based row.', min: 1, max: 500),
-      ScriptParam('col2', ScriptParamType.integer, 'Right 1-based column.', min: 1, max: 512),
+      ScriptParam('col2', ScriptParamType.integer, 'Right 1-based column (0 is the first too).', min: 0, max: 512),
+      ScriptParam('lineEnds', ScriptParamType.boolean, 'Put a carriage return and a line feed between the rows.',
+          required: false, positional: false),
     ],
     returns: 'string',
     about: 'Reads a rectangular region from the session screen buffer.',
@@ -146,7 +148,7 @@ const List<ScriptCall> kCrtCompatCalls = [
           required: false, positional: false),
     ],
     returns: '{ session, hostname, port, username, connected, path }',
-    about: 'Connects a SecureCRT-compatible session; refuses /ACCEPTHOSTKEYS and /PASSWORD or /P.',
+    about: 'Connects a SecureCRT-compatible session; refuses /ACCEPTHOSTKEYS and /PASSWORD.',
     readsOnly: false,
     sendsToServer: true,
     needsYes: true,
@@ -395,6 +397,33 @@ final Map<String, ScriptCall> kCrtCompatCallsByName = {
   for (final c in kCrtCompatCalls) c.name: c,
 };
 
+/// The calls whose answer only a person gives: the run's time limit stands still while one waits.
+const kCrtDialogCalls = ['crt.dialog.messageBox', 'crt.dialog.prompt', 'crt.dialog.fileOpenDialog'];
+
+/// What each key of `crt.Screen.SendSpecial(...)` types. They are editing keys, asked about as any sent
+/// with `Send` are (kScriptEditingKeys).
+const Map<String, String> _kSpecialKeys = {
+  'VT_CURSOR_UP': '\x1b[A',
+  'VT_CURSOR_DOWN': '\x1b[B',
+  'VT_CURSOR_RIGHT': '\x1b[C',
+  'VT_CURSOR_LEFT': '\x1b[D',
+  'VT_HOME': '\x1b[H',
+  'VT_END': '\x1b[F',
+};
+
+/// What `crt.Screen.SendSpecial([name])` types, the same for a dry run, its plan and a run. A name it does
+/// not know, and a break signal, which is no key, are refused.
+String crtSpecialKeyTyped(String name) {
+  final key = name.trim().toUpperCase();
+  final typed = _kSpecialKeys[key];
+  if (typed != null) return typed;
+  if (key == 'TN_BREAK' || key == 'SSH_BREAK') {
+    throw ScriptCallError('not_supported', 'crt.Screen.SendSpecial("$key"): ZestSSH sends no break signal, and types '
+        'nothing in its place. To send Ctrl+C, use crt.Screen.Send with character 3.');
+  }
+  throw ScriptCallError('not_supported', 'crt.Screen.SendSpecial("$key") is not supported.');
+}
+
 /// Generates the SecureCRT `crt` compatibility layer prelude (and optionally JScript's
 /// `ActiveXObject` for `Scripting.FileSystemObject` and `Scripting.Dictionary`).
 ///
@@ -427,6 +456,36 @@ const _kCrtLayerJs = r'''
     }
     if (n === 0) return 0;
     return __MathFloor(n * 1000);
+  }
+
+  // What is typed or waited for is text (or a number, written as one): a missing value, a list or an
+  // object is refused, never typed as a word for itself.
+  function __text(value, where) {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return __String(value);
+    throw __zestError('bad_argument', where + ' takes text.');
+  }
+  const __words = (value, where) => (typeof value === 'boolean' ? __String(value) : __text(value, where));
+  const __isNumber = (v) => typeof v === 'number' || (v !== null && typeof v === 'object' && !__ArrayIsArray(v) && typeof v.valueOf() === 'number');
+
+  // What WaitForStrings and ReadString are given: a list of strings, or the strings one after the other,
+  // then how many seconds to wait, then whether capitals are told apart.
+  function __waitArguments(args, where) {
+    let rest = Array.from(args);
+    let patterns;
+    if (__ArrayIsArray(rest[0])) {
+      patterns = rest.shift();
+    } else {
+      let end = rest.length;
+      if (end > 1 && typeof rest[end - 1] === 'boolean') end--;
+      if (end > 1 && __isNumber(rest[end - 1])) end--;
+      patterns = rest.slice(0, end);
+      rest = rest.slice(end);
+      if (rest.length === 1 && typeof rest[0] === 'boolean') rest.unshift(undefined);
+    }
+    if (patterns.length === 0) throw __zestError('bad_argument', where + ' needs at least one string to wait for.');
+    if (rest.length > 2) throw __zestError('bad_argument', where + ' takes strings, a timeout in seconds and a true or false for case.');
+    return { patterns: Array.from(patterns, (x) => __text(x, where)), timeoutSec: rest[0], ignoreCase: rest[1] };
   }
 
   function __guardProxy(obj, label) {
@@ -491,30 +550,38 @@ const _kCrtLayerJs = r'''
 
       Send(text) {
         const sid = __requireSession('crt.Screen.Send');
-        __callCrt('crt.screen.send', { session: sid, text: __String(text) });
+        __callCrt('crt.screen.send', { session: sid, text: __text(text, 'crt.Screen.Send') });
       },
       SendKeys(keys) {
         const sid = __requireSession('crt.Screen.SendKeys');
-        // Translate common SecureCRT SendKeys tokens like {ENTER}, {TAB}, {ESC}.
-        const translated = __String(keys)
+        // The named keys that type a character; every other of its notations (^c, %x, {F1}, ~) is refused, as
+        // typing the notation itself would type something else.
+        const translated = __text(keys, 'crt.Screen.SendKeys')
           .replace(/\{ENTER\}/gi, '\r')
           .replace(/\{TAB\}/gi, '\t')
           .replace(/\{ESC\}/gi, '\x1b')
-          .replace(/\{BS\}/gi, '\x08')
-          .replace(/\{BACKSPACE\}/gi, '\x08');
+          .replace(/\{(BS|BACKSPACE)\}/gi, '\x08');
+        const left = /[\^%+~(){}]/.exec(translated);
+        if (left) {
+          throw __zestError('not_supported', 'crt.Screen.SendKeys: "' + left[0] + '" is a key notation that is not supported (only {ENTER}, {TAB}, {ESC} and {BS} are). Use crt.Screen.Send.');
+        }
         __callCrt('crt.screen.send', { session: sid, text: translated });
       },
       SendSpecial(name) {
         const sid = __requireSession('crt.Screen.SendSpecial');
         __callCrt('crt.screen.sendSpecial', { session: sid, name: __String(name) });
       },
-      WaitForString(text, timeoutSec) {
+      WaitForString(text, timeoutSec, ignoreCase) {
+        if (typeof timeoutSec === 'boolean' && ignoreCase === undefined) {
+          ignoreCase = timeoutSec;
+          timeoutSec = undefined;
+        }
         const sid = __requireSession('crt.Screen.WaitForString');
         const res = __callCrt('crt.screen.waitForString', {
           session: sid,
-          text: __String(text),
+          text: __text(text, 'crt.Screen.WaitForString'),
           timeoutMs: __secToMs(timeoutSec),
-          ignoreCase: __ignoreCase,
+          ignoreCase: __ignoreCase || !!ignoreCase,
           synchronous: __synchronous,
           ignoreEscape: __ignoreEscape,
         });
@@ -523,31 +590,12 @@ const _kCrtLayerJs = r'''
       },
       WaitForStrings() {
         const sid = __requireSession('crt.Screen.WaitForStrings');
-        let patterns = [];
-        let timeoutSec;
-        if (arguments.length === 0) {
-          throw __zestError('bad_argument', 'crt.Screen.WaitForStrings requires at least one string.');
-        }
-        if (__ArrayIsArray(arguments[0])) {
-          patterns = arguments[0].map((x) => __String(x));
-          if (arguments.length >= 2) timeoutSec = arguments[1];
-        } else {
-          // SecureCRT allows WaitForStrings("a", "b", ..., timeoutSec)
-          const last = arguments[arguments.length - 1];
-          let count = arguments.length;
-          if (typeof last === 'number' && arguments.length >= 2) {
-            timeoutSec = last;
-            count = arguments.length - 1;
-          }
-          for (let i = 0; i < count; i++) {
-            patterns.push(__String(arguments[i]));
-          }
-        }
+        const wait = __waitArguments(arguments, 'crt.Screen.WaitForStrings');
         const res = __callCrt('crt.screen.waitForStrings', {
           session: sid,
-          patternsJson: __stringify(patterns),
-          timeoutMs: __secToMs(timeoutSec),
-          ignoreCase: __ignoreCase,
+          patternsJson: __stringify(wait.patterns),
+          timeoutMs: __secToMs(wait.timeoutSec),
+          ignoreCase: __ignoreCase || !!wait.ignoreCase,
           synchronous: __synchronous,
           ignoreEscape: __ignoreEscape,
         });
@@ -555,16 +603,14 @@ const _kCrtLayerJs = r'''
         __matchIndex = idx;
         return idx;
       },
-      ReadString(patterns, timeoutSec) {
+      ReadString() {
         const sid = __requireSession('crt.Screen.ReadString');
-        const list = __ArrayIsArray(patterns)
-          ? patterns.map((x) => __String(x))
-          : (patterns === undefined || patterns === null ? ['\n'] : [__String(patterns)]);
+        const wait = __waitArguments(arguments, 'crt.Screen.ReadString');
         const res = __callCrt('crt.screen.readString', {
           session: sid,
-          patternsJson: __stringify(list),
-          timeoutMs: __secToMs(timeoutSec),
-          ignoreCase: __ignoreCase,
+          patternsJson: __stringify(wait.patterns),
+          timeoutMs: __secToMs(wait.timeoutSec),
+          ignoreCase: __ignoreCase || !!wait.ignoreCase,
           synchronous: __synchronous,
           ignoreEscape: __ignoreEscape,
         });
@@ -584,6 +630,17 @@ const _kCrtLayerJs = r'''
           col1: __MathFloor(__Number(col1)),
           row2: __MathFloor(__Number(row2)),
           col2: __MathFloor(__Number(col2)),
+        });
+      },
+      Get2(row1, col1, row2, col2) {
+        const sid = __requireSession('crt.Screen.Get2');
+        return __callCrt('crt.screen.get', {
+          session: sid,
+          row1: __MathFloor(__Number(row1)),
+          col1: __MathFloor(__Number(col1)),
+          row2: __MathFloor(__Number(row2)),
+          col2: __MathFloor(__Number(col2)),
+          lineEnds: true,
         });
       },
       Clear() {
@@ -692,16 +749,16 @@ const _kCrtLayerJs = r'''
   const __dialogObj = __guardProxy({
     MessageBox(message, title, buttons) {
       return __callCrt('crt.dialog.messageBox', {
-        message: __String(message),
-        title: title === undefined || title === null ? 'ZestSSH' : __String(title),
+        message: __words(message, 'crt.Dialog.MessageBox'),
+        title: title === undefined || title === null ? '' : __words(title, 'crt.Dialog.MessageBox'),
         buttons: buttons === undefined || buttons === null ? 0 : __MathFloor(__Number(buttons)),
       });
     },
     Prompt(message, title, defaultValue, isPassword) {
       return __callCrt('crt.dialog.prompt', {
-        message: __String(message),
-        title: title === undefined || title === null ? 'ZestSSH' : __String(title),
-        defaultValue: defaultValue === undefined || defaultValue === null ? '' : __String(defaultValue),
+        message: __words(message, 'crt.Dialog.Prompt'),
+        title: title === undefined || title === null ? '' : __words(title, 'crt.Dialog.Prompt'),
+        defaultValue: defaultValue === undefined || defaultValue === null ? '' : __words(defaultValue, 'crt.Dialog.Prompt'),
         isPassword: !!isPassword,
       });
     },
@@ -893,8 +950,8 @@ const _kJScriptCompatJs = r'''
     const entries = new Map();
     let compareMode = 0; // 0 = binary, 1 = text (case-insensitive)
     function normKey(k) {
-      const s = __String(k);
-      return compareMode === 1 ? s.toLowerCase() : s;
+      // A number and the text of it are two keys, as they are there.
+      return compareMode === 1 && typeof k === 'string' ? k.toLowerCase() : k;
     }
     return {
       get CompareMode() { return compareMode; },
@@ -907,11 +964,16 @@ const _kJScriptCompatJs = r'''
       },
       Exists(key) { return entries.has(normKey(key)); },
       Item(key) {
-        const e = entries.get(normKey(key));
-        return e ? e.v : undefined;
+        const nk = normKey(key);
+        // Reading a key that is not there adds it, with nothing in it, as there.
+        if (!entries.has(nk)) entries.set(nk, { k: key, v: undefined });
+        return entries.get(nk).v;
       },
       SetItem(key, value) {
-        entries.set(normKey(key), { k: key, v: value });
+        const nk = normKey(key);
+        const e = entries.get(nk);
+        if (e) e.v = value;
+        else entries.set(nk, { k: key, v: value });
       },
       Keys() {
         const arr = Array.from(entries.values(), (e) => e.k);
@@ -923,7 +985,9 @@ const _kJScriptCompatJs = r'''
         arr.toArray = () => arr.slice();
         return arr;
       },
-      Remove(key) { entries.delete(normKey(key)); },
+      Remove(key) {
+        if (!entries.delete(normKey(key))) throw __zestError('bad_argument', 'Key is not in the Dictionary.');
+      },
       RemoveAll() { entries.clear(); },
     };
   }
@@ -974,17 +1038,18 @@ class SecureCrtConnectSpec {
   final int? port;
   final String? username;
 
-  /// Non-null when the spec contains a forbidden security flag (/ACCEPTHOSTKEYS, /PASSWORD, /P).
+  /// Non-null when the spec contains a forbidden security flag (/ACCEPTHOSTKEYS, /PASSWORD).
   final String? refusedReason;
 
   bool get isRefused => refusedReason != null;
 }
 
 /// Parses a SecureCRT `Connect` / `ConnectInTab` command line, strictly refusing forbidden
-/// security flags (`/ACCEPTHOSTKEYS*`, `/PASSWORD*`, `/P*`) and any unknown `/` switch across
+/// security flags (`/ACCEPTHOSTKEYS*`, `/PASSWORD*`) and any unknown `/` switch across
 /// all whitespace and quoted strings per A0/A4 security rules.
 SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
   final tokens = _tokenizeConnectSpec(spec);
+  SecureCrtConnectSpec refused(String why) => SecureCrtConnectSpec(refusedReason: 'crt.Session.Connect: $why');
   String? savedSession;
   String? protocol;
   String? username;
@@ -992,7 +1057,7 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
   String? host;
 
   const allowedNoArgSwitches = {'/T', '/N', '/NOMENU', '/SSH2', '/SSH1', '/TELNET', '/SERIAL'};
-  const allowedValueSwitches = {'/S', '/L', '/PORT', '/TITLE', '/ICON', '/ARG'};
+  const allowedValueSwitches = {'/S', '/L', '/P', '/PORT', '/TITLE', '/ICON', '/ARG'};
 
   bool isForbiddenHostKey(String upper) =>
       upper == '/ACCEPTHOSTKEYS' ||
@@ -1003,7 +1068,6 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
       upper == '/PASSWORD' ||
       upper.startsWith('/PASSWORD=') ||
       upper.startsWith('/PASSWORD:') ||
-      upper == '/P' ||
       upper.startsWith('/P=') ||
       upper.startsWith('/P:');
 
@@ -1021,7 +1085,7 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
       }
       if (isForbiddenPassword(wu)) {
         return const SecureCrtConnectSpec(
-          refusedReason: 'Inline /PASSWORD or /P credentials in Connect() are refused by ZestSSH. Use saved credentials or zest.secret().',
+          refusedReason: 'An inline /PASSWORD in Connect() is refused by ZestSSH. Use saved credentials or zest.secret().',
         );
       }
     }
@@ -1033,11 +1097,13 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
       username = tokens[++i];
       continue;
     }
-    if (upper == '/PORT' && i + 1 < tokens.length) {
+    if ((upper == '/PORT' || upper == '/P') && i + 1 < tokens.length) {
       port = int.tryParse(tokens[++i]);
+      if (port == null || port < 1 || port > 65535) return refused('$t needs a port number.');
       continue;
     }
-    if (upper == '/SSH2' || upper == '/SSH1') {
+    if (upper == '/SSH1') return refused('SSH1 is not supported: use /SSH2.');
+    if (upper == '/SSH2') {
       protocol = 'ssh';
       continue;
     }
@@ -1050,7 +1116,8 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
       continue;
     }
     if (allowedValueSwitches.contains(upper)) {
-      if (i + 1 < tokens.length) i++;
+      if (i + 1 >= tokens.length) return refused('$t needs a value after it.');
+      i++;
       continue;
     }
     if (allowedNoArgSwitches.contains(upper)) {
@@ -1061,7 +1128,8 @@ SecureCrtConnectSpec parseSecureCrtConnectSpec(String spec) {
         refusedReason: 'Unsupported or unsafe switch "$t" in Connect() is refused by ZestSSH.',
       );
     }
-    host ??= t;
+    if (host != null) return refused('it names more than one host.');
+    host = t;
   }
 
   return SecureCrtConnectSpec(

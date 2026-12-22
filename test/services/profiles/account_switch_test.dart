@@ -1504,6 +1504,7 @@ void main() {
       'utils/logger.dart _kept': 'AppLogger.forget',
       'utils/report_scrub.dart _hosts': 'ReportScrub.forgetNames',
       'utils/report_scrub.dart _users': 'ReportScrub.forgetNames',
+      'utils/secret_clipboard.dart _back': 'SecretClipboard.clear',
       'utils/secret_clipboard.dart _held': 'SecretClipboard.clear',
       'utils/secret_clipboard.dart _timer': 'SecretClipboard.clear',
       'ui/widgets/zest_a11y.dart _entry': 'forgetAnnouncements',
@@ -1555,6 +1556,13 @@ void main() {
 /// what a test sets, what is kept per database or client object and goes with it, a cache
 /// of a fixed computation, or a device's own state.
 const _nobodys = <String>{
+  // Whether this system marks a copied secret as one: the same for everyone.
+  'utils/secret_clipboard.dart marks',
+  // A line of an example script, not a store.
+  'features/scripting/widgets/script_start_pane.dart prompt',
+  // The serial ports (6.0) the system is still taking back, by the port's name, each until it has:
+  // the computer's own ports, and nothing of who used them.
+  'features/serial/local_serial_service.dart _closing',
   // ZestSSH AI (5.5.3): the AI services and models whose tools run only through the Responses API, so the next
   // question to them goes there. Keyed by service address and model name only:
   // no key, no question, nothing of a person.
@@ -1636,6 +1644,8 @@ const _nobodys = <String>{
   'features/scripting/script_file_handle.dart _libc',
   'features/scripting/script_file_handle.dart _ntdll',
   'features/plugins/plugin_runtime.dart kPluginBridgeCallsByName',
+  // Where the app's own files are on a phone, which has no profiles.
+  'features/plugins/plugin_providers.dart _phoneBase',
   'features/plugins/plugin_schema.dart kPluginApiV2ByName',
   'features/plugins/plugin_schema.dart kPluginPanelBlocksByType',
   // Whether a debug build's developer script ran (5.0, ZEST_RUN_SCRIPT): once a start, whoever is

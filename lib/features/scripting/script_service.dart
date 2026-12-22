@@ -10,12 +10,14 @@ import 'package:uuid/uuid.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/database/tables/scripts.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
+import 'package:zestssh/features/scripting/crt_script_host.dart' show CrtDialogHandler;
 import 'package:zestssh/features/scripting/host_scope.dart';
 import 'package:zestssh/features/scripting/saved_scripts.dart';
 import 'package:zestssh/features/scripting/script_approvals.dart' show ScriptAsk;
 import 'package:zestssh/features/scripting/ssh_script_host.dart' show ScriptConnector;
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/features/scripting/script_runs.dart';
+import 'package:zestssh/features/scripting/widgets/crt_dialogs.dart';
 import 'package:zestssh/features/scripting/widgets/script_dialogs.dart';
 import 'package:zestssh/features/scripting/widgets/script_run_panel.dart';
 import 'package:zestssh/features/scripting/script_runner.dart' show ScriptRunStatus;
@@ -306,6 +308,7 @@ Future<ScriptRunOutcome> runKeptScript(
   void Function(ScriptRunRecord record, void Function() stop)? onRunStarted,
   HostScope Function()? outerScope,
   String? attachedSessionId,
+  CrtDialogHandler? crtDialogs,
 }) async {
   if (!read(isProProvider)) throw const ScriptsNeedSqueezed();
   final outcome = await runScriptOnSavedHosts(
@@ -323,7 +326,10 @@ Future<ScriptRunOutcome> runKeptScript(
     scope: script.scope == null ? null : HostScope.decode(script.scope),
     outerScope: outerScope,
     attachedSessionId: attachedSessionId,
+    crtDialogs: crtDialogs,
   );
+  // Another script had its session: it never started, and there is nothing to keep of it.
+  if (outcome.record.endedAs == kScriptSessionBusy) return outcome;
   // A script that ran and failed is an event (5.0, step 5.5), of the first host its plan opened.
   final result = outcome.result;
   if (result != null && result.status != ScriptRunStatus.ok) {
@@ -369,6 +375,8 @@ Future<ScriptRunOutcome?> startScript(
   final meantFor = await scriptMeantFor(read(treeDatabaseProvider), script);
   final panel = ScriptRunPanelController(name: script.name);
   ScriptRunRecord? started;
+  // The script's own dialogs, for the person who started it.
+  final dialogs = startedBy == ScriptStarter.person ? AppCrtDialogs(navigator, scriptName: script.name) : null;
   final ScriptRunOutcome outcome;
   try {
     outcome = await runKeptScript(
@@ -377,12 +385,14 @@ Future<ScriptRunOutcome?> startScript(
       startedBy: startedBy,
       timeout: timeout,
       attachedSessionId: attachedSessionId,
+      crtDialogs: dialogs,
       approvePlan: (plan, takenBack) =>
           navigator.mounted ? showScriptPlan(navigator.context, plan, closeWhen: takenBack, meantFor: meantFor) : Future.value(false),
       ask: (q) => navigator.mounted ? showScriptCommandQuestion(navigator.context, q) : Future.value(null),
       onOutput: panel.add,
       onRunStarted: (record, stop) {
         started = record;
+        dialogs?.stop = stop;
         panel.start(record, stop);
         if (navigator.mounted) unawaited(showScriptRunPanel(navigator.context, panel));
       },
@@ -395,5 +405,8 @@ Future<ScriptRunOutcome?> startScript(
     rethrow;
   }
   panel.end(outcome.record);
+  if (outcome.record.endedAs == kScriptSessionBusy && navigator.mounted) {
+    showTopSnackBar(navigator.context, l10n.scriptSessionBusy, isWarning: true);
+  }
   return outcome;
 }

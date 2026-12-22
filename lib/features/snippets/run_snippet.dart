@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
 import 'package:zestssh/database/database.dart';
@@ -27,6 +28,7 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
+import 'package:zestssh/utils/platform_utils.dart' show desktopShellInUse;
 
 /// What reads a snippet's list of a host's own (`$[DOCKER]`, `$[TMUX]`) on
 /// [session]'s host: a command run beside its shell on its connection, where
@@ -229,8 +231,23 @@ SessionState? liveSshSessionOf(Map<String, SessionState> sessions, String connec
   return null;
 }
 
-/// Runs [command] on [host], from a computer's snippet library and editor
-/// (Run on…, or the snippet's default host; 3.0 docs check).
+/// Shows the session [sessionId], just opened for a command, in front: its
+/// tab in a computer's shell, its page on a phone ([_showOnPhone]).
+void _bringToFront(ProviderContainer container, GoRouter? router, String sessionId) {
+  container.read(workTabsProvider.notifier).onSessionCreated(sessionId);
+  container.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
+  container.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
+  _showOnPhone(router, sessionId);
+}
+
+/// On a phone, which shows no tabs, the terminal page of [sessionId] over the
+/// page that asked, as a tap on a host opens it. Nothing in a computer's shell.
+void _showOnPhone(GoRouter? router, String sessionId) {
+  if (!desktopShellInUse && router != null) unawaited(router.push<void>('/terminal/$sessionId'));
+}
+
+/// Runs [command] on [host], from the snippet library, its editor and the
+/// command history (Run on…, or the snippet's default host; 3.0 docs check).
 ///
 /// It is made ready as everywhere a snippet runs ([commandReadyToRun]): its
 /// variables asked for where they have no default, then the risky-command
@@ -257,6 +274,7 @@ Future<bool> runCommandOnHost(
   // Captured before any await: the library or editor that asked may be gone
   // by the time its session connects (the sessions are brought to the front).
   final rootContext = Navigator.of(context, rootNavigator: true).context;
+  final router = GoRouter.maybeOf(rootContext);
   final container = ProviderScope.containerOf(context, listen: false);
   final connection = host.connection;
   // A host's name in a notice is painted: it goes through the host rule.
@@ -294,6 +312,7 @@ Future<bool> runCommandOnHost(
   final stillLive = live == null ? null : liveSshSessionOf(container.read(activeSessionsProvider), connection.id);
   if (stillLive != null) {
     sessions.sendInput(stillLive.session!.id, bytes);
+    _showOnPhone(router, stillLive.session!.id);
     if (snippetId != null) container.read(snippetUsageProvider.notifier).recordRun(snippetId);
     if (toastContext.mounted) {
       showTopSnackBar(toastContext, l10n.zestSnippetsRunSent(name), duration: const Duration(seconds: 2));
@@ -302,9 +321,7 @@ Future<bool> runCommandOnHost(
   }
 
   final sessionId = sessions.startSession(connection);
-  container.read(workTabsProvider.notifier).onSessionCreated(sessionId);
-  container.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
-  container.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
+  _bringToFront(container, router, sessionId);
   if (snippetId != null) container.read(snippetUsageProvider.notifier).recordRun(snippetId);
   if (toastContext.mounted) {
     showTopSnackBar(toastContext, l10n.docCheckSnippetOpening(name), duration: const Duration(seconds: 3));
@@ -340,6 +357,7 @@ Future<bool> runCommandInLocalTerminal(
 }) async {
   final l10n = AppLocalizations.of(context)!;
   final rootContext = Navigator.of(context, rootNavigator: true).context;
+  final router = GoRouter.maybeOf(rootContext);
   final container = ProviderScope.containerOf(context, listen: false);
   final name = l10n.hostsToolbarTerminal;
   final ready = await commandReadyToRun(
@@ -353,9 +371,7 @@ Future<bool> runCommandInLocalTerminal(
   if (ready == null) return false;
   final toastContext = rootContext;
   final sessionId = openLocalTerminalWith(container.read, l10n);
-  container.read(workTabsProvider.notifier).onSessionCreated(sessionId);
-  container.read(sidebarSectionProvider.notifier).state = SidebarSection.sessions;
-  container.read(v3ActiveSessionTabProvider.notifier).state = sessionId;
+  _bringToFront(container, router, sessionId);
   if (snippetId != null) container.read(snippetUsageProvider.notifier).recordRun(snippetId);
   if (toastContext.mounted) {
     showTopSnackBar(toastContext, l10n.docCheckSnippetOpening(name), duration: const Duration(seconds: 3));

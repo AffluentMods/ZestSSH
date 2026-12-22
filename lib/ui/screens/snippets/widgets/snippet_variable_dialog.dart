@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:lucide_icons/lucide_icons.dart';
@@ -165,6 +166,7 @@ class _SequentialPickerState extends State<_SequentialPicker> {
   final Map<String, List<String>> _dynamicOptions = {};
   final Map<String, bool> _dynamicLoading = {};
   final Map<String, String?> _dynamicErrors = {};
+  Timer? _autoAdvanceTimer;
 
   @override
   void initState() {
@@ -189,6 +191,7 @@ class _SequentialPickerState extends State<_SequentialPicker> {
 
   @override
   void dispose() {
+    _autoAdvanceTimer?.cancel();
     for (final c in _textControllers.values) {
       c.dispose();
     }
@@ -199,6 +202,7 @@ class _SequentialPickerState extends State<_SequentialPicker> {
     if (step >= widget.parsedVars.length) return;
     final v = widget.parsedVars[step];
     if (!v.isDynamic) return;
+    if (_dynamicLoading[v.key] == true) return; // Already in flight
     if (_dynamicOptions.containsKey(v.key)) return; // Already loaded
     if (_dynamicErrors.containsKey(v.key)) return; // Already failed
 
@@ -280,6 +284,8 @@ class _SequentialPickerState extends State<_SequentialPicker> {
   }
 
   void _next() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
     _collectCurrentValue();
     if (_isLastStep) {
       _submit();
@@ -292,6 +298,8 @@ class _SequentialPickerState extends State<_SequentialPicker> {
   }
 
   void _back() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
     if (_isFirstStep) return;
     _collectCurrentValue();
     setState(() => _currentStep--);
@@ -306,6 +314,8 @@ class _SequentialPickerState extends State<_SequentialPicker> {
   }
 
   void _submit() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
     _collectCurrentValue();
     for (final v in widget.parsedVars) {
       final val = _values[v.key];
@@ -587,10 +597,14 @@ class _SequentialPickerState extends State<_SequentialPicker> {
               isSelected: option == selected,
               onTap: () {
                 setState(() => _values[v.key] = option);
-                // Auto-advance on tap if not last step
+                // Auto-advance on tap if not last step; replace any pending
+                // timer so a quick double-tap cannot skip or auto-submit the
+                // next step.
                 if (!_isLastStep) {
-                  Future.delayed(const Duration(milliseconds: 200), () {
-                    if (mounted) _next();
+                  final step = _currentStep;
+                  _autoAdvanceTimer?.cancel();
+                  _autoAdvanceTimer = Timer(const Duration(milliseconds: 200), () {
+                    if (mounted && _currentStep == step) _next();
                   });
                 }
               },

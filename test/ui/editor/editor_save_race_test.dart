@@ -573,4 +573,38 @@ void main() {
     source.changedElsewhere('theirs, longer\n');
     expect(await doc.changedOnHost(), isTrue);
   });
+
+  testWidgets('a queued second save does not crash when the editor unmounts while save 1 is in flight', (tester) async {
+    final source = SlowFile();
+    await openEditorPage(tester, [source]);
+    await openFile(tester, source);
+    editorCode(tester).text = 'first\n';
+    await tester.pump(const Duration(milliseconds: 150));
+
+    // Start save 1 (blocks on source.release).
+    await tester.tap(find.byKey(const ValueKey('editor-save')));
+    for (var i = 0; i < 12 && !source.wrote.isCompleted; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(source.wrote.isCompleted, isTrue);
+
+    // Type a newer edit and queue save 2 via Ctrl+S while save 1 is in flight.
+    editorCode(tester).text = 'second\n';
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    // Minimize the editor while keeping the workspace (and doc) alive.
+    await tester.tap(find.byKey(const ValueKey('editor-minimize')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextEditorScreen), findsNothing);
+
+    source.release.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+  });
 }

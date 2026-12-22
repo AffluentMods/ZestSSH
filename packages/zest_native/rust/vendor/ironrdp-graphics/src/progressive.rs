@@ -1171,6 +1171,13 @@ pub const MAX_SURFACE_DIM: u16 = 32768;
 /// large `numRects` solely because many rectangles collapse to a simple region.
 const MAX_REGION_CLIPPING_WORK: usize = 1 << 20;
 
+/// ZestSSH: how many times over a surface's tiles one bitmap payload may decode, and how many times over it
+/// may hand them out ([charge_tiles]).
+const MAX_TILE_COVER: usize = 4;
+
+/// ZestSSH: what [MAX_TILE_COVER] comes to at least, for a small surface.
+const MIN_TILE_BUDGET: usize = 1024;
+
 /// Error type for progressive decoding operations.
 #[derive(Debug)]
 pub enum ProgressiveDecodeError {
@@ -1248,6 +1255,20 @@ fn charge_region_clipping_work(used: &mut usize, units: usize) -> Result<(), Pro
             "progressive REGION clipping work limit exceeded"
         ))),
     }
+}
+
+/// ZestSSH: counts [tiles] more against what one payload may have on a surface of [grid] tiles. Every
+/// REGION of a payload may name the whole surface again in some 26 bytes and gets every tile the
+/// frame has so far, 16 KiB each, all kept until the payload is read.
+fn charge_tiles(used: &mut usize, tiles: usize, grid: usize) -> Result<(), ProgressiveDecodeError> {
+    *used = used.saturating_add(tiles);
+    if *used > grid.saturating_mul(MAX_TILE_COVER).max(MIN_TILE_BUDGET) {
+        return Err(ProgressiveDecodeError::Pdu(invalid_field_err!(
+            "tiles",
+            "progressive tile limit exceeded"
+        )));
+    }
+    Ok(())
 }
 
 /// High-level progressive bitmap decoder for EGFX WireToSurface2 processing.
@@ -1403,6 +1424,10 @@ impl ProgressiveDecoder {
 
         let mut decoded_tiles = Vec::new();
         let mut region_clipping_work = 0;
+        // ZestSSH: see [charge_tiles].
+        let grid = usize::from(expected_wide) * usize::from(expected_high);
+        let mut tiles_read = 0;
+        let mut tiles_given = 0;
 
         // Process REGION blocks only inside the first FRAME_BEGIN/FRAME_END
         // pair in this bitmap stream. Codec state persists across RDPGFX
@@ -1424,6 +1449,7 @@ impl ProgressiveDecoder {
                 _ => continue,
             };
 
+            charge_tiles(&mut tiles_read, region.tiles.len(), grid)?;
             let mut region_tiles = BTreeMap::new();
             for tile_block in &region.tiles {
                 let tiles = decode_tile_block(
@@ -1495,6 +1521,7 @@ impl ProgressiveDecoder {
                 if update_rectangles.is_empty() {
                     continue;
                 }
+                charge_tiles(&mut tiles_given, 1, grid)?;
 
                 let mut tile = if let Some(tile) = region_tiles.remove(&(x_idx, y_idx)) {
                     tile
@@ -2331,6 +2358,64 @@ mod tests {
             Ok(_) => panic!("tile intersections must share the clipping work budget"),
         };
         assert!(error.to_string().contains("clipping work limit exceeded"));
+    }
+
+    #[test]
+    fn one_payload_hands_out_a_surfaces_tiles_a_few_times_and_no_more() {
+        let mut used = 0;
+        for _ in 0..MAX_TILE_COVER {
+            assert!(charge_tiles(&mut used, 2040, 2040).is_ok());
+        }
+        assert!(charge_tiles(&mut used, 1, 2040).is_err());
+        // A small surface has room for many small regions.
+        let mut used = 0;
+        assert!(charge_tiles(&mut used, MIN_TILE_BUDGET, 1).is_ok());
+        assert!(charge_tiles(&mut used, 1, 1).is_err());
+        let mut used = usize::MAX;
+        assert!(charge_tiles(&mut used, usize::MAX, usize::MAX).is_ok(), "no overflow");
+    }
+
+    #[test]
+    fn regions_that_name_the_whole_surface_again_and_again_are_refused() {
+        use ironrdp_pdu::codecs::rfx::progressive::{
+            ProgressiveBlock, ProgressiveContextPdu, ProgressiveFrameBeginPdu, ProgressiveFrameEndPdu,
+            ProgressiveRegion, ProgressiveSyncPdu, encode_progressive_stream,
+        };
+
+        // A surface of 32 x 32 tiles, all of them sent earlier in the frame.
+        let decode = |regions: u16| {
+            let mut decoder = ProgressiveDecoder::new();
+            decoder.begin_frame();
+            let mut surface = SurfaceTiles::new(2048, 2048, false).unwrap();
+            for y in 0..32 {
+                for x in 0..32 {
+                    let index = surface.tile_index(x, y).unwrap();
+                    surface.tiles[index] = Some(Box::new(TileState::new()));
+                }
+            }
+            decoder.surfaces.insert(1, surface);
+            decoder.frame_tiles.insert(1, (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).collect());
+            let mut blocks = vec![
+                ProgressiveBlock::Sync(ProgressiveSyncPdu),
+                ProgressiveBlock::Context(ProgressiveContextPdu { context_id: 0, tile_size: 0x0040, flags: 0 }),
+                ProgressiveBlock::FrameBegin(ProgressiveFrameBeginPdu { frame_index: 0, region_count: regions }),
+            ];
+            for _ in 0..regions {
+                blocks.push(ProgressiveBlock::Region(ProgressiveRegion {
+                    tile_size: 0x40,
+                    rects: vec![rect(0, 0, 2048, 2048)],
+                    quant_vals: vec![],
+                    quant_prog_vals: vec![],
+                    flags: 0,
+                    tiles: vec![],
+                }));
+            }
+            blocks.push(ProgressiveBlock::FrameEnd(ProgressiveFrameEndPdu));
+            decoder.decode_bitmap(1, 1, 2048, 2048, &encode_progressive_stream(&blocks).unwrap()).map(|t| t.len())
+        };
+        assert_eq!(decode(4).unwrap(), 4 * 1024);
+        assert!(decode(5).unwrap_err().to_string().contains("tile limit exceeded"));
+        assert!(decode(600).is_err());
     }
 
     #[test]

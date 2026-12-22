@@ -210,33 +210,49 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     if (saved && mounted) ref.read(hostMultiSelectProvider.notifier).exit();
   }
 
-  Future<void> _moveToGroup(String? groupId) async {
+  Future<void> _moveToGroup(String? groupId) {
+    final crud = ref.read(connectionCrudProvider);
+    return _changeHosts(ref.read(hostMultiSelectProvider).selected, (ids) async {
+      for (final id in ids) {
+        await crud.update(
+          id: id,
+          groupId: groupId,
+          clearGroupId: groupId == null,
+        );
+      }
+    }, where: 'Move to group');
+  }
+
+  /// One change ([write]) to the [selected] hosts, one at a time with the
+  /// bar's others. In a team's vault, only the hosts the role may change
+  /// change (as a drag moves them); the rest stay and that is said. One the
+  /// database still refuses is said too, as is any other error, and the
+  /// selection stays to try again.
+  Future<void> _changeHosts(
+    Iterable<String> selected,
+    Future<void> Function(List<String> ids) write, {
+    required String where,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final state = ref.read(hostMultiSelectProvider);
-      final crud = ref.read(connectionCrudProvider);
-      // In a team's vault, only the hosts the role may change move (as a
-      // drag moves them); the rest stay and that is said. One the database
-      // still refuses is said too (it left the handler with nothing said
-      // before).
+      final l10n = AppLocalizations.of(context)!;
       final ids = [
-        for (final id in state.selected)
+        for (final id in selected)
           if (mayChangeItem(ref, 'host', id, watch: false)) id,
       ];
-      if (ids.length < state.selected.length) {
-        showTopSnackBar(context, AppLocalizations.of(context)!.orchardWriteNotAllowed, isWarning: true);
+      if (ids.length < selected.length) {
+        showTopSnackBar(context, l10n.orchardWriteNotAllowed, isWarning: true);
       }
-      final moved = await runTeamWrite(context, () async {
-        for (final id in ids) {
-          await crud.update(
-            id: id,
-            groupId: groupId,
-            clearGroupId: groupId == null,
-          );
-        }
-      }, where: 'Move to group');
-      if (moved && ids.isNotEmpty) ref.read(hostMultiSelectProvider.notifier).exit();
+      if (ids.isEmpty) return;
+      final bool changed;
+      try {
+        changed = await runTeamWrite(context, () => write(ids), where: where);
+      } catch (e) {
+        if (mounted) showTopSnackBar(context, l10n.connectionNotSaved, isError: true, details: '$e');
+        return;
+      }
+      if (changed && mounted) ref.read(hostMultiSelectProvider.notifier).exit();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -566,14 +582,8 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     );
     if (tag == null || !mounted) return;
 
-    setState(() => _busy = true);
-    try {
-      await ref.read(tagsCrudProvider).addTagToMany(selectedIds, tag);
-      if (!mounted) return;
-      ref.read(hostMultiSelectProvider.notifier).exit();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    final crud = ref.read(tagsCrudProvider);
+    await _changeHosts(selectedIds, (ids) => crud.addTagToMany(ids, tag), where: 'Add tag');
   }
 
   /// Bulk "Set colour": opens the shared [ZestColorPicker] (presets + None)
@@ -590,10 +600,9 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     );
     if (choice == null || !mounted) return;
 
-    setState(() => _busy = true);
-    try {
-      final crud = ref.read(connectionCrudProvider);
-      for (final id in selectedIds) {
+    final crud = ref.read(connectionCrudProvider);
+    await _changeHosts(selectedIds, (ids) async {
+      for (final id in ids) {
         if (choice.isNone) {
           // None → drop any custom value AND reset the palette index to 0 so
           // the host re-inherits from its group.
@@ -606,11 +615,7 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
           );
         }
       }
-      if (!mounted) return;
-      ref.read(hostMultiSelectProvider.notifier).exit();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    }, where: 'Color label');
   }
 
   /// Bulk "Icon colour": what colours the icon of every selected host (see
@@ -626,17 +631,12 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     );
     if (choice == null || !mounted) return;
 
-    setState(() => _busy = true);
-    try {
-      final crud = ref.read(connectionCrudProvider);
-      for (final id in selectedIds) {
+    final crud = ref.read(connectionCrudProvider);
+    await _changeHosts(selectedIds, (ids) async {
+      for (final id in ids) {
         await crud.update(id: id, iconColor: choice.stored, setIconColor: true);
       }
-      if (!mounted) return;
-      ref.read(hostMultiSelectProvider.notifier).exit();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    }, where: 'Icon color');
   }
 
   Future<void> _showGroupPicker() async {

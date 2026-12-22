@@ -2,9 +2,14 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/database/database.dart' show AppDatabase;
 import 'package:zestssh/features/monitoring/monitor_evaluation.dart' show MonitorBucket;
+import 'package:zestssh/features/monitoring/monitor_host_alerts.dart';
 import 'package:zestssh/features/monitoring/monitor_state_ui.dart' show MonitorBucketUi;
+import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
@@ -35,6 +40,34 @@ class _MixedFleet extends MonitorFleet {
   }
 }
 
+/// hypervisor-a's memory in use is mostly a ZFS cache, which its alert menu
+/// counts as free, and web-01 answers in 120 ms, within its limit of 150.
+class _LimitsFleet extends MonitorFleet {
+  @override
+  Map<String, ServerStats> get stats => {
+        ...super.stats,
+        'hva': ServerStats(
+            cpuPercent: 91, ramUsedMB: 14240, ramTotalMB: 16000, zfsArcFreeableMB: 6240, diskPercent: 96, collectedAt: now),
+        'web1': ServerStats(cpuPercent: 75, ramUsedMB: 11520, ramTotalMB: 16000, diskPercent: 38, pingMs: 120, collectedAt: now),
+        'web2': ServerStats(cpuPercent: 5, ramUsedMB: 3200, ramTotalMB: 16000, diskPercent: 38, pingMs: 420, collectedAt: now),
+      };
+
+  @override
+  List<Override> overrides(AppDatabase db, SharedPreferences prefs, {bool pro = true}) => [
+        ...super.overrides(db, prefs, pro: pro),
+        connectionHealthProvider.overrideWith((ref) => _Health({
+              for (final (id, ms) in [('web1', 120), ('web2', 420)])
+                id: HealthCheckResult(status: ConnectionHealth.online, latencyMs: ms, checkedAt: now),
+            })),
+      ];
+}
+
+class _Health extends ConnectionHealthNotifier {
+  _Health(Map<String, HealthCheckResult> initial) {
+    state = initial;
+  }
+}
+
 /// The phone's Server monitor cards read at 13 at the least, and say "via
 /// SSH" only where the hosts' sources differ (a 4.0 review found
 /// CPU, RAM and Disk read at 11, RAM's megabytes at 9, and every card
@@ -56,7 +89,8 @@ void main() {
     });
   }
 
-  Future<void> pumpMonitor(WidgetTester tester, MonitorFleet fleet, {Size size = const Size(390, 2400)}) async {
+  Future<void> pumpMonitor(WidgetTester tester, MonitorFleet fleet,
+      {Size size = const Size(390, 4200), Map<String, HostAlertPrefs> alerts = const {}}) async {
     final theme = BuiltInThemes.getById('graphite');
     AppColors.applyTheme(theme.colorScheme);
     tester.view.physicalSize = size;
@@ -66,8 +100,21 @@ void main() {
     final prefs = (await tester.runAsync(fleet.preferences))!;
     addTearDown(() => tester.runAsync(db.close));
     await tester.pumpWidget(fleet.app(fleet.overrides(db, prefs), const ServerMonitorScreen(), theme: theme.toThemeData()));
+    if (alerts.isNotEmpty) {
+      final container = ProviderScope.containerOf(tester.element(find.byType(ServerMonitorScreen)));
+      final notifier = container.read(hostAlertPrefsProvider.notifier);
+      for (final id in alerts.keys) {
+        notifier.setCountArcAsFree(id, alerts[id]!.countArcAsFree);
+      }
+    }
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 50));
+    }
+    // On a phone the hosts that need nothing are folded to a few.
+    final more = find.byKey(const ValueKey('monitor-show-more'));
+    if (more.evaluate().isNotEmpty) {
+      await tester.tap(more);
+      await tester.pump();
     }
   }
 
@@ -120,6 +167,43 @@ void main() {
     expect(find.textContaining('MB'), findsNothing);
     await unpump(tester);
   });
+
+  drawn("a card's figures take the colour and the memory of the host's own limits and alert menu", (tester) async {
+    await pumpMonitor(tester, _LimitsFleet(),
+        alerts: const {'hva': HostAlertPrefs(countArcAsFree: true)});
+    (String?, Color?) figure(String host, String label) {
+      final text = tester.widget<Text>(
+          find.descendant(of: cardOf(host), matching: find.byKey(ValueKey('monitor-gauge-value-$label'))));
+      return (text.data, text.style?.color);
+    }
+
+    // The limits: CPU 90 and 95, RAM and Disk 85 and 95.
+    expect(figure('hypervisor-a', 'CPU'), ('91%', AppColors.warning));
+    expect(figure('hypervisor-a', 'Disk'), ('96%', AppColors.error));
+    expect(figure('web-01', 'CPU'), ('75%', AppColors.success));
+    expect(figure('web-01', 'RAM'), ('72%', AppColors.success));
+    // 14240 MB in use, 6240 of it the cache: 8000 of 16000.
+    expect(figure('hypervisor-a', 'RAM'), ('50%', AppColors.success));
+    expect(find.descendant(of: cardOf('hypervisor-a'), matching: find.text('7.8 / 15.6 GB')), findsOneWidget);
+    // Latency 150 and 400.
+    Color? latency(String id) => tester.widget<Text>(find.byKey(ValueKey('monitor-latency-text-$id'))).style?.color;
+    expect(latency('web1'), AppColors.textSecondary);
+    expect(latency('web2'), AppColors.error);
+    await unpump(tester);
+  });
+
+  drawn('the most alarming first goes by the limits set, not by fixed ones', (tester) async {
+    await pumpMonitor(tester, _LimitsFleet(), size: const Size(1440, 4200));
+    double top(String host) => tester.getTopLeft(find.text(host)).dy;
+    // hypervisor-a and web-02 are critical; web-01's 75% is within its limits,
+    // so it comes after db-primary by name.
+    expect(top('hypervisor-a'), lessThan(top('web-02')));
+    expect(top('web-02'), lessThan(top('db-primary')));
+    expect(top('db-primary'), lessThan(top('hypervisor-b')));
+    expect(top('hypervisor-b'), lessThan(top('log-store')));
+    expect(top('log-store'), lessThan(top('web-01')));
+    await unpump(tester);
+  }, touch: false);
 
   drawn('on a phone no card says "via SSH" when every card would', (tester) async {
     await pumpMonitor(tester, MonitorFleet());

@@ -1,15 +1,63 @@
-//! Native Local Serial Console UART backend (ZestSSH 6.0, A10).
+//! Local serial ports (6.0): a console cable, a USB adapter or a built-in port, opened with the
+//! system's own calls (Win32 on Windows, termios on Linux and macOS) and no crate of its own.
 //!
-//! Uses direct OS system calls (Win32 kernel32 on Windows, POSIX termios on macOS/Linux) with
-//! zero additional third-party crates. On unsupported targets (Android/iOS) returns an explicit
-//! structured `unsupported` error cleanly.
+//! Each open port has one thread. It opens the port, reads it, writes what was queued for it and
+//! closes it, so nothing Dart calls here ever waits for a device: [start], [write] and [close]
+//! return at once, and what happens comes back through the callback ([event]), CLOSED last.
+//!
+//! The files:
+//! - this one: the settings, the handles the C functions of lib.rs (zest_serial_*) use, the queue;
+//! - windows.rs: overlapped reads and writes on one handle;
+//! - posix.rs: one `poll` over the port and a wake-up.
 
+use crate::callback::Family;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
-/// UART configuration passed from Dart for opening a local serial port.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "posix.rs"]
+pub mod platform;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[path = "unsupported.rs"]
+pub mod platform;
+#[cfg(windows)]
+#[path = "windows.rs"]
+pub mod platform;
+
+#[cfg(test)]
+mod tests;
+
+/// What Rust tells Dart, through the callback's `kind`.
+pub mod event {
+    /// The port is open with the settings asked for.
+    pub const OPENED: u32 = 1;
+    /// Bytes the device sent: `data` (free with `zest_serial_free_bytes`).
+    pub const DATA: u32 = 2;
+    /// What was written is not going out: the device, or its flow control, has taken nothing for
+    /// [super::STALLED_AFTER]. The bytes stay queued and go when it takes them.
+    pub const WRITE_STALLED: u32 = 3;
+    /// After WRITE_STALLED: bytes go out again.
+    pub const WRITE_RESUMED: u32 = 4;
+    /// The port is closed, and may be opened again: `data` is JSON,
+    /// `{"kind": "...", "message": "..."}`, kind `local` (the app closed it), `unplugged` (the
+    /// device went away) or one of [super::SerialError]'s. Nothing follows.
+    pub const CLOSED: u32 = 5;
+}
+
+/// How long nothing written may go out before it is said.
+pub const STALLED_AFTER: Duration = Duration::from_secs(2);
+
+/// How long a close waits for what was typed just before it.
+const CLOSE_GRACE: Duration = Duration::from_millis(300);
+
+/// The most that waits to be written. A paste is a few hundred kilobytes at most; past this the
+/// write is refused, and all after it until the device has taken what waits.
+const MAX_QUEUED: usize = 16 << 20;
+
+/// A port's settings, JSON from Dart.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SerialOpenConfig {
     pub port_name: String,
@@ -23,8 +71,9 @@ pub struct SerialOpenConfig {
     pub flow_control: u8,
 }
 
-/// Structured serial error returned across FFI as JSON so Dart maps busy, permission_denied,
-/// not_found, unsupported, and io_error deterministically without fragile string matching.
+/// Why a port did not open or ended: a kind Dart has words for (`bad_config`, `bad_settings`,
+/// `not_found`, `busy`, `permission_denied`, `unplugged`, `io_error`, `unsupported`) and the
+/// system's own reason, for the details.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SerialError {
     pub kind: &'static str,
@@ -39,769 +88,353 @@ impl SerialError {
 
 impl SerialOpenConfig {
     pub fn validate(&self) -> Result<(), SerialError> {
-        let trimmed = self.port_name.trim();
-        if trimmed.is_empty() {
-            return Err(SerialError::new("bad_config", "Serial port name is required."));
+        let bad = |message: &str| Err(SerialError::new("bad_config", message));
+        if self.port_name.trim().is_empty() {
+            return bad("Serial port name is required.");
         }
-        if self.baud_rate < 300 || self.baud_rate > 4_000_000 {
-            return Err(SerialError::new("bad_config", "Baud rate out of range (300..4000000)."));
+        if self.port_name.contains('\0') {
+            return bad("Serial port name contains a NUL.");
+        }
+        if !(300..=4_000_000).contains(&self.baud_rate) {
+            return bad("Baud rate out of range (300..4000000).");
         }
         if !(5..=8).contains(&self.data_bits) {
-            return Err(SerialError::new("bad_config", "Data bits must be 5..8."));
+            return bad("Data bits must be 5..8.");
         }
         if self.parity > 4 {
-            return Err(SerialError::new("bad_config", "Invalid parity code."));
+            return bad("Invalid parity code.");
         }
         if self.stop_bits > 2 {
-            return Err(SerialError::new("bad_config", "Invalid stop bits code."));
+            return bad("Invalid stop bits code.");
         }
         if self.flow_control > 2 {
-            return Err(SerialError::new("bad_config", "Invalid flow control code."));
+            return bad("Invalid flow control code.");
+        }
+        // A UART sends 1.5 stop bits with 5 data bits only, and 2 with more than 5 only.
+        if self.stop_bits != 0 && (self.stop_bits == 1) != (self.data_bits == 5) {
+            return bad("1.5 stop bits go with 5 data bits, and 2 with 6 to 8.");
         }
         Ok(())
     }
+
+    /// How much is written at once: a tenth of a second's worth, so that a stall and a close are
+    /// noticed soon at any speed.
+    pub fn chunk(&self) -> usize {
+        (self.baud_rate as usize / 100).clamp(16, 4096)
+    }
 }
 
-/// Normalizes a Windows COM port path to `\\.\COMn` so ports >= COM10 open reliably.
-pub fn normalize_windows_port_path(port_name: &str) -> String {
+/// `\\.\COMn`, which opens every port; the bare name opens only COM1 to COM9. None where the name is
+/// not that of one device: a path in it would open something else (`\\.\pipe\x` a program's pipe,
+/// `\\.\UNC\server\share` another computer, with a sign-in of the person's Windows account), and
+/// a saved host may come from somebody else's file.
+pub fn windows_port_path(port_name: &str) -> Option<String> {
     let trimmed = port_name.trim();
-    if trimmed.starts_with(r"\\.\") {
-        trimmed.to_string()
-    } else {
-        format!(r"\\.\{trimmed}")
-    }
+    let name = trimmed.strip_prefix(r"\\.\").unwrap_or(trimmed);
+    let plain = !name.is_empty() && !name.contains(['\\', '/', ':']) && name != "." && name != "..";
+    plain.then(|| format!(r"\\.\{name}"))
 }
 
-/// Natural numeric sort key so `COM2` sorts before `COM10` and `ttyUSB2` sorts before `ttyUSB10`.
+/// Whether [path], a device's own path on Linux or macOS (its links followed), is a terminal of this
+/// computer rather than a serial port: another program's terminal (a pseudo-terminal, whose typing
+/// would be read here and whose settings changed), the terminal the app was started from, the
+/// console or a virtual console. Each of them takes a serial port's settings, so only the name tells
+/// them apart, and a saved host may come from somebody else's file. On macOS every serial port is
+/// `cu.*` or `tty.*` in /dev.
+pub fn posix_terminal_not_port(path: &str, macos: bool) -> bool {
+    let Some(name) = path.strip_prefix("/dev/") else { return true };
+    // /dev/pts/N: a port's own name is in no folder of /dev once its links are followed.
+    if name.contains('/') {
+        return true;
+    }
+    if macos {
+        return !(name.starts_with("cu.") || name.starts_with("tty."));
+    }
+    let b = name.as_bytes();
+    let virtual_console = name.len() > 3 && name.starts_with("tty") && b[3..].iter().all(u8::is_ascii_digit);
+    // The pseudo-terminals of old (ptyp0, ttyp0): two characters after the prefix.
+    let old_pty = b.len() == 5
+        && (name.starts_with("tty") || name.starts_with("pty"))
+        && matches!(b[3], b'p'..=b'z' | b'a'..=b'e')
+        && b[4].is_ascii_hexdigit();
+    matches!(name, "tty" | "ptmx" | "console") || virtual_console || old_pty
+}
+
+/// Sorts ports for a person: USB adapters before built-in ports, and COM2 before COM10.
 pub fn sort_port_names(ports: &mut [String]) {
-    fn split(s: &str) -> (&str, u64) {
-        let idx = s.rfind(|c: char| !c.is_ascii_digit()).map(|i| i + 1).unwrap_or(0);
-        let prefix = &s[..idx];
-        let num = s[idx..].parse::<u64>().unwrap_or(u64::MAX);
-        (prefix, num)
+    fn key(s: &str) -> (bool, String, u64) {
+        let name = s.trim_end_matches(|c: char| c.is_ascii_digit());
+        let built_in = name == "/dev/ttyS" || name == "/dev/ttyAMA";
+        (built_in, name.to_ascii_lowercase(), s[name.len()..].parse::<u64>().unwrap_or(u64::MAX))
     }
-    ports.sort_by(|a, b| {
-        let (pa, na) = split(a);
-        let (pb, nb) = split(b);
-        pa.to_ascii_lowercase()
-            .cmp(&pb.to_ascii_lowercase())
-            .then_with(|| na.cmp(&nb))
-            .then_with(|| a.cmp(b))
-    });
+    ports.sort_by_cached_key(|s| (key(s), s.clone()));
 }
 
-#[cfg(windows)]
-pub mod platform {
-    use super::{SerialError, SerialOpenConfig, normalize_windows_port_path, sort_port_names};
-    use std::ffi::{OsStr, c_void};
-    use std::os::windows::ffi::OsStrExt;
+/// What waits to be written.
+#[derive(Default)]
+struct Queue {
+    bytes: VecDeque<u8>,
+    /// A write was refused: until the device has taken what waits, so is what follows it, or the
+    /// device would get the end of a paste without its middle.
+    refusing: bool,
+}
 
-    type HANDLE = *mut c_void;
-    const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const OPEN_EXISTING: u32 = 3;
+/// What Dart and a port's thread share.
+pub struct Shared {
+    queue: Mutex<Queue>,
+    /// Set with [queue] held, so that nothing is taken once it is set.
+    closing: AtomicBool,
+    waker: platform::Waker,
+}
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct DCB {
-        dcb_length: u32,
-        baud_rate: u32,
-        flags: u32,
-        w_reserved: u16,
-        xon_lim: u16,
-        xoff_lim: u16,
-        byte_size: u8,
-        parity: u8,
-        stop_bits: u8,
-        xon_char: i8,
-        xoff_char: i8,
-        error_char: i8,
-        eof_char: i8,
-        evt_char: i8,
-        w_reserved1: u16,
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Shared {
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self { queue: Mutex::default(), closing: AtomicBool::new(false), waker: platform::Waker::new()? })
     }
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct COMMTIMEOUTS {
-        read_interval_timeout: u32,
-        read_total_timeout_multiplier: u32,
-        read_total_timeout_constant: u32,
-        write_total_timeout_multiplier: u32,
-        write_total_timeout_constant: u32,
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
     }
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateFileW(
-            lp_file_name: *const u16,
-            dw_desired_access: u32,
-            dw_share_mode: u32,
-            lp_security_attributes: *mut c_void,
-            dw_creation_disposition: u32,
-            dw_flags_and_attributes: u32,
-            h_template_file: HANDLE,
-        ) -> HANDLE;
-        fn QueryDosDeviceW(lp_device_name: *const u16, lp_target_path: *mut u16, ucch_max: u32) -> u32;
-        fn GetCommState(h_file: HANDLE, lp_dcb: *mut DCB) -> i32;
-        fn SetCommState(h_file: HANDLE, lp_dcb: *const DCB) -> i32;
-        fn SetCommTimeouts(h_file: HANDLE, lp_comm_timeouts: *const COMMTIMEOUTS) -> i32;
-        fn ReadFile(
-            h_file: HANDLE,
-            lp_buffer: *mut u8,
-            n_number_of_bytes_to_read: u32,
-            lp_number_of_bytes_read: *mut u32,
-            lp_overlapped: *mut c_void,
-        ) -> i32;
-        fn WriteFile(
-            h_file: HANDLE,
-            lp_buffer: *const u8,
-            n_number_of_bytes_to_write: u32,
-            lp_number_of_bytes_written: *mut u32,
-            lp_overlapped: *mut c_void,
-        ) -> i32;
-        fn CloseHandle(h_object: HANDLE) -> i32;
-        fn GetLastError() -> u32;
+    /// Queues all of [data], or none of it (false): the port is being closed, too much waits
+    /// already, or a write before it was refused and what waited then has not gone out.
+    pub fn push(&self, data: &[u8]) -> bool {
+        let mut queue = held(&self.queue);
+        if self.is_closing() {
+            return false;
+        }
+        queue.refusing &= !queue.bytes.is_empty();
+        if queue.refusing || queue.bytes.len() + data.len() > MAX_QUEUED {
+            queue.refusing = true;
+            return false;
+        }
+        queue.bytes.extend(data);
+        drop(queue);
+        self.waker.wake();
+        true
     }
 
-    pub fn map_win32_error(port_name: &str, code: u32) -> SerialError {
-        match code {
-            2 | 3 => SerialError::new("not_found", format!("Serial port {port_name} was not found.")),
-            5 | 32 => SerialError::new(
-                "busy",
-                format!("Serial port {port_name} is busy or access was denied (close any other app using it)."),
-            ),
-            _ => SerialError::new("io_error", format!("Failed to open {port_name} (Win32 error {code}).")),
-        }
+    /// The next [max] bytes to write, left in the queue until [took].
+    pub fn peek(&self, max: usize) -> Vec<u8> {
+        held(&self.queue).bytes.iter().take(max).copied().collect()
     }
 
-    /// Computes Win32 DCB flags: binary mode enabled, DTR enabled (DTR_CONTROL_ENABLE),
-    /// fParity enabled when parity != 0, and requested RTS/CTS or XON/XOFF flow control.
-    pub fn build_dcb_flags(parity: u8, flow_control: u8) -> u32 {
-        // Bit 0: fBinary = 1
-        // Bits 4..5: fDtrControl = DTR_CONTROL_ENABLE (1)
-        let mut flags: u32 = 0x0001 | (1 << 4);
-        if parity != 0 {
-            // Bit 1: fParity = 1
-            flags |= 1 << 1;
-        }
-        if flow_control == 1 {
-            // Bit 2: fOutxCtsFlow, Bits 12..13: fRtsControl = RTS_CONTROL_HANDSHAKE (2)
-            flags |= (1 << 2) | (2 << 12);
-        } else {
-            // Bits 12..13: fRtsControl = RTS_CONTROL_ENABLE (1) when hardware handshake is off
-            flags |= 1 << 12;
-            if flow_control == 2 {
-                // Bit 8: fOutX, Bit 9: fInX
-                flags |= (1 << 8) | (1 << 9);
-            }
-        }
-        flags
+    /// The first [n] bytes were written.
+    pub fn took(&self, n: usize) {
+        let mut queue = held(&self.queue);
+        let n = n.min(queue.bytes.len());
+        queue.bytes.drain(..n);
     }
 
-    pub fn list_ports() -> Vec<String> {
-        let mut buf_len: usize = 65_536;
-        for _ in 0..4 {
-            let mut buf = vec![0u16; buf_len];
-            let written = unsafe { QueryDosDeviceW(std::ptr::null(), buf.as_mut_ptr(), buf.len() as u32) };
-            if written == 0 {
-                let err = unsafe { GetLastError() };
-                if err == 122 {
-                    // ERROR_INSUFFICIENT_BUFFER
-                    buf_len *= 2;
-                    continue;
-                }
-                return vec![];
-            }
-            let slice = &buf[..written as usize];
-            let mut out = Vec::new();
-            for part in slice.split(|&c| c == 0) {
-                if part.is_empty() {
-                    continue;
-                }
-                let name = String::from_utf16_lossy(part);
-                if name.len() >= 4
-                    && name[..3].eq_ignore_ascii_case("COM")
-                    && name[3..].bytes().all(|b| b.is_ascii_digit())
-                {
-                    out.push(name);
-                }
-            }
-            sort_port_names(&mut out);
-            out.dedup();
-            return out;
-        }
-        vec![]
+    pub fn has_queued(&self) -> bool {
+        !held(&self.queue).bytes.is_empty()
     }
 
-    pub struct NativeSerialPort {
-        handle: HANDLE,
-    }
-
-    // SAFETY: Win32 file HANDLEs are process-wide kernel handles safe to transfer across threads.
-    unsafe impl Send for NativeSerialPort {}
-
-    impl NativeSerialPort {
-        pub fn open(cfg: &SerialOpenConfig) -> Result<Self, SerialError> {
-            cfg.validate()?;
-            let path = normalize_windows_port_path(&cfg.port_name);
-            let wide: Vec<u16> = OsStr::new(&path).encode_wide().chain(Some(0)).collect();
-            let handle = unsafe {
-                CreateFileW(
-                    wide.as_ptr(),
-                    GENERIC_READ | GENERIC_WRITE,
-                    0,
-                    std::ptr::null_mut(),
-                    OPEN_EXISTING,
-                    0,
-                    std::ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE {
-                let err = unsafe { GetLastError() };
-                return Err(map_win32_error(&cfg.port_name, err));
-            }
-            let port = Self { handle };
-            let mut dcb = DCB {
-                dcb_length: std::mem::size_of::<DCB>() as u32,
-                ..Default::default()
-            };
-            if unsafe { GetCommState(port.handle, &mut dcb) } == 0 {
-                return Err(SerialError::new("io_error", "GetCommState failed."));
-            }
-            dcb.baud_rate = cfg.baud_rate;
-            dcb.byte_size = cfg.data_bits;
-            dcb.parity = cfg.parity;
-            dcb.stop_bits = cfg.stop_bits;
-            dcb.flags = build_dcb_flags(cfg.parity, cfg.flow_control);
-            if unsafe { SetCommState(port.handle, &dcb) } == 0 {
-                return Err(SerialError::new("io_error", "SetCommState failed."));
-            }
-            let timeouts = COMMTIMEOUTS {
-                read_interval_timeout: 20,
-                read_total_timeout_multiplier: 0,
-                read_total_timeout_constant: 50,
-                write_total_timeout_multiplier: 0,
-                write_total_timeout_constant: 2000,
-            };
-            if unsafe { SetCommTimeouts(port.handle, &timeouts) } == 0 {
-                return Err(SerialError::new("io_error", "SetCommTimeouts failed."));
-            }
-            Ok(port)
-        }
-
-        pub fn read(&self, buf: &mut [u8]) -> Result<usize, SerialError> {
-            let mut read = 0u32;
-            let ok = unsafe {
-                ReadFile(
-                    self.handle,
-                    buf.as_mut_ptr(),
-                    buf.len() as u32,
-                    &mut read,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 {
-                let err = unsafe { GetLastError() };
-                return Err(SerialError::new("io_error", format!("Serial read failed (Win32 error {err}).")));
-            }
-            Ok(read as usize)
-        }
-
-        pub fn write(&self, data: &[u8]) -> Result<usize, SerialError> {
-            let mut offset = 0usize;
-            while offset < data.len() {
-                let mut written = 0u32;
-                let remaining = &data[offset..];
-                let ok = unsafe {
-                    WriteFile(
-                        self.handle,
-                        remaining.as_ptr(),
-                        remaining.len() as u32,
-                        &mut written,
-                        std::ptr::null_mut(),
-                    )
-                };
-                if ok == 0 {
-                    let err = unsafe { GetLastError() };
-                    return Err(SerialError::new("io_error", format!("Serial write failed (Win32 error {err}).")));
-                }
-                if written == 0 {
-                    return Err(SerialError::new("io_error", "Serial write timed out before completing."));
-                }
-                offset += written as usize;
-            }
-            Ok(offset)
-        }
-    }
-
-    impl Drop for NativeSerialPort {
-        fn drop(&mut self) {
-            if self.handle != INVALID_HANDLE_VALUE && !self.handle.is_null() {
-                unsafe {
-                    CloseHandle(self.handle);
-                }
-            }
-        }
+    pub fn close(&self) {
+        let queue = held(&self.queue);
+        self.closing.store(true, Ordering::SeqCst);
+        drop(queue);
+        self.waker.wake();
     }
 }
 
-#[cfg(unix)]
-pub mod platform {
-    use super::{SerialError, SerialOpenConfig, sort_port_names};
-    use std::ffi::CString;
-    use std::fs;
-    use std::io;
-    use std::os::raw::{c_int, c_uchar, c_uint, c_ulong, c_void};
+/// Where a port's thread reports to.
+pub trait Sink {
+    fn data(&self, bytes: &[u8]);
+    fn stalled(&self, stalled: bool);
+}
 
-    #[cfg(target_os = "macos")]
-    type TcFlag = c_ulong;
-    #[cfg(not(target_os = "macos"))]
-    type TcFlag = c_uint;
+/// Whether what was written goes out, from what the port's thread sees of it.
+pub struct Progress {
+    since: Instant,
+    stalled: bool,
+    closing: Option<Instant>,
+}
 
-    #[cfg(target_os = "macos")]
-    type Speed = c_ulong;
-    #[cfg(not(target_os = "macos"))]
-    type Speed = c_uint;
-
-    #[cfg(target_os = "macos")]
-    const NCCS: usize = 20;
-    #[cfg(not(target_os = "macos"))]
-    const NCCS: usize = 32;
-
-    #[repr(C)]
-    struct Termios {
-        c_iflag: TcFlag,
-        c_oflag: TcFlag,
-        c_cflag: TcFlag,
-        c_lflag: TcFlag,
-        #[cfg(not(target_os = "macos"))]
-        c_line: c_uchar,
-        c_cc: [c_uchar; NCCS],
-        c_ispeed: Speed,
-        c_ospeed: Speed,
-    }
-
-    const O_RDWR: c_int = 2;
-    #[cfg(target_os = "macos")]
-    const O_NOCTTY: c_int = 0x20000;
-    #[cfg(not(target_os = "macos"))]
-    const O_NOCTTY: c_int = 0o400;
-
-    #[cfg(target_os = "macos")]
-    const O_NONBLOCK: c_int = 0x0004;
-    #[cfg(not(target_os = "macos"))]
-    const O_NONBLOCK: c_int = 0o4000;
-
-    const TCSANOW: c_int = 0;
-
-    #[cfg(target_os = "macos")]
-    const CSIZE: TcFlag = 0x0000_0300;
-    #[cfg(target_os = "macos")]
-    const CS5: TcFlag = 0x0000_0000;
-    #[cfg(target_os = "macos")]
-    const CS6: TcFlag = 0x0000_0100;
-    #[cfg(target_os = "macos")]
-    const CS7: TcFlag = 0x0000_0200;
-    #[cfg(target_os = "macos")]
-    const CS8: TcFlag = 0x0000_0300;
-    #[cfg(target_os = "macos")]
-    const CSTOPB: TcFlag = 0x0000_0400;
-    #[cfg(target_os = "macos")]
-    const CREAD: TcFlag = 0x0000_0800;
-    #[cfg(target_os = "macos")]
-    const PARENB: TcFlag = 0x0000_1000;
-    #[cfg(target_os = "macos")]
-    const PARODD: TcFlag = 0x0000_2000;
-    #[cfg(target_os = "macos")]
-    const CLOCAL: TcFlag = 0x0000_8000;
-    #[cfg(target_os = "macos")]
-    const CRTSCTS: TcFlag = 0x0003_0000;
-    #[cfg(target_os = "macos")]
-    const IXON: TcFlag = 0x0000_0200;
-    #[cfg(target_os = "macos")]
-    const IXOFF: TcFlag = 0x0000_0400;
-    #[cfg(target_os = "macos")]
-    const VMIN: usize = 16;
-    #[cfg(target_os = "macos")]
-    const VTIME: usize = 17;
-
-    #[cfg(not(target_os = "macos"))]
-    const CSIZE: TcFlag = 0o000060;
-    #[cfg(not(target_os = "macos"))]
-    const CS5: TcFlag = 0o000000;
-    #[cfg(not(target_os = "macos"))]
-    const CS6: TcFlag = 0o000020;
-    #[cfg(not(target_os = "macos"))]
-    const CS7: TcFlag = 0o000040;
-    #[cfg(not(target_os = "macos"))]
-    const CS8: TcFlag = 0o000060;
-    #[cfg(not(target_os = "macos"))]
-    const CSTOPB: TcFlag = 0o000100;
-    #[cfg(not(target_os = "macos"))]
-    const CREAD: TcFlag = 0o000200;
-    #[cfg(not(target_os = "macos"))]
-    const PARENB: TcFlag = 0o000400;
-    #[cfg(not(target_os = "macos"))]
-    const PARODD: TcFlag = 0o001000;
-    #[cfg(not(target_os = "macos"))]
-    const CLOCAL: TcFlag = 0o004000;
-    #[cfg(not(target_os = "macos"))]
-    const CRTSCTS: TcFlag = 0o20000000000;
-    #[cfg(not(target_os = "macos"))]
-    const IXON: TcFlag = 0o002000;
-    #[cfg(not(target_os = "macos"))]
-    const IXOFF: TcFlag = 0o010000;
-    #[cfg(not(target_os = "macos"))]
-    const VMIN: usize = 6;
-    #[cfg(not(target_os = "macos"))]
-    const VTIME: usize = 5;
-
-    #[cfg(target_os = "macos")]
-    const TIOCEXCL: std::ffi::c_ulong = 0x2000_740D;
-    #[cfg(not(target_os = "macos"))]
-    const TIOCEXCL: std::ffi::c_ulong = 0x540C;
-
-    unsafe extern "C" {
-        fn open(path: *const std::ffi::c_char, oflag: c_int, ...) -> c_int;
-        fn close(fd: c_int) -> c_int;
-        fn ioctl(fd: c_int, request: std::ffi::c_ulong, ...) -> c_int;
-        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
-        fn tcgetattr(fd: c_int, termios_p: *mut Termios) -> c_int;
-        fn tcsetattr(fd: c_int, optional_actions: c_int, termios_p: *const Termios) -> c_int;
-        fn cfmakeraw(termios_p: *mut Termios);
-        fn cfsetispeed(termios_p: *mut Termios, speed: Speed) -> c_int;
-        fn cfsetospeed(termios_p: *mut Termios, speed: Speed) -> c_int;
-    }
-
-    fn baud_to_speed(baud: u32) -> Option<Speed> {
-        #[cfg(target_os = "macos")]
-        {
-            Some(baud as Speed)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            match baud {
-                300 => Some(0o000007),
-                1200 => Some(0o000011),
-                2400 => Some(0o000013),
-                4800 => Some(0o000014),
-                9600 => Some(0o000015),
-                19200 => Some(0o000016),
-                38400 => Some(0o000017),
-                57600 => Some(0o010001),
-                115200 => Some(0o010002),
-                230400 => Some(0o010003),
-                460800 => Some(0o010004),
-                921600 => Some(0o010007),
-                _ => None,
-            }
-        }
-    }
-
-    fn map_errno(port_name: &str, err: io::Error) -> SerialError {
-        match err.raw_os_error() {
-            Some(2) => SerialError::new("not_found", format!("Serial port {port_name} was not found.")),
-            Some(13) | Some(1) => SerialError::new(
-                "permission_denied",
-                format!("Permission denied opening {port_name}."),
-            ),
-            Some(16) => SerialError::new("busy", format!("Serial port {port_name} is busy.")),
-            _ => SerialError::new("io_error", format!("Failed to open {port_name}: {err}")),
-        }
-    }
-
-    pub fn list_ports() -> Vec<String> {
-        let mut out = Vec::new();
-        if let Ok(entries) = fs::read_dir("/dev") {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                let keep = if cfg!(target_os = "macos") {
-                    name.starts_with("cu.") && !name.contains("Bluetooth")
-                } else {
-                    name.starts_with("ttyUSB") || name.starts_with("ttyACM") || name.starts_with("ttyS")
-                };
-                if keep {
-                    out.push(format!("/dev/{name}"));
-                }
-            }
-        }
-        sort_port_names(&mut out);
-        out.dedup();
-        out
-    }
-
-    pub struct NativeSerialPort {
-        fd: c_int,
-    }
-
-    impl NativeSerialPort {
-        pub fn open(cfg: &SerialOpenConfig) -> Result<Self, SerialError> {
-            cfg.validate()?;
-            let speed = baud_to_speed(cfg.baud_rate)
-                .ok_or_else(|| SerialError::new("bad_config", format!("Unsupported POSIX baud rate: {}", cfg.baud_rate)))?;
-            let cpath = CString::new(cfg.port_name.trim())
-                .map_err(|_| SerialError::new("bad_config", "Serial port name contains NUL byte."))?;
-            let fd = unsafe { open(cpath.as_ptr(), O_RDWR | O_NOCTTY | O_NONBLOCK) };
-            if fd < 0 {
-                return Err(map_errno(&cfg.port_name, io::Error::last_os_error()));
-            }
-            let port = Self { fd };
-            // Request exclusive access (TIOCEXCL) so concurrent processes fail cleanly with "busy".
-            if unsafe { ioctl(port.fd, TIOCEXCL) } != 0 {
-                let err = io::Error::last_os_error();
-                if err.raw_os_error() == Some(16) {
-                    return Err(SerialError::new("busy", format!("Serial port {} is busy.", cfg.port_name)));
-                }
-            }
-            let mut tio: Termios = unsafe { std::mem::zeroed() };
-            if unsafe { tcgetattr(port.fd, &mut tio) } != 0 {
-                return Err(map_errno(&cfg.port_name, io::Error::last_os_error()));
-            }
-            unsafe { cfmakeraw(&mut tio) };
-            tio.c_cflag |= CREAD | CLOCAL;
-            tio.c_cflag &= !CSIZE;
-            tio.c_cflag |= match cfg.data_bits {
-                5 => CS5,
-                6 => CS6,
-                7 => CS7,
-                _ => CS8,
-            };
-            tio.c_cflag &= !(PARENB | PARODD);
-            if cfg.parity == 1 {
-                tio.c_cflag |= PARENB | PARODD;
-            } else if cfg.parity == 2 {
-                tio.c_cflag |= PARENB;
-            }
-            if cfg.stop_bits == 2 {
-                tio.c_cflag |= CSTOPB;
-            } else {
-                tio.c_cflag &= !CSTOPB;
-            }
-            tio.c_cflag &= !CRTSCTS;
-            tio.c_iflag &= !(IXON | IXOFF);
-            if cfg.flow_control == 1 {
-                tio.c_cflag |= CRTSCTS;
-            } else if cfg.flow_control == 2 {
-                tio.c_iflag |= IXON | IXOFF;
-            }
-            tio.c_cc[VMIN] = 0;
-            tio.c_cc[VTIME] = 1;
-            unsafe {
-                cfsetispeed(&mut tio, speed);
-                cfsetospeed(&mut tio, speed);
-            }
-            if unsafe { tcsetattr(port.fd, TCSANOW, &tio) } != 0 {
-                return Err(map_errno(&cfg.port_name, io::Error::last_os_error()));
-            }
-            Ok(port)
-        }
-
-        pub fn read(&self, buf: &mut [u8]) -> Result<usize, SerialError> {
-            let n = unsafe { read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
-            if n < 0 {
-                let err = io::Error::last_os_error();
-                if err.kind() == io::ErrorKind::WouldBlock {
-                    return Ok(0);
-                }
-                return Err(SerialError::new("io_error", format!("Serial read failed: {err}")));
-            }
-            Ok(n as usize)
-        }
-
-        pub fn write(&self, data: &[u8]) -> Result<usize, SerialError> {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            let mut offset = 0usize;
-            while offset < data.len() {
-                let remaining = &data[offset..];
-                let n = unsafe { write(self.fd, remaining.as_ptr().cast(), remaining.len()) };
-                if n < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    if err.kind() == io::ErrorKind::WouldBlock {
-                        if std::time::Instant::now() >= deadline {
-                            return Err(SerialError::new(
-                                "timeout",
-                                "Serial write timed out (hardware flow control / CTS may be blocking output).",
-                            ));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        continue;
-                    }
-                    return Err(SerialError::new("io_error", format!("Serial write failed: {err}")));
-                }
-                if n == 0 {
-                    return Err(SerialError::new("io_error", "Serial write made zero progress."));
-                }
-                offset += n as usize;
-            }
-            Ok(offset)
-        }
-    }
-
-    impl Drop for NativeSerialPort {
-        fn drop(&mut self) {
-            if self.fd >= 0 {
-                unsafe {
-                    close(self.fd);
-                }
-            }
-        }
+impl Default for Progress {
+    fn default() -> Self {
+        Self { since: Instant::now(), stalled: false, closing: None }
     }
 }
 
-#[cfg(not(any(windows, unix)))]
-pub mod platform {
-    use super::{SerialError, SerialOpenConfig};
-
-    pub fn list_ports() -> Vec<String> {
-        vec![]
+impl Progress {
+    /// Something went out, or nothing waits.
+    pub fn moved(&mut self, sink: &impl Sink) {
+        self.since = Instant::now();
+        if std::mem::take(&mut self.stalled) {
+            sink.stalled(false);
+        }
     }
 
-    pub struct NativeSerialPort;
+    /// Something waits to go out and did not since the last [moved].
+    pub fn waiting(&mut self, sink: &impl Sink) {
+        if !self.stalled && self.since.elapsed() >= STALLED_AFTER {
+            self.stalled = true;
+            sink.stalled(true);
+        }
+    }
 
-    impl NativeSerialPort {
-        pub fn open(_cfg: &SerialOpenConfig) -> Result<Self, SerialError> {
-            Err(SerialError::new("unsupported", "Local serial ports are not supported on this platform."))
-        }
-        pub fn read(&self, _buf: &mut [u8]) -> Result<usize, SerialError> {
-            Err(SerialError::new("unsupported", "Local serial ports are not supported on this platform."))
-        }
-        pub fn write(&self, _data: &[u8]) -> Result<usize, SerialError> {
-            Err(SerialError::new("unsupported", "Local serial ports are not supported on this platform."))
-        }
+    /// Whether a port being closed has waited long enough for what was typed just before: at once
+    /// where that was not going out anyway.
+    pub fn close_now(&mut self) -> bool {
+        self.stalled || self.closing.get_or_insert_with(Instant::now).elapsed() >= CLOSE_GRACE
     }
 }
 
-static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
-static PORTS: OnceLock<Mutex<HashMap<u64, Arc<Mutex<platform::NativeSerialPort>>>>> = OnceLock::new();
+/// The most a device's bytes handed to Dart and not freed yet: while Dart is this far behind, the port
+/// is not read, so a device that sends without end fills its own line and not the app's memory.
+const MAX_UNREAD: usize = 4 << 20;
 
-fn registry() -> &'static Mutex<HashMap<u64, Arc<Mutex<platform::NativeSerialPort>>>> {
-    PORTS.get_or_init(|| Mutex::new(HashMap::new()))
+/// The device's bytes handed to Dart and not freed yet: by port, and each buffer by its address
+/// (what [free_bytes] is given).
+#[derive(Default)]
+struct Unread {
+    by_port: HashMap<u64, usize>,
+    buffers: HashMap<usize, u64>,
 }
 
-/// Lists detected local serial ports as JSON (`{"ports":["COM1","COM2"]}`).
+fn unread() -> MutexGuard<'static, Unread> {
+    static UNREAD: OnceLock<Mutex<Unread>> = OnceLock::new();
+    held(UNREAD.get_or_init(Default::default))
+}
+
+fn unread_of(h: u64) -> usize {
+    unread().by_port.get(&h).copied().unwrap_or(0)
+}
+
+/// Calls Dart from a port's thread, through the port's guarded callback (crate::callback).
+struct Notifier {
+    handle: u64,
+    shared: Arc<Shared>,
+}
+
+impl Notifier {
+    fn bytes(&self, kind: u32, bytes: &[u8]) {
+        let len = bytes.len();
+        let ptr = Box::into_raw(bytes.to_vec().into_boxed_slice()).cast::<u8>();
+        if kind == event::DATA && len > 0 {
+            let mut unread = unread();
+            unread.buffers.insert(ptr as usize, self.handle);
+            *unread.by_port.entry(self.handle).or_insert(0) += len;
+        }
+        if !crate::callback::call(Family::Serial, self.handle, kind, 0, ptr, len) {
+            // SAFETY: made just above, and handed to no one.
+            unsafe { free_bytes(ptr, len) };
+        }
+    }
+
+    fn say(&self, kind: u32) {
+        crate::callback::call(Family::Serial, self.handle, kind, 0, std::ptr::null_mut(), 0);
+    }
+
+    fn closed(&self, why: &SerialError) {
+        self.bytes(event::CLOSED, serde_json::json!(why).to_string().as_bytes());
+    }
+}
+
+impl Sink for Notifier {
+    fn data(&self, bytes: &[u8]) {
+        self.bytes(event::DATA, bytes);
+        while unread_of(self.handle) >= MAX_UNREAD && !self.shared.is_closing() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn stalled(&self, stalled: bool) {
+        self.say(if stalled { event::WRITE_STALLED } else { event::WRITE_RESUMED });
+    }
+}
+
+/// Frees bytes handed to Dart.
+///
+/// # Safety
+/// [ptr] and [len] must be one pair the callback gave, freed once.
+pub unsafe fn free_bytes(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        let mut unread = unread();
+        if let Some(h) = unread.buffers.remove(&(ptr as usize)) {
+            if let Some(left) = unread.by_port.get_mut(&h) {
+                *left = left.saturating_sub(len);
+                if *left == 0 {
+                    unread.by_port.remove(&h);
+                }
+            }
+        }
+        drop(unread);
+        // SAFETY: made by Box::into_raw of a boxed slice of this length.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+    }
+}
+
+fn ports() -> &'static Mutex<HashMap<u64, Arc<Shared>>> {
+    static PORTS: OnceLock<Mutex<HashMap<u64, Arc<Shared>>>> = OnceLock::new();
+    PORTS.get_or_init(Default::default)
+}
+
+/// The ports found, as JSON (`{"ports":["COM1","COM2"]}`).
 pub fn list_ports_json() -> String {
-    let ports = platform::list_ports();
-    serde_json::json!({ "ports": ports }).to_string()
+    serde_json::json!({ "ports": platform::list_ports() }).to_string()
 }
 
-/// Opens a serial port from JSON [SerialOpenConfig], returning `{"handle":N}` or `{"error":{...}}`.
-pub fn open_json(config_json: &str) -> String {
-    let cfg: SerialOpenConfig = match serde_json::from_str(config_json) {
-        Ok(c) => c,
-        Err(e) => {
-            return serde_json::json!({
-                "error": SerialError::new("bad_config", format!("Invalid serial config JSON: {e}"))
-            })
-            .to_string();
-        }
-    };
-    match platform::NativeSerialPort::open(&cfg) {
-        Ok(port) => {
-            let id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-            if let Ok(mut map) = registry().lock() {
-                map.insert(id, Arc::new(Mutex::new(port)));
-            }
-            serde_json::json!({ "handle": id }).to_string()
-        }
-        Err(err) => serde_json::json!({ "error": err }).to_string(),
+/// Opens a port on a thread of its own. Returns its handle, or 0 where no thread could start.
+/// Everything later comes through [callback], what is wrong with the settings included; CLOSED last.
+pub fn start(config_json: &str, callback: crate::callback::Callback) -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let config = serde_json::from_str::<SerialOpenConfig>(config_json)
+        .map_err(|e| SerialError::new("bad_config", format!("Invalid serial config: {e}")))
+        .and_then(|c| c.validate().map(|()| c));
+    let Ok(shared) = Shared::new() else { return 0 };
+    let shared = Arc::new(shared);
+    let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+    crate::callback::set(Family::Serial, handle, callback);
+    held(ports()).insert(handle, shared.clone());
+    let started = std::thread::Builder::new().name(format!("zest-serial-{handle}")).spawn(move || {
+        let notifier = Notifier { handle, shared: shared.clone() };
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let port = platform::NativeSerialPort::open(&config?)?;
+            notifier.say(event::OPENED);
+            // The port is closed when this returns, before CLOSED says so.
+            port.run(&shared, &notifier)
+        }))
+        .unwrap_or_else(|_| Err(SerialError::new("io_error", "The serial port's thread failed.")));
+        held(ports()).remove(&handle);
+        notifier.closed(&ended.err().unwrap_or_else(|| SerialError::new("local", "")));
+        release(handle);
+    });
+    if started.is_err() {
+        held(ports()).remove(&handle);
+        release(handle);
+        return 0;
+    }
+    handle
+}
+
+/// Queues [data] for port [h]; false where none of it was taken ([Shared::push]).
+pub fn write(h: u64, data: &[u8]) -> bool {
+    let port = held(ports()).get(&h).cloned();
+    port.is_some_and(|p| p.push(data))
+}
+
+/// Closes port [h]: returns at once, CLOSED comes when the system has it back.
+pub fn close(h: u64) {
+    if let Some(p) = held(ports()).get(&h) {
+        p.close();
     }
 }
 
-/// Reads up to `buf.len()` bytes from [handle]. Returns `>= 0` bytes read, or `-1` on invalid handle/error.
-pub fn read_bytes(handle: u64, buf: &mut [u8]) -> i32 {
-    let port = match registry().lock().ok().and_then(|m| m.get(&handle).cloned()) {
-        Some(p) => p,
-        None => return -1,
-    };
-    let guard = match port.lock() {
-        Ok(g) => g,
-        Err(_) => return -1,
-    };
-    match guard.read(buf) {
-        Ok(n) => n as i32,
-        Err(_) => -1,
-    }
+/// Dart is done with port [h]'s callback: nothing calls it from now on. Returns once no call to
+/// it is under way. Twice is once.
+pub fn release(h: u64) {
+    crate::callback::clear(Family::Serial, h);
 }
 
-/// Writes `data` to [handle]. Returns bytes written (`>= 0`), or `-1` on invalid handle/error.
-pub fn write_bytes(handle: u64, data: &[u8]) -> i32 {
-    let port = match registry().lock().ok().and_then(|m| m.get(&handle).cloned()) {
-        Some(p) => p,
-        None => return -1,
-    };
-    let guard = match port.lock() {
-        Ok(g) => g,
-        Err(_) => return -1,
-    };
-    match guard.write(data) {
-        Ok(n) => n as i32,
-        Err(_) => -1,
-    }
-}
-
-/// Closes [handle] immediately, dropping the underlying OS handle/fd.
-pub fn close_handle(handle: u64) {
-    if let Ok(mut map) = registry().lock() {
-        map.remove(&handle);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_config_normalizes_paths_and_sorts_com_ports_numerically() {
-        let ok = SerialOpenConfig {
-            port_name: "COM12".to_string(),
-            baud_rate: 115200,
-            data_bits: 8,
-            parity: 2,
-            stop_bits: 0,
-            flow_control: 1,
-        };
-        assert!(ok.validate().is_ok());
-        assert_eq!(normalize_windows_port_path("COM12"), r"\\.\COM12");
-        assert_eq!(normalize_windows_port_path(r"\\.\COM3"), r"\\.\COM3");
-
-        let mut ports = vec!["COM10".into(), "COM2".into(), "COM1".into(), "COM11".into()];
-        sort_port_names(&mut ports);
-        assert_eq!(ports, vec!["COM1", "COM2", "COM10", "COM11"]);
-
-        #[cfg(windows)]
-        {
-            let flags_none = platform::build_dcb_flags(0, 0);
-            // fBinary (bit 0) + fDtrControl enable (bit 4) + fRtsControl enable (bit 12), fParity off (bit 1 = 0)
-            assert_eq!(flags_none & 1, 1);
-            assert_eq!((flags_none >> 4) & 3, 1);
-            assert_eq!((flags_none >> 1) & 1, 0);
-
-            let flags_even_rts = platform::build_dcb_flags(2, 1);
-            // fParity on (bit 1 = 1), fOutxCtsFlow (bit 2 = 1), fRtsControl handshake (bits 12..13 = 2)
-            assert_eq!((flags_even_rts >> 1) & 1, 1);
-            assert_eq!((flags_even_rts >> 2) & 1, 1);
-            assert_eq!((flags_even_rts >> 12) & 3, 2);
-
-            assert_eq!(platform::map_win32_error("COM9", 2).kind, "not_found");
-            assert_eq!(platform::map_win32_error("COM9", 5).kind, "busy");
-            assert_eq!(platform::map_win32_error("COM9", 32).kind, "busy");
-        }
-
-        let bad_baud = SerialOpenConfig { baud_rate: 10, ..ok.clone() };
-        assert!(bad_baud.validate().is_err());
-        let bad_bits = SerialOpenConfig { data_bits: 9, ..ok };
-        assert!(bad_bits.validate().is_err());
-
-        // Missing port returns structured not_found/error JSON (never panics).
-        let open_res = open_json(
-            r#"{"port_name":"COM255","baud_rate":9600,"data_bits":8,"parity":0,"stop_bits":0,"flow_control":0}"#,
-        );
-        assert!(open_res.contains("\"error\""), "{open_res}");
-    }
+/// The isolate that made port [h]'s callback is gone: nothing calls it again, and the port is
+/// closed.
+pub fn forget(h: u64) {
+    release(h);
+    close(h);
 }

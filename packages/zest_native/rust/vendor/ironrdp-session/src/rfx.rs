@@ -24,10 +24,28 @@ pub type FrameId = u32;
 /// region of very many separate ones reaches it.
 pub const MAX_CLIPPING_WORK: usize = 1 << 20;
 
+/// ZestSSH: how many times over the picture's tiles the RemoteFX frames of one PDU may name, in all.
+/// Every tile named is decoded, the same one again too, in some 22 bytes; without a ceiling one
+/// fragmented update was hundreds of thousands of them inside one call, which the application
+/// cannot stop.
+const MAX_TILE_COVER: usize = 4;
+
+/// ZestSSH: what [MAX_TILE_COVER] comes to at least, for a small picture.
+const MIN_TILE_BUDGET: usize = 1024;
+
+/// ZestSSH: counts [tiles] more against what the PDU may name; false once it is past it.
+fn tiles_fit(used: &mut usize, tiles: usize, width: u16, height: u16) -> bool {
+    *used = used.saturating_add(tiles);
+    let grid = usize::from(width.div_ceil(TILE_SIZE)) * usize::from(height.div_ceil(TILE_SIZE));
+    *used <= (grid * MAX_TILE_COVER).max(MIN_TILE_BUDGET)
+}
+
 pub struct DecodingContext {
     context: rfx::ContextPdu,
     channels: rfx::ChannelsPdu,
     tile_decoder: TileDecoder,
+    /// ZestSSH: the tiles named in the PDU being read ([MAX_TILE_COVER]).
+    tiles: usize,
 }
 
 impl Default for DecodingContext {
@@ -39,6 +57,7 @@ impl Default for DecodingContext {
             },
             channels: rfx::ChannelsPdu(Vec::new()),
             tile_decoder: TileDecoder::new(),
+            tiles: 0,
         }
     }
 }
@@ -46,6 +65,11 @@ impl Default for DecodingContext {
 impl DecodingContext {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ZestSSH: a new PDU, whose tiles are counted from none.
+    pub(crate) fn begin_pdu(&mut self) {
+        self.tiles = 0;
     }
 
     pub fn decode(
@@ -138,6 +162,11 @@ impl DecodingContext {
         let frame_end: rfx::Block<'_> = decode_cursor(input).map_err(|e| custom_err!("decode frame_end", e))?;
         if !matches!(frame_end, rfx::Block::CodecChannel(rfx::CodecChannel::FrameEnd(_))) {
             return Err(general_err!("unexpected block type"));
+        }
+
+        // ZestSSH: see [MAX_TILE_COVER].
+        if !tiles_fit(&mut self.tiles, tile_set.tiles.len(), image.width(), image.height()) {
+            return Err(general_err!("the server's RemoteFX frames name more tiles than one message gets"));
         }
 
         if region.rectangles.is_empty() {
@@ -281,6 +310,18 @@ mod zestssh_tests {
         (0..count)
             .map(|i| RfxRectangle { x: (i % per_row) as u16 * 4, y: (i / per_row) as u16 * 4, width: 2, height: 2 })
             .collect()
+    }
+
+    #[test]
+    fn the_tiles_of_one_pdu_are_held_to_a_few_pictures() {
+        // 1920 x 1080 is 30 x 17 tiles.
+        let mut used = 0;
+        for _ in 0..4 {
+            assert!(tiles_fit(&mut used, 510, 1920, 1080));
+        }
+        assert!(!tiles_fit(&mut used, 1, 1920, 1080));
+        assert!(!tiles_fit(&mut 0, 65_535, 1920, 1080));
+        assert!(tiles_fit(&mut 0, MIN_TILE_BUDGET, 64, 64));
     }
 
     #[test]

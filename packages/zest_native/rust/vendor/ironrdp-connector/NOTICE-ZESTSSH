@@ -21,6 +21,9 @@ What changed against 0.12.0, and nothing else:
   - src/connection_activation.rs: GeneralExtraFlags::LONG_CREDENTIALS_SUPPORTED is set in the
     client Confirm Active General capability set. Without it, Windows Server 2012 logs on to a
     black screen. Upstream IronRDP's fix, be86727bce.
+  - src/credssp.rs: what the server sends as a CredSSP message is refused at its first bytes where
+    it is no TSRequest (another tag, or a length longer than 64 KiB or without an end). It was read
+    on without a limit.
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - Long dashes in src/lib.rs are plain hyphens: this repository keeps none. No code changed by it.

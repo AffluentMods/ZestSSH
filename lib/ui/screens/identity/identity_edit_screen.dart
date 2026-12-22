@@ -19,9 +19,7 @@ import 'package:zestssh/features/orchards/certs/crate_authorities.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show OrchardSpace;
 import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
-import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind;
-import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart';
 import 'package:zestssh/features/orchards/widgets/hidden_secret_note.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -33,13 +31,16 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/features/keys/delete_key.dart';
 import 'package:zestssh/features/keys/key_export_save.dart';
+import 'package:zestssh/features/keys/key_passphrase.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
 import 'package:zestssh/ui/widgets/fido_make_key_dialog.dart';
 import 'package:zestssh/ui/widgets/file_saved_dialog.dart';
 import 'package:zestssh/services/connection_share_service.dart';
 import 'package:zestssh/services/fido/fido_signer.dart';
 import 'package:zestssh/services/fido/fido_words.dart';
+import 'package:zestssh/services/identity_secret_store.dart' show IdentitySecret;
 import 'package:zestssh/services/key_import_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -845,7 +846,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
     );
     final saveLabel = isEditing ? l10n.save : l10n.identitySaveIdentity;
     final save = FilledButton.icon(
-      onPressed: _isLoading ? null : _save,
+      onPressed: (_isLoading || _secretsHidden) ? null : _save,
       icon: _isLoading
           ? const SizedBox(
               width: 16,
@@ -1036,6 +1037,15 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
     return publicKeyLineOf(pem, passphrase: _keyPassphrase, comment: _labelController.text.trim());
   }
 
+  /// [_publicLine], or for a sealed key as it was opened, its line made with
+  /// the passphrase kept with it (this screen never holds that one).
+  Future<String?> _publicLineOrKept() async {
+    final line = _publicLine();
+    final opened = _opened;
+    if (line != null || opened == null || opened.publicKeyFingerprint != _publicKeyFingerprint) return line;
+    return ref.read(identityCrudProvider).publicLineOf(opened);
+  }
+
   Future<void> _copyKeyToClipboard({required bool isPublic}) async {
     final l10n = AppLocalizations.of(context)!;
     if (isPublic) {
@@ -1043,15 +1053,14 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
       if (!await confirmRevealWhileRecording(context, ref)) return;
       if (!mounted) return;
       // Its public line: kept, or made from the private key (with its
-      // passphrase where it is sealed; a sealed key gave its fingerprint).
-      final publicLine = _publicLine();
+      // passphrase where it is sealed). None where that passphrase is not
+      // kept: said, as a fingerprint in its place signs in nowhere.
+      final publicLine = await _publicLineOrKept();
       if (publicLine != null) {
         await Clipboard.setData(ClipboardData(text: publicLine));
         if (mounted) showTopSnackBar(context, l10n.identityPublicKeyCopied, isSuccess: true);
-      } else if (_privateKeyPem != null) {
-        // Fallback: copy the fingerprint
-        await Clipboard.setData(ClipboardData(text: _publicKeyFingerprint ?? ''));
-        if (mounted) showTopSnackBar(context, l10n.identityFingerprintCopied, isSuccess: true);
+      } else if (mounted) {
+        showTopSnackBar(context, l10n.zestKeysNoPublicKey, isError: true);
       }
     } else {
       // The private key goes to the clipboard: reveal gate (spec 5).
@@ -1142,6 +1151,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
         // signs in (its kind and secrets) is written as the form holds it.
         final now = await ref.read(identitiesDaoProvider).getById(widget.identityId!);
         final keep = keptSince<Identity>(_opened, now, (i) => i.updatedAt);
+        final nextColorValue = keep(_colorValue, (i) => i.colorValue);
         await crud.update(
           id: widget.identityId!,
           label: keep(_labelController.text.trim(), (i) => i.label),
@@ -1158,7 +1168,8 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
           keyPassphrase:
               _authMethod == AuthMethod.publicKey ? _keyPassphrase : null,
           colorIndex: keep(_colorIndex, (i) => i.colorIndex),
-          colorValue: keep(_colorValue, (i) => i.colorValue),
+          colorValue: nextColorValue,
+          clearColorValue: nextColorValue == null,
           allowUnattended: keep(_allowUnattended, (i) => i.allowUnattended),
           passwordRef: _authMethod == AuthMethod.passwordManager ? _passwordRef : null,
           clearPasswordRef: _authMethod != AuthMethod.passwordManager,
@@ -1167,6 +1178,19 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
         // password stays in a password manager.
         if (_authMethod == AuthMethod.teamCertificate || _authMethod == AuthMethod.passwordManager) {
           await crud.clearSecrets(widget.identityId!);
+        }
+        if (_authMethod == AuthMethod.publicKey && _privateKeyPem != null) {
+          // A key with no passphrase in a sealed one's place: the passphrase
+          // kept for that one goes. An open key with one beside it does not
+          // open, and every sign-in with it failed.
+          if (_keyPassphrase == null &&
+              pemIsSealed(_privateKeyPem) == false &&
+              await crud.getKeyPassphrase(widget.identityId!) != null) {
+            await ref.read(identitySecretsProvider).write(widget.identityId!, IdentitySecret.passphrase, null);
+          }
+          // Whether it has one, for its details to show without reading it.
+          await ref.read(keyPassphraseFlagsProvider).rememberOf(widget.identityId!, _privateKeyPem);
+          if (mounted) ref.invalidate(keyPassphraseStatesProvider);
         }
       } else {
         // Where "Save in" says (3.4): here, as before, or any other place.
@@ -1264,7 +1288,12 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
       final publicName = '${label}_id_rsa.pub';
       // Its public key beside it, where it can be made from the private one
       // (the line named every key wrongly: ssh-ssh-ed25519, ssh-rsa-sha2-256).
-      final publicLine = publicKeyLineOf(pem, comment: label);
+      // A sealed one is opened with the passphrase kept with it; where none
+      // is, the line saved with the key.
+      final saved = await ref.read(identitiesDaoProvider).getById(widget.identityId!);
+      final publicLine =
+          publicKeyLineOf(pem, passphrase: await crud.getKeyPassphrase(widget.identityId!), comment: label) ??
+              (saved == null ? null : await crud.publicLineOf(saved));
       // A computer saves them where the person says (the share sheet
       // is a phone's; on Linux it throws for files).
       if (isDesktopPlatform) {
@@ -1321,19 +1350,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
     final l10n = AppLocalizations.of(context)!;
     final identity = await ref.read(identitiesDaoProvider).getById(widget.identityId!);
     if (!mounted) return;
-    final authority = identity == null ? null : authorityOfKey(ref, identity);
-    if (authority != null) {
-      final crate =
-          ref.read(activeOrchardProvider).valueOrNull?.crates.where((c) => c.id == authority.crateId).firstOrNull;
-      final sure = await ZestConfirmDialog.show(
-        context,
-        tone: ZestDialogTone.destructive,
-        title: l10n.certAuthorityKeyDeleteTitle,
-        body: l10n.certAuthorityKeyDeleteBody(crate == null ? l10n.crateUnnamed : crateDisplayName(crate, l10n)),
-        confirmLabel: l10n.certAuthorityKeyDeleteConfirm,
-      );
-      if (sure != true || !mounted) return;
-    }
+    if (identity != null && (!await confirmAuthorityKeyDelete(context, ref, identity) || !mounted)) return;
     final confirmed = await ZestConfirmDialog.show(
       context,
       tone: ZestDialogTone.destructive,
@@ -1343,8 +1360,7 @@ class _IdentityEditScreenState extends ConsumerState<IdentityEditScreen> {
     );
 
     if (confirmed == true && mounted) {
-      await ref.read(identityCrudProvider).delete(widget.identityId!);
-      if (mounted) _close();
+      if (await deleteOneKey(context, ref, widget.identityId!) && mounted) _close();
     }
   }
 }

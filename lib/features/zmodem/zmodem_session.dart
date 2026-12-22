@@ -229,6 +229,9 @@ class ZmodemSession {
   var _txIndex = 0;
   var _txGen = 0;
   var _acked = 0;
+
+  /// How far into the file has been sent: the host acknowledges no more.
+  var _sentTo = 0;
   var _rxFlags = 0;
   var _rxBuffer = 0;
   var _zfileTries = 0;
@@ -704,7 +707,9 @@ class ZmodemSession {
         }
       case Zm.zack:
         if (_tx == _Tx.sending) {
-          _acked = math.max(_acked, h.position);
+          // One for more than was sent is not one: taken, it would end the
+          // waiting, and the rest of the file would be read into memory.
+          if (h.position <= _sentTo) _acked = math.max(_acked, h.position);
           final w = _ackWaiter;
           _ackWaiter = null;
           w?.complete();
@@ -804,6 +809,7 @@ class ZmodemSession {
     _tx = _Tx.sending;
     var offset = from;
     _acked = from;
+    _sentTo = from;
     var askedAt = from;
     final framed = _rxBuffer > 0 || (_rxFlags & Zm.canfdx) == 0;
     final frameLength = _rxBuffer > 0 ? math.max(_rxBuffer, 1024) : 32 * 1024;
@@ -826,6 +832,7 @@ class ZmodemSession {
           final piece = Uint8List.sublistView(chunk, k, k + n);
           k += n;
           offset += n;
+          _sentTo = offset;
           final last = offset >= source.length;
           int end;
           if (last) {

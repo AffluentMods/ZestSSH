@@ -153,6 +153,56 @@ struct Shared {
     fatal_error: Option<ScriptError>,
 }
 
+/// How much of a wait nobody times goes by before the thread that watches the time limit looks again.
+const PAUSED_LOOK: Duration = Duration::from_millis(50);
+
+/// The run's time limit, which stands still while a call only a person ends waits for its answer
+/// ([OpenRequest::untimed_calls]).
+struct RunClock {
+    started: Instant,
+    /// When the run is out of time, in ms from [started]; u64::MAX while the limit stands still.
+    limit_ms: AtomicU64,
+}
+
+impl RunClock {
+    fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64
+    }
+
+    fn is_up(&self) -> bool {
+        self.elapsed_ms() >= self.limit_ms.load(Ordering::Relaxed)
+    }
+
+    /// How long is left; a day where the limit stands still.
+    fn left(&self) -> Duration {
+        let limit = self.limit_ms.load(Ordering::Relaxed);
+        if limit == u64::MAX {
+            return Duration::from_secs(24 * 60 * 60);
+        }
+        (self.started + Duration::from_millis(limit)).saturating_duration_since(Instant::now())
+    }
+
+    /// The limit stands still from here until what this gives back is dropped.
+    fn pause(clock: &Arc<RunClock>) -> PausedClock {
+        let limit = clock.limit_ms.swap(u64::MAX, Ordering::Relaxed);
+        PausedClock { clock: clock.clone(), limit, since: Instant::now() }
+    }
+}
+
+struct PausedClock {
+    clock: Arc<RunClock>,
+    limit: u64,
+    since: Instant,
+}
+
+impl Drop for PausedClock {
+    fn drop(&mut self) {
+        let waited = self.since.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        // Never past u64::MAX - 1, which would read as standing still.
+        self.clock.limit_ms.store(self.limit.saturating_add(waited).min(u64::MAX - 1), Ordering::Relaxed);
+    }
+}
+
 /// Scoped pointers to the active run's host and control channel on this script thread so
 /// `__zestCallSync` can block for an answer without changing [run]'s signature. Always cleared
 /// by [SyncScopeGuard] before [run_inner] returns or unwinds.
@@ -161,7 +211,8 @@ struct SyncBridgeState {
     commands: *const Receiver<Command>,
     stop: *const AtomicBool,
     time_up: *const AtomicBool,
-    deadline: Instant,
+    clock: Arc<RunClock>,
+    halted: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -176,7 +227,8 @@ impl SyncScopeGuard {
         commands: &Receiver<Command>,
         stop: &Arc<AtomicBool>,
         time_up: &Arc<AtomicBool>,
-        deadline: Instant,
+        clock: &Arc<RunClock>,
+        halted: &Arc<AtomicBool>,
     ) -> Self {
         // SAFETY: The raw pointers are erased only for the lifetime of this guard, which is
         // dropped before `run_inner` returns (including on unwind) and never leaves this thread.
@@ -187,7 +239,8 @@ impl SyncScopeGuard {
                 commands: commands as *const Receiver<Command>,
                 stop: Arc::as_ptr(stop),
                 time_up: Arc::as_ptr(time_up),
-                deadline,
+                clock: clock.clone(),
+                halted: halted.clone(),
             });
         });
         SyncScopeGuard
@@ -276,7 +329,7 @@ fn run_inner(
         ));
     }
     let timeout = Duration::from_millis(request.timeout_ms.clamp(1, super::MAX_TIMEOUT_MS));
-    let deadline = started + timeout;
+    let clock = Arc::new(RunClock { started, limit_ms: AtomicU64::new(timeout.as_millis() as u64) });
 
     // TypeScript: its types blanked out, every other byte where it was (typescript.rs). One that
     // cannot be is a syntax error at its place, as a script that does not parse is.
@@ -315,10 +368,19 @@ fn run_inner(
     let (run_over, until_over) = std::sync::mpsc::channel::<()>();
     {
         let time_up = time_up.clone();
+        let clock = clock.clone();
         // (Where no thread can be started, the handler's own look at the clock still ends the run.)
         let _ = std::thread::Builder::new().name("zest-script-limit".into()).stack_size(64 << 10).spawn(move || {
-            if until_over.recv_timeout(timeout) == Err(RecvTimeoutError::Timeout) {
-                time_up.store(true, Ordering::Relaxed);
+            loop {
+                let paused = clock.limit_ms.load(Ordering::Relaxed) == u64::MAX;
+                let wait = if paused { PAUSED_LOOK } else { clock.left() };
+                if until_over.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+                if clock.is_up() {
+                    time_up.store(true, Ordering::Relaxed);
+                    return;
+                }
             }
         });
     }
@@ -335,14 +397,20 @@ fn run_inner(
     // ms from [started]; none (u64::MAX) the rest of the time.
     let budget = Arc::new(AtomicU64::new(u64::MAX));
     let interrupt_budget = budget.clone();
+    let interrupt_clock = clock.clone();
+    // The script ended itself (crt.Quit) or lost its session, in whatever part of it that came
+    // (an async function's, a promise job's): nothing more of it runs.
+    let halted = Arc::new(AtomicBool::new(false));
+    let interrupt_halted = halted.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || {
         interrupt_stop.load(Ordering::Relaxed)
-            || Instant::now() >= deadline
+            || interrupt_halted.load(Ordering::Relaxed)
+            || interrupt_clock.is_up()
             || started.elapsed().as_millis() as u64 >= interrupt_budget.load(Ordering::Relaxed)
     })));
     // Whether the run is over by Stop or by its time: what the script asked for meanwhile is never
     // handed to the app.
-    let over = || stop.load(Ordering::Relaxed) || Instant::now() >= deadline;
+    let over = || stop.load(Ordering::Relaxed) || halted.load(Ordering::Relaxed) || clock.is_up();
     let context = match Context::full(&runtime) {
         Ok(c) => c,
         Err(e) => return internal(&format!("context: {e}")),
@@ -378,7 +446,7 @@ fn run_inner(
             (Status::Error, Some(fatal))
         } else if stop.load(Ordering::Relaxed) {
             (Status::Stopped, Some(ScriptError { name: "Stopped".into(), message: "The script was stopped.".into(), ..error }))
-        } else if Instant::now() >= deadline {
+        } else if clock.is_up() {
             (
                 Status::Timeout,
                 Some(ScriptError {
@@ -394,9 +462,9 @@ fn run_inner(
 
     // The lock, the bridge, the console and the API layer, then the script.
     let started_script: Result<Persistent<Promise<'static>>, ScriptError> = {
-        let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, deadline);
+        let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, &clock, &halted);
         context.with(|ctx| {
-            install(&ctx, &shared, &request.prelude)?;
+            install(&ctx, &shared, &request.prelude, &request.untimed_calls)?;
             let mut options = EvalOptions::default();
             options.global = true;
             options.strict = !source.starts_with("/* __zest_non_strict__ */");
@@ -426,7 +494,7 @@ fn run_inner(
         // past Stop and the time limit (a security review).
         let mut jobs = 0;
         {
-            let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, deadline);
+            let _sync_guard = SyncScopeGuard::enter(host, commands, stop, &time_up, &clock, &halted);
             while jobs < JOBS_PER_TURN && !over() {
                 match runtime.execute_pending_job() {
                     Ok(true) => jobs += 1,
@@ -507,7 +575,7 @@ fn run_inner(
             None => {}
         }
 
-        if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
+        if over() {
             drop(promise);
             let (status, error) = classify(ScriptError {
                 name: String::new(),
@@ -546,7 +614,7 @@ fn run_inner(
         let wait = if runtime.is_job_pending() {
             Duration::ZERO
         } else {
-            deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(10))
+            clock.left().min(Duration::from_millis(10))
         };
         match commands.recv_timeout(wait) {
             Ok(Command::Answer { id, ok, json }) => {
@@ -597,7 +665,12 @@ pub(crate) fn json_string_len(text: &str) -> usize {
 }
 
 /// The native functions (never on the global object), the console and the API layer.
-fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> Result<(), ScriptError> {
+fn install<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Rc<RefCell<Shared>>,
+    prelude: &str,
+    untimed_calls: &[String],
+) -> Result<(), ScriptError> {
     // Before anything else runs (the app's layer, then the script).
     let lock: Function = ctx.eval(LOCK).map_err(|e| caught(ctx, e, shared))?;
     let stack_getter: Function = lock.call(()).map_err(|e| caught(ctx, e, shared))?;
@@ -639,6 +712,7 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
         Ok(promise)
     });
     let sync_shared = shared.clone();
+    let untimed_calls = untimed_calls.to_vec();
     let call_sync = Func::from(move |ctx: Ctx<'js>, name: String, argument: String| -> rquickjs::Result<Value<'js>> {
         if name.len() > MAX_CALL_NAME {
             return Err(Exception::throw_range(&ctx, &format!("A call's name may be {MAX_CALL_NAME} bytes at most.")));
@@ -650,9 +724,9 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
                 &format!("A call's argument may be {MAX_CALL_ARGUMENT} bytes at most, as the app gets it."),
             ));
         }
-        let (host_ptr, commands_ptr, stop_ptr, time_up_ptr, deadline) = SYNC_BRIDGE.with(|cell| {
+        let (host_ptr, commands_ptr, stop_ptr, time_up_ptr, clock, halted) = SYNC_BRIDGE.with(|cell| {
             let b = cell.borrow();
-            b.as_ref().map(|s| (s.host, s.commands, s.stop, s.time_up, s.deadline))
+            b.as_ref().map(|s| (s.host, s.commands, s.stop, s.time_up, s.clock.clone(), s.halted.clone()))
         }).ok_or_else(|| Exception::throw_internal(&ctx, "Sync call is not available outside an active run."))?;
 
         // SAFETY: SyncScopeGuard guarantees all pointers remain valid for the entire duration of
@@ -662,7 +736,10 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
         if stop.load(Ordering::Relaxed) {
             return Err(throw_uncatchable(&ctx, "The script was stopped."));
         }
-        if Instant::now() >= deadline {
+        if halted.load(Ordering::Relaxed) {
+            return Err(throw_uncatchable(&ctx, "The script has ended."));
+        }
+        if clock.is_up() {
             time_up.store(true, Ordering::Relaxed);
             return Err(throw_uncatchable(&ctx, "The script ran past its time limit."));
         }
@@ -687,6 +764,8 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
 
         // Flush any buffered output and earlier async calls before issuing the blocking call.
         flush(host, &sync_shared, false);
+        // A dialog waits for a person: the run's time limit stands still meanwhile.
+        let _paused = untimed_calls.contains(&name).then(|| RunClock::pause(&clock));
         host.call(id, &name, &argument);
 
         loop {
@@ -694,13 +773,12 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
                 sync_shared.borrow_mut().sync_unanswered.push(id);
                 return Err(throw_uncatchable(&ctx, "The script was stopped."));
             }
-            let now = Instant::now();
-            if now >= deadline {
+            if clock.is_up() {
                 time_up.store(true, Ordering::Relaxed);
                 sync_shared.borrow_mut().sync_unanswered.push(id);
                 return Err(throw_uncatchable(&ctx, "The script ran past its time limit."));
             }
-            let wait = deadline.saturating_duration_since(now).min(Duration::from_millis(20));
+            let wait = clock.left().min(Duration::from_millis(20));
             match commands.recv_timeout(wait) {
                 Ok(Command::Answer { id: reply_id, ok, json }) => {
                     if reply_id == id {
@@ -712,6 +790,8 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
                             let msg = parsed.get("message").and_then(|v| v.as_str()).unwrap_or("");
                             if code == "__zest_clean_quit" {
                                 sync_shared.borrow_mut().clean_quit = true;
+                                halted.store(true, Ordering::Relaxed);
+                                time_up.store(true, Ordering::Relaxed);
                                 return Err(throw_uncatchable(&ctx, if msg.is_empty() { "Script exited cleanly." } else { msg }));
                             }
                             if code == "__zest_session_lost" {
@@ -722,6 +802,8 @@ fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, prelude: &str) -> 
                                     column: None,
                                     stack: None,
                                 });
+                                halted.store(true, Ordering::Relaxed);
+                                time_up.store(true, Ordering::Relaxed);
                                 return Err(throw_uncatchable(&ctx, if msg.is_empty() { "The session disconnected." } else { msg }));
                             }
                         }

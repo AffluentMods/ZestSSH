@@ -30,29 +30,23 @@ negotiates, where your data goes and what it never sends are all here, and the
 [security whitepaper](https://zestssh.com/whitepaper/whitepaper.pdf) ties each claim it makes to the code that
 does it.
 
-## What is new in 5.4
+## What is new in 6.1
 
-- **Several sign-ins on a host.** The host form has one card per sign-in, each with a user and a key or a saved
-  password. The same key can be on a host more than once, so one key signs in to `db-primary` as `deploy` and as
-  `postgres` without being imported twice.
-- **Hosts on chosen networks only.** A host can be set to Only chosen networks: on every other network, and where
-  ZestSSH cannot read which network the device is on, nothing is dialled, not a session, a test, a monitor, a script
-  or a jump through that host. A network can also need all of its rules at once.
-- **Several networks at once.** Every network whose rules match is in use, in the order of your list, and each host
-  goes by the first one that has a rule for it: at home with Tailscale up, the homelab goes direct and the remote
-  servers go over Tailscale. Two switches cover a VPN that takes all your traffic and an overlay that keeps working
-  through it.
-- **What the AI may do, in words.** ZestSSH AI is set to Ask before everything, Read on its own and ask before
-  changes, or Only read, never change. A command it proposes can be run, pasted into the terminal without Enter for
-  you to read and run yourself, or turned down.
-- **Keys that stay on the device** (since 5.3). An SSH key made inside the Secure Enclave of an iPhone, iPad or Mac,
-  or an Android phone's secure hardware, cannot be copied or exported, and the device asks for you each time it
-  signs in.
-- **Free for more** (since 5.2). Sessions are unlimited on every plan, and ZestSSH AI is free with one AI set up:
-  Anthropic, OpenAI, a local model or another compatible service, with your own key.
-- **And since 5.0:** a new tab page on a computer that searches hosts, tabs and workspaces, Ansible inventories in and
-  out, keys in PKCS#8 form, crash reports that stay on your device unless you send them, and a window that opens
-  where you left it.
+- **Plugins.** Install signed plugins from the Marketplace or from a file, on a computer, a phone or a tablet. Each
+  one runs in its own sandbox, reaches no host until you choose which, and starts with its risky permissions off.
+  Four of our own only read: Server Health, Certificate Expiry, Containers and SSH Access Auditor. Their source is in
+  [tool/plugins/official](tool/plugins/official).
+- **Moving from SecureCRT.** Its exported settings or a session file come in with folders, proxies and serial
+  sessions, after a review of what was found. Saved passwords are never read. Its `crt` scripts run in Python 3,
+  JavaScript or JScript, and a converter takes VBScript, refusing what it cannot convert for certain.
+- **Local serial console** on Windows, macOS and Linux: a COM or /dev/tty port, saved as a host that stays on that
+  computer.
+- **Wake through a host.** Wake a sleeping machine from outside its network, through an SSH host there that is always
+  on.
+- **Safer device approval and team joining.** A new device takes your sync key only after you confirm the same three
+  words on both devices, and a team joined by a code must hold a change signed by the person who made the code.
+- **And since 5.3:** SSH keys that stay in the device's secure hardware, several sign-ins on a host, hosts on chosen
+  networks only, and several networks in use at once.
 
 ## A look
 
@@ -65,7 +59,7 @@ The hosts, addresses and desktops in these pictures are made-up demo data.
 <table>
   <tr>
     <td align="center" width="50%"><img src="docs/images/ai.webp" alt="ZestSSH AI asking before it runs a command: Run on web-01, Paste, don't run, or Not now"><br><b>AI that asks first</b></td>
-    <td align="center" width="50%"><img src="docs/images/scripts.webp" alt="A script and what it will do, before it runs"><br><b>Scripts</b></td>
+    <td align="center" width="50%"><img src="docs/images/plugins.webp" alt="The Plugins page: Server Health with its result for three servers, the hosts it may reach and what it may do"><br><b>Plugins</b></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/remote-screen.webp" alt="A remote screen opened through ZestSSH Host in a ZestSSH tab"><br><b>Remote desktops</b></td>

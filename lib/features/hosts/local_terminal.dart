@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/orchards/spaces.dart' show TreeSpace;
+import 'package:zestssh/features/serial/serial_texts.dart' show kLocalTerminalPrefix;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/services/local_shell_service.dart';
@@ -21,7 +22,7 @@ bool? debugLocalTerminalOnThisDevice;
 Connection localTerminalConnection(AppLocalizations l10n) {
   final now = DateTime.now();
   return Connection(
-    id: 'local_${now.microsecondsSinceEpoch}',
+    id: '$kLocalTerminalPrefix${now.microsecondsSinceEpoch}',
     label: l10n.homeLocalShellLabel,
     host: 'localhost',
     port: 0,

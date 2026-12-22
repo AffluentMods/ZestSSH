@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -235,5 +237,63 @@ void main() {
     // runs on a later turn.
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('category metadata update while dropdown is open does not throw markNeedsBuild during build',
+      (tester) async {
+    final metaController = StreamController<List<SnippetCategory>>.broadcast();
+    addTearDown(metaController.close);
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        redactionFleetRegistrar.overrideWith((ref) {}),
+        snippetsProvider.overrideWith((ref) => Stream.value(const <Snippet>[])),
+        snippetCategoryMetaProvider.overrideWith((ref) => metaController.stream),
+        connectionsWithDetailsProvider.overrideWith((ref) => Stream.value(const <ConnectionWithDetails>[])),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            width: 960,
+            height: 760,
+            child: SnippetDetailEditor(
+              snippet: null,
+              existingCategories: const ['Ops'],
+              resetToken: 0,
+              onRequestNew: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Focus the Category field to open its overlay dropdown.
+    final categoryHint = l10n.snippetsExampleHint(l10n.snippetsCategoryHint);
+    await tester.tap(fieldWithHint(categoryHint));
+    await tester.pump();
+
+    // Emit updated category metadata while the overlay is open so
+    // _CategoryComboboxField rebuilds with _overlay != null.
+    metaController.add([
+      SnippetCategory(
+        name: 'Ops',
+        colorIndex: 1,
+        sortOrder: 0,
+        hidden: false,
+        updatedAt: DateTime(2026, 10, 19),
+      ),
+    ]);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 }

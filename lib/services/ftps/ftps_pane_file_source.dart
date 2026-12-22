@@ -13,7 +13,7 @@
 import 'dart:convert' show utf8;
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show Random;
+import 'dart:math' show Random, min;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -477,7 +477,9 @@ class FtpsPaneFileSource extends PaneFileSource {
             remotePath,
             part.path,
             offset: resume.startOffset,
-            maxBytes: maxBytes,
+            // No more than the size it has: a server that goes on sending
+            // would fill the disk.
+            maxBytes: total > 0 ? min(maxBytes ?? total, total) : maxBytes,
             onProgress: onProgress == null && space == null
                 ? null
                 : (done) {
@@ -503,6 +505,11 @@ class FtpsPaneFileSource extends PaneFileSource {
         // size the server does not report (such a download starts over):
         // nothing goes on from it.
         if (e.kind == FtpsErrorKind.tooLarge || !claimed.kept || total <= 0) await claimed.remove();
+        // More came than the size the server gave: not the file it named, or
+        // one that grew meanwhile.
+        if (e.kind == FtpsErrorKind.tooLarge && total > 0 && (maxBytes == null || total <= maxBytes)) {
+          verifyTransferSize(path: remotePath, expected: total, actual: total + 1);
+        }
         rethrow;
       }
       verifyTransferSize(path: remotePath, expected: total, actual: await part.length());

@@ -50,6 +50,7 @@ import 'package:zestssh/database/tables/scheduled_tasks.dart';
 import 'package:zestssh/database/tables/snippet_categories.dart';
 import 'package:zestssh/database/tables/scripts.dart';
 import 'package:zestssh/database/tables/activity_log.dart';
+import 'package:zestssh/features/serial/serial_config.dart' show SerialPortConfig;
 import 'package:zestssh/database/daos/activity_log_dao.dart';
 import 'package:zestssh/database/tables/snippets.dart';
 import 'package:zestssh/database/tables/sftp_sync_manifest.dart';
@@ -66,6 +67,7 @@ import 'package:zestssh/services/migration_backup_service.dart';
 import 'package:zestssh/services/profiles/active_profile.dart';
 import 'package:zestssh/services/profiles/keychain.dart';
 import 'package:zestssh/services/secret_seal.dart';
+import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/type_name.dart';
 
 part 'database.g.dart';
@@ -344,6 +346,8 @@ class AppDatabase extends _$AppDatabase {
         await customStatement(
           'UPDATE orchard_sync_control SET applying = 0 WHERE id = 1',
         );
+      } else {
+        await _keepSerialSettingsApart();
       }
       // The version it opened at, its migrations passed: the next start makes
       // no copy of it unless it is to be upgraded, and the copies kept are cut
@@ -1020,6 +1024,40 @@ class AppDatabase extends _$AppDatabase {
   /// (the step that made the table made no index: see beforeOpen).
   static const _hostAccountsIdentityIndexSql =
       'CREATE INDEX IF NOT EXISTS idx_host_accounts_identity ON host_accounts (identity_id)';
+
+  /// The serial ports 6.0.0 saved hold their line's settings in their note
+  /// (an import) or as variables: put where they belong now, and out of the
+  /// note a person reads. What is converted is passed over from then on. A
+  /// row that cannot be read stays as it is, which SerialPortConfig.ofHost
+  /// opens too: it never keeps the database from opening.
+  Future<void> _keepSerialSettingsApart() async {
+    try {
+      final rows = await customSelect(
+        "SELECT id, host, port, env_vars, note FROM connections WHERE protocol = 'local_serial' AND local_program IS NULL",
+      ).get();
+      for (final row in rows) {
+        final host = row.read<String>('host');
+        final note = row.readNullable<String>('note');
+        final config = SerialPortConfig.ofHost(
+          host: host,
+          port: row.read<int>('port'),
+          envVars: row.readNullable<String>('env_vars'),
+          note: note,
+        );
+        await customStatement(
+          "UPDATE connections SET port = ?, local_program = ?, env_vars = '', note = ? WHERE id = ?",
+          [
+            config.baudRate,
+            SerialPortConfig.sanitizeFor(config.encode(), host: host, port: config.baudRate),
+            SerialPortConfig.noteWithoutConfig(note),
+            row.read<String>('id'),
+          ],
+        );
+      }
+    } catch (e) {
+      debugPrint('Serial hosts were not converted (${errorKind(e)})');
+    }
+  }
 
   /// Creates [table] unless the database already has it.
   Future<void> _createTableIfAbsent(Migrator m, TableInfo table) async {

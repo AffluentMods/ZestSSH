@@ -146,6 +146,9 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
   PhoneSetting(_P.terminal, (l) => l.settingsDefaultSnippetCategory),
   PhoneSetting(_P.terminal, (l) => l.transcriptsTitle, (l) => l.transcriptsSettingsDesc),
   PhoneSetting(_P.terminal, (l) => l.settingsKeepaliveInterval),
+  PhoneSetting(_P.terminal, (l) => l.settingsInlineAutoReconnect, (l) => l.settingsInlineAutoReconnectDesc),
+  PhoneSetting(_P.terminal, (l) => l.settingsInlineConnectionTimeout),
+  PhoneSetting(_P.terminal, (l) => l.settingsInlineDefaultSshPort),
   PhoneSetting(_P.terminal, (l) => l.settingsInlineDefaultUsername),
   PhoneSetting(_P.terminal, (l) => l.settingsSessionLogEnabled, (l) => l.settingsSessionLogEnabledDesc),
   PhoneSetting(_P.terminal, (l) => l.settingsSessionLogTimestamps, (l) => l.settingsSessionLogTimestampsDesc),
@@ -186,6 +189,8 @@ final List<PhoneSetting> kPhoneSettingsIndex = [
   PhoneSetting(_P.notifications, (l) => l.notificationsResourceAlerts, (l) => l.notificationsResourceAlertsDesc),
   PhoneSetting(_P.notifications, (l) => l.settingsServerHealthChecks, (l) => l.settingsServerHealthChecksDesc),
   PhoneSetting(_P.notifications, (l) => l.settingsConnectionLost, (l) => l.settingsConnectionLostDesc),
+  PhoneSetting(_P.notifications, (l) => l.notifPrefsTransferComplete, (l) => l.notifPrefsTransferCompleteDesc),
+  PhoneSetting(_P.notifications, (l) => l.notifPrefsTransferFailed, (l) => l.notifPrefsTransferFailedDesc),
   PhoneSetting(_P.notifications, (l) => l.notifPrefsSecurityAlerts, (l) => l.notifPrefsSecurityAlertsDesc),
 
   PhoneSetting(_P.sftp, (l) => l.settingsPageFiles, (l) => l.settingsMobSftpRowDesc),

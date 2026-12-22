@@ -129,6 +129,12 @@ class ScriptRunner {
     Timer? backstop;
     Timer? limit;
     Timer? overtime;
+    // The time limit stands still while a dialog of the script waits for its person (kCrtDialogCalls), here
+    // as in the engine: how long it stood in all, and since when it stands now.
+    var stood = Duration.zero;
+    Duration? standsSince;
+    Duration counted() => (standsSince ?? clock.elapsed) - stood;
+    bool outOfTime() => standsSince == null && counted() >= timeout;
 
     Future<void> endHost() async {
       if (hostEnded) return;
@@ -144,60 +150,6 @@ class ScriptRunner {
       if (stopping) return;
       stopping = true;
       host.stop();
-    }
-
-    Future<void> answer(int id, Object? data) async {
-      String? json;
-      var ok = true;
-      ScriptCallNote? note;
-      final took = Stopwatch()..start();
-      try {
-        final call = jsonDecode(utf8.decode(data as Uint8List)) as Map<String, Object?>;
-        final name = call['name'] as String;
-        final known = kScriptApiByName[name] ?? extraCallsRef?[name];
-        // The layer's own calls (a regular expression's wait) are the script's waitFor in the record; one
-        // that sends (a zest.secret's typing) is in it as itself.
-        if (known == null || known.forScripts || known.sendsToServer) note = record?.begin(name);
-        if (stopping || clock.elapsed >= timeout) {
-          throw const ScriptCallError('stopped', 'The run is being stopped: nothing more is done for it.');
-        }
-        if (known == null) throw ScriptCallError('unknown_call', 'There is no call "$name".');
-        // A call of a later version than the script's: refused, saying which (5.0, step 5.6).
-        final since = _sinceOf(known);
-        if (since > (version ?? 1)) {
-          throw ScriptCallError('newer_api', '${known.signature} came in version $since of the scripting API; this '
-              'script is written for version ${version ?? 1}: put "// zest-api: $since" at its top.');
-        }
-        final why = blocked?.call();
-        if (why != null) throw ScriptCallError('blocked', why);
-        final argument = call['argument'] as String? ?? '{}';
-        final decoded = argument.trim().isEmpty ? <String, Object?>{} : jsonDecode(argument);
-        if (decoded is! Map<String, Object?>) {
-          throw ScriptCallError('bad_argument', '${known.signature}: its arguments must be an object.');
-        }
-        final value = await host.call(known, checkScriptArguments(known, decoded), note);
-        if (stopping || clock.elapsed >= timeout) {
-          throw const ScriptCallError('stopped', 'The run is being stopped: nothing more is done for it.');
-        }
-        json = jsonEncode(value);
-      } on ScriptCallError catch (e) {
-        ok = false;
-        json = jsonEncode(e.toJson());
-      } on FormatException {
-        ok = false;
-        json = jsonEncode(const ScriptCallError('bad_argument', 'The call was not JSON.').toJson());
-      } catch (e) {
-        ok = false;
-        // Never the error's own text: it could hold what a server or a library said.
-        json = jsonEncode(ScriptCallError('failed', 'The call failed (${errorKind(e)}).').toJson());
-      }
-      if (note != null) {
-        note
-          ..took = took.elapsed
-          ..outcome = ok ? 'ok' : '${(jsonDecode(json) as Map)['code']}'
-          ..answerBytes = utf8.encode(json).length;
-      }
-      if (!ended) _native.answer(handle, id, ok, json);
     }
 
     /// The engine did not end within [kScriptBackstop] of Stop or of the run's time: the run is
@@ -225,6 +177,88 @@ class ScriptRunner {
       }));
     }
 
+    /// Starts what ends the run at its time, with what is left of it: at its start, all of it.
+    void countDown({Duration? all}) {
+      limit?.cancel();
+      overtime?.cancel();
+      final left = all ?? timeout - counted();
+      limit = Timer(left, stopHost);
+      overtime = Timer(left + kScriptBackstop, () => overdue(ScriptRunStatus.timeout));
+    }
+
+    Future<Object?> untimed(Future<Object?> Function() call) async {
+      standsSince = clock.elapsed;
+      limit?.cancel();
+      overtime?.cancel();
+      try {
+        return await call();
+      } finally {
+        stood += clock.elapsed - standsSince!;
+        standsSince = null;
+        if (!ended && !stopping) countDown();
+      }
+    }
+
+    Future<void> answer(int id, Object? data) async {
+      String? json;
+      var ok = true;
+      ScriptCallNote? note;
+      final took = Stopwatch()..start();
+      try {
+        final call = jsonDecode(utf8.decode(data as Uint8List)) as Map<String, Object?>;
+        final name = call['name'] as String;
+        final known = kScriptApiByName[name] ?? extraCallsRef?[name];
+        // The layer's own calls (a regular expression's wait) are the script's waitFor in the record; one
+        // that sends (a zest.secret's typing) is in it as itself.
+        if (known == null || known.forScripts || known.sendsToServer) note = record?.begin(name);
+        if (stopping || outOfTime()) {
+          throw const ScriptCallError('stopped', 'The run is being stopped: nothing more is done for it.');
+        }
+        if (known == null) throw ScriptCallError('unknown_call', 'There is no call "$name".');
+        // A call of a later version than the script's: refused, saying which (5.0, step 5.6).
+        final since = _sinceOf(known);
+        if (since > (version ?? 1)) {
+          throw ScriptCallError('newer_api', '${known.signature} came in version $since of the scripting API; this '
+              'script is written for version ${version ?? 1}: put "// zest-api: $since" at its top.');
+        }
+        final why = blocked?.call();
+        if (why != null) throw ScriptCallError('blocked', why);
+        final argument = call['argument'] as String? ?? '{}';
+        final decoded = argument.trim().isEmpty ? <String, Object?>{} : jsonDecode(argument);
+        if (decoded is! Map<String, Object?>) {
+          throw ScriptCallError('bad_argument', '${known.signature}: its arguments must be an object.');
+        }
+        final checked = checkScriptArguments(known, decoded);
+        final value = kCrtDialogCalls.contains(known.name) && standsSince == null
+            ? await untimed(() => host.call(known, checked, note))
+            : await host.call(known, checked, note);
+        if (stopping || outOfTime()) {
+          throw const ScriptCallError('stopped', 'The run is being stopped: nothing more is done for it.');
+        }
+        json = jsonEncode(value);
+      } on ScriptCallError catch (e) {
+        ok = false;
+        json = jsonEncode(e.toJson());
+      } on FormatException {
+        ok = false;
+        json = jsonEncode(const ScriptCallError('bad_argument', 'The call was not JSON.').toJson());
+      } catch (e) {
+        ok = false;
+        // Never the error's own text: it could hold what a server or a library said.
+        json = jsonEncode(ScriptCallError('failed', 'The call failed (${errorKind(e)}).').toJson());
+      }
+      if (note != null) {
+        note
+          ..took = took.elapsed
+          ..outcome = ok ? 'ok' : '${(jsonDecode(json) as Map)['code']}'
+          ..answerBytes = utf8.encode(json).length;
+      }
+      if (!ended) _native.answer(handle, id, ok, json);
+    }
+
+    // What a Python script became, once it is read.
+    PythonProgram? python;
+
     String redact(String text) {
       if (host is ScriptRedactingHost) {
         return (host as ScriptRedactingHost).redactText(text);
@@ -232,14 +266,45 @@ class ScriptRunner {
       return text;
     }
 
+    // A result with its strings redacted wherever they are in it, the names in it too; a number a
+    // password is in is one as well.
+    Object? redactValue(Object? value) {
+      if (host is! ScriptRedactingHost) return value;
+      switch (value) {
+        case final String s:
+          return redact(s);
+        case final num n:
+          final said = redact('$n');
+          return said == '$n' ? n : said;
+        case final List<Object?> list:
+          return [for (final v in list) redactValue(v)];
+        case final Map<String, Object?> map:
+          final out = <String, Object?>{};
+          for (final MapEntry(:key, :value) in map.entries) {
+            final name = redact(key);
+            var free = name;
+            for (var n = 2; out.containsKey(free); n++) {
+              free = '$name ($n)';
+            }
+            out[free] = redactValue(value);
+          }
+          return out;
+        default:
+          return value;
+      }
+    }
+
     ScriptRunError? redactError(ScriptRunError? err) {
       if (err == null) return null;
+      final program = python;
+      final stack = program == null ? err.stack : program.stackOf(err.stack);
       return ScriptRunError(
         name: redact(err.name),
         message: redact(err.message),
-        line: err.line,
-        column: err.column,
-        stack: err.stack == null ? null : redact(err.stack!),
+        // (A Python script's own lines, not those of what it became.)
+        line: program == null ? err.line : program.lineOf(err.line),
+        column: program == null ? err.column : null,
+        stack: stack == null ? null : redact(stack),
       );
     }
 
@@ -255,7 +320,7 @@ class ScriptRunner {
         final status = ScriptRunStatus.values.byName('${j['status']}');
         final rawValue = j['value'] as String?;
         final decodedValue = rawValue == null ? null : jsonDecode(rawValue);
-        final safeValue = decodedValue is String ? redact(decodedValue) : decodedValue;
+        final safeValue = redactValue(decodedValue);
         final rawErr = j['error'] is Map<String, Object?> ? ScriptRunError.fromJson(j['error']! as Map<String, Object?>) : null;
         result = ScriptRunResult(
           status: status,
@@ -302,8 +367,11 @@ class ScriptRunner {
         status: ScriptRunStatus.refused,
         error: ScriptRunError(
           name: 'ZestError',
-          message: 'It says it is written in "${scriptLanguageWords(source)}" (its "// zest-language:" line); this '
-              'ZestSSH runs JavaScript, TypeScript, JScript, and Python: it needs a newer ZestSSH.',
+          message: isVbScript(source)
+              ? 'This is VBScript, which ZestSSH does not run as it is: convert it first (Convert VBScript, on the '
+                  'Scripts page).'
+              : 'It says it is written in "${scriptLanguageWords(source)}" (its "// zest-language:" line); this '
+                  'ZestSSH runs JavaScript, TypeScript, JScript, and Python: it needs a newer ZestSSH.',
         ),
       );
       record?.finish(refused.status.name, error: refused.error.toString());
@@ -346,10 +414,13 @@ class ScriptRunner {
     var effectiveSource = source;
     if (language == ScriptLanguage.jscript) {
       // JScript historically executes in non-strict mode (allowing implicit globals & arguments.callee).
-      effectiveSource = '/* __zest_non_strict__ */\n$source';
+      // (On the script's own first line, so that its lines are counted as its author counts them.)
+      effectiveSource = '/* __zest_non_strict__ */ $source';
     } else if (language == ScriptLanguage.python) {
       try {
-        effectiveSource = transpilePythonToJs(source);
+        final program = transpilePython(source);
+        python = program;
+        effectiveSource = program.js;
       } on PythonTranspileError catch (e) {
         final refused = ScriptRunResult(
           status: ScriptRunStatus.error,
@@ -369,6 +440,7 @@ class ScriptRunner {
       // (Said only for TypeScript: an engine before it read every script as JavaScript.)
       if (language == ScriptLanguage.typescript) 'language': language.id,
       'prelude': preludeParts.join('\n'),
+      if (effectiveCallMap != null) 'untimed_calls': kCrtDialogCalls,
       'timeout_ms': timeout.inMilliseconds.clamp(1, 24 * 60 * 60 * 1000),
     });
     handle = _native.open(request, onEvent);
@@ -387,8 +459,8 @@ class ScriptRunner {
     }
     // At its time no call reaches the host; and should the engine not end by itself, the run is
     // ended without it a little after.
-    limit = Timer(timeout, stopHost);
-    overtime = Timer(timeout + kScriptBackstop, () => overdue(ScriptRunStatus.timeout));
+    clock.reset();
+    countDown(all: timeout);
     return ScriptRun._(() {
       if (ended) return;
       stopHost();

@@ -1,13 +1,19 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/plugins/plugin_manifest.dart';
 import 'package:zestssh/features/plugins/plugin_schema.dart';
+import 'package:zestssh/features/plugins/ui/plugin_words.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 
 /// Callback fired when a user clicks an action or submits a form inside a plugin panel.
 typedef PluginPanelActionCallback = void Function(String actionId, Map<String, Object?> payload);
+
+/// A property that is a text, a number shown as one, null where it is not there.
+String? _text(Object? value) => value == null ? null : '$value';
 
 /// Renders any valid described-screen panel tree (all 19 building blocks from [kPluginPanelBlocks])
 /// using ZestSSH's own design tokens (`ZestTokens`), strictly inside an anti-spoofing labelled
@@ -55,27 +61,30 @@ class PluginPanelRenderer extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                _tierPill(trustTier),
+                _tierPill(context, trustTier),
               ],
             ),
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(14),
-              child: errors.isNotEmpty
-                  ? _renderErrorState({'message': 'Invalid plugin panel schema: ${errors.join(' ')}'})
-                  : _renderBlock(context, tree),
-            ),
+          // As tall as it is: the dialog around it scrolls.
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: errors.isNotEmpty
+                ? _renderErrorState({'message': 'The plugin made a panel that cannot be shown. ${errors.join(' ')}'})
+                // A whole panel that is one section is no box in a box.
+                : tree['type'] == 'section'
+                    ? _renderSection(context, tree, boxed: false)
+                    : _renderBlock(context, tree),
           ),
         ],
       ),
     );
   }
 
-  Widget _tierPill(PluginTrustTier tier) {
+  Widget _tierPill(BuildContext context, PluginTrustTier tier) {
+    final l10n = AppLocalizations.of(context);
     final color = switch (tier) {
       PluginTrustTier.official => ZestTokens.brandInk,
-      PluginTrustTier.verified => const Color(0xFF4CC38A),
+      PluginTrustTier.verified => ZestTokens.statusHealthy,
       PluginTrustTier.unverified => ZestTokens.statusWarning,
       PluginTrustTier.sideload => ZestTokens.statusCritical,
     };
@@ -87,7 +96,7 @@ class PluginPanelRenderer extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Text(
-        tier.label,
+        l10n == null ? tier.label : tier.labelIn(l10n),
         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
       ),
     );
@@ -99,7 +108,13 @@ class PluginPanelRenderer extends StatelessWidget {
       'table' => _renderTable(node),
       'list' => _renderList(node),
       'tree' => _renderTree(node),
-      'form' => _PluginFormBlock(pluginName: pluginName, node: node, onAction: onAction),
+      // Another form is another set of fields: nothing typed in the last one goes along.
+      'form' => _PluginFormBlock(
+          key: ValueKey(jsonEncode([node['id'], node['fields']])),
+          pluginName: pluginName,
+          node: node,
+          onAction: onAction,
+        ),
       'chart' => _renderChart(node),
       'stat_tiles' => _renderStatTiles(node),
       'tabs' => _PluginTabsBlock(node: node, renderChild: (c) => _renderBlock(context, c)),
@@ -109,7 +124,7 @@ class PluginPanelRenderer extends StatelessWidget {
       'diff' => _renderDiff(node),
       'timeline' => _renderTimeline(node),
       'progress' => _renderProgress(node),
-      'badge' => _renderBadge(node),
+      'badge' => Align(alignment: AlignmentDirectional.centerStart, child: _renderBadge(node)),
       'banner' => _renderBanner(node),
       'dialog' => _renderDialogCard(node),
       'empty_state' => _renderEmptyState(node),
@@ -125,12 +140,15 @@ class PluginPanelRenderer extends StatelessWidget {
       for (final r in (node['rows'] as List? ?? const []))
         if (r is List) [for (final cell in r) '$cell'],
     ];
-    final title = node['title'] as String?;
+    final title = _text(node['title']);
     return _card(
       title: title,
-      child: SingleChildScrollView(
+      // As wide as the panel, and scrolled sideways where it needs more.
+      child: LayoutBuilder(builder: (_, c) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: DataTable(
+        child: ConstrainedBox(constraints: BoxConstraints(minWidth: c.maxWidth), child: DataTable(
+          horizontalMargin: 4,
+          columnSpacing: 28,
           headingRowHeight: 36,
           dataRowMinHeight: 34,
           dataRowMaxHeight: 44,
@@ -142,15 +160,15 @@ class PluginPanelRenderer extends StatelessWidget {
                   DataCell(Text(i < r.length ? r[i] : '', style: TextStyle(color: ZestTokens.textSecondary))),
               ]),
           ],
-        ),
-      ),
+        )),
+      )),
     );
   }
 
   Widget _renderList(Map<String, Object?> node) {
     final items = (node['items'] as List? ?? const []);
     return _card(
-      title: node['title'] as String?,
+      title: _text(node['title']),
       child: Column(
         children: [
           for (final item in items)
@@ -189,7 +207,7 @@ class PluginPanelRenderer extends StatelessWidget {
 
     final nodes = (node['nodes'] as List? ?? const []);
     return _card(
-      title: node['title'] as String?,
+      title: _text(node['title']),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [for (final n in nodes) if (n is Map) buildNode(n, 0)],
@@ -207,7 +225,7 @@ class PluginPanelRenderer extends StatelessWidget {
       }
     }
     return _card(
-      title: node['title'] as String?,
+      title: _text(node['title']),
       child: Column(
         children: [
           for (final pt in series)
@@ -266,11 +284,12 @@ class PluginPanelRenderer extends StatelessWidget {
     );
   }
 
-  Widget _renderSection(BuildContext context, Map<String, Object?> node) {
+  Widget _renderSection(BuildContext context, Map<String, Object?> node, {bool boxed = true}) {
     final children = (node['children'] as List? ?? const []);
     return _card(
+      boxed: boxed,
       title: '${node['title'] ?? ''}',
-      subtitle: node['subtitle'] as String?,
+      subtitle: _text(node['subtitle']),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -284,7 +303,7 @@ class PluginPanelRenderer extends StatelessWidget {
   }
 
   Widget _renderCode(Map<String, Object?> node) => _card(
-        title: node['title'] as String?,
+        title: _text(node['title']),
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.all(10),
@@ -305,7 +324,7 @@ class PluginPanelRenderer extends StatelessWidget {
   }
 
   Widget _renderDiff(Map<String, Object?> node) => _card(
-        title: node['title'] as String?,
+        title: _text(node['title']),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -319,7 +338,7 @@ class PluginPanelRenderer extends StatelessWidget {
   Widget _renderTimeline(Map<String, Object?> node) {
     final events = (node['events'] as List? ?? const []);
     return _card(
-      title: node['title'] as String?,
+      title: _text(node['title']),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -364,7 +383,7 @@ class PluginPanelRenderer extends StatelessWidget {
     final color = switch (tone) {
       'critical' || 'error' => ZestTokens.statusCritical,
       'warn' || 'warning' => ZestTokens.statusWarning,
-      'ok' || 'success' => const Color(0xFF4CC38A),
+      'ok' || 'success' => ZestTokens.statusHealthy,
       _ => ZestTokens.brandInk,
     };
     return Container(
@@ -485,13 +504,15 @@ class PluginPanelRenderer extends StatelessWidget {
         ),
       );
 
-  Widget _card({String? title, String? subtitle, required Widget child}) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: ZestTokens.surfaceRaised,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: ZestTokens.border),
-        ),
+  Widget _card({String? title, String? subtitle, bool boxed = true, required Widget child}) => Container(
+        padding: boxed ? const EdgeInsets.all(12) : null,
+        decoration: boxed
+            ? BoxDecoration(
+                color: ZestTokens.surfaceRaised,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: ZestTokens.border),
+              )
+            : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -508,7 +529,7 @@ class PluginPanelRenderer extends StatelessWidget {
 }
 
 class _PluginFormBlock extends StatefulWidget {
-  const _PluginFormBlock({required this.pluginName, required this.node, this.onAction});
+  const _PluginFormBlock({super.key, required this.pluginName, required this.node, this.onAction});
   final String pluginName;
   final Map<String, Object?> node;
   final PluginPanelActionCallback? onAction;

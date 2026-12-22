@@ -9,6 +9,7 @@ import '../../../providers/connection_providers.dart';
 import '../../../providers/network_providers.dart';
 import '../../../theme/app_colors.dart';
 import '../../../ui/screens/connection/connection_edit_screen.dart';
+import '../../../ui/widgets/top_snackbar.dart';
 import '../../../ui/widgets/zest_dialog.dart';
 import '../../../ui/widgets/zest_empty_state.dart';
 import '../models/network.dart';
@@ -189,6 +190,7 @@ class NetworksListView extends ConsumerWidget {
     Network network,
   ) async {
     final l10n = AppLocalizations.of(context)!;
+    final repo = ref.read(networkRepositoryProvider);
     // State the blast radius outright: how many hosts override on this
     // network today (A3). Deleting strips those overrides - the repository
     // guarantees that, so we're only warning here, not doing extra work.
@@ -208,7 +210,11 @@ class NetworksListView extends ConsumerWidget {
       cancelLabel: l10n.networkEditorCancel,
     );
     if (confirmed != true) return;
-    await ref.read(networkRepositoryProvider).delete(network.id);
+    try {
+      await repo.delete(network.id);
+    } catch (e) {
+      if (context.mounted) showTopSnackBar(context, l10n.networkNotDeleted, isError: true, details: '$e');
+    }
   }
 }
 

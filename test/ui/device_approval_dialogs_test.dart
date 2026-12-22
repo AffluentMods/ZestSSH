@@ -125,6 +125,7 @@ void main() {
       await tester.tap(find.text(l10n.approveSend));
       await frames(tester);
       expect(find.text(l10n.approveDone), findsOneWidget);
+      ask.confirmWords();
       final got = (await tester.runAsync(() => ask.awaitHandover(wait: noWait)))!;
       expect(got.dek, handover.dek);
       expect(got.verificationHash, handover.verificationHash);
@@ -146,6 +147,7 @@ void main() {
       expect(server.cancelled, [ask.id]);
       final ended = await tester.runAsync(() async {
         try {
+          ask.confirmWords();
           await ask.awaitHandover(wait: noWait);
           return null;
         } on DeviceApprovalException catch (e) {
@@ -287,15 +289,42 @@ void main() {
       final give = (await tester.runAsync(() => ApprovalGive.answer(server.device('desktop'), id)))!;
 
       await nextLook(tester);
-      expect(find.text(l10n.askWordsTitle), findsOneWidget);
+      expect(find.text(l10n.approveWordsTitle), findsOneWidget);
       final onDesktop = (await tester.runAsync(() => give.awaitReveal(wait: noWait)))!;
       expect(shownWords(tester, 'ask-words'), onDesktop);
 
+      // Sent already, and still nothing is taken: the words are asked about here
+      // too, since what sent it may be the server with a key of its own.
       await tester.runAsync(() => give.send(handover));
+      await nextLook(tester);
+      await nextLook(tester);
+      expect(closed, isFalse);
+      expect(server.rows[id]!.sealed, isNotNull, reason: 'not collected before they are said to match');
+      await tester.tap(find.text(l10n.askMatch));
+      await frames(tester);
       await nextLook(tester);
       expect(closed, isTrue);
       expect(got!.dek, handover.dek);
       expect(got!.salt, handover.salt);
+    });
+
+    testWidgets('"They do not match" takes nothing and ends the request', (tester) async {
+      var closed = false;
+      await pumpHost(tester, 'phone', (context) async {
+        await showAskForApproval(context);
+        closed = true;
+      });
+      final id = server.rows.keys.single;
+      final give = (await tester.runAsync(() => ApprovalGive.answer(server.device('desktop'), id)))!;
+      await nextLook(tester);
+      await tester.runAsync(() => give.awaitReveal(wait: noWait));
+      await tester.runAsync(() => give.send(handover));
+      await tester.tap(find.text(l10n.approveNoMatch));
+      await frames(tester);
+      expect(find.text(l10n.askNoMatch), findsOneWidget);
+      expect(server.cancelled, contains(id));
+      await nextLook(tester);
+      expect(closed, isFalse);
     });
 
     testWidgets('turned down on the other device: says so, and Retry asks again', (tester) async {
@@ -378,6 +407,8 @@ void main() {
       await tester.runAsync(() => give.send(handover));
       final sealed = server.rows[id]!.sealed!;
       sealed[sealed.length - 1] ^= 0x01;
+      await tester.tap(find.text(l10n.askMatch));
+      await frames(tester);
       await nextLook(tester);
       expect(find.text(l10n.askBadSeal), findsOneWidget);
       expect(got, isNull);

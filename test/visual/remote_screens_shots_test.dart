@@ -534,6 +534,9 @@ void main() {
     if (shotsEnabled) await loadShotFonts();
   });
 
+  // (The keys a full screen takes over: nothing takes them here.)
+  setUp(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(
+      const EventChannel('zestssh/key_grab/events'), MockStreamHandler.inline(onListen: (_, _) {})));
   setUp(() {
     L10nGlobal.update(en);
     AppColors.applyTheme(graphite.colorScheme);
@@ -631,7 +634,7 @@ void main() {
     final toServer = StreamController<List<int>>();
     final fromServer = StreamController<Uint8List>();
     addTearDown(() {
-      unawaited(toServer.close());
+      // (toServer is closed by the session, which has it until it ends.)
       unawaited(fromServer.close());
     });
     final shell = ScreenShellService(

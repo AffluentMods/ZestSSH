@@ -374,6 +374,18 @@
   "@schedTaskNoApiKeys": {
     "description": "Text on the Scheduled tasks page (create task sheet)."
   },
+  "schedTaskNotSaved": "The scheduled task was not saved.",
+  "@schedTaskNotSaved": {
+    "description": "Error notice (toast) when a new scheduled task could not be stored or enqueued."
+  },
+  "schedTaskNotChanged": "The scheduled task was not changed.",
+  "@schedTaskNotChanged": {
+    "description": "Error notice (toast) when a scheduled task could not be turned on or off."
+  },
+  "schedTaskNotDeleted": "The scheduled task was not deleted.",
+  "@schedTaskNotDeleted": {
+    "description": "Error notice (toast) when a scheduled task could not be deleted."
+  },
   "schedTaskNeedsApiKey": "Needs a key: the API key this task runs with is not on this device. Make the task again with another key.",
   "@schedTaskNeedsApiKey": {
     "description": "Shown on a scheduled task whose automation API key is not on this device, as when it came in with guest data and the key did not."
@@ -3109,10 +3121,6 @@
   "@identityPublicKeyCopied": {
     "description": "Short notice (toast) on the Keys page, and in the key editor."
   },
-  "identityFingerprintCopied": "Public key fingerprint copied",
-  "@identityFingerprintCopied": {
-    "description": "Short notice (toast) in the key editor."
-  },
   "identityPrivateKeyCopied": "Private key copied to clipboard",
   "@identityPrivateKeyCopied": {
     "description": "Short notice (toast) in the key editor."
@@ -4434,10 +4442,6 @@
   "@upgradeChooseYourPlan": {
     "description": "Title on the Upgrade page."
   },
-  "upgradeUnlockZestSsh": "Unlock ZestSSH",
-  "@upgradeUnlockZestSsh": {
-    "description": "Text on the Upgrade page."
-  },
   "upgradeOneTimePurchase": "Each plan is a one-time purchase, with no subscription.",
   "@upgradeOneTimePurchase": {
     "description": "Text on the Upgrade page."
@@ -4449,10 +4453,6 @@
   "upgradeSqueezedTitle": "Personal Pro - Squeezed",
   "@upgradeSqueezedTitle": {
     "description": "Title on the Upgrade page (nothing owned state), and in 2 other places."
-  },
-  "upgradeSqueezedSubtitle": "Pro",
-  "@upgradeSqueezedSubtitle": {
-    "description": "Second line or description on the Upgrade page (nothing owned state)."
   },
   "upgradeLifetime": "one-time",
   "@upgradeLifetime": {
@@ -5564,6 +5564,10 @@
   "protocolNameLocalShell": "Local shell",
   "@protocolNameLocalShell": {
     "description": "Text naming an item in a list setting, for ConnectionProtocol.localShell, and on the Hosts page."
+  },
+  "protocolNameLocalSerial": "Serial port",
+  "@protocolNameLocalSerial": {
+    "description": "Text naming an item in a list setting, for ConnectionProtocol.local_serial: a device on a serial port of this computer."
   },
   "protocolNameDemo": "Demo",
   "@protocolNameDemo": {
@@ -12870,6 +12874,10 @@
   "@connectionEditProtocolSerialShort": {
     "description": "Text shown for the value 'serial' on a host card, and in 3 other places."
   },
+  "connectionEditProtocolLocalSerialShort": "COM port",
+  "@connectionEditProtocolLocalSerialShort": {
+    "description": "Short name of a serial port of this computer (ConnectionProtocol.local_serial) on its tile in the host editor, beside Serial, which is a serial line reached over SSH. Keep it under ten characters."
+  },
   "connectionEditProtocolLocalShort": "Local",
   "@connectionEditProtocolLocalShort": {
     "description": "Text shown for the value 'local' on a host card, and in the host editor."
@@ -12881,6 +12889,10 @@
   "connectionEditSerialInfo": "Serial over SSH - connects to a console server. Set the port to match your serial port mapping (e.g. 3001 for Opengear port 1).",
   "@connectionEditSerialInfo": {
     "description": "Short notice (toast) in the host editor."
+  },
+  "connectionEditLocalSerialInfo": "A device on a serial port of this computer, such as the console of a switch or a board. This host stays on this device: it is in your backups, but it is not synced and cannot be in a team.",
+  "@connectionEditLocalSerialInfo": {
+    "description": "Host editor: what a host on a serial port of this computer is, and that it stays on this device."
   },
   "connectionEditMoshInfo": "Mosh needs mosh-server on the host and UDP ports 60000 to 61000 open to it. ZestSSH has its own Mosh client.",
   "@connectionEditMoshInfo": {
@@ -12901,6 +12913,10 @@
   "connectionEditAuthLocalShell": "The local shell runs on this machine, so no remote authentication applies.",
   "@connectionEditAuthLocalShell": {
     "description": "Text in the host editor (auth section)."
+  },
+  "connectionEditAuthLocalSerial": "A serial port asks for no sign-in here. If the device has a login, it asks for it in the terminal.",
+  "@connectionEditAuthLocalSerial": {
+    "description": "Text in the host editor (auth section) for a host on a serial port of this computer."
   },
   "connectionEditAuthNonSshOptions": "Select the key or password for this host under Basic. {protocol} has no additional authentication options.",
   "@connectionEditAuthNonSshOptions": {
@@ -25772,10 +25788,6 @@
   "@askTitle": {
     "description": "Title in the dialogs that approve a new device."
   },
-  "askWordsTitle": "Check the pairing words",
-  "@askWordsTitle": {
-    "description": "Title in the dialogs that approve a new device."
-  },
   "askStarting": "Asking your other devices…",
   "@askStarting": {
     "description": "Text shown for AskStep.starting in the dialogs that approve a new device."
@@ -25788,7 +25800,7 @@
   "@askWaitingShort": {
     "description": "Text in the dialogs that approve a new device."
   },
-  "askWordsBody": "Your other device shows three pairing words too. They must be these words, in this order. If they are not, say so on that device.",
+  "askWordsBody": "Your other device shows three pairing words too. Go on only if they are these words, in this order.",
   "@askWordsBody": {
     "description": "Text in the dialogs that approve a new device."
   },
@@ -40911,6 +40923,14 @@
   "@csvImpBadPort": {
     "description": "CSV import: a line's port is not a number from 1 to 65535."
   },
+  "csvImpBadSerial": "Not a speed or setting a serial port has",
+  "@csvImpBadSerial": {
+    "description": "Import, beside a serial host whose speed or line settings are none a port is opened with. Short."
+  },
+  "csvImpSerialHere": "Only on this computer",
+  "@csvImpSerialHere": {
+    "description": "Import into a team, beside a host on a serial port of this computer, which is not imported there. Short."
+  },
   "csvImpBadProtocol": "Not ssh, sftp, mosh, et, telnet, ftp or ftps",
   "@csvImpBadProtocol": {
     "description": "CSV import: a line's protocol is none the app takes from a file."
@@ -53668,6 +53688,10 @@
   "@connectionEditScreenNetworkNote": {
     "description": "Host editor, remote screen (VNC, 4.0): the Network tab, which has no settings of its own for a screen."
   },
+  "connectionEditLocalSerialNetworkNote": "A serial port uses no network, so there are no network settings for this host.",
+  "@connectionEditLocalSerialNetworkNote": {
+    "description": "Host editor, in place of the network settings of a host on a serial port."
+  },
   "hostMenuAddScreen": "Add a screen for this host",
   "@hostMenuAddScreen": {
     "description": "Host menu of an SSH host: opens the host editor for a new remote screen (VNC, 4.0) reached through this host, at localhost:5900."
@@ -58955,6 +58979,48 @@
   "@scriptPlanUnplanned": {
     "description": "Note in the question before a script runs: anything the script does during the run that the list did not show is asked about first."
   },
+  "scriptPlanAsksPerson": "It asks you for input while it runs. What it types can depend on your answers, so anything not listed here is asked about first.",
+  "@scriptPlanAsksPerson": {
+    "description": "Note in the question before a script runs, when the script asks its person something while it runs (a dialog of its own)."
+  },
+  "scriptAskBodyOnScreen": "On {host}, in the session on your screen. What it prints goes back to the script:",
+  "@scriptAskBodyOnScreen": {
+    "description": "Body of the question when a script wants to type into the session on screen it was started on; under it comes the text it would type. {host}: the host's name with its address.",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "scriptSessionBusy": "Another script is still using this session. Let it end, or stop it, then run this one.",
+  "@scriptSessionBusy": {
+    "description": "Warning shown when a script is started on a session on screen that another script is still using."
+  },
+  "scriptDialogFrom": "From the script {name}",
+  "@scriptDialogFrom": {
+    "description": "Line under the title of a dialog a running script shows, saying which script it is from. {name}: the script's name.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "scriptDialogIgnore": "Ignore",
+  "@scriptDialogIgnore": {
+    "description": "Button of a dialog a running script shows (Abort, Retry, Ignore): go on in spite of what it says."
+  },
+  "scriptDialogStop": "Stop the script",
+  "@scriptDialogStop": {
+    "description": "Button of a dialog a running script shows: stops the script instead of answering it."
+  },
+  "scriptDialogPasswordNote": "The script gets what you type here and can send it to the host. ZestSSH does not save it.",
+  "@scriptDialogPasswordNote": {
+    "description": "Note under the field where a running script asks for a password."
+  },
+  "scriptsVbScriptNote": "This is VBScript, which ZestSSH does not run as it is. Convert it to JavaScript or Python first.",
+  "@scriptsVbScriptNote": {
+    "description": "Note in the script editor when its text is VBScript, over the button Convert VBScript."
+  },
   "scriptPlanEndedEarlyNote": "The dry run ended early, so the list is as far as it got. The script's error, in its own words:",
   "@scriptPlanEndedEarlyNote": {
     "description": "Note in the question before a script runs, when its dry run ended with an error, over that error in a box. The error is the script's own text, not the app's."
@@ -59119,11 +59185,7 @@
   "@scriptsNew": {
     "description": "Button: makes a new script."
   },
-  "scriptsEmptyTitle": "No scripts yet",
-  "@scriptsEmptyTitle": {
-    "description": "The Scripts page with no script."
-  },
-  "scriptsEmptyBody": "A script connects to your hosts and types commands, in JavaScript or TypeScript. Before it runs, you see its plan: the hosts it connects to and what it types.",
+  "scriptsEmptyBody": "A script connects to your hosts and types commands for you, in JavaScript, TypeScript or Python. Before it runs, you see its plan: the hosts it connects to and what it types.",
   "@scriptsEmptyBody": {
     "description": "The Scripts page with no script: what a script is."
   },
@@ -59223,10 +59285,6 @@
   "@scriptsSaveAnyway": {
     "description": "Button of that note: saves the script as it is."
   },
-  "scriptsPickOne": "Pick a script, or make a new one.",
-  "@scriptsPickOne": {
-    "description": "The Scripts page on a wide screen, nothing picked."
-  },
   "scriptsLanguage": "Language",
   "@scriptsLanguage": {
     "description": "Label of the script editor's language picker (JavaScript or TypeScript, names kept as they are)."
@@ -59243,7 +59301,7 @@
   "@scriptsTypeScriptNote": {
     "description": "Under the picker when TypeScript is chosen: types are only taken out, never compiled. enum, namespace and decorators are TypeScript words: keep enum and namespace as they are."
   },
-  "scriptsMoreDesc": "JavaScript or TypeScript that connects to your hosts and types commands",
+  "scriptsMoreDesc": "JavaScript, TypeScript or Python that connects to your hosts and types commands",
   "@scriptsMoreDesc": {
     "description": "Under Scripts in a phone's More: what a script is, briefly."
   },
@@ -63614,15 +63672,11 @@
   "@secureCrtReviewTitle": {
     "description": "ZestSSH 6.0 UI label for secureCrtReviewTitle."
   },
-  "secureCrtImportSessions": "Import sessions",
-  "@secureCrtImportSessions": {
-    "description": "ZestSSH 6.0 UI label for secureCrtImportSessions."
-  },
-  "secureCrtMaskPasswordsNote": "Plaintext logon passwords were masked and cleared for safety. Store secrets in ZestSSH vault instead.",
+  "secureCrtMaskPasswordsNote": "Logon actions that type a password come in without it. Save the password with the host instead.",
   "@secureCrtMaskPasswordsNote": {
     "description": "ZestSSH 6.0 UI label for secureCrtMaskPasswordsNote."
   },
-  "secureCrtIdentityPathsConsent": "Keep Identity Filename paths as references (off by default)",
+  "secureCrtIdentityPathsConsent": "Each host's note says where its key file was. ZestSSH does not open the files.",
   "@secureCrtIdentityPathsConsent": {
     "description": "ZestSSH 6.0 UI label for secureCrtIdentityPathsConsent."
   },
@@ -63662,6 +63716,282 @@
   "@pluginsNeedSqueezed": {
     "description": "Notice on the Plugins page on the free plan. Personal Pro - Squeezed is the plan name."
   },
+  "pluginsAskTitle": "Allow {plugin}?",
+  "@pluginsAskTitle": {
+    "description": "Title of the question before a plugin does something. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsAskCommand": "It asks to run this command on {host}:",
+  "@pluginsAskCommand": {
+    "description": "Text of the question before a plugin runs a command. {host} is the host, with its address.",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsAskChange": "It asks to change {host}:",
+  "@pluginsAskChange": {
+    "description": "Text of the question before a plugin changes a saved host. {host} is the host, with its address.",
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsAskRepeat": "Allow this same command on the other hosts too, for this run",
+  "@pluginsAskRepeat": {
+    "description": "Checkbox in the question before a plugin runs a command."
+  },
+  "pluginsRunning": "{plugin} is running…",
+  "@pluginsRunning": {
+    "description": "Shown while a plugin runs. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsRunDone": "{plugin} finished.",
+  "@pluginsRunDone": {
+    "description": "Shown after a plugin ran. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsRunNothing": "{plugin} finished and has nothing to show.",
+  "@pluginsRunNothing": {
+    "description": "Shown after a plugin ran without a panel. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsRunFailed": "{plugin} stopped: {reason}",
+  "@pluginsRunFailed": {
+    "description": "Shown when a plugin failed. {plugin} is the plugin. {reason} is why.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsPermissionOn": "On for {plugin}: {permission}",
+  "@pluginsPermissionOn": {
+    "description": "Shown after a permission was turned on. {permission} is its name. {plugin} is the plugin.",
+    "placeholders": {
+      "permission": {
+        "type": "String"
+      },
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsPermissionOff": "Off for {plugin}: {permission}",
+  "@pluginsPermissionOff": {
+    "description": "Shown after a permission was turned off. {permission} is its name. {plugin} is the plugin.",
+    "placeholders": {
+      "permission": {
+        "type": "String"
+      },
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsPermissionNotYet": "This version of ZestSSH does not offer this yet.",
+  "@pluginsPermissionNotYet": {
+    "description": "Under a permission of a plugin that the app does not carry out."
+  },
+  "pluginsInstalledNow": "{plugin} is installed. Choose its hosts and turn on its permissions to use it.",
+  "@pluginsInstalledNow": {
+    "description": "Shown after a plugin was installed. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsInstallFailed": "{plugin} was not installed: {reason}",
+  "@pluginsInstallFailed": {
+    "description": "Shown when a plugin could not be installed. {plugin} is the plugin. {reason} is why.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsFileNotInstalled": "The file was not installed: {reason}",
+  "@pluginsFileNotInstalled": {
+    "description": "Shown when a plugin file could not be installed. {reason} is why.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsNotAPluginFile": "It is not a .zestplugin or .zip file.",
+  "@pluginsNotAPluginFile": {
+    "description": "Why a file was not installed as a plugin."
+  },
+  "pluginsFileTooLarge": "It is larger than 4 MB.",
+  "@pluginsFileTooLarge": {
+    "description": "Why a file was not installed as a plugin."
+  },
+  "pluginsNotSaved": "The change could not be saved ({reason}). It is lost when ZestSSH closes.",
+  "@pluginsNotSaved": {
+    "description": "Shown when what was changed about a plugin could not be written. {reason} is the kind of error.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsHostsUnreadable": "Your hosts could not be read ({reason}). Nothing was changed.",
+  "@pluginsHostsUnreadable": {
+    "description": "Shown when the host list for a plugin could not be opened. {reason} is the kind of error.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsRemoveButton": "Remove",
+  "@pluginsRemoveButton": {
+    "description": "Button that removes a plugin."
+  },
+  "pluginsRemoveTitle": "Remove {plugin}?",
+  "@pluginsRemoveTitle": {
+    "description": "Title of the question before a plugin is removed. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsRemoveBody": "Its data on this device and what you allowed it are removed too.",
+  "@pluginsRemoveBody": {
+    "description": "Text of the question before a plugin is removed."
+  },
+  "pluginsRemoved": "{plugin} was removed.",
+  "@pluginsRemoved": {
+    "description": "Shown after a plugin was removed. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpdateTo": "Update to {version}",
+  "@pluginsUpdateTo": {
+    "description": "Button that updates a plugin. {version} is the new version.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpdated": "{plugin} is now version {version}.",
+  "@pluginsUpdated": {
+    "description": "Shown after a plugin was updated. {plugin} is the plugin. {version} is its version.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpdateAskTitle": "Update {plugin}?",
+  "@pluginsUpdateAskTitle": {
+    "description": "Title of the question before an update that asks for more. {plugin} is the plugin.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpdateAskBody": "The new version asks for more. It stays off until you turn it on:",
+  "@pluginsUpdateAskBody": {
+    "description": "Text over the list of what a new version of a plugin asks for."
+  },
+  "pluginsDomains": "Can send to: {domains}",
+  "@pluginsDomains": {
+    "description": "The addresses a plugin may use. {domains} is a list of them.",
+    "placeholders": {
+      "domains": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsAsksFor": "Asks for: {permissions}",
+  "@pluginsAsksFor": {
+    "description": "What a plugin in the Marketplace asks for. {permissions} is a list of permissions.",
+    "placeholders": {
+      "permissions": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsCardLine": "{author}, version {version}, {tier}",
+  "@pluginsCardLine": {
+    "description": "Line under the name of a plugin. {author} made it. {version} is its version. {tier} is Official, Verified, Unverified or Sideload.",
+    "placeholders": {
+      "author": {
+        "type": "String"
+      },
+      "tier": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsPanelBy": "Shown by a plugin ({tier}), not by ZestSSH",
+  "@pluginsPanelBy": {
+    "description": "Line at the top of a panel a plugin made. {tier} is Official, Verified, Unverified or Sideload.",
+    "placeholders": {
+      "tier": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsNoMatch": "No plugin matches.",
+  "@pluginsNoMatch": {
+    "description": "Shown in the Marketplace when the search finds nothing."
+  },
+  "pluginsPromptCopied": "Copied. Paste it into your AI app and write what you want.",
+  "@pluginsPromptCopied": {
+    "description": "Shown after the prompt for making a plugin was copied."
+  },
+  "pluginsStartOverButton": "Start over",
+  "@pluginsStartOverButton": {
+    "description": "Button that gives up the plugin permissions whose key is lost."
+  },
+  "pluginsStartOverTitle": "Start over with your plugins?",
+  "@pluginsStartOverTitle": {
+    "description": "Title of the question before plugin permissions are given up."
+  },
+  "pluginsStartOverBody": "Try Retry first. Your plugins stay, but their data is deleted, their permissions are off and no hosts are chosen.",
+  "@pluginsStartOverBody": {
+    "description": "Text of the question before plugin permissions are given up. Retry is the button beside it."
+  },
   "pluginsInstalledTab": "Installed",
   "@pluginsInstalledTab": {
     "description": "ZestSSH 6.0 UI label for pluginsInstalledTab."
@@ -63678,7 +64008,7 @@
   "@pluginsInstallLocalFile": {
     "description": "ZestSSH 6.0 UI label for pluginsInstallLocalFile."
   },
-  "pluginsEmptyInstalled": "No plugins installed yet. Browse the Marketplace or click Build with AI.",
+  "pluginsEmptyInstalled": "No plugins installed yet",
   "@pluginsEmptyInstalled": {
     "description": "ZestSSH 6.0 UI label for pluginsEmptyInstalled."
   },
@@ -63689,10 +64019,6 @@
   "pluginsSideloadWarningTitle": "Install local plugin file?",
   "@pluginsSideloadWarningTitle": {
     "description": "ZestSSH 6.0 UI label for pluginsSideloadWarningTitle."
-  },
-  "clarityScriptsOneLiner": "Scripts: programmable JavaScript, TypeScript, JScript, or Python automation with crt.* compatibility.",
-  "@clarityScriptsOneLiner": {
-    "description": "ZestSSH 6.0 UI label for clarityScriptsOneLiner."
   },
   "pluginsSideloadWarningBody": "Warning: Nobody has reviewed or signed this local .zestplugin file. Reinstalling a local plugin starts fresh with zero inherited permissions or stored data. Only install files you built or audited yourself.",
   "@pluginsSideloadWarningBody": {
@@ -63706,7 +64032,7 @@
   "@pluginsInstallButton": {
     "description": "ZestSSH 6.0 Plugins UI string for pluginsInstallButton."
   },
-  "secureCrtStoreKeyRefs": "{count, plural, =1{Store key file path references (1 session)} other{Store key file path references ({count} sessions)}}",
+  "secureCrtStoreKeyRefs": "{count, plural, =1{Note where the key file is (1 session)} other{Note where the key files are ({count} sessions)}}",
   "@secureCrtStoreKeyRefs": {
     "description": "Checkbox title in the SecureCRT import review sheet. {count} is the number of sessions with key file references.",
     "placeholders": {
@@ -63715,7 +64041,7 @@
       }
     }
   },
-  "secureCrtUnmappedFields": "Unmapped SecureCRT fields (left untouched): {fields}",
+  "secureCrtUnmappedFields": "Not brought over: {fields}",
   "@secureCrtUnmappedFields": {
     "description": "Note listing unmapped SecureCRT fields in the import review sheet. {fields} is a comma-separated list of field names.",
     "placeholders": {
@@ -63724,7 +64050,7 @@
       }
     }
   },
-  "secureCrtVbScriptButtonsNote": "{count, plural, =1{1 button references a .vbs script (stored as reference only; open the VBScript Converter in Scripts to convert).} other{{count} buttons reference a .vbs script (stored as reference only; open the VBScript Converter in Scripts to convert).}}",
+  "secureCrtVbScriptButtonsNote": "{count, plural, =1{1 button runs a .vbs script. Convert it on the Scripts page.} other{{count} buttons run .vbs scripts. Convert them on the Scripts page.}}",
   "@secureCrtVbScriptButtonsNote": {
     "description": "Note about SecureCRT buttons referencing .vbs scripts. {count} is the number of buttons.",
     "placeholders": {
@@ -63760,9 +64086,18 @@
       }
     }
   },
-  "secureCrtImportPlainFtpNote": "Off by default so plain FTP is never silently upgraded.",
+  "secureCrtImportPlainFtpNote": "ZestSSH does not open plain FTP, which sends passwords unencrypted. The server must support FTPS.",
   "@secureCrtImportPlainFtpNote": {
     "description": "Subtitle explaining plain FTP is off by default."
+  },
+  "secureCrtUndecidedFtp": "{count, plural, =1{1 plain FTP session is not in the list. Open the review to bring it in as FTPS.} other{{count} plain FTP sessions are not in the list. Open the review to bring them in as FTPS.}}",
+  "@secureCrtUndecidedFtp": {
+    "description": "SecureCRT import: the plain FTP sessions left out until the person decides in the review. {count} is how many.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "secureCrtImportSerial": "{count, plural, =1{Import 1 local serial session} other{Import {count} local serial sessions}}",
   "@secureCrtImportSerial": {
@@ -63869,10 +64204,6 @@
   "@pluginsRunButton": {
     "description": "Button label to run an installed plugin."
   },
-  "pluginsUninstallTooltip": "Uninstall plugin",
-  "@pluginsUninstallTooltip": {
-    "description": "Tooltip on the uninstall button for an installed plugin."
-  },
   "pluginsHighRiskCombination": "HIGH RISK COMBINATION: {pairs}",
   "@pluginsHighRiskCombination": {
     "description": "Warning shown when a plugin requests a high-risk permission combination. {pairs} is the formatted list of permission pairs.",
@@ -63882,7 +64213,7 @@
       }
     }
   },
-  "pluginsDeclaredReason": "Declared reason: {reason}",
+  "pluginsDeclaredReason": "Why it asks: {reason}",
   "@pluginsDeclaredReason": {
     "description": "Line showing the plugin author's declared reason for requesting a permission. {reason} is the reason text.",
     "placeholders": {
@@ -63937,11 +64268,219 @@
   "@serialRefreshPorts": {
     "description": "Tooltip for the refresh serial ports icon button."
   },
+  "serialSpeedLabel": "Speed (baud)",
+  "@serialSpeedLabel": {
+    "description": "Label of the line speed of a serial port."
+  },
+  "serialSpeedOther": "Other speed",
+  "@serialSpeedOther": {
+    "description": "Item of the speed list, and label of its field, for a speed that is not in the list."
+  },
+  "serialDataBitsLabel": "Data bits",
+  "@serialDataBitsLabel": {
+    "description": "Label of the data bits of a serial port."
+  },
+  "serialParityLabel": "Parity",
+  "@serialParityLabel": {
+    "description": "Label of the parity of a serial port."
+  },
+  "serialStopBitsLabel": "Stop bits",
+  "@serialStopBitsLabel": {
+    "description": "Label of the stop bits of a serial port."
+  },
+  "serialFlowLabel": "Flow control",
+  "@serialFlowLabel": {
+    "description": "Label of the flow control of a serial port."
+  },
+  "serialParityNone": "None",
+  "@serialParityNone": {
+    "description": "Serial parity: none."
+  },
+  "serialParityOdd": "Odd",
+  "@serialParityOdd": {
+    "description": "Serial parity: odd."
+  },
+  "serialParityEven": "Even",
+  "@serialParityEven": {
+    "description": "Serial parity: even."
+  },
+  "serialParityMark": "Mark",
+  "@serialParityMark": {
+    "description": "Serial parity: mark (the bit is always 1)."
+  },
+  "serialParitySpace": "Space",
+  "@serialParitySpace": {
+    "description": "Serial parity: space (the bit is always 0)."
+  },
+  "serialFlowNone": "None",
+  "@serialFlowNone": {
+    "description": "Serial flow control: none."
+  },
+  "serialFlowRtsCts": "RTS/CTS (hardware)",
+  "@serialFlowRtsCts": {
+    "description": "Serial flow control by the RTS and CTS lines."
+  },
+  "serialFlowXonXoff": "XON/XOFF (software)",
+  "@serialFlowXonXoff": {
+    "description": "Serial flow control by the XON and XOFF characters."
+  },
+  "serialProblemPort": "Choose or type a serial port, such as COM3 or /dev/ttyUSB0.",
+  "@serialProblemPort": {
+    "description": "Error under the serial port field when it names no port."
+  },
+  "serialProblemSpeed": "Type a speed from {min} to {max}.",
+  "@serialProblemSpeed": {
+    "description": "Error under the speed field. {min} and {max} are the slowest and fastest speed taken.",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "serialProblemStopBits": "1.5 stop bits go with 5 data bits, and 2 with 6, 7 or 8.",
+  "@serialProblemStopBits": {
+    "description": "Error under the stop bits when they do not go with the data bits."
+  },
+  "serialMacStoreNotice": "The Mac App Store version cannot open serial ports. The version from the ZestSSH website can.",
+  "@serialMacStoreNotice": {
+    "description": "Why the Mac App Store version opens no serial port."
+  },
+  "serialNotFound": "{port} was not found. Check that the adapter is plugged in and its driver is installed.",
+  "@serialNotFound": {
+    "description": "Error: the serial port {port} is not there.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialBusy": "{port} is in use by another program or another tab. Close it there, then try again.",
+  "@serialBusy": {
+    "description": "Error: the serial port {port} is open elsewhere.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialNotAllowed": "This account may not open {port}.",
+  "@serialNotAllowed": {
+    "description": "Error: the system refuses this account the serial port {port}.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialBadSettings": "{port} does not take these settings. Try another speed, data bits, parity or stop bits.",
+  "@serialBadSettings": {
+    "description": "Error: the driver of the serial port {port} refuses the speed or the line settings.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialNotOpened": "{port} could not be opened: {reason}",
+  "@serialNotOpened": {
+    "description": "Error: the serial port {port} did not open. {reason} is what the system said.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "serialUnplugged": "The serial device of {name} was unplugged.",
+  "@serialUnplugged": {
+    "description": "Said when a serial session ends because its device was unplugged. {name} is the host.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serialUnpluggedTip": "Plug it in again, then reconnect.",
+  "@serialUnpluggedTip": {
+    "description": "What to do after a serial device was unplugged."
+  },
+  "serialEnded": "The serial port of {name} stopped working.",
+  "@serialEnded": {
+    "description": "Said when a serial session ends because of an error of its port. {name} is the host.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serialStalledTitle": "{port} is not taking data",
+  "@serialStalledTitle": {
+    "description": "Title of the notice that the device on {port} has stopped receiving; the session goes on.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialStalledBody": "The device has stopped receiving. What you typed or pasted waits and is sent when it goes on. Check the flow control setting if this stays.",
+  "@serialStalledBody": {
+    "description": "Body of the notice that a serial device has stopped receiving."
+  },
+  "serialDroppedTitle": "Not everything was sent to {port}",
+  "@serialDroppedTitle": {
+    "description": "Title of the error that something typed or pasted was not sent to the device on {port}.",
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "serialDroppedBody": "Too much is already waiting to go to the device, so the rest was dropped. Nothing more is sent until the device has taken what waits. To start over, end this session and connect again.",
+  "@serialDroppedBody": {
+    "description": "Body of the error that something typed or pasted was not sent to a serial device."
+  },
+  "pluginsIntro": "Small tools that work on your servers. Each runs in its own sandbox and reaches no host until you choose which.",
+  "@pluginsIntro": {
+    "description": "Line at the top of the Marketplace, and under \"No plugins installed yet\": what plugins are."
+  },
+  "pluginsBrowse": "Browse the Marketplace",
+  "@pluginsBrowse": {
+    "description": "Button on the Installed tab where no plugin is installed: opens the Marketplace tab."
+  },
+  "pluginsMayDo": "What it may do",
+  "@pluginsMayDo": {
+    "description": "Heading over a plugin's permissions, each with a switch."
+  },
+  "pluginsResult": "Result",
+  "@pluginsResult": {
+    "description": "Heading over what a plugin's last run showed."
+  },
+  "pluginsReady": "Ready",
+  "@pluginsReady": {
+    "description": "State of an installed plugin in the list: it can be run."
+  },
+  "pluginsOff": "Off",
+  "@pluginsOff": {
+    "description": "State of an installed plugin in the list: switched off."
+  },
+  "pluginsPaused": "Paused",
+  "@pluginsPaused": {
+    "description": "State of an installed plugin in the list: ZestSSH stopped it, for example because it was blocked."
+  },
+  "pluginsNeedsHosts": "Choose its hosts",
+  "@pluginsNeedsHosts": {
+    "description": "State of an installed plugin in the list: no hosts were chosen for it yet."
+  },
   "pluginsAiPromptIntro": "Copy this schema-verified prompt into ZestSSH AI or any AI coding assistant:",
   "@pluginsAiPromptIntro": {
     "description": "Introductory line in the Build with AI plugin prompt modal."
   },
-  "pluginsSettingsDesc": "Browse, install, and manage sandboxed plugins.",
+  "pluginsSettingsDesc": "Small tools that check and work on your servers",
   "@pluginsSettingsDesc": {
     "description": "ZestSSH 6.0 Settings description for Plugins entry."
   },
@@ -63952,5 +64491,165 @@
   "serialConsoleDesc": "Connect directly to a local COM or /dev/tty serial port on this computer.",
   "@serialConsoleDesc": {
     "description": "ZestSSH 6.0 Settings and palette description for Local serial console."
-  }
+  },
+  "scriptsStartTitle": "Start with a script",
+  "@scriptsStartTitle": {
+    "description": "Heading of the starters on the Scripts page, over the scripts one can begin from."
+  },
+  "scriptsStartConvertBody": "Bring a SecureCRT script over. What cannot be converted is marked, never guessed.",
+  "@scriptsStartConvertBody": {
+    "description": "Under the starter that opens the VBScript converter on the Scripts page."
+  },
+  "scriptsTplDiskTitle": "Disk space on several hosts",
+  "@scriptsTplDiskTitle": {
+    "description": "Name of a starter script on the Scripts page: how full the disks of several hosts are."
+  },
+  "scriptsTplDiskBody": "Connects to every host whose name matches and shows how full its disk is.",
+  "@scriptsTplDiskBody": {
+    "description": "What the starter script \"Disk space on several hosts\" does."
+  },
+  "scriptsTplServiceTitle": "Restart a service and check it",
+  "@scriptsTplServiceTitle": {
+    "description": "Name of a starter script on the Scripts page: restarts a service of a server and checks that it runs."
+  },
+  "scriptsTplServiceBody": "Restarts a service on one host, then makes sure it runs again.",
+  "@scriptsTplServiceBody": {
+    "description": "What the starter script \"Restart a service and check it\" does."
+  },
+  "scriptsTplSwitchTitle": "Ask a switch for its version",
+  "@scriptsTplSwitchTitle": {
+    "description": "Name of a starter script on the Scripts page: asks a network switch for its software version."
+  },
+  "scriptsTplSwitchBody": "Types a command on network gear and reads the answer, the way SecureCRT scripts do.",
+  "@scriptsTplSwitchBody": {
+    "description": "What the starter script \"Ask a switch for its version\" does."
+  },
+  "pluginsPermHostsRead": "See the hosts you choose for it",
+  "@pluginsPermHostsRead": {
+    "description": "A permission of a plugin, by its switch on the Plugins page: it is told of the hosts chosen for it."
+  },
+  "pluginsPermCommandsRun": "Run commands on the hosts you choose",
+  "@pluginsPermCommandsRun": {
+    "description": "A permission of a plugin, by its switch on the Plugins page."
+  },
+  "pluginsPermTerminalRead": "Read terminal output",
+  "@pluginsPermTerminalRead": {
+    "description": "A permission of a plugin, by its switch on the Plugins page: it sees what terminals print."
+  },
+  "pluginsPermSftpWrite": "Write remote files over SFTP",
+  "@pluginsPermSftpWrite": {
+    "description": "A permission of a plugin, by its switch on the Plugins page."
+  },
+  "pluginsPermPortsManage": "Manage port forwards",
+  "@pluginsPermPortsManage": {
+    "description": "A permission of a plugin, by its switch on the Plugins page."
+  },
+  "pluginsPermNetwork": "Connect to the websites it names",
+  "@pluginsPermNetwork": {
+    "description": "A permission of a plugin, by its switch on the Plugins page: it sends data to the websites its maker listed."
+  },
+  "pluginsPermHostsWrite": "Edit host entries",
+  "@pluginsPermHostsWrite": {
+    "description": "A permission of a plugin, by its switch on the Plugins page: it changes saved hosts."
+  },
+  "pluginsPermKeysManage": "Install or rotate public SSH keys",
+  "@pluginsPermKeysManage": {
+    "description": "A permission of a plugin, by its switch on the Plugins page."
+  },
+  "pluginsWarnHostsRead": "It sees the names, addresses, ports, user names, groups and tags of the hosts you choose for it. Never a password or a private key.",
+  "@pluginsWarnHostsRead": {
+    "description": "What turning on \"See the hosts you choose for it\" lets a plugin do, asked before it is turned on."
+  },
+  "pluginsWarnCommandsRun": "It can run commands on the hosts you choose, and a command can read, change or send anything your account there can. Each one is shown to you first and runs only if you allow it.",
+  "@pluginsWarnCommandsRun": {
+    "description": "What turning on \"Run commands on the hosts you choose\" lets a plugin do, asked before it is turned on."
+  },
+  "pluginsWarnTerminalRead": "It can read what is printed in the terminals of the hosts you choose, passwords and other secrets shown there included.",
+  "@pluginsWarnTerminalRead": {
+    "description": "What turning on \"Read terminal output\" lets a plugin do, asked before it is turned on."
+  },
+  "pluginsWarnNetwork": "It can send data to the websites below, and to no others.",
+  "@pluginsWarnNetwork": {
+    "description": "What turning on \"Connect to the websites it names\" lets a plugin do, asked before it is turned on; the websites are listed under it."
+  },
+  "pluginsWarnHostsWrite": "It can change the name and the notes of the hosts you choose, each change only if you allow it. Never the address, the port, the user, the keys or the trusted host key.",
+  "@pluginsWarnHostsWrite": {
+    "description": "What turning on \"Edit host entries\" lets a plugin do, asked before it is turned on."
+  },
+  "pluginsTierOfficial": "Official",
+  "@pluginsTierOfficial": {
+    "description": "Badge of a plugin made by ZestSSH."
+  },
+  "pluginsTierVerified": "Verified",
+  "@pluginsTierVerified": {
+    "description": "Badge of a plugin whose maker ZestSSH checked."
+  },
+  "pluginsTierUnverified": "Unverified",
+  "@pluginsTierUnverified": {
+    "description": "Badge of a plugin whose maker nobody checked."
+  },
+  "pluginsTierLocalFile": "Local file",
+  "@pluginsTierLocalFile": {
+    "description": "Badge of a plugin installed from a file on this device."
+  },
+  "pluginsHighestRisk": "Highest risk",
+  "@pluginsHighestRisk": {
+    "description": "Badge of the permissions of a plugin that can do the most harm."
+  },
+  "pluginsVerifyReason": "Unlock to give {plugin} this permission",
+  "@pluginsVerifyReason": {
+    "description": "Shown in the system's own unlock prompt (fingerprint, face, device password) before a plugin gets a risky permission. {plugin} is the plugin's name.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsVerifyPin": "Enter your ZestSSH PIN to give {plugin} this permission.",
+  "@pluginsVerifyPin": {
+    "description": "Asks for the app lock's PIN before a plugin gets a risky permission. {plugin} is the plugin's name.",
+    "placeholders": {
+      "plugin": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsNotConfirmed": "Not confirmed, so the permission stays off.",
+  "@pluginsNotConfirmed": {
+    "description": "A notice: the unlock or the PIN did not succeed, so the permission was not turned on."
+  },
+  "upgradeFeaturePluginsScripts": "Plugins, and scripts in JavaScript or TypeScript",
+  "@upgradeFeaturePluginsScripts": {"description": "A feature of Personal Pro - Squeezed in the plan lists: plugins, and scripts written in JavaScript or TypeScript."},
+  "askMatch": "They match",
+  "@askMatch": {"description": "Button on the new device being set up from another: the three pairing words are the same on both screens."},
+  "askNoMatch": "Nothing was taken from the other side, and the request has ended. Try again, and if the words differ again, set up sync with your sync password instead.",
+  "@askNoMatch": {"description": "On the new device, after its person said the pairing words are not the same."},
+  "orchardInviteMakerLetsIn": "This person used a code another manager made. That manager has to let them in from their own device.",
+  "@orchardInviteMakerLetsIn": {"description": "Letting in someone who used an invite code another manager made, where that manager never changed anything in the team."},
+  "secureCrtUseChoices": "Show the hosts",
+  "@secureCrtUseChoices": {"description": "Button of the review of a SecureCRT export: takes the choices made there and goes on to the list of its hosts."},
+  "secureCrtNotePasswords": "{count, plural, =1{1 saved password stays in SecureCRT, encrypted. ZestSSH asks for it when you connect.} other{{count} saved passwords stay in SecureCRT, encrypted. ZestSSH asks for them when you connect.}}",
+  "@secureCrtNotePasswords": {
+    "description": "In the review of a SecureCRT export: how many saved passwords were left out. {count} is that number.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "secureCrtNoteEntities": "The file refers to other files. Those references were not followed.",
+  "@secureCrtNoteEntities": {"description": "In the review of a SecureCRT export: the XML had references that are never followed."},
+  "secureCrtNoteDeepFolders": "Sessions in folders more than {levels} deep were left out.",
+  "@secureCrtNoteDeepFolders": {
+    "description": "In the review of a SecureCRT export: folders nested deeper than the limit. {levels} is the deepest level that is read.",
+    "placeholders": {
+      "levels": {
+        "type": "int"
+      }
+    }
+  },
+  "screenTlsGone": "This screen was encrypted with TLS before, and what answers now offers none. Something else may be answering in its place, so nothing was sent. If you turned TLS off on the server yourself, delete its certificate under {page} and connect again.",
+  "@screenTlsGone": {"description": "A remote screen (VNC) did not open: its TLS certificate was accepted before, and the server that answers now offers no TLS. {page} is the page that lists the kept host keys and certificates (Trusted host keys). Followed by the code ZS-1804.", "placeholders": {"page": {"type": "String"}}},
+  "screenTlsGoneTeam": "Your team pinned this screen's TLS certificate, and what answers now offers no TLS. Something else may be answering in its place, so nothing was sent. If TLS was turned off on the server on purpose, choose \"{button}\" in the host's panel and connect again.",
+  "@screenTlsGoneTeam": {"description": "A remote screen (VNC) did not open: the team pinned its TLS certificate, and the server that answers now offers no TLS. {button} is the button in the host's panel that removes the team's pin (hostPanelUnpin). Followed by the code ZS-1804.", "placeholders": {"button": {"type": "String"}}}
 }

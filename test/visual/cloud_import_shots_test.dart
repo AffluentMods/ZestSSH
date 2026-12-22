@@ -170,6 +170,8 @@ void main() {
     final key = await pump(tester, opener: (c) => dialogOpener(c, error: CloudError(CloudErrorKind.notAllowed, status: 403, detail: 'GET https://192.168.20.10:8006/api2/json/cluster/resources -> 403')));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('cloud-source-proxmox')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('cloud-source-proxmox')));
     await tester.pumpAndSettle();
     await type(tester, 'cloud-field-url', '192.168.20.10');

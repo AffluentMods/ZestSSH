@@ -74,7 +74,7 @@ class ScriptRecords extends Table {
   TextColumn get endedAs => text()();
   IntColumn get durationMs => integer()();
 
-  /// Who started it: person or ai_app (ScriptStarter).
+  /// Who started it: person, ai_app, workflow or alert (ScriptStarter).
   TextColumn get startedBy => text()();
 
   /// The record (ScriptRunRecord.toJson), cut to [kScriptRecordStoredMax] characters.

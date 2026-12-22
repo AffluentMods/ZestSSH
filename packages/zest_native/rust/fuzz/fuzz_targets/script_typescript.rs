@@ -46,7 +46,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     // The whole run, as the app's: on a thread of a run's stack (mod.rs open).
-    let request = OpenRequest { source, language: Language::TypeScript, prelude: PRELUDE.into(), timeout_ms: 300 };
+    let request = OpenRequest { source, language: Language::TypeScript, prelude: PRELUDE.into(), timeout_ms: 300, untimed_calls: vec![] };
     std::thread::Builder::new()
         .stack_size(THREAD_STACK)
         .spawn(move || {

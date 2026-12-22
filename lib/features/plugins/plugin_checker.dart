@@ -64,6 +64,7 @@ class PluginChecker {
     'zest.hosts.write': PluginPermission.hostsWrite,
     'zest.commands.run': PluginPermission.commandsRun,
     'zest.terminal.read': PluginPermission.terminalRead,
+    'zest.terminal.sessions': PluginPermission.terminalRead,
     'zest.sftp.write': PluginPermission.sftpWrite,
     'zest.ports.manage': PluginPermission.portsManage,
     'zest.network.fetch': PluginPermission.network,

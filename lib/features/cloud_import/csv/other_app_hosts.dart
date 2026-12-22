@@ -336,9 +336,14 @@ CsvHostFile readSecureCrtHosts(
   final rows = <CsvHostRow>[];
   var cut = false;
   var line = 0;
+  var undecided = 0;
   for (final s in plan.sessions) {
+    // Its place in the file, whatever is left out before it: what a person
+    // chose for a line stays with that session when the options change.
+    line++;
     if (s.isPlainFtp && !allowPlainFtpAsFtps) {
-      // Plain FTP omitted when caller requires explicit review-sheet opt-in.
+      // Left out until the person says so in the review.
+      undecided++;
       continue;
     }
     if (s.protocol == 'serial' && !includeSerial) {
@@ -348,7 +353,6 @@ CsvHostFile readSecureCrtHosts(
       cut = true;
       break;
     }
-    line++;
     final effectiveProto = s.isPlainFtp
         ? 'ftps'
         : (s.protocol == 'serial' ? 'local_serial' : s.protocol);
@@ -362,9 +366,10 @@ CsvHostFile readSecureCrtHosts(
       protocol: effectiveProto,
       wasPlainFtp: s.isPlainFtp,
       proxy: _encodeSecureCrtProxy(s.proxySpec),
+      serial: s.serialConfig,
     );
-    if (s.serialConfig != null) {
-      row = row.withNote('Serial: ${s.serialConfig!.shortSummary} (${s.serialConfig!.encode()})');
+    if (row.proxy == null && (s.proxySpec?.startsWith('socks4://') ?? false)) {
+      row = row.withNote('Proxy: SOCKS4 ${s.proxySpec!.substring('socks4://'.length)}');
     }
     if (s.jumpHostName != null) {
       row = row.withNote('Jump host: ${s.jumpHostName}');
@@ -377,8 +382,7 @@ CsvHostFile readSecureCrtHosts(
     }
     rows.add(row);
   }
-  if (rows.isEmpty && !cut) return const CsvHostFile(problem: CsvFileProblem.empty);
-  return CsvHostFile(rows: rows, cut: cut);
+  return CsvHostFile(rows: rows, cut: cut, undecided: undecided);
 }
 
 /// FileZilla's Site Manager (3.4): its sitemanager.xml, or the file File >

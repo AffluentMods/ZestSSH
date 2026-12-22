@@ -74,11 +74,18 @@ class ServerStats {
   /// [ramPercent], with the ARC that can be given back counted as free where
   /// [arcAsFree] (a host's choice in its panel) and the host has one.
   double? ramPercentWith({required bool arcAsFree}) {
-    final used = ramUsedMB;
+    final used = ramUsedMBWith(arcAsFree: arcAsFree);
     final total = ramTotalMB;
     if (used == null || total == null || total <= 0) return null;
-    final arc = arcAsFree ? (zfsArcFreeableMB ?? 0) : 0;
-    return ((used - arc).clamp(0, total) / total) * 100;
+    return (used / total) * 100;
+  }
+
+  /// [ramUsedMB], as [ramPercentWith] counts it.
+  int? ramUsedMBWith({required bool arcAsFree}) {
+    final used = ramUsedMB;
+    final total = ramTotalMB;
+    if (used == null || total == null || total <= 0) return used;
+    return (used - (arcAsFree ? (zfsArcFreeableMB ?? 0) : 0)).clamp(0, total);
   }
 
   /// Disk usage percentage (0-100) for root filesystem, or null if unavailable.

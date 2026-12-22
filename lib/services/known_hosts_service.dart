@@ -301,7 +301,8 @@ class KnownHostsService {
       viaScope: Value(viaScope),
       fingerprint: Value(fingerprint),
       publicKeyBase64: Value(base64Encode(hostKey.bytes)),
-      firstSeen: Value(existing?.firstSeen ?? now),
+      // Another key in its place is first seen now.
+      firstSeen: Value(existing != null && existing.fingerprint == fingerprint ? existing.firstSeen : now),
       lastSeen: Value(now),
       // A key the user trusts HERE (a new host, or accepting a changed key) is
       // stamped with THIS machine's name and marked locally-verified - it

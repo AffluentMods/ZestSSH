@@ -71,7 +71,7 @@ pub(super) fn run_in(
     answer: impl FnMut(&str, &str) -> Option<(bool, String)> + Send + 'static,
     stop_after: Option<Duration>,
 ) -> Ran {
-    let request = OpenRequest { source: source.to_string(), language, prelude: prelude.to_string(), timeout_ms };
+    let request = OpenRequest { source: source.to_string(), language, prelude: prelude.to_string(), timeout_ms, untimed_calls: vec!["ask".into()] };
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(after) = stop_after {
@@ -410,6 +410,7 @@ fn a_broken_api_layer_is_an_error_not_a_crash() {
         language: Language::JavaScript,
         prelude: "this is not javascript".into(),
         timeout_ms: 1000,
+        untimed_calls: vec![],
     };
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -1131,6 +1132,7 @@ fn a2_late_answer_for_wrong_call_id_never_satisfies_active_sync_call() {
         language: Language::JavaScript,
         prelude: SYNC_PRELUDE.into(),
         timeout_ms: 5_000,
+        untimed_calls: vec![],
     };
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -1168,4 +1170,75 @@ fn a2_sync_and_async_calls_coexist_without_crosstalk() {
     assert_eq!(r.result.status, Status::Ok, "{:?}", r.result.error);
     assert_eq!(r.result.value.as_deref(), Some("\"async-1|sync-2\""));
     assert!(r.result.unanswered.is_empty());
+}
+
+/// [SYNC_PRELUDE] with a call that waits for a person (untimed) and one that ends the run.
+fn ask_prelude() -> String {
+    SYNC_PRELUDE.replace(
+        "globalThis.zest = Object.freeze({",
+        "globalThis.ask = () => callSync('ask', '{}');\nglobalThis.quit = () => callSync('quit', '{}');\nglobalThis.zest = Object.freeze({",
+    )
+}
+
+#[test]
+fn the_time_limit_stands_still_while_a_person_is_asked() {
+    let answer = |name: &str, _: &str| {
+        if name == "ask" {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Some((true, "7".to_string()))
+    };
+    // Past the limit while it asks, and the script goes on after it.
+    let r = run_layer("const a = ask(); zest.echoSync(1); a", &ask_prelude(), 300, answer, None);
+    assert_eq!(r.result.status, Status::Ok, "{:?}", r.result.error);
+    assert_eq!(r.result.value.as_deref(), Some("7"));
+    // What is left of the limit counts again afterwards.
+    let t0 = Instant::now();
+    let r = run_layer("ask(); for (;;) {}", &ask_prelude(), 300, answer, None);
+    assert_eq!(r.result.status, Status::Timeout, "{:?}", r.result.error);
+    assert!(t0.elapsed() < Duration::from_millis(1500), "{:?}", t0.elapsed());
+    // Stop ends the wait all the same.
+    let r = run_layer("ask()", &ask_prelude(), 300, |_, _| None, Some(Duration::from_millis(600)));
+    assert_eq!(r.result.status, Status::Stopped, "{:?}", r.result.error);
+}
+
+#[test]
+fn a_quit_ends_the_script_wherever_it_comes() {
+    let answer = |name: &str, arg: &str| {
+        if name == "quit" {
+            Some((false, r#"{"message":"","code":"__zest_clean_quit"}"#.to_string()))
+        } else {
+            Some((true, arg.to_string()))
+        }
+    };
+    for source in [
+        "quit(); console.log('after')",
+        "await zest.echo(1); quit(); console.log('after')",
+        "(async () => { await zest.echo(1); quit(); console.log('after'); })(); await zest.echo(2); for (let i = 0; i < 5; i++) await zest.echo(i); console.log('after')",
+        "async function main() { try { quit(); } catch (e) { console.log('after'); } finally { console.log('after'); } }\nawait main(); console.log('after')",
+    ] {
+        let r = run_layer(source, &ask_prelude(), 5_000, answer, None);
+        assert_eq!(r.result.status, Status::Ok, "{source}: {:?}", r.result.error);
+        assert!(r.output.is_empty(), "{source}: {:?}", r.output);
+    }
+}
+
+#[test]
+fn a_lost_session_after_an_await_says_so() {
+    let r = run_layer(
+        "await zest.echo(1); zest.waitSync('x'); console.log('after')",
+        SYNC_PRELUDE,
+        5_000,
+        |name, arg| {
+            if name == "wait" {
+                Some((false, r#"{"message":"gone","code":"__zest_session_lost"}"#.to_string()))
+            } else {
+                Some((true, arg.to_string()))
+            }
+        },
+        None,
+    );
+    assert_eq!(r.result.status, Status::Error);
+    assert_eq!(r.result.error.unwrap().name, "SessionDisconnected");
+    assert!(r.output.is_empty());
 }

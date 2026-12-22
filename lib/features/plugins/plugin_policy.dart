@@ -27,7 +27,7 @@ class StepUpOutcome {
 abstract interface class StepUpAuthenticator {
   bool get hasOsOrAppLockAuth;
   Future<StepUpOutcome> verifyStepUp({
-    required String pluginName,
+    required String pluginId,
     required PluginPermission permission,
     required bool teamRequiresStepUp,
   });
@@ -48,17 +48,17 @@ class StandardStepUpAuthenticator implements StepUpAuthenticator {
 
   @override
   final bool hasOsOrAppLockAuth;
-  final Future<bool> Function(String pluginName, PluginPermission permission) onOsAuth;
-  final Future<bool> Function(String pluginName, PluginPermission permission) onPersonalLocalConfirm;
+  final Future<bool> Function(String pluginId, PluginPermission permission) onOsAuth;
+  final Future<bool> Function(String pluginId, PluginPermission permission) onPersonalLocalConfirm;
 
   @override
   Future<StepUpOutcome> verifyStepUp({
-    required String pluginName,
+    required String pluginId,
     required PluginPermission permission,
     required bool teamRequiresStepUp,
   }) async {
     if (hasOsOrAppLockAuth) {
-      final ok = await onOsAuth(pluginName, permission);
+      final ok = await onOsAuth(pluginId, permission);
       return StepUpOutcome(
         approved: ok,
         verifiedByOsOrLock: ok,
@@ -72,7 +72,7 @@ class StandardStepUpAuthenticator implements StepUpAuthenticator {
         refusalReason: 'Your team policy requires OS authentication or ZestSSH app lock to grant risky plugin permissions. Configure an app lock first.',
       );
     }
-    final ok = await onPersonalLocalConfirm(pluginName, permission);
+    final ok = await onPersonalLocalConfirm(pluginId, permission);
     return StepUpOutcome(
       approved: ok,
       verifiedByOsOrLock: false,

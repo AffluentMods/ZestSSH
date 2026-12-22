@@ -25,6 +25,7 @@ void main() {
     String fileName = 'config.yaml',
     String text = 'app:\n  name: shop\n',
     Future<void> Function(String content)? onSave,
+    Future<String?> Function()? onReload,
     Size size = const Size(390, 844),
     double top = 47,
     double bottom = 34,
@@ -49,6 +50,7 @@ void main() {
             filePath: '/home/deploy/app/$fileName',
             initialContent: text,
             onSave: onSave ?? (_) async {},
+            onReload: onReload,
             popOutEnabled: false,
           ),
         ),
@@ -185,6 +187,24 @@ void main() {
     await tester.tap(find.text(en.editorGoToLineAction));
     await tester.pumpAndSettle();
     expect(editorCode(tester).selection.extentIndex, 41);
+  });
+
+  testWidgets('More has Reload, which reads the file again; a file with no way to be read again has none', (tester) async {
+    await open(tester, onReload: () async => 'app:\n  name: changed on the host\n');
+    await tester.tap(find.byKey(const ValueKey('editor-phone-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('editor-sheet-reload')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-more-sheet')), findsNothing);
+    expect(editorCode(tester).text, 'app:\n  name: changed on the host\n');
+    await tester.pump(const Duration(seconds: 3));
+
+    await tester.pumpWidget(const SizedBox());
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey('editor-phone-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-more-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('editor-sheet-reload')), findsNothing);
   });
 
   testWidgets('on a computer, the tabs and the toolbar are at the top as before', (tester) async {

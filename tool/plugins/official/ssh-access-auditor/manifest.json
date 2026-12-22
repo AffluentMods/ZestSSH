@@ -1,19 +1,19 @@
 {
   "id": "com.affluentlabs.ssh-access-auditor",
   "name": "SSH Access Auditor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 2,
   "entry": "main.js",
-  "description": "Read-only audit of SSH authorized_keys and sshd_config across scoped servers, flagging weak, unnamed, or reused keys and unsafe SSH policy.",
+  "description": "Who can sign in to the servers you choose: weak, unnamed and shared keys, and SSH settings that let root or passwords in. Changes nothing.",
   "author": "Affluent Labs",
   "permissions": [
     {
       "name": "hosts.read",
-      "reason": "List hosts explicitly granted to the auditor so it knows which servers to scan."
+      "reason": "Know the names of the servers you chose for it."
     },
     {
       "name": "commands.run",
-      "reason": "Read authorized_keys and /etc/ssh/sshd_config on scoped hosts during an audit."
+      "reason": "Read authorized_keys and the SSH server's settings on each server."
     }
   ],
   "domains": []

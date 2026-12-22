@@ -38,6 +38,8 @@ constexpr char kMonitorSpanChannel[] = "zestssh/monitor_span";
 constexpr char kStartingChannel[] = "zestssh/starting";
 // Windows D3D11 graphics mode and actual device summary (lib/services/windows_graphics.dart).
 constexpr char kGraphicsChannel[] = "zestssh/windows_graphics";
+// A copied secret's channel, as lib/utils/secret_clipboard.dart names it.
+constexpr char kSecretClipboardChannel[] = "zestssh/secret_clipboard";
 
 std::wstring WideFromUtf8(const std::string& text) {
   if (text.empty()) return std::wstring();
@@ -46,6 +48,49 @@ std::wstring WideFromUtf8(const std::string& text) {
   std::wstring wide(size, L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
   return wide;
+}
+
+// One clipboard format's bytes; the clipboard owns them once it took them.
+bool SetClipboardBytes(UINT format, const void* data, size_t size) {
+  if (format == 0) return false;
+  HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, size);
+  if (memory == nullptr) return false;
+  void* locked = ::GlobalLock(memory);
+  if (locked == nullptr) {
+    ::GlobalFree(memory);
+    return false;
+  }
+  ::memcpy(locked, data, size);
+  ::GlobalUnlock(memory);
+  if (::SetClipboardData(format, memory) == nullptr) {
+    ::GlobalFree(memory);
+    return false;
+  }
+  return true;
+}
+
+// Puts |text| on the clipboard and, before it, the marks that keep it out of
+// the clipboard history (Win+V), the cloud clipboard and clipboard managers.
+// Where a mark does not go, neither does the text: the app copies it itself.
+bool CopySecret(HWND window, const std::string& text) {
+  const std::wstring wide = WideFromUtf8(text);
+  if (wide.empty() || !::OpenClipboard(window)) return false;
+  const DWORD no = 0;
+  const bool done =
+      ::EmptyClipboard() &&
+      SetClipboardBytes(::RegisterClipboardFormatW(
+                            L"ExcludeClipboardContentFromMonitorProcessing"),
+                        &no, sizeof(no)) &&
+      SetClipboardBytes(
+          ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &no,
+          sizeof(no)) &&
+      SetClipboardBytes(
+          ::RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &no,
+          sizeof(no)) &&
+      SetClipboardBytes(CF_UNICODETEXT, wide.c_str(),
+                        (wide.size() + 1) * sizeof(wchar_t));
+  ::CloseClipboard();
+  return done;
 }
 }  // namespace
 
@@ -155,6 +200,29 @@ bool FlutterWindow::OnCreate() {
         } else {
           result->NotImplemented();
         }
+      });
+
+  // A copied secret (lib/utils/secret_clipboard.dart).
+  secret_clipboard_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), kSecretClipboardChannel,
+          &flutter::StandardMethodCodec::GetInstance());
+  secret_clipboard_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() != "copy") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+        const std::string* text = nullptr;
+        if (args != nullptr) {
+          const auto it = args->find(flutter::EncodableValue("text"));
+          if (it != args->end()) text = std::get_if<std::string>(&it->second);
+        }
+        result->Success(flutter::EncodableValue(
+            text != nullptr && CopySecret(GetHandle(), *text)));
       });
 
   // Local diagnostics for the Windows D3D11 hook (actual created adapter,

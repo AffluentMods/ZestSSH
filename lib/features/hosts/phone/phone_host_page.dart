@@ -14,6 +14,7 @@ import 'package:zestssh/features/orchards/widgets/crate_session_logs_view.dart' 
 import 'package:zestssh/features/orchards/widgets/crate_watched_view.dart' show HostSessionsWatchedNote;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart';
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/connection_tags_providers.dart';
@@ -22,7 +23,6 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
-import 'package:zestssh/utils/host_address.dart';
 
 /// Opens [host]'s page over the phone's Hosts (3.1): what a computer's host
 /// panel shows, on a page of its own. [actions] are the row's, so Connect
@@ -70,9 +70,7 @@ class PhoneHostPage extends ConsumerWidget {
     final tags = ref.watch(tagsForConnectionProvider(conn.id)).valueOrNull ?? const <String>[];
     final watchable = conn.protocol.toLowerCase() == 'ssh';
     final hostName = conn.label.isNotEmpty ? conn.label : conn.host;
-    final user = item.signInUser;
-    final hostPort = Redactable.address(hostWithPort(conn.host, conn.port)).displayIn(ref);
-    final address = user == null ? hostPort : '${Redactable.username(user).displayIn(ref)}@$hostPort';
+    final address = phoneHostAddress(ref, item, l10n);
     final status = live == null
         ? (conn.lastConnected == null
             ? l10n.hostPanelNotConnected
@@ -164,16 +162,18 @@ class PhoneHostPage extends ConsumerWidget {
                   label: Text(live == null ? l10n.hostPanelConnect : l10n.hostPanelSwitchToSession),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const ValueKey('phone-host-page-files'),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                  onPressed: files,
-                  icon: const Icon(LucideIcons.folderOpen, size: 17),
-                  label: Text(l10n.phoneHostsFiles),
+              if (phoneHostHasFiles(conn.protocol)) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('phone-host-page-files'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                    onPressed: files,
+                    icon: const Icon(LucideIcons.folderOpen, size: 17),
+                    label: Text(l10n.phoneHostsFiles),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
           // What its team's vault says of it before connecting.
@@ -201,7 +201,16 @@ class PhoneHostPage extends ConsumerWidget {
             HostPanelPortForwards(rules: forwards),
           ],
           head(l10n.hostPanelConnection),
-          _Fact(label: l10n.hpanelAddress, value: address, mono: true),
+          _Fact(
+            // A local host has no address: what it runs.
+            label: conn.protocol == ConnectionProtocol.local_serial.name
+                ? l10n.serialPortLabel
+                : conn.protocol == ConnectionProtocol.localShell.name
+                    ? l10n.localProgramProgram
+                    : l10n.hpanelAddress,
+            value: address,
+            mono: true,
+          ),
           if (item.identity != null)
             _Fact(
               label: l10n.hostPanelKey,

@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:lucide_icons/lucide_icons.dart';
 
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/features/broadcast/broadcast_to_hosts.dart';
 import 'package:zestssh/features/hosts/open_selected_hosts.dart';
 import 'package:zestssh/features/monitoring/monitor_host_views.dart';
@@ -189,17 +190,6 @@ double _metricSortValue(MonitorColumn c, ServerStats? s) {
   }
   return v ?? -1;
 }
-
-/// Where a host stands in the Status sort, problems first: critical, then
-/// warning, then the hosts that cannot be checked (each says why and how to
-/// fix it), then healthy hosts that ask for a restart, then the rest.
-@visibleForTesting
-int monitorProblemRank(MonitorBucket bucket, {bool needsReboot = false}) => switch (bucket) {
-      MonitorBucket.critical => 0,
-      MonitorBucket.warning => 1,
-      MonitorBucket.cantCheck => 2,
-      MonitorBucket.healthy => needsReboot ? 3 : 4,
-    };
 
 /// Fixed leading gutter that holds the 3px row identity rule (§2), kept in
 /// both the header and the rows so the columns line up.
@@ -545,7 +535,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
           ref.read(connectionsWithDetailsProvider).valueOrNull ?? const [];
       final conns = connections
           .map((c) => c.connection)
-          .where((c) => c.protocol != 'localShell')
+          .where((c) => !ConnectionProtocol.storedIsLocal(c.protocol))
           .toList();
       if (conns.isNotEmpty) {
         await ref.read(connectionHealthProvider.notifier).checkAll(conns, asked: asked);
@@ -664,7 +654,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     // Resolve every host into exactly ONE of the four buckets, so the
     // filter totals sum to the host count (§1.5).
     final sshOnly = (connectionsAsync.valueOrNull ?? const <ConnectionWithDetails>[])
-        .where((c) => c.connection.protocol != 'localShell')
+        .where((c) => !ConnectionProtocol.storedIsLocal(c.connection.protocol))
         .toList();
     final viewMap = ref.watch(monitorHostViewsProvider);
     final counts = <MonitorBucket, int>{};

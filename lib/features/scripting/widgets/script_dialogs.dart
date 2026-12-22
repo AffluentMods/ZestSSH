@@ -28,11 +28,15 @@ Future<bool> showScriptPlan(BuildContext context, ScriptPlan plan,
     title: askedBy != null ? l10n.mcpScriptPlanTitle(askedBy, scriptName) : l10n.scriptPlanTitle,
     // An AI app's run: what goes back to it is said with the plan (a security review).
     body: [
-      !plan.sendsAnything ? l10n.scriptPlanSendsNothing : l10n.scriptPlanBody,
+      !plan.sendsAnything && !plan.asksPerson ? l10n.scriptPlanSendsNothing : l10n.scriptPlanBody,
       if (askedBy != null) l10n.mcpScriptReceives(askedBy),
     ].join('\n\n'),
     warning: plan.anyFlagged ? l10n.scriptPlanFlagged : null,
-    detail: plan.sendsAnything || plan.endedEarly != null || meantFor.isNotEmpty
+    detail: plan.sendsAnything ||
+            plan.asksPerson ||
+            plan.hosts.isNotEmpty ||
+            plan.endedEarly != null ||
+            meantFor.isNotEmpty
         ? ScriptPlanView(plan, meantFor: meantFor)
         : null,
     confirmLabel: l10n.snippetRunAction,
@@ -232,7 +236,11 @@ Future<bool?> showScriptCommandQuestion(BuildContext context, ScriptCommandQuest
         : question.runs
             ? l10n.scriptAskRunTitle
             : l10n.scriptAskTypeTitle,
-    body: by(question.opens ? l10n.scriptAskOpenBody : l10n.scriptAskBody(question.hostShown)),
+    body: by(question.opens
+        ? l10n.scriptAskOpenBody
+        : question.onScreen
+            ? l10n.scriptAskBodyOnScreen(question.hostShown)
+            : l10n.scriptAskBody(question.hostShown)),
     warning: warnings.isEmpty ? null : warnings.join(' '),
     warningFirst: true,
     detail: question.opens
@@ -374,11 +382,15 @@ class _ScriptPlanViewState extends State<ScriptPlanView> {
             ),
           ),
         ],
+        if (plan.asksPerson) ...[
+          const SizedBox(height: 10),
+          Text(l10n.scriptPlanAsksPerson, key: const ValueKey('script-plan-asks-person'), style: note),
+        ],
         if (plan.askEveryCommand) ...[
           const SizedBox(height: 10),
           Text(l10n.scriptPlanAskEvery, key: const ValueKey('script-plan-ask-every'), style: note),
         ],
-        if (plan.sendsAnything) ...[
+        if (plan.sendsAnything && !plan.asksPerson) ...[
           const SizedBox(height: 10),
           Text(l10n.scriptPlanUnplanned, key: const ValueKey('script-plan-unplanned'), style: note),
         ],

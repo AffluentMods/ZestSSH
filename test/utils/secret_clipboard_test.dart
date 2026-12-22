@@ -77,6 +77,49 @@ void main() {
     expect(said, isNot(contains('45')));
   });
 
+  // Android gives an app that is not in front no clipboard: pasted into another
+  // app, the secret could not be read when its time came, and was given up.
+  testWidgets('not in front as its time comes: taken off once the app is back', (tester) async {
+    await SecretClipboard.copy('demo-api-key');
+    void state(AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
+    state(AppLifecycleState.inactive);
+    state(AppLifecycleState.hidden);
+    state(AppLifecycleState.paused);
+    final kept = clipboard;
+    clipboard = null; // what this app is told while another is in front
+    await tester.pump(const Duration(seconds: 46));
+    expect(SecretClipboard.holding, isTrue, reason: 'it could not be looked at: not done');
+    clipboard = kept;
+    state(AppLifecycleState.hidden);
+    state(AppLifecycleState.inactive);
+    state(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(clipboard, isEmpty);
+    expect(SecretClipboard.holding, isFalse);
+  });
+
+  testWidgets('a system with a mark for secrets gets the secret by it, one without gets it as any text', (tester) async {
+    const channel = MethodChannel('zestssh/secret_clipboard');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    SecretClipboard.marks = true;
+    addTearDown(() {
+      SecretClipboard.marks = false;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    Object? given;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      given = call.arguments;
+      return true;
+    });
+    await SecretClipboard.copy('demo-api-key');
+    expect(given, {'text': 'demo-api-key', 'seconds': 45});
+    expect(clipboard, isNull);
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    await SecretClipboard.copy('demo-api-key');
+    expect(clipboard, 'demo-api-key');
+    await SecretClipboard.clear();
+  });
+
   testWidgets('what was copied since is left on the clipboard', (tester) async {
     await SecretClipboard.copy('demo-api-key');
     clipboard = 'notes the person copied';
@@ -224,7 +267,7 @@ void main() {
       'lib/ui/screens/home/home_screen.dart': 1,
       // Copy public key of a key made in this device's chip (5.3): its public line, no secret.
       'lib/ui/screens/identity/device_key_screen.dart': 1,
-      'lib/ui/screens/identity/identity_edit_screen.dart': 2,
+      'lib/ui/screens/identity/identity_edit_screen.dart': 1,
       'lib/ui/screens/identity/identity_list_screen.dart': 1,
       'lib/ui/screens/identity/key_generation_screen.dart': 1,
       'lib/ui/screens/profile/profile_screen.dart': 1,

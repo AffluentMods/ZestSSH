@@ -343,7 +343,12 @@ String screenFailureText(AppLocalizations l10n, ScreenFailure e) {
         : l10n.screenNothingAnswers(e.address ?? '', carrier),
     ScreenFailureKind.forwardingRefused => l10n.screenForwardingRefused(carrier),
     ScreenFailureKind.passwordRefused => l10n.screenPasswordRefused,
-    ScreenFailureKind.noSecurity => l10n.screenNoSecurity,
+    ScreenFailureKind.noSecurity =>
+      switch (e.hint) {
+        'tls_before' => l10n.screenTlsGone(l10n.knownHostsTitle),
+        'tls_before_team' => l10n.screenTlsGoneTeam(l10n.hostPanelUnpin),
+        _ => l10n.screenNoSecurity,
+      },
     ScreenFailureKind.certificateChanged => l10n.screenCertificateNotTrusted,
     ScreenFailureKind.socketMissing => l10n.screenSocketMissing(e.address ?? '', carrier),
     ScreenFailureKind.serverEnded => l10n.screenServerEnded,

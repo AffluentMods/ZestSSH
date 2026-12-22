@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/features/scripting/script_approvals.dart';
 import 'package:zestssh/features/scripting/script_plan.dart';
 import 'package:zestssh/features/scripting/script_record.dart';
+import 'package:zestssh/features/scripting/widgets/crt_dialogs.dart';
 import 'package:zestssh/features/scripting/widgets/script_dialogs.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
@@ -104,6 +105,20 @@ void main() {
       expect(find.text(en.scriptPlanSendsNothing), findsOneWidget);
       expect(find.byKey(const ValueKey('script-plan-steps')), findsNothing);
       expect(find.text(en.scriptPlanFlagged), findsNothing);
+      await tester.tap(find.text(en.cancel));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await answer, isFalse);
+      await takeDown(tester);
+    });
+
+    testWidgets('a script that asks for input says so, and that what it does not list is asked about', (tester) async {
+      final context = await pump(tester);
+      final answer =
+          showScriptPlan(context, const ScriptPlan(hosts: [], steps: [], sendsAnything: false, asksPerson: true));
+      await settle(tester);
+      expect(find.text(en.scriptPlanSendsNothing), findsNothing);
+      expect(find.byKey(const ValueKey('script-plan-asks-person')), findsOneWidget);
+      expect(find.byKey(const ValueKey('script-plan-unplanned')), findsNothing);
       await tester.tap(find.text(en.cancel));
       await tester.pump(const Duration(milliseconds: 400));
       expect(await answer, isFalse);
@@ -441,6 +456,119 @@ void main() {
       await settle(tester);
       expect(find.text(en.scriptAskRunTitle), findsNothing);
       expect(await answer, isNull);
+      await takeDown(tester);
+    });
+  });
+
+  group("a script's own dialogs", () {
+    Future<AppCrtDialogs> dialogs(WidgetTester tester) async =>
+        AppCrtDialogs(Navigator.of(await pump(tester)), scriptName: 'Backup');
+    Finder button(String name) => find.byKey(ValueKey('crt-button-$name'));
+
+    Future<void> tap(WidgetTester tester, Finder what) async {
+      await tester.tap(what);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    testWidgets('a message box says which script it is from, and answers by the button pressed', (tester) async {
+      final d = await dialogs(tester);
+      for (final (buttons, names, press, id) in [
+        (0, ['ok'], 'ok', 1),
+        (1, ['ok', 'cancel'], 'cancel', 2),
+        (3, ['yes', 'no', 'cancel'], 'cancel', 2),
+        (4 | 32, ['yes', 'no'], 'no', 7),
+        (5, ['retry', 'cancel'], 'retry', 4),
+      ]) {
+        final answer = d.messageBox('Go on?', title: 'Title', buttons: buttons);
+        await settle(tester);
+        expect(find.text(en.scriptDialogFrom('Backup')), findsOneWidget);
+        expect(find.text('Go on?'), findsOneWidget);
+        for (final n in names) {
+          expect(button(n), findsOneWidget, reason: '$buttons $n');
+        }
+        await tap(tester, button(press));
+        expect(await answer, id, reason: '$buttons');
+        await settle(tester);
+      }
+      await expectLater(d.messageBox('x', title: '', buttons: 9), throwsA(anything));
+      await takeDown(tester);
+    });
+
+    testWidgets('Enter answers the default button of a message box, and the keyboard is on it', (tester) async {
+      final d = await dialogs(tester);
+      for (final (buttons, name, id) in [
+        (0, 'ok', 1),
+        (1, 'ok', 1),
+        (1 | 256, 'cancel', 2),
+        (2, 'abort', 3),
+        (2 | 256, 'retry', 4),
+        (2 | 512, 'ignore', 5),
+        (3 | 32, 'yes', 6),
+        (3 | 32 | 256, 'no', 7),
+        (3 | 48 | 512, 'cancel', 2),
+        (4 | 256, 'no', 7),
+        (5, 'retry', 4),
+        (5 | 256, 'cancel', 2),
+      ]) {
+        final answer = d.messageBox('Go on?', title: 'Title', buttons: buttons);
+        await settle(tester);
+        final focused = FocusManager.instance.primaryFocus!.context!;
+        expect(find.descendant(of: button(name), matching: find.byWidget(focused.widget)), findsOneWidget,
+            reason: '$buttons');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(await answer, id, reason: '$buttons');
+        await settle(tester);
+      }
+      for (final buttons in [6, 0x50, 0x100, 0x204, 0x300, 0x302, 0x1000, -1]) {
+        await expectLater(d.messageBox('x', title: '', buttons: buttons), throwsA(anything), reason: '$buttons');
+      }
+      await takeDown(tester);
+    });
+
+    testWidgets('a prompt gives what is typed, a password hidden; Cancel gives nothing', (tester) async {
+      final d = await dialogs(tester);
+      final name = d.prompt('VLAN?', title: 'Backup', defaultValue: '10', isPassword: false);
+      await settle(tester);
+      final field = find.descendant(
+          of: find.byKey(const ValueKey('crt-dialog-field')), matching: find.byType(EditableText));
+      expect(tester.widget<EditableText>(field).controller.text, '10');
+      await tester.enterText(field, '20');
+      await tap(tester, button('ok'));
+      expect(await name, '20');
+      await settle(tester);
+      final pw = d.prompt('Enable?', title: 'Backup', defaultValue: '', isPassword: true);
+      await settle(tester);
+      expect(tester.widget<EditableText>(field).obscureText, isTrue);
+      expect(find.text(en.scriptDialogPasswordNote), findsOneWidget);
+      await tap(tester, button('cancel'));
+      expect(await pw, '');
+      await takeDown(tester);
+    });
+
+    testWidgets('Stop script stops it, and a run that ended closes what is open', (tester) async {
+      final d = await dialogs(tester);
+      var stopped = 0;
+      d.stop = () {
+        stopped++;
+        d.cancelPending();
+      };
+      final answer = d.messageBox('Go on?', title: '', buttons: 4);
+      final failed = expectLater(answer, throwsA(anything));
+      await settle(tester);
+      await tap(tester, find.byKey(const ValueKey('crt-dialog-stop')));
+      await failed;
+      expect(stopped, 1);
+      await settle(tester);
+
+      final other = AppCrtDialogs(d.navigator, scriptName: 'Backup');
+      final open = expectLater(other.messageBox('Still?', title: '', buttons: 4), throwsA(anything));
+      await settle(tester);
+      expect(find.text('Still?'), findsOneWidget);
+      other.cancelPending();
+      await settle(tester);
+      await open;
+      expect(find.text('Still?'), findsNothing);
       await takeDown(tester);
     });
   });

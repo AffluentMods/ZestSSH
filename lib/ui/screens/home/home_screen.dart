@@ -9,6 +9,7 @@ import 'package:zestssh/features/selection/item_selection_bar.dart';
 import 'package:zestssh/ui/widgets/selection_bar.dart' show SelectBox;
 import 'package:zestssh/providers/pinned_hosts_provider.dart';
 import 'package:zestssh/features/groups/widgets/phone_group_sheets.dart' show showNewHostOrGroupSheet;
+import 'package:zestssh/features/keys/delete_key.dart';
 import 'package:zestssh/features/keys/key_action_dialogs.dart';
 import 'package:zestssh/features/keys/key_agent.dart' show canAddToSystemAgent;
 import 'package:zestssh/features/keys/replace_key_view.dart';
@@ -20,6 +21,7 @@ import 'package:zestssh/features/orchards/rules/reveal_gate.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:zestssh/features/orchards/certs/crate_authorities.dart' show authorityOfKey;
 import 'package:zestssh/features/orchards/guardrails.dart';
 import 'package:zestssh/features/orchards/move/item_transfer.dart' show TransferKinds, TransferMode;
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show showMoveCopyDialog, transferOffer;
@@ -1714,25 +1716,31 @@ class _IdentitiesList extends ConsumerWidget {
 
         // A key's row, which selects (3.4): a long press starts selecting
         // with it, then a tap puts a key in or takes it out.
-        Widget tile(Identity identity) => _IdentityTile(
-              identity: identity,
-              count: usageCounts[identity.id] ?? 0,
-              lastUsed: lastUsedMap[identity.id],
-              onDelete: keyRules.mayChange(identity.id, delete: true)
-                  ? () => _confirmDelete(context, ref, identity, usageCounts[identity.id] ?? 0)
-                  : null,
-              onDuplicate: canAddKeys && IdentityCrudNotifier.canDuplicate(identity) ? () => _duplicateIdentity(context, ref, identity) : null,
-              selecting: selection.active,
-              selected: selection.isSelected(identity.id),
-              onToggle: () {
-                haptic(ref, Haptic.selection);
-                ref.read(keySelectionProvider.notifier).toggle(identity.id);
-              },
-              onStartSelecting: () {
-                haptic(ref, Haptic.medium);
-                ref.read(keySelectionProvider.notifier).enter(identity.id);
-              },
-            );
+        Widget tile(Identity identity) {
+          // (Asked for every row: a delete asks what this knows.)
+          final signsForVault = authorityOfKey(ref, identity) != null;
+          return _IdentityTile(
+            identity: identity,
+            count: usageCounts[identity.id] ?? 0,
+            lastUsed: lastUsedMap[identity.id],
+            onDelete: keyRules.mayChange(identity.id, delete: true)
+                ? () => _confirmDelete(context, ref, identity, usageCounts[identity.id] ?? 0)
+                : null,
+            onDuplicate: canAddKeys && IdentityCrudNotifier.canDuplicate(identity) && !signsForVault
+                ? () => _duplicateIdentity(context, ref, identity)
+                : null,
+            selecting: selection.active,
+            selected: selection.isSelected(identity.id),
+            onToggle: () {
+              haptic(ref, Haptic.selection);
+              ref.read(keySelectionProvider.notifier).toggle(identity.id);
+            },
+            onStartSelecting: () {
+              haptic(ref, Haptic.medium);
+              ref.read(keySelectionProvider.notifier).enter(identity.id);
+            },
+          );
+        }
         // Selected keys the search hides: said, with Show.
         final hidden = PhoneSelectionHiddenLine(
           kind: TransferKinds.key,
@@ -1846,6 +1854,7 @@ class _IdentitiesList extends ConsumerWidget {
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref,
       Identity identity, int connectionCount) async {
     final l10n = AppLocalizations.of(context)!;
+    if (!await confirmAuthorityKeyDelete(context, ref, identity)) return;
     // The hosts it leaves without a key, by name (up to five, then how many
     // more).
     final users = connectionCount > 0 ? await keyUsersLines(ref, l10n, identity.id) : const <String>[];
@@ -1859,9 +1868,8 @@ class _IdentitiesList extends ConsumerWidget {
       bullets: [...users, if (identity.authMethod == 'deviceKey') l10n.deviceKeyDeleteErased],
       confirmLabel: l10n.delete,
     );
-    if (confirmed == true) {
-      await ref.read(identityCrudProvider).delete(identity.id);
-      if (context.mounted) {
+    if (confirmed == true && context.mounted) {
+      if (await deleteOneKey(context, ref, identity.id) && context.mounted) {
         showTopSnackBar(context,
             l10n.homeIdentityDeleted(Redactable.keyName(identity.label).display));
       }
@@ -2449,7 +2457,8 @@ void openPhoneKeySheet(BuildContext context, WidgetRef ref, String id) {
     onDelete: mayChangeItem(ref, 'key', id, delete: true, watch: false)
         ? () => list._confirmDelete(context, ref, identity, count)
         : null,
-    onDuplicate: mayAddScreenSpace(ref, watch: false) && IdentityCrudNotifier.canDuplicate(identity)
+    onDuplicate: mayAddScreenSpace(ref, watch: false) && IdentityCrudNotifier.canDuplicate(identity) &&
+            authorityOfKey(ref, identity) == null
         ? () => list._duplicateIdentity(context, ref, identity)
         : null,
   )._showContextMenu(context, ref);
@@ -3151,6 +3160,17 @@ Future<void> _addPortForward(BuildContext context, WidgetRef ref) async {
   }
 }
 
+/// Duplicates [host], and says it where it could not be done, as the Hosts
+/// page on a computer does.
+Future<void> _duplicateHost(BuildContext context, WidgetRef ref, Connection host) async {
+  final l10n = AppLocalizations.of(context)!;
+  try {
+    await ref.read(connectionCrudProvider).duplicate(host, label: l10n.homeCopyLabelSuffix(host.label));
+  } catch (e) {
+    if (context.mounted) showTopSnackBar(context, l10n.hostsHomeDuplicateError, isError: true, details: '$e');
+  }
+}
+
 /// What a host can do on a phone (its sheet, its page): connect, edit, and
 /// what this account may do with it in the space on screen (3.0;
 /// everything in your Tree). The list's rows and the selection's More (one
@@ -3177,8 +3197,7 @@ PhoneHostActions phoneHostActionsFor(
         ? () => unawaited(deleteOneHost(context, ref, item.connection.id))
         : null,
     duplicate: mayAddScreenSpace(ref, watch: false)
-        ? () => ref.read(connectionCrudProvider).duplicate(item.connection,
-            label: AppLocalizations.of(context)!.homeCopyLabelSuffix(item.connection.label))
+        ? () => unawaited(_duplicateHost(context, ref, item.connection))
         : null,
     share: mayExportScreenSpace(ref) && ConnectionShareService.canShare(item.connection.protocol)
         ? () => shareHostAsFile(context, ref, item)

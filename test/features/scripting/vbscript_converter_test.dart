@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,32 @@ const _kVbsRouter = ScriptHostInfo(
   protocol: 'ssh',
   user: 'netops',
 );
+
+class _VbsCase {
+  const _VbsCase(this.name, this.source, this.prints);
+  final String name;
+  final String source;
+
+  /// What cscript prints for it; its last line is `!error` where it ends with one.
+  final String prints;
+}
+
+List<_VbsCase> _vbsCases() {
+  final text = File('test/features/scripting/vbscript_cases.txt').readAsStringSync().replaceAll('\r\n', '\n');
+  return [
+    for (final part in text.split(RegExp('^### ', multiLine: true)).skip(1))
+      if (part.split('\n--- prints\n') case [final head, final prints])
+        _VbsCase(head.substring(0, head.indexOf('\n')), head.substring(head.indexOf('\n') + 1), prints.trim()),
+  ];
+}
+
+/// Stands in for `crt`: what is sent is printed.
+const _kPrintingCrt = '''
+globalThis.crt = {
+  Screen: { Send(text) { if (typeof text !== 'string') throw new Error('no text was sent'); console.log(text); } },
+  Arguments: { Count: 0 },
+};
+''';
 
 /// Replay equivalence and corpus test harness for the deterministic VBScript converter
 /// (6.0 plan items A6 and A13).
@@ -425,12 +452,40 @@ ${c.vbs}
         expectedCode: 'unsupported_builtin',
         expectedLine: 2,
       ),
-      (
-        name: 'mutated_byref_array_element',
-        vbs: 'Sub Inc(x)\n  x = x + 1\nEnd Sub\nDim a(2)\nInc a(0)\n',
-        expectedCode: 'unsupported_byref_target',
-        expectedLine: 5,
-      ),
+      (name: 'wscript_echo', vbs: 'x = 1\nWScript.Echo x\n', expectedCode: 'unsupported_wscript', expectedLine: 2),
+      (name: 'now', vbs: 'Dim x\n\nx = Now\n', expectedCode: 'unsupported_builtin', expectedLine: 3),
+      (name: 'date_in_text', vbs: 'x = "log-" & Date\n', expectedCode: 'unsupported_builtin', expectedLine: 1),
+      (name: 'timer', vbs: 't = Timer\n', expectedCode: 'unsupported_builtin', expectedLine: 1),
+      (name: 'rnd', vbs: 'x = 1\nx = Int(Rnd * 5)\n', expectedCode: 'unsupported_builtin', expectedLine: 2),
+      (name: 'unknown_constant', vbs: 'x = 1\nMsgBox "a", vbMsgBoxHelpButton\n', expectedCode: 'unsupported_constant', expectedLine: 2),
+      (name: 'forreading_not_set', vbs: 'Set f = CreateObject("Scripting.FileSystemObject")\nSet t = f.OpenTextFile("a", ForReading)\n', expectedCode: 'undefined_name', expectedLine: 2),
+      (name: 'err_object', vbs: 'x = 1\nIf Err.Number <> 0 Then x = 2\n', expectedCode: 'unsupported_on_error', expectedLine: 2),
+      (name: 'null', vbs: 'Dim x\nx = Null\n', expectedCode: 'unsupported_null', expectedLine: 2),
+      (name: 'unknown_function', vbs: 'x = 1\nx = Foo(x)\n', expectedCode: 'undefined_name', expectedLine: 2),
+      (name: 'unknown_sub', vbs: 'x = 1\nFoo x\n', expectedCode: 'undefined_name', expectedLine: 2),
+      (name: 'unknown_crt_member', vbs: 'crt.Screen.Send "a"\ncrt.Window.Show 1\n', expectedCode: 'unsupported_member', expectedLine: 2),
+      (name: 'unknown_screen_member_in_with', vbs: 'With crt.Screen\n  .Send "a"\n  .Print\nEnd With\n', expectedCode: 'unsupported_member', expectedLine: 3),
+      (name: 'read_only_member', vbs: 'x = 1\ncrt.Screen.Rows = 5\n', expectedCode: 'illegal_assignment', expectedLine: 2),
+      (name: 'too_many_values', vbs: 'x = 1\nMsgBox "a", 0, "t", "help.chm", 5\n', expectedCode: 'wrong_arguments', expectedLine: 2),
+      (name: 'missing_value', vbs: 'Sub S(a, b)\nEnd Sub\nS 1\n', expectedCode: 'wrong_arguments', expectedLine: 3),
+      (name: 'call_without_call', vbs: 'x = 1\ncrt.Screen.WaitForString("a", 5)\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'const_is_set', vbs: 'Const A = 1\nA = 2\n', expectedCode: 'illegal_assignment', expectedLine: 2),
+      (name: 'fixed_array_resized', vbs: 'Dim a(2)\nReDim a(3)\n', expectedCode: 'illegal_assignment', expectedLine: 2),
+      (name: 'array_set_as_a_whole', vbs: 'Dim a(2)\na = Split("x y")\n', expectedCode: 'illegal_assignment', expectedLine: 2),
+      (name: 'two_dimensions', vbs: 'x = 1\nDim m(1, 2)\n', expectedCode: 'unsupported_array', expectedLine: 2),
+      (name: 'array_made_in_a_loop', vbs: 'For i = 1 To 2\n  Dim z(2)\nNext\n', expectedCode: 'unsupported_array', expectedLine: 2),
+      (name: 'date_literal', vbs: 'x = 1\nx = #1/31/2026#\n', expectedCode: 'unsupported_date', expectedLine: 2),
+      (name: 'erase', vbs: 'a = Array(1)\nErase a\n', expectedCode: 'unsupported_builtin', expectedLine: 2),
+      (name: 'sub_as_a_value', vbs: 'Sub S\nEnd Sub\nx = S\n', expectedCode: 'sub_in_expression', expectedLine: 3),
+      (name: 'object_without_set', vbs: 'x = 1\nd = CreateObject("Scripting.Dictionary")\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'read_and_changed_in_one_expression', vbs: 'Function F(x)\n  x = x + 1\n  F = x\nEnd Function\nn = 1\ny = n + F(n)\n', expectedCode: 'unclear_order', expectedLine: 6),
+      (name: 'whose_variable_depends_on_the_order', vbs: 'Sub S\n  y = 2\nEnd Sub\nS\nx = y\n', expectedCode: 'unclear_variable', expectedLine: 2),
+      (name: 'cancelled_dialog_is_empty', vbs: 'x = InputBox("Name")\nIf IsEmpty(x) Then crt.Quit\n', expectedCode: 'unclear_cancel', expectedLine: 2),
+      (name: 'not_in_a_calculation', vbs: 'x = 1\ny = "a" & Not x\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'exit_do_outside', vbs: 'For i = 1 To 2\n  Exit Do\nNext\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'open_block', vbs: 'x = 1\nIf x = 1 Then\n  x = 2\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'open_text', vbs: 'x = 1\ny = "abc\n', expectedCode: 'SyntaxError', expectedLine: 2),
+      (name: 'dictionary_key_renamed', vbs: 'Set d = CreateObject("Scripting.Dictionary")\nd.Key("a") = "b"\n', expectedCode: 'unsupported_member', expectedLine: 2),
     ];
 
     for (final c in refusals) {
@@ -440,6 +495,108 @@ ${c.vbs}
       expect(res.errors.first.code, c.expectedCode, reason: c.name);
       expect(res.errors.first.line, c.expectedLine, reason: c.name);
       expect(res.errors.first.hint, isNotEmpty, reason: c.name);
+    }
+  });
+
+  // vbscript_cases.txt: what cscript prints, recorded, and compared with it on Windows.
+  test('converted scripts print what cscript prints, in all three languages', () async {
+    final cases = _vbsCases();
+    expect(cases.length, greaterThan(300));
+    final differing = <String>[];
+    CrtScriptHost host() =>
+        CrtScriptHost(hosts: TestHosts([_kVbsRouter]), connector: TestConnector((_) async => FakeNetworkDevice()));
+
+    Future<void> cscript(_VbsCase c, Directory dir, int i) async {
+      final file = File(p.join(dir.path, 'case$i.vbs'));
+      file.writeAsStringSync('Sub OUT(s)\r\n  WScript.Echo "[" & CStr(s) & "]"\r\nEnd Sub\r\n${c.source.replaceAll('\n', '\r\n')}', encoding: latin1);
+      final r = await Process.run('cscript', ['//Nologo', file.path], stdoutEncoding: latin1, stderrEncoding: latin1);
+      final said = ['${r.stdout}'.replaceAll('\r\n', '\n').trim(), if ('${r.stderr}'.trim().isNotEmpty) '!error'].join('\n').trim();
+      if (said != c.prints && !c.source.contains(RegExp(r'[^\x00-\x7f]'))) {
+        differing.add('${c.name}: recorded\n${c.prints}\ncscript\n$said');
+      }
+    }
+
+    if (Platform.isWindows) {
+      final dir = Directory.systemTemp.createTempSync('zest_cscript_');
+      try {
+        for (var i = 0; i < cases.length; i += 3) {
+          await Future.wait([for (var j = i; j < i + 3 && j < cases.length; j++) cscript(cases[j], dir, j)]);
+        }
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+
+    for (final c in cases) {
+      final vbs = 'Sub OUT(s)\n  crt.Screen.Send "[" & CStr(s) & "]"\nEnd Sub\n${c.source}';
+      for (final target in VbScriptTarget.values) {
+        final converted = await converter.convert(vbs, target: target);
+        if (!converted.ok) {
+          differing.add('${c.name}, $target: refused, ${converted.errors.map((e) => '${e.line} ${e.message}')}');
+          continue;
+        }
+        final r = await runner
+            .start(converted.code, host(), timeout: const Duration(seconds: 30), extraPrelude: _kPrintingCrt)
+            .done;
+        final said = [...r.output, if (r.error != null) '!error'].join('\n').trim();
+        if (said != c.prints) {
+          differing.add('${c.name}, ${target.id}: expected\n${c.prints}\nsaid\n$said\n${r.error ?? ''}');
+        }
+      }
+    }
+    expect(differing, isEmpty, reason: differing.join('\n\n'));
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('SecureCRT names are found in any case, with or without parentheses, and get what they take', () async {
+    const vbs = '''
+sub main
+  set tab = crt.getscripttab
+  tab.screen.synchronous = true
+  tab.SCREEN.send 42 & vbcr
+  if tab.screen.waitforstring("#", 5) then crt.sleep 100 : tab.screen.Send True
+  hit = tab.Screen.WaitForStrings(Array("a", "b"), 5)
+  answer = msgbox("Go" & "?", vbYesNo + vbQuestion, "Title")
+  name = InputBox("Name", , "me")
+  crt.quit
+end sub
+''';
+    final js = await converter.convert(vbs);
+    expect(js.ok, isTrue, reason: '${js.errors.map((e) => '${e.line} ${e.message}')}');
+    for (final said in [
+      'tab = crt.GetScriptTab();',
+      'tab.Screen.Synchronous = true;',
+      r'tab.Screen.Send(_vbs.str(42) + "\r");',
+      'if (tab.Screen.WaitForString("#", 5)) {',
+      'crt.Sleep(100);',
+      'tab.Screen.Send(_vbs.str(true));',
+      'hit = tab.Screen.WaitForStrings(["a", "b"], 5);',
+      'answer = crt.Dialog.MessageBox("Go" + "?", "Title", 4 + 32);',
+      'name = crt.Dialog.Prompt("Name", "", "me", false);',
+      'crt.Quit();',
+      'main();',
+    ]) {
+      expect(js.code, contains(said));
+    }
+    final py = await converter.convert(vbs, target: VbScriptTarget.python);
+    expect(py.code, contains('answer = crt.Dialog.MessageBox("Go" + "?", "Title", 4 + 32)'));
+    expect(py.code, contains('name = crt.Dialog.Prompt("Name", "", "me", False)'));
+  });
+
+  test('a script that uses files says at its top that ZestSSH stops it there', () async {
+    const vbs = 'Set f = CreateObject("Scripting.FileSystemObject")\nIf f.FileExists("a.txt") Then x = 1\n';
+    for (final target in VbScriptTarget.values) {
+      final r = await converter.convert(vbs, target: target);
+      expect(r.ok, isTrue);
+      expect(r.code, contains('ZestSSH does not let a script do that'));
+    }
+  });
+
+  test('every refusal is the same in the three languages', () async {
+    for (final target in VbScriptTarget.values) {
+      final r = await converter.convert('x = Now\nOn Error Resume Next\ny = 1\nz = New RegExp\n', target: target);
+      expect(r.ok, isFalse);
+      expect(r.code, isEmpty);
+      expect([for (final e in r.errors) (e.line, e.code)], [(2, 'unsupported_on_error'), (4, 'unsupported_new_object')]);
     }
   });
 

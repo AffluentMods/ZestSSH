@@ -140,6 +140,13 @@ class SudoFileOps {
   @visibleForTesting
   static const String noClobber = r'if [ -e "$2" ] || [ -h "$2" ]; then echo "$2: File exists" >&2; exit 1; fi; ';
 
+  /// How `mv` and `cp` take the second path as the name itself, never as a
+  /// folder to put something into: something put at that name between
+  /// [noClobber]'s look and the command (a link to a folder) stops it. Empty
+  /// where they have no such option (a Mac, BusyBox).
+  @visibleForTesting
+  static const String asName = r'n=; case $(mv --version 2>/dev/null) in *GNU*|*uutils*) n=-T;; esac; ';
+
   /// What runs ahead of a write as root over a file: where the second path
   /// is a symbolic link (one that leads nowhere included, which `-e` says is
   /// not there), it is said and nothing is written. Root would otherwise
@@ -173,16 +180,28 @@ class SudoFileOps {
   /// name. A `<file>.zestpart` an earlier version left is removed, never
   /// written. Relative paths are made whole first, the shell's folder
   /// changing.
+  ///
+  /// The file is named from the part's folder from then on (`../<name>`), so
+  /// that a folder on the way being swapped for a link meanwhile changes
+  /// nothing; and a file that became a link to a folder after it was looked
+  /// at is replaced as the link it is (`mv -T`, on a Mac or BSD `mv -h`,
+  /// tried first on two files of the part's folder). A plain `mv` put the
+  /// part INTO the folder the link led to, as root. Where `mv` has neither,
+  /// it is looked at again right before.
   static const String _partFolder =
       '$notALink'
       r'if [ -d "$2" ]; then echo "$2: Is a directory" >&2; exit 1; fi; '
       r'case $1 in /*) s=$1;; *) s=$PWD/$1;; esac; case $2 in /*) t=$2;; *) t=$PWD/$2;; esac; '
       r'rm -f -- "$t.zestpart"; '
       r'd=$(mktemp -d -- "$t.zestpart.XXXXXX" 2>/dev/null) || { d="$t.zestpart.$$"; mkdir -m 700 -- "$d" || exit 1; }; '
-      r'trap "rm -f -- ./part; cd /; rmdir -- \"\$d\" 2>/dev/null; exit 1" HUP INT TERM; '
+      r'trap "rm -f -- ./part ./a ./b; cd /; rmdir -- \"\$d\" 2>/dev/null; exit 1" HUP INT TERM; '
       r'if cd -P -- "$d" && [ -O . ] && case $(ls -ld .) in ?????w*|????????w*) false;; *) :;; esac; then :; else '
       r'echo "$2: the folder for the part was changed by another account" >&2; cd /; rmdir -- "$d" 2>/dev/null; exit 1; fi; '
-      r'( set -C; : > ./part ) || { cd /; rmdir -- "$d" 2>/dev/null; exit 1; }; ';
+      r'( set -C; : > ./part ) || { cd /; rmdir -- "$d" 2>/dev/null; exit 1; }; '
+      r't=../${t##*/}; m=; for o in -T -h; do : > ./a; if mv -f "$o" -- ./a ./b 2>/dev/null; then m=$o; break; fi; done; rm -f -- ./a ./b; '
+      r'place() { if [ -n "$m" ]; then mv -f "$m" -- ./part "$t"; '
+      r'elif [ -h "$t" ] || [ -d "$t" ]; then echo "$t: changed by another account" >&2; return 1; '
+      r'else mv -f -- ./part "$t"; fi; }; ';
 
   /// What ends a write of [_partFolder]: the part removed where it was not
   /// put in place, its folder too, and the write's own status.
@@ -201,8 +220,8 @@ class SudoFileOps {
       '$_partFolder'
       r'if [ -e "$t" ]; then '
       r'cp -p -- "$t" ./part && { chcon --reference="$t" -- ./part 2>/dev/null || :; } '
-      r'&& cat -- "$s" > ./part && mv -f -- ./part "$t"; '
-      r'else cp -- "$s" ./part && chmod 644 -- ./part && mv -f -- ./part "$t"; fi; '
+      r'&& cat -- "$s" > ./part && place; '
+      r'else cp -- "$s" ./part && chmod 644 -- ./part && place; fi; '
       '$_partDone';
 
   /// A copy of a file on one host as root ([_partFolder]): `cp -p` (the
@@ -210,7 +229,7 @@ class SudoFileOps {
   /// second file's name. Over a file the person agreed to replace, `cp` onto
   /// the file itself emptied it first, and a copy that stopped halfway left
   /// it cut short.
-  static const String copyScript = '$_partFolder' r'cp -p -- "$s" ./part && mv -f -- ./part "$t"; ' '$_partDone';
+  static const String copyScript = '$_partFolder' r'cp -p -- "$s" ./part && place; ' '$_partDone';
 
   static String _q(String s) => CommandText.quoted(s);
 
@@ -218,9 +237,9 @@ class SudoFileOps {
   /// it); [temp] is the upload's file in /tmp.
   @visibleForTesting
   static String program(SudoFileOp op, {String? temp}) => switch (op) {
-    SudoMove(:final from, :final to) => "sh -c '${noClobber}exec mv -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
+    SudoMove(:final from, :final to) => "sh -c '$asName${noClobber}exec mv \$n -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
     SudoCopy(:final from, :final to, folder: true) =>
-      "sh -c '${noClobber}exec cp -rp -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
+      "sh -c '$asName${noClobber}exec cp -rp \$n -- \"\$1\" \"\$2\"' sh ${_q(from)} ${_q(to)}",
     SudoCopy(:final from, :final to) => "sh -c '$copyScript' sh ${_q(from)} ${_q(to)}",
     SudoDelete(:final path, folder: true) => 'rm -r -- ${_q(path)}',
     SudoDelete(:final path) => 'rm -- ${_q(path)}',

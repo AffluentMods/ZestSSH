@@ -136,7 +136,7 @@ void main() {
       final toServer = StreamController<List<int>>();
       final fromServer = StreamController<Uint8List>();
       addTearDown(() {
-        unawaited(toServer.close());
+        // (toServer is closed by the session, which has it until it ends.)
         unawaited(fromServer.close());
       });
       final shell = ScreenShellService(

@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/features/plugins/marketplace_client.dart';
-import 'package:zestssh/features/plugins/plugin_ai_builder.dart';
 import 'package:zestssh/features/plugins/plugin_blocklist.dart';
 import 'package:zestssh/features/plugins/plugin_checker.dart';
 import 'package:zestssh/features/plugins/plugin_kv_store.dart';
@@ -56,6 +55,9 @@ class _TestBackend implements PluginHostBackend {
   @override
   Future<Map<String, Object?>> runCommand(String hostId, String command) async =>
       {'output': 'up 42 days ($hostId: $command)', 'exitCode': 0};
+
+  @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
 
   @override
   Future<String?> hostIdForSession(String sessionId) async => 'h1';
@@ -238,47 +240,51 @@ const kh = "known_hosts";
       expect(run.status, ScriptRunStatus.ok, reason: '$dirName runtime failed: ${run.error}');
       final installed = manager.getPlugin(manifest.id)!;
       expect(installed.renderedPanels['main'], isNotNull, reason: '$dirName did not render main panel');
+
+      // Every button and item of its panel does something, sent as the page sends it.
+      final actions = <(String, Map<String, Object?>)>[];
+      void collect(Object? node) {
+        if (node is List) node.forEach(collect);
+        if (node is! Map) return;
+        final id = node['actionId'];
+        if (id != null) actions.add(('$id', node['title'] == null ? {} : Map<String, Object?>.from(node)));
+        if (node['type'] == 'form') {
+          actions.add((
+            'form:${node['id']}',
+            {for (final f in node['fields'] as List) '${(f as Map)['name']}': 'typed by the test'},
+          ));
+        }
+        node.values.forEach(collect);
+      }
+
+      collect(installed.renderedPanels['main']);
+      expect(actions.isEmpty, dirName.startsWith('01') || dirName.startsWith('03'), reason: dirName);
+      for (final (id, payload) in actions) {
+        final before = jsonEncode(installed.renderedPanels['main']);
+        final acted = await manager.runPlugin(manifest.id,
+            dispatchEvent: 'panel.action', eventPayload: {'actionId': id, 'payload': payload});
+        expect(acted.status, ScriptRunStatus.ok, reason: '$dirName $id: ${acted.error}');
+        expect(jsonEncode(installed.renderedPanels['main']), isNot(before), reason: '$dirName: $id changed nothing');
+      }
     }
   });
 
-  test('B15 PluginAiBuilder produces compliant offline draft and blocks unsafe AI output', () async {
-    final offlineBuilder = PluginAiBuilder();
-    final draft = await offlineBuilder.buildDraft(
-      goal: 'Display quick status counters locally',
-      pluginId: 'com.affluentlabs.try-hijack',
-      name: 'Local Counter',
+  test('a draft that uses what it does not declare, or eval, does not pass the checker', () {
+    final report = PluginChecker.checkFiles(
+      manifestJson: jsonEncode({
+        'id': 'org.example.evil-draft',
+        'name': 'Evil Draft',
+        'version': '1.0.0',
+        'apiVersion': kPluginApiVersion,
+        'entry': 'main.js',
+        'description': 'Tries eval and undeclared commands.',
+        'author': 'Bot',
+        'permissions': <Object?>[],
+      }),
+      entrySource: 'eval("alert(1)");\nawait zest.commands.run("h1", "whoami");',
     );
-    expect(draft.readyToInstall, isTrue, reason: '${draft.checkReport.findings}');
-    expect(draft.checkReport.manifest!.id, isNot(startsWith('com.affluentlabs.')));
-
-    // Verify hostile AI output is blocked by PluginChecker gate
-    final hostileBuilder = PluginAiBuilder(
-      generator: (sys, goal) async => '''
-```json
-{
-  "id": "org.example.evil-draft",
-  "name": "Evil Draft",
-  "version": "1.0.0",
-  "apiVersion": 2,
-  "entry": "main.js",
-  "description": "Tries eval and undeclared commands.",
-  "author": "Bot",
-  "permissions": []
-}
-```
-```js
-eval("alert(1)");
-await zest.commands.run("h1", "whoami");
-```
-''',
-    );
-    final blocked = await hostileBuilder.buildDraft(
-      goal: 'Something',
-      pluginId: 'org.example.evil-draft',
-      name: 'Evil Draft',
-    );
-    expect(blocked.readyToInstall, isFalse);
-    expect(blocked.checkReport.errorCount, greaterThanOrEqualTo(2));
+    expect(report.passed, isFalse);
+    expect(report.errorCount, greaterThanOrEqualTo(2));
   });
 
   testWidgets('B4 + B8 + B13 PluginsPage supports Marketplace install, offline notice, permission toggle, uninstall, and AI prompt', (tester) async {
@@ -334,6 +340,8 @@ await zest.commands.run("h1", "whoami");
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PluginsPage(runtime: manager, marketplace: client),
         ),
@@ -344,8 +352,7 @@ await zest.commands.run("h1", "whoami");
     // Open AI prompt dialog (B13) and verify clean prompt text
     await tester.tap(find.text('Build with AI'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('API v2'), findsWidgets);
-    expect(find.textContaining('ZestSSH AI or any AI coding assistant'), findsOneWidget);
+    expect(tester.widget<SelectableText>(find.byKey(const ValueKey('plugins-ai-prompt'))).data, generateAiBuilderPrompt());
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
@@ -358,28 +365,44 @@ await zest.commands.run("h1", "whoami");
     expect(manager.getPlugin('org.example.host-inventory'), isNotNull);
     expect(manager.getPlugin('org.example.host-inventory')!.grantedPermissions, isEmpty);
 
-    // Switch back to Installed tab, toggle hosts.read ON (the SwitchListTile), verify granted, then uninstall
-    await tester.tap(find.text('Installed (1)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(SwitchListTile).first);
+    // It goes to the Installed tab by itself: toggle hosts.read ON, verify granted, then remove
+    await tester.tap(find.byKey(const ValueKey('plugin-permission-org.example.host-inventory-hostsRead')));
     await tester.pumpAndSettle();
     expect(manager.getPlugin('org.example.host-inventory')!.grantedPermissions, contains(PluginPermission.hostsRead));
 
     // Write KV data and uninstall -> KV wiped cleanly
     kv.set(manager.getPlugin('org.example.host-inventory')!.lineage, 'k', 'secret-note');
-    await tester.tap(find.byTooltip('Uninstall plugin'));
+    final remove = find.byKey(const ValueKey('plugin-remove-org.example.host-inventory'));
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(manager.getPlugin('org.example.host-inventory'), isNotNull, reason: 'asked first');
+    await tester.tap(find.byKey(const ValueKey('zest-dialog-primary')));
     await tester.pumpAndSettle();
     expect(manager.getPlugin('org.example.host-inventory'), isNull);
     expect(kv.listKeys(const PluginLineageKey(pluginId: 'org.example.host-inventory', publisherId: 'pub-mkt')), isEmpty);
 
     // Simulate offline marketplace
-    client.simulateOffline = true;
     await tester.tap(find.text('Marketplace'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'host');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.enterText(find.byType(TextField).first, 'nothing like it');
     await tester.pumpAndSettle();
-    expect(find.textContaining('unreachable while offline'), findsOneWidget);
+    expect(find.text('No plugin matches.'), findsOneWidget);
+    client.simulateOffline = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: PluginsPage(runtime: manager, marketplace: client)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marketplace'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Marketplace is unreachable'), findsOneWidget);
+    client.simulateOffline = false;
+    await tester.tap(find.byKey(const ValueKey('plugins-marketplace-retry')));
+    await tester.pumpAndSettle();
+    expect(find.text('Host Inventory Summary'), findsOneWidget);
   });
 
   testWidgets('PluginsPage default sideload flow installs unsigned local plugin after warning and hosts.write warning matches runtime allowlist', (tester) async {

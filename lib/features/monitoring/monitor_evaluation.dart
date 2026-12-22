@@ -38,6 +38,16 @@ import 'package:zestssh/utils/error_translator.dart';
 /// worst-first so `.index` doubles as the chip / sort rank.
 enum MonitorBucket { critical, warning, healthy, cantCheck }
 
+/// Where a host stands in the Status sort, problems first: critical, then
+/// warning, then the hosts that cannot be checked (each says why and how to
+/// fix it), then healthy hosts that ask for a restart, then the rest.
+int monitorProblemRank(MonitorBucket bucket, {bool needsReboot = false}) => switch (bucket) {
+      MonitorBucket.critical => 0,
+      MonitorBucket.warning => 1,
+      MonitorBucket.cantCheck => 2,
+      MonitorBucket.healthy => needsReboot ? 3 : 4,
+    };
+
 /// Why a host lands in [MonitorBucket.cantCheck] - drives the neutral pill's
 /// tooltip and any inline action link.
 enum CantCheckReason {

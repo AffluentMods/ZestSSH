@@ -25,6 +25,7 @@ use ironrdp_egfx::pdu::{
     Codec1Type, GfxPdu, SolidFillPdu, SurfaceToSurfacePdu, WireToSurface2Pdu,
 };
 use ironrdp_graphics::zgfx;
+use ironrdp_pdu::codecs::rfx;
 use ironrdp_pdu::geometry::ExclusiveRectangle;
 use ironrdp_pdu::{PduResult, decode_cursor};
 use ironrdp_pdu::rdp::capability_sets::{CODEC_ID_REMOTEFX, CodecId};
@@ -288,6 +289,12 @@ impl GraphicsPipelineHandler for StatsHandler {
 /// one message.
 pub(crate) const MAX_MESSAGE_COVER: u64 = 16;
 
+/// Ours: the H.264 pictures one message may bring (AVC444's two streams are two). Each is decoded
+/// whole, whatever small part of it is drawn: a message of some hundred thousand commands, each
+/// a picture in which nothing changed and one pixel drawn, was an hour of decoding that counted
+/// as a few pixels (found in the 6.1 security review). A server sends one or two a frame.
+pub(crate) const MAX_MESSAGE_PICTURES: usize = 64;
+
 /// Ours: the surfaces a server has made hold this many times the largest picture at most (one
 /// surface for each monitor is the usual; IronRDP's own budget for them is 256 MiB, fixed).
 pub(crate) const MAX_SURFACE_PICTURES: u64 = 2;
@@ -313,6 +320,36 @@ fn avc_regions(codec: Codec1Type, data: &[u8], surface: u64) -> u64 {
             .unwrap_or(0),
         _ => 0,
     }
+}
+
+/// How many H.264 streams a command has to decode.
+fn avc_streams(codec: Codec1Type, data: &[u8]) -> usize {
+    match codec {
+        Codec1Type::Avc420 => 1,
+        Codec1Type::Avc444 | Codec1Type::Avc444v2 => ironrdp_pdu::decode::<Avc444BitmapStream<'_>>(data)
+            .map_or(1, |s| 1 + usize::from(s.stream2.is_some())),
+        _ => 0,
+    }
+}
+
+/// The pixels of the RemoteFX tiles a command names, a repeated one each time: some 22 bytes
+/// each, in as many frames as fit, and IronRDP drops repeats only within a frame. Read up to the
+/// first block that does not decode: IronRDP refuses such a command before it decodes a tile.
+fn rfx_tiles(codec: Codec1Type, data: &[u8]) -> u64 {
+    if codec != Codec1Type::RemoteFx {
+        return 0;
+    }
+    let mut cursor = ironrdp_pdu::ironrdp_core::ReadCursor::new(data);
+    let mut tiles = 0u64;
+    while !cursor.is_empty() {
+        match decode_cursor::<rfx::Block<'_>>(&mut cursor) {
+            Ok(rfx::Block::CodecChannel(rfx::CodecChannel::TileSet(set))) => tiles += set.tiles.len() as u64,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    // A tile is 64 pixels a side.
+    tiles * 64 * 64
 }
 
 /// What the server's graphics commands may cost, looked at before IronRDP runs them. The
@@ -353,6 +390,7 @@ impl Guard {
         self.decompressor.decompress(payload, &mut self.plain).map_err(|e| format!("graphics: {e}"))?;
 
         let mut work: u64 = 0;
+        let mut pictures = 0usize;
         // The largest screen the message had: it may make or reset one before it draws.
         let mut screen = self.screen();
         let mut cursor = ironrdp_pdu::ironrdp_core::ReadCursor::new(self.plain.as_slice());
@@ -397,12 +435,17 @@ impl Guard {
                 GfxPdu::EvictCacheEntry(p) => {
                     self.cached.remove(&p.cache_slot);
                 }
-                // A picture: its rectangle once, or what its H.264 region rectangles come to
-                // where that is more.
+                // A picture: its rectangle once, or what its H.264 region rectangles or its
+                // RemoteFX tiles come to where that is more.
                 GfxPdu::WireToSurface1(p) => {
                     let surface = self.surfaces.get(&p.surface_id).copied().unwrap_or(0);
                     let regions = avc_regions(p.codec_id, &p.bitmap_data, surface);
-                    work = work.saturating_add(area(&p.destination_rectangle).max(regions));
+                    let tiles = rfx_tiles(p.codec_id, &p.bitmap_data);
+                    work = work.saturating_add(area(&p.destination_rectangle).max(regions).max(tiles));
+                    pictures += avc_streams(p.codec_id, &p.bitmap_data);
+                    if pictures > MAX_MESSAGE_PICTURES {
+                        return Err(format!("one graphics message brings more than {MAX_MESSAGE_PICTURES} H.264 pictures"));
+                    }
                 }
                 // RemoteFX Progressive names no rectangle: its surface, once.
                 GfxPdu::WireToSurface2(p) => {
@@ -1144,6 +1187,61 @@ mod tests {
         message(&mut g, &[picture(Codec1Type::Avc420, ironrdp_pdu::encode_vec(&wide).unwrap())]).unwrap();
         let raw = picture(Codec1Type::Uncompressed, vec![0; 640 * 480 * 4]);
         message(&mut g, &[raw]).unwrap();
+    }
+
+    // Each H.264 picture is decoded whole, whatever small part of it is drawn.
+    #[test]
+    fn a_message_brings_only_so_many_h264_pictures_however_little_each_draws() {
+        use ironrdp_egfx::pdu::*;
+        let (mut g, _) = pipeline();
+        screen_of(&mut g, 640, 480);
+        let stream = || Avc420BitmapStream { rectangles: vec![], quant_qual_vals: vec![], data: &[0, 0, 0, 1, 0x41] };
+        let small = |codec: Codec1Type, data: Vec<u8>| {
+            GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id: 1,
+                codec_id: codec,
+                pixel_format: PixelFormat::XRgb,
+                destination_rectangle: rect(0, 0, 1, 1),
+                bitmap_data: data,
+            })
+        };
+        let one = small(Codec1Type::Avc420, ironrdp_pdu::encode_vec(&stream()).unwrap());
+        message(&mut g, &vec![one.clone(); MAX_MESSAGE_PICTURES]).unwrap();
+        let e = message(&mut g, &vec![one; MAX_MESSAGE_PICTURES + 1]).err().unwrap();
+        assert!(format!("{e:?}").contains("H.264 pictures"), "{e:?}");
+        let both = Avc444BitmapStream { encoding: Encoding::LUMA_AND_CHROMA, stream1: stream(), stream2: Some(stream()) };
+        let two = small(Codec1Type::Avc444, ironrdp_pdu::encode_vec(&both).unwrap());
+        assert!(message(&mut g, &vec![two; MAX_MESSAGE_PICTURES / 2 + 1]).is_err());
+    }
+
+    // A RemoteFX command names tiles in some 22 bytes each, the same one in frame after frame.
+    #[test]
+    fn remotefx_tiles_count_towards_a_messages_work_however_often_one_is_named() {
+        use ironrdp_egfx::pdu::*;
+        use ironrdp_pdu::codecs::rfx::{Block, CodecChannel, EntropyAlgorithm, Quant, Tile, TileSetPdu};
+        let (mut g, _) = pipeline();
+        screen_of(&mut g, 640, 480);
+        // 640 x 480 is 75 tiles: sixteen screens are 1,200.
+        let command = |tiles: usize| {
+            let tile = Tile { y_quant_index: 0, cb_quant_index: 0, cr_quant_index: 0, x: 0, y: 0, y_data: &[], cb_data: &[], cr_data: &[] };
+            let set = Block::CodecChannel(CodecChannel::TileSet(TileSetPdu {
+                entropy_algorithm: EntropyAlgorithm::Rlgr1,
+                quants: vec![Quant::default()],
+                tiles: vec![tile; tiles],
+            }));
+            GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id: 1,
+                codec_id: Codec1Type::RemoteFx,
+                pixel_format: PixelFormat::XRgb,
+                destination_rectangle: rect(0, 0, 1, 1),
+                bitmap_data: ironrdp_pdu::encode_vec(&set).unwrap(),
+            })
+        };
+        assert_eq!(rfx_tiles(Codec1Type::Planar, &[1, 2, 3]), 0);
+        let said = |r: PduResult<Vec<DvcMessage>>| r.err().map(|e| format!("{e:?}")).unwrap_or_default();
+        assert!(!said(message(&mut g, &[command(1_200)])).contains("times the screen"));
+        assert!(said(message(&mut g, &[command(1_201)])).contains("times the screen"));
+        assert!(said(message(&mut g, &[command(601), command(601)])).contains("times the screen"));
     }
 
     #[test]

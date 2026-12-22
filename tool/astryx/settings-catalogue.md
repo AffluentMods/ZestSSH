@@ -23,7 +23,7 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - General > Close to system tray: Closing the window hides it in the tray. Sessions stay connected. Quit from the tray icon to exit.
 - General > Confirm before closing the window: Ask before closing the window while sessions are still connected.
 - General > Auto-restore previous sessions: On launch, automatically reopen tabs, groups, splits and SFTP panes exactly as you left them
-- General > Plugins: Browse, install, and manage sandboxed plugins.
+- General > Plugins: Small tools that check and work on your servers
 - Appearance > Follow system theme: Automatically switch between dark and light based on your OS preference
 - Appearance > App theme: The colors of the app itself. Terminals follow when Match terminal is on.
 - Appearance > Custom theme: Design your own app palette in the theme designer

@@ -729,7 +729,7 @@ class OrchardService {
     // is told as for any record this device does not follow.
     final bool? makerHeld;
     try {
-      makerHeld = await makerChecks?.holds(orchard.id, record.latest, joiner: me.uid);
+      makerHeld = await makerChecks?.holds(orchard.id, record.latest, entries: record.entries, joiner: me.uid);
     } on InviteMakerCheckUnread {
       // Not taken unchecked: looked at again at the next refresh.
       AppLogger.warning('Orchards: the keys an invite code was checked over could not be read now');
@@ -1386,6 +1386,15 @@ class OrchardService {
       for (var attempt = 0;; attempt++) {
         await _refreshOrchard(orchardId, me);
         final record = await LocalRecord.load(db, orchardId);
+        // The device that joins takes the team only where the code's maker
+        // signed something in its record (InviteMakerChecks). This entry does
+        // for a maker who lets them in; another's does not.
+        final code = invite.code;
+        if (code != null &&
+            code.makerUid != me.uid &&
+            !InviteMakerChecks.signedBy(record.entries, code.makerUid, code.makerKeyVersion)) {
+          throw const OrchardInviteError(OrchardInviteProblem.makerLetsIn);
+        }
         final entry = await _sign(me, record, RecordTypes.memberAdd, {
           ...recordKeysBody(keys),
           'uid': keys.uid,
@@ -2532,6 +2541,11 @@ enum OrchardInviteProblem {
   /// An invitation to an address this device made is listed with another
   /// role, other vaults or another end date than it offered.
   inviteOfferChanged,
+
+  /// An invite code's use whose maker never signed a change of this team: the
+  /// device joining could not tell the team from one made up, so the maker
+  /// lets this person in.
+  makerLetsIn,
 
   /// A key the invitation needs is not on this device: a Crate offered that
   /// this account cannot open.

@@ -223,11 +223,17 @@ Future<void> sendFilesToTerminal(
   }
 }
 
-/// A pasted image on this device, for a local terminal: a file of its own in
-/// the temporary folder, which only this account may read.
+/// What the folder of an image pasted into a local terminal is named with.
+const kSentHerePrefix = 'zestssh_sent_';
+
+/// A pasted image on this device, for a local terminal: in a folder of its own
+/// in the temporary folder, made new under a name nobody can tell beforehand
+/// and opened by this account alone. (It was one folder of a fixed name, which
+/// on a Linux computer others use stood in /tmp for them to read, or to make
+/// first; found in the 6.1 security review.) Removed after a day
+/// (clearLeftoverCopies).
 Future<String> _onThisDevice(FileToSend f) async {
-  final dir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}zestssh-sent');
-  await dir.create(recursive: true);
+  final dir = await Directory((await getTemporaryDirectory()).path).createTemp(kSentHerePrefix);
   final file = File('${dir.path}${Platform.pathSeparator}${sentStamp(DateTime.now())}-${sentFileName(f.name)}');
   await file.writeAsBytes(f.bytes!, flush: true);
   return file.path;

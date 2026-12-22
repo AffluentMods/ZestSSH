@@ -1,3 +1,4 @@
+import 'package:zestssh/features/serial/serial_texts.dart' show serialConfigOf;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
 import 'package:zestssh/database/database.dart';
@@ -59,7 +60,13 @@ String? osCatalogIdFor(OsKind kind) {
 /// (4.2): the program it runs with its arguments, or that it is this
 /// system's shell. It said "root@localhost", an address a local session
 /// never had.
+///
+/// A serial port (6.0): the port and how its line is set ("COM3 · 9600 8N1").
 String localHostLine(Connection host, AppLocalizations l10n) {
+  if (host.protocol == ConnectionProtocol.local_serial.name) {
+    final config = serialConfigOf(host);
+    return '${config.portName} · ${config.shortSummary}';
+  }
   final line = LocalProgram.decode(host.localProgram).commandLine;
   return line.isNotEmpty ? line : l10n.localProgramSystemShell;
 }
@@ -80,6 +87,8 @@ String? hostProtocolSuffix(String protocol) {
     case 'localshell':
     case 'local':
       return gl10n.connectionEditProtocolLocalShort;
+    case 'local_serial':
+      return gl10n.protocolNameLocalSerial;
     case 'serial':
       return gl10n.connectionEditProtocolSerialShort;
     default:

@@ -258,23 +258,14 @@ class ScheduledTasksBody extends ConsumerWidget {
                         color: AppColors.error,
                       ),
                     ),
-                    confirmDismiss: (_) => confirmScheduledTaskDelete(context),
-                    onDismissed: (_) {
-                      ref
-                          .read(scheduledTasksProvider.notifier)
-                          .deleteTask(task.id);
-                    },
+                    // Deleted before it slides away, so one that could not be
+                    // stays in the list.
+                    confirmDismiss: (_) => deleteScheduledTaskFromPage(context, ref, task),
                     // A computer's pointer does not swipe: its card has a
                     // Delete button, which asks the same.
                     child: ScheduledTaskCard(
                       task: task,
-                      onDelete: _computer
-                          ? () async {
-                              if (await confirmScheduledTaskDelete(context) == true) {
-                                await ref.read(scheduledTasksProvider.notifier).deleteTask(task.id);
-                              }
-                            }
-                          : null,
+                      onDelete: _computer ? () => deleteScheduledTaskFromPage(context, ref, task) : null,
                     ),
                   );
                 },
@@ -478,6 +469,33 @@ Future<void> runScheduledTaskFromPage(BuildContext context, WidgetRef ref, Sched
   }
 }
 
+/// Turns [task] on or off from a page, and says so where it could not be: a
+/// task whose key is gone needs another, anything else with Copy details.
+Future<void> switchScheduledTaskFromPage(BuildContext context, WidgetRef ref, ScheduledTask task, bool on) async {
+  final l10n = AppLocalizations.of(context)!;
+  try {
+    await ref.read(scheduledTasksProvider.notifier).setEnabled(task.id, on);
+  } on ScheduledTaskKeyMissing catch (e) {
+    if (context.mounted) showTopSnackBar(context, l10n.schedTaskNeedsApiKey, isError: true, details: '$e');
+  } catch (e) {
+    if (context.mounted) showTopSnackBar(context, l10n.schedTaskNotChanged, isError: true, details: '$e');
+  }
+}
+
+/// Deletes [task] from a page, after asking, and says so where it could not
+/// be. True once it is deleted.
+Future<bool> deleteScheduledTaskFromPage(BuildContext context, WidgetRef ref, ScheduledTask task) async {
+  final l10n = AppLocalizations.of(context)!;
+  if (await confirmScheduledTaskDelete(context) != true || !context.mounted) return false;
+  try {
+    await ref.read(scheduledTasksProvider.notifier).deleteTask(task.id);
+    return true;
+  } catch (e) {
+    if (context.mounted) showTopSnackBar(context, l10n.schedTaskNotDeleted, isError: true, details: '$e');
+    return false;
+  }
+}
+
 // ── Banner ───────────────────────────────────────────────────────
 
 /// A line above the tasks that says when they run.
@@ -537,8 +555,8 @@ class ScheduledTaskCard extends ConsumerWidget {
   /// A made-up task on the page before Squeezed is bought: no key to need.
   final bool demo;
 
-  /// Deletes the task, after asking (a computer's card, whose pointer does
-  /// not swipe); null draws no Delete button.
+  /// Deletes the task, after asking (a card with no swipe: a computer's, or
+  /// one in a narrow window's table); null draws no Delete button.
   final Future<void> Function()? onDelete;
 
   const ScheduledTaskCard({super.key, required this.task, this.demo = false, this.onDelete});
@@ -568,6 +586,14 @@ class ScheduledTaskCard extends ConsumerWidget {
           );
     final outcome = ScheduledRunOutcome.parse(task.lastResult);
     final failed = task.lastRunAt != null && outcome != null && !outcome.ok;
+    final running = ref.watch(scheduledTasksRunningProvider).contains(task.id);
+    final actionStyle = TextButton.styleFrom(
+      foregroundColor: AppColors.accentInk,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      minimumSize: Size(0, minTapTarget(context)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 12, fontWeight: FontWeight.w600),
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -660,21 +686,6 @@ class ScheduledTaskCard extends ConsumerWidget {
                   ),
                 ],
               ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  key: ValueKey('sched-task-details-${task.id}'),
-                  onPressed: () => showScheduledRunDetails(context, ref, task),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.accentInk,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: Size(0, minTapTarget(context)),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  child: Text(l10n.schedDetails),
-                ),
-              ),
             ],
             if (next != null) ...[
               const SizedBox(height: 2),
@@ -700,6 +711,30 @@ class ScheduledTaskCard extends ConsumerWidget {
                 ],
               ),
             ],
+            // Run now (Try again after a failure), as a row of the table has
+            // it, and what a failed run said.
+            if (!demo)
+              Wrap(
+                spacing: 12,
+                children: [
+                  Tooltip(
+                    message: task.enabled ? l10n.schedRunNowNamed(task.name) : l10n.schedRunNowOff,
+                    child: TextButton(
+                      key: ValueKey('sched-task-run-${task.id}'),
+                      onPressed: task.enabled && !running ? () => runScheduledTaskFromPage(context, ref, task) : null,
+                      style: actionStyle,
+                      child: Text(running ? l10n.schedRunning : (failed ? l10n.schedTryAgain : l10n.schedRunNow)),
+                    ),
+                  ),
+                  if (failed)
+                    TextButton(
+                      key: ValueKey('sched-task-details-${task.id}'),
+                      onPressed: () => showScheduledRunDetails(context, ref, task),
+                      style: actionStyle,
+                      child: Text(l10n.schedDetails),
+                    ),
+                ],
+              ),
           ],
         ),
         // The app's own switch: the system's, tinted orange, drew an orange
@@ -712,11 +747,7 @@ class ScheduledTaskCard extends ConsumerWidget {
               key: ValueKey('sched-task-on-${task.id}'),
               value: task.enabled,
               semanticLabel: task.name,
-              onChanged: (enabled) {
-                ref
-                    .read(scheduledTasksProvider.notifier)
-                    .setEnabled(task.id, enabled);
-              },
+              onChanged: demo ? null : (on) => switchScheduledTaskFromPage(context, ref, task, on),
             ),
             if (onDelete != null)
               IconButton(
@@ -1172,29 +1203,38 @@ class _CreateTaskSheetState extends ConsumerState<_CreateTaskSheet> {
 
     setState(() => _saving = true);
 
-    await ref.read(scheduledTasksProvider.notifier).createTask(
-          name: name,
-          action: _action,
-          // A workflow names its hosts in its steps: its task has none (the
-          // scheduler takes an empty one for a workflow).
-          connectionId: _action == ScheduledTaskAction.workflow ? '' : _selectedConnectionId!,
-          command: _action == ScheduledTaskAction.execute
-              ? _commandController.text.trim()
-              : null,
-          snippetName: _action == ScheduledTaskAction.snippet
-              ? _selectedSnippetName
-              : null,
-          workflowId: _action == ScheduledTaskAction.workflow
-              ? _selectedWorkflowId
-              : null,
-          scheduleType: _scheduleType,
-          intervalMinutes: _intervalMinutes,
-          hour: _scheduleType != ScheduleType.interval ? _hour : null,
-          minute: _scheduleType != ScheduleType.interval ? _minute : null,
-          dayOfWeek:
-              _scheduleType == ScheduleType.weekly ? _dayOfWeek : null,
-          apiKeyId: _selectedApiKeyId!,
-        );
+    try {
+      await ref.read(scheduledTasksProvider.notifier).createTask(
+            name: name,
+            action: _action,
+            // A workflow names its hosts in its steps: its task has none (the
+            // scheduler takes an empty one for a workflow).
+            connectionId: _action == ScheduledTaskAction.workflow ? '' : _selectedConnectionId!,
+            command: _action == ScheduledTaskAction.execute
+                ? _commandController.text.trim()
+                : null,
+            snippetName: _action == ScheduledTaskAction.snippet
+                ? _selectedSnippetName
+                : null,
+            workflowId: _action == ScheduledTaskAction.workflow
+                ? _selectedWorkflowId
+                : null,
+            scheduleType: _scheduleType,
+            intervalMinutes: _intervalMinutes,
+            hour: _scheduleType != ScheduleType.interval ? _hour : null,
+            minute: _scheduleType != ScheduleType.interval ? _minute : null,
+            dayOfWeek:
+                _scheduleType == ScheduleType.weekly ? _dayOfWeek : null,
+            apiKeyId: _selectedApiKeyId!,
+          );
+    } catch (e) {
+      // What was filled in stays, to be scheduled again.
+      if (!mounted) return;
+      setState(() => _saving = false);
+      final keyGone = e is ScheduledTaskKeyMissing;
+      showTopSnackBar(context, keyGone ? l10n.schedTaskNeedsApiKey : l10n.schedTaskNotSaved, isError: true, details: '$e');
+      return;
+    }
 
     if (mounted) {
       Navigator.pop(context);

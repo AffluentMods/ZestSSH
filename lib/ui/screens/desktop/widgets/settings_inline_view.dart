@@ -1,6 +1,7 @@
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/services/settings_service.dart' show LockSessionsShown;
 import 'package:zestssh/config/official_identity.dart';
+import 'package:zestssh/features/serial/serial_connect_sheet.dart';
 import 'package:zestssh/features/orchards/tab_sources.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenScaling;
 import 'package:zestssh/features/screens/screen_settings.dart';
@@ -67,6 +68,7 @@ import 'package:zestssh/ui/screens/desktop/widgets/app_theme_gallery.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart' show orchardSummariesProvider;
 import 'package:zestssh/features/workspaces/widgets/workspace_identity.dart' show WorkspaceDashedBox;
 import 'package:zestssh/ui/screens/desktop/widgets/theme_designer_view.dart';
+import 'package:zestssh/router/link_pages.dart' show openShellSection;
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show copySetupDetails;
 import 'package:zestssh/ui/screens/security/security_actions.dart';
@@ -2541,7 +2543,11 @@ class _ContentArea extends ConsumerWidget {
         child: _ActionButton(
           label: l10n.pluginsOpenButton,
           icon: LucideIcons.puzzle,
-          onPressed: () => context.push(Routes.plugins),
+          onPressed: () {
+            openShellSection(ref, NavSection.plugins);
+            // Settings is a pop-up over the page it opens.
+            Navigator.of(context).maybePop();
+          },
         ),
       ),
     ];
@@ -2692,13 +2698,13 @@ class _ContentArea extends ConsumerWidget {
     if (ok != true || !context.mounted) return;
     final prefs = ref.read(sharedPreferencesProvider);
     final wasActive = ref.read(terminalThemeIdProvider) == id;
+    // Read first: Settings may be closed while the theme is deleted, and the
+    // one in use gives way still.
+    final updater = ref.read(settingsUpdaterProvider);
+    final revision = ref.read(_terminalThemesRevisionProvider.notifier);
     await TerminalThemes.deleteCustomTheme(prefs: prefs, id: id);
-    if (wasActive) {
-      await ref
-          .read(settingsUpdaterProvider)
-          .setTerminalTheme(TerminalThemes.defaultId);
-    }
-    ref.read(_terminalThemesRevisionProvider.notifier).state++;
+    if (wasActive) await updater.setTerminalTheme(TerminalThemes.defaultId);
+    revision.state++;
   }
 
   List<Widget> _buildTerminal(BuildContext context, WidgetRef ref) {
@@ -3097,7 +3103,7 @@ class _ContentArea extends ConsumerWidget {
           child: _ActionButton(
             label: l10n.serialOpenConsole,
             icon: LucideIcons.usb,
-            onPressed: () => context.push(Routes.serial),
+            onPressed: () => showSerialConsole(context, ref),
           ),
         ),
     ];
@@ -4602,11 +4608,17 @@ class _NumberField extends StatefulWidget {
 
 class _NumberFieldState extends State<_NumberField> {
   late final TextEditingController _controller;
+  late final FocusNode _focusNode;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.value.toString());
+    _focusNode = FocusNode()..addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus) _commit();
   }
 
   @override
@@ -4623,6 +4635,8 @@ class _NumberFieldState extends State<_NumberField> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -4631,7 +4645,9 @@ class _NumberFieldState extends State<_NumberField> {
     final parsed = int.tryParse(_controller.text);
     if (parsed != null) {
       final clamped = parsed.clamp(widget.min, widget.max);
-      widget.onChanged(clamped);
+      if (clamped != widget.value) {
+        widget.onChanged(clamped);
+      }
       if (clamped != parsed) {
         _controller.text = clamped.toString();
       }
@@ -4648,6 +4664,7 @@ class _NumberFieldState extends State<_NumberField> {
       label: ZestControlLabel.maybeOf(context),
       child: TextField(
       controller: _controller,
+      focusNode: _focusNode,
       keyboardType: TextInputType.number,
       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
       textAlign: TextAlign.right,
@@ -4681,11 +4698,17 @@ class _TextField extends StatefulWidget {
 
 class _TextFieldState extends State<_TextField> {
   late final TextEditingController _controller;
+  late final FocusNode _focusNode;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.value);
+    _focusNode = FocusNode()..addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus) _commit();
   }
 
   @override
@@ -4699,6 +4722,8 @@ class _TextFieldState extends State<_TextField> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -4718,6 +4743,7 @@ class _TextFieldState extends State<_TextField> {
       label: ZestControlLabel.maybeOf(context),
       child: TextField(
         controller: _controller,
+        focusNode: _focusNode,
         style: TextStyle(color: AppColors.v3TextPrimary, fontSize: 13),
         decoration: const InputDecoration(
           isDense: true,

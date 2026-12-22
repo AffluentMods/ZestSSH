@@ -75,6 +75,16 @@ class ScopedHostDirectory implements ScriptHostDirectory {
     return [for (final h in await inner.list()) if (now.allows(h.id, h.groupId)) h];
   }
 
+  /// The hosts there are that this scope (or one around it) keeps out.
+  Future<List<ScriptHostInfo>> keptOut() async {
+    final now = scope();
+    final under = inner;
+    return [
+      if (under is ScopedHostDirectory) ...await under.keptOut(),
+      for (final h in await under.list()) if (!now.allows(h.id, h.groupId)) h,
+    ];
+  }
+
   /// Whether [hostId] is a host there is, that this scope (or one around it) keeps out: refused as
   /// out_of_scope, where a host there is not is unknown_host.
   Future<bool> outOfScope(String hostId) async {

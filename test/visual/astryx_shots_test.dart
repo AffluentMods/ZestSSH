@@ -111,8 +111,6 @@ void main() {
         'Backups to my NAS stopped working. The terminal says Connection refused on port 22. What should I check?');
     await tester.tap(find.byKey(const ValueKey('astryx-attach')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(lookupAppLocalizations(const Locale('en')).feedbackWhatIsSent));
-    await tester.pumpAndSettle();
     await saveShot(tester, key, 'astryx_2_ask');
 
     await tester.tap(find.byKey(const ValueKey('astryx-ask')));

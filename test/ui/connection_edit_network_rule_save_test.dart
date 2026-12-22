@@ -179,6 +179,46 @@ void main() {
       expect(saveOn(tester), isTrue, reason: 'the host\'s reachable-on mode changed');
       await finish(tester);
     });
+
+    testWidgets('a port that is none is said at its field, and nothing is saved, $where', (tester) async {
+      await pump(tester, computer: computer);
+      final en = lookupAppLocalizations(const Locale('en'));
+      final port = inRules(find.widgetWithText(TextField, en.hostNetworksPortPlaceholder(22), skipOffstage: false));
+      expect(port, findsOneWidget);
+      final address = inRules(find.widgetWithText(TextField, '10.50.0.7', skipOffstage: false));
+      await tester.enterText(address, '10.50.0.99');
+      await tester.enterText(port, '70000');
+      await tester.pump();
+      expect(inRules(find.text(en.connectionEditPortRange1To65535, skipOffstage: false)), findsOneWidget);
+      Future<void> save() async {
+        if (computer) {
+          tester.widget<ZestPaneFooter>(find.byType(ZestPaneFooter, skipOffstage: false)).onSave!();
+        } else {
+          tester
+              .widget<ButtonStyleButton>(find.byKey(const ValueKey('host-form-save'), skipOffstage: false))
+              .onPressed!();
+        }
+        await settle(tester);
+      }
+
+      Future<HostNetworkOverride> rule() async => (await tester
+              .runAsync(() => HostNetworkOverridesRepository(db.networksDao).listForHost('h-web')))!
+          .single;
+      await save();
+      expect(find.text(en.connectionEditFixFields), findsOneWidget);
+      expect((await rule()).address, '10.50.0.7');
+
+      await tester.enterText(port, '2222');
+      await tester.pump();
+      expect(inRules(find.text(en.connectionEditPortRange1To65535, skipOffstage: false)), findsNothing);
+      // A phone's Save leaves the page, which has none under it here.
+      if (computer) {
+        await save();
+        expect((await rule()).address, '10.50.0.99');
+        expect((await rule()).port, 2222);
+      }
+      await finish(tester);
+    });
   }
 
   testWidgets('opening the form and its rules loading does not turn Save changes on', (tester) async {

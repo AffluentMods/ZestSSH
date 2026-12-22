@@ -60,11 +60,8 @@
               "hosts.read",
               "commands.run",
               "terminal.read",
-              "sftp.write",
-              "ports.manage",
               "network",
-              "hosts.write",
-              "keys.manage"
+              "hosts.write"
             ]
           },
           "reason": {
@@ -106,19 +103,17 @@
     ],
     "panelBlocks": {
       "table": {
-        "summary": "Sortable/filterable data table with row actions.",
+        "summary": "A table. It scrolls sideways where it is wide.",
         "required": [
           "columns",
           "rows"
         ],
         "optional": [
-          "title",
-          "searchable",
-          "rowActions"
+          "title"
         ]
       },
       "list": {
-        "summary": "Structured list of items with subtitle, badge, and tap action.",
+        "summary": "A list, each item with a second line, a badge and an action where given.",
         "required": [
           "items"
         ],
@@ -127,7 +122,7 @@
         ]
       },
       "tree": {
-        "summary": "Expandable hierarchical tree view.",
+        "summary": "A tree, drawn open.",
         "required": [
           "nodes"
         ],
@@ -136,7 +131,7 @@
         ]
       },
       "form": {
-        "summary": "Input form with text, toggle, and select fields submitting an action event.",
+        "summary": "Text fields and a button that sends them.",
         "required": [
           "id",
           "fields",
@@ -147,26 +142,23 @@
         ]
       },
       "chart": {
-        "summary": "Lightweight bar or sparkline metric chart.",
+        "summary": "Bars, one for each value.",
         "required": [
           "series"
-        ],
-        "optional": [
-          "title",
-          "kind"
-        ]
-      },
-      "stat_tiles": {
-        "summary": "Row of KPI metric summary tiles.",
-        "required": [
-          "tiles"
         ],
         "optional": [
           "title"
         ]
       },
+      "stat_tiles": {
+        "summary": "A row of numbers with their names.",
+        "required": [
+          "tiles"
+        ],
+        "optional": []
+      },
       "tabs": {
-        "summary": "Tabbed sub-views containing child blocks.",
+        "summary": "Tabs, one block in each.",
         "required": [
           "tabs"
         ],
@@ -175,28 +167,26 @@
         ]
       },
       "section": {
-        "summary": "Titled container grouping child blocks.",
+        "summary": "A titled group of blocks: what a panel usually starts with.",
         "required": [
           "title",
           "children"
         ],
         "optional": [
-          "subtitle",
-          "collapsible"
+          "subtitle"
         ]
       },
       "code": {
-        "summary": "Monospace syntax/snippet block with copy button.",
+        "summary": "Text in a fixed-width font, which can be selected.",
         "required": [
           "text"
         ],
         "optional": [
-          "language",
           "title"
         ]
       },
       "terminal_output": {
-        "summary": "Read-only ANSI/plain terminal output transcript.",
+        "summary": "Lines in a fixed-width font. Colour codes are not read.",
         "required": [
           "lines"
         ],
@@ -205,7 +195,7 @@
         ]
       },
       "diff": {
-        "summary": "Unified or side-by-side text diff block.",
+        "summary": "One text before and after.",
         "required": [
           "before",
           "after"
@@ -215,7 +205,7 @@
         ]
       },
       "timeline": {
-        "summary": "Chronological event timeline.",
+        "summary": "What happened when.",
         "required": [
           "events"
         ],
@@ -224,7 +214,7 @@
         ]
       },
       "progress": {
-        "summary": "Determinate or indeterminate progress bar with caption.",
+        "summary": "A progress bar.",
         "required": [
           "label"
         ],
@@ -234,7 +224,7 @@
         ]
       },
       "badge": {
-        "summary": "Status badge pill (info, ok, warn, critical).",
+        "summary": "A short word in a colour.",
         "required": [
           "text"
         ],
@@ -243,7 +233,7 @@
         ]
       },
       "banner": {
-        "summary": "Notice banner (info, warn, critical) with optional action.",
+        "summary": "A notice, with a button where given.",
         "required": [
           "message"
         ],
@@ -254,7 +244,7 @@
         ]
       },
       "dialog": {
-        "summary": "In-panel confirmation card (never spoofs app/OS auth modal).",
+        "summary": "A question on a card in the panel.",
         "required": [
           "title",
           "message",
@@ -266,7 +256,7 @@
         ]
       },
       "empty_state": {
-        "summary": "Empty placeholder with title, description, and optional action.",
+        "summary": "What to say where there is nothing to show.",
         "required": [
           "title",
           "message"
@@ -277,14 +267,14 @@
         ]
       },
       "loading_state": {
-        "summary": "Loading indicator with caption.",
+        "summary": "A spinner with a line of text.",
         "required": [
           "message"
         ],
         "optional": []
       },
       "error_state": {
-        "summary": "Error display with message and optional retry action.",
+        "summary": "What went wrong, with a button where given.",
         "required": [
           "message"
         ],

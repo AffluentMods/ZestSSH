@@ -2315,6 +2315,58 @@ abstract final class ErrorCodes {
     since: '4.2',
   );
 
+  static const serialPortNotFound = ErrorCode(
+    'ZS-1033',
+    title: 'The serial port is not on this computer',
+    means: 'The host is a serial port of this computer (COM3, /dev/ttyUSB0) and there is no port of that name now. A '
+        'USB serial adapter has its port only while it is plugged in and its driver is installed, and it can get '
+        'another name in another USB socket.',
+    fix: [
+      'Plug the adapter in and connect again.',
+      'Edit the host and choose the port from the ones found on this computer.',
+      'Where the adapter is plugged in and no port shows, install the driver of its maker.',
+    ],
+    since: '6.1.0',
+  );
+
+  static const serialPortBusy = ErrorCode(
+    'ZS-1034',
+    title: 'Another program has the serial port open',
+    means: 'One program at a time can use a serial port, and another one, or another session in ZestSSH, has this one '
+        'open. Nothing was sent to the device.',
+    fix: [
+      'Close the other terminal program or the other session, then connect again.',
+      'On Linux, ModemManager can hold a new adapter for some seconds: wait and connect again.',
+    ],
+    since: '6.1.0',
+  );
+
+  static const serialPortNotAllowed = ErrorCode(
+    'ZS-1035',
+    title: 'This account may not open the serial port',
+    means: 'The port is there, and the system does not let this account open it. Nothing was sent to the device, and '
+        'the host is saved as it was.',
+    fix: [
+      r'On Linux, add your account to the group that owns the port (sudo usermod -aG dialout $USER, or uucp on '
+          'Arch Linux), then sign out and in again.',
+      'On a computer that others manage, ask whoever manages it.',
+    ],
+    since: '6.1.0',
+  );
+
+  static const serialPortNotOpened = ErrorCode(
+    'ZS-1036',
+    title: 'The serial port could not be opened as it is set',
+    means: 'The adapter or its driver did not take the settings of the line (its speed, data bits, parity or stop '
+        'bits), or the system could not open the port. What the system said is with the message.',
+    fix: [
+      'Edit the host and use the settings the device asks for, often 9600 or 115200 with 8 data bits, no parity and '
+          '1 stop bit.',
+      'Unplug the adapter, plug it in again and connect again.',
+    ],
+    since: '6.1.0',
+  );
+
   static const localProgramBatchFile = ErrorCode(
     'ZS-1012',
     title: 'A local host names a batch file as its program',
@@ -2658,6 +2710,10 @@ abstract final class ErrorCodes {
     jumpHostNotForThisClient,
     networkRulesNotRead,
     sessionAccountGone,
+    serialPortNotFound,
+    serialPortBusy,
+    serialPortNotAllowed,
+    serialPortNotOpened,
     cloudNotResponding,
     deviceOffline,
     cloudFault,

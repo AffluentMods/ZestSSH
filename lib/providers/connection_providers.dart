@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zestssh/features/hosts/local_program.dart';
+import 'package:zestssh/features/serial/serial_config.dart' show SerialPortConfig;
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/database/daos/connection_groups_dao.dart';
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
@@ -190,7 +191,12 @@ class ConnectionCrudNotifier {
       customIcon: Value(customIcon),
       iconColor: Value(iconColor),
       screenOptions: Value(screenOptions),
-      localProgram: Value(protocol == 'localShell' ? LocalProgram.sanitize(localProgram) : null),
+      localProgram: Value(switch (protocol) {
+        'localShell' => LocalProgram.sanitize(localProgram),
+        // A serial port's line (6.0): it always has some settings.
+        'local_serial' => SerialPortConfig.sanitizeFor(localProgram, host: host, port: port),
+        _ => null,
+      }),
       proxy: Value(ProxySetting.keepFromOutside(proxy)),
       logonActions: Value(LogonActions.sanitize(logonActions)),
       sessionLog: Value(HostLogSetting.sanitize(sessionLog)),
@@ -289,7 +295,9 @@ class ConnectionCrudNotifier {
       customIcon: setIcon ? Value(customIcon) : const Value.absent(),
       iconColor: setIconColor ? Value(iconColor) : const Value.absent(),
       screenOptions: setScreenOptions ? Value(screenOptions) : const Value.absent(),
-      localProgram: setLocalProgram ? Value(LocalProgram.sanitize(localProgram)) : const Value.absent(),
+      localProgram: setLocalProgram
+          ? Value(SerialPortConfig.tryDecode(localProgram)?.encode() ?? LocalProgram.sanitize(localProgram))
+          : const Value.absent(),
       proxy: setProxy ? Value(ProxySetting.keepFromOutside(proxy)) : const Value.absent(),
       logonActions: setLogonActions ? Value(LogonActions.sanitize(logonActions)) : const Value.absent(),
       sessionLog: setSessionLog ? Value(HostLogSetting.sanitize(sessionLog)) : const Value.absent(),
@@ -474,9 +482,10 @@ class ConnectionCrudNotifier {
       iconColor: Value(source.iconColor),
       // A screen's options are the host's own, as its address is.
       screenOptions: Value(source.screenOptions),
-      // And what a local session runs, and its logon actions (5.0); the
-      // copy, a host of another id, asks before its logon actions first run.
+      // And what a local session runs, its proxy, and its logon actions (5.0);
+      // the copy, a host of another id, asks before its logon actions first run.
       localProgram: Value(source.localProgram),
+      proxy: Value(source.proxy),
       logonActions: Value(source.logonActions),
       // Its session log setting (5.0); the folder this device chose for the
       // original is its own, and the copy uses the app-wide one.
@@ -523,6 +532,31 @@ class ConnectionCrudNotifier {
     final accounts = _dao.attachedDatabase.hostAccountsDao;
     final others = await accounts.otherSignInsOf(source.id);
     if (others.isNotEmpty) await accounts.setOtherSignIns(id, others);
+
+    // Carry per-network overrides (and allow-list rows) over to the duplicate
+    // so an allow-list host stays reachable on the same networks and keeps its
+    // per-network routes. getOverridesForHost is newest-first, so keeping the
+    // first row per networkId avoids multiplying any accidental duplicates.
+    final overrides = await db.networksDao.getOverridesForHost(source.id);
+    final seenNetworks = <String>{};
+    for (final o in overrides) {
+      if (!seenNetworks.add(o.networkId)) continue;
+      await db.networksDao.insertOverride(HostNetworkOverridesCompanion(
+        id: Value(const Uuid().v4()),
+        connectionId: Value(id),
+        networkId: Value(o.networkId),
+        address: Value(o.address),
+        port: Value(o.port),
+        username: Value(o.username),
+        identityId: Value(o.identityId),
+        jumpHostId: Value(o.jumpHostId),
+        jumpChainJson: Value(o.jumpChainJson),
+        skipHost: Value(o.skipHost),
+        proxy: Value(o.proxy),
+        createdAt: Value(now),
+        updatedAt: Value(now),
+      ));
+    }
 
     return id;
   }

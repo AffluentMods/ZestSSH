@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zestssh/features/serial/serial_texts.dart' show isUnsavedConnection, unsavedSerialConfig;
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/latency_format.dart';
@@ -759,12 +760,14 @@ Future<void> _showSessionMenu(
       // A quick-connect is ephemeral (id `quick_...`, never saved): open a new
       // host pre-filled with what the session knows instead.
       final cid = s.connectionId;
-      final ephemeral = cid == null || cid.startsWith('quick_');
+      final ephemeral = cid == null || isUnsavedConnection(cid);
+      final console = unsavedSerialConfig(ref.read(activeSessionsProvider.notifier).unsavedHost(cid));
       ConnectionEditScreen.showModal(
         context,
         connectionId: ephemeral ? null : cid,
-        initialHost: ephemeral ? s.host : null,
-        initialPort: ephemeral ? s.port : null,
+        initialHost: ephemeral && console == null ? s.host : null,
+        initialPort: ephemeral && console == null ? s.port : null,
+        initialSerial: console,
         initialLabel: ephemeral && s.connectionLabel.isNotEmpty
             ? s.connectionLabel
             : null,

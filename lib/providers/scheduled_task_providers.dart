@@ -14,6 +14,7 @@ import 'package:zestssh/services/computer_task_scheduler.dart';
 import 'package:zestssh/services/task_scheduler_service.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
+import 'package:zestssh/utils/type_name.dart';
 
 /// Where scheduled tasks run on this device: Android's WorkManager, even with
 /// ZestSSH closed; a computer's own scheduler, while ZestSSH is open or in
@@ -132,6 +133,19 @@ final scheduledTasksStreamProvider =
   return ref.watch(scheduledTasksDaoProvider).watchAll();
 });
 
+/// The API key a scheduled task runs with is not on this device.
+class ScheduledTaskKeyMissing implements Exception, HasTypeName {
+  const ScheduledTaskKeyMissing(this.apiKeyId);
+
+  final String apiKeyId;
+
+  @override
+  String get typeName => 'ScheduledTaskKeyMissing';
+
+  @override
+  String toString() => 'API key not found: $apiKeyId';
+}
+
 /// Notifier for scheduled task CRUD operations + WorkManager bridge.
 final scheduledTasksProvider =
     StateNotifierProvider<ScheduledTasksNotifier, AsyncValue<void>>((ref) {
@@ -143,7 +157,8 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
 
   ScheduledTasksNotifier(this._ref) : super(const AsyncValue.data(null));
 
-  /// Create a new scheduled task and enqueue it in WorkManager.
+  /// Create a new scheduled task and enqueue it in WorkManager. Throws where
+  /// it could not be, and then no task is left behind.
   Future<void> createTask({
     required String name,
     required ScheduledTaskAction action,
@@ -159,16 +174,15 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
     required String apiKeyId,
   }) async {
     state = const AsyncValue.loading();
+    final id = const Uuid().v4();
+    ScheduledTasksDao? stored;
     try {
-      final id = const Uuid().v4();
       final dao = _ref.read(scheduledTasksDaoProvider);
 
       // Verify the API key ID exists before scheduling
       final keys = _ref.read(automationKeysProvider);
       final keyExists = keys.any((k) => k.id == apiKeyId);
-      if (!keyExists) {
-        throw StateError('API key not found: $apiKeyId');
-      }
+      if (!keyExists) throw ScheduledTaskKeyMissing(apiKeyId);
 
       // Calculate effective interval for daily/weekly
       final effectiveInterval = _calculateEffectiveInterval(
@@ -206,6 +220,7 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
         apiKeyId: Value(apiKeyId),
         createdAt: Value(DateTime.now()),
       ));
+      stored = dao;
 
       // Resolve workflow name for the WorkManager payload
       String? workflowName;
@@ -239,21 +254,25 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
       state = const AsyncValue.data(null);
     } catch (e, st) {
       AppLogger.error('ScheduledTasks: failed to create task', e, st);
-      state = AsyncValue.error(e, st);
+      // A task nothing will run is not left in the list.
+      if (stored != null) {
+        try {
+          await stored.deleteById(id);
+        } catch (e, st) {
+          AppLogger.error('ScheduledTasks: failed to take back task $id', e, st);
+        }
+      }
+      if (mounted) state = AsyncValue.error(e, st);
+      rethrow;
     }
   }
 
-  /// Toggle a task enabled/disabled.
+  /// Toggle a task enabled/disabled. Throws where it could not be, and a task
+  /// that could not be turned on stays off.
   Future<void> setEnabled(String taskId, bool enabled) async {
+    ScheduledTasksDao? turnedOn;
     try {
       final dao = _ref.read(scheduledTasksDaoProvider);
-      await dao.setEnabled(taskId, enabled);
-      // A computer's: on again, it counts from now, as Android enqueues it
-      // again (every N minutes at once, daily or weekly at its next time).
-      if (enabled && scheduledTasksHere == ScheduledTasksHere.computer) {
-        _ref.read(computerTaskSchedulerProvider).noteEnabled(taskId);
-      }
-
       if (enabled) {
         // Re-schedule in WorkManager
         final task = await dao.getById(taskId);
@@ -261,9 +280,19 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
           // Verify the API key still exists
           final keys = _ref.read(automationKeysProvider);
           final keyExists = keys.any((k) => k.id == task.apiKeyId);
-          if (!keyExists) {
-            throw StateError('API key not found: ${task.apiKeyId}');
+          if (!keyExists) throw ScheduledTaskKeyMissing(task.apiKeyId);
+
+          // A computer's: on again, it counts from now, as Android enqueues it
+          // again (every N minutes at once, daily or weekly at its next time).
+          // Said first: its next look may come before the rest is done.
+          if (scheduledTasksHere == ScheduledTasksHere.computer) {
+            _ref.read(computerTaskSchedulerProvider).noteEnabled(taskId);
           }
+
+          // On before it is enqueued: a run that comes at once is refused
+          // while its task is off.
+          await dao.setEnabled(taskId, true);
+          turnedOn = dao;
 
           String? workflowName;
           if (task.action == 'workflow' && task.workflowId != null) {
@@ -294,17 +323,33 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
           );
         }
       } else {
-        await TaskSchedulerService.cancelTask(taskId);
+        await dao.setEnabled(taskId, false);
+        // Off is off once it is stored: a run whose job is still there is
+        // refused.
+        try {
+          await TaskSchedulerService.cancelTask(taskId);
+        } catch (e, st) {
+          AppLogger.error('ScheduledTasks: turned off, its job not cancelled', e, st);
+        }
       }
 
       AppLogger.info(
           'ScheduledTasks: ${enabled ? "enabled" : "disabled"} $taskId');
     } catch (e, st) {
       AppLogger.error('ScheduledTasks: failed to toggle task', e, st);
+      if (turnedOn != null) {
+        try {
+          await turnedOn.setEnabled(taskId, false);
+        } catch (e, st) {
+          AppLogger.error('ScheduledTasks: failed to turn $taskId back off', e, st);
+        }
+      }
+      rethrow;
     }
   }
 
-  /// Delete a task from database and cancel in WorkManager.
+  /// Delete a task from database and cancel in WorkManager. Throws where it
+  /// could not be.
   Future<void> deleteTask(String taskId) async {
     try {
       await TaskSchedulerService.cancelTask(taskId);
@@ -315,6 +360,7 @@ class ScheduledTasksNotifier extends StateNotifier<AsyncValue<void>> {
       AppLogger.info('ScheduledTasks: deleted $taskId');
     } catch (e, st) {
       AppLogger.error('ScheduledTasks: failed to delete task', e, st);
+      rethrow;
     }
   }
 

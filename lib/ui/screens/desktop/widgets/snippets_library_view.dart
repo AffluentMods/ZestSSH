@@ -2804,10 +2804,15 @@ class _ArrangeColorDot extends StatelessWidget {
     required this.onSelected,
   });
 
+  static const int _kDefaultColorValue = -1;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return PopupMenuButton<int?>(
+    // PopupMenuButton treats `null` as a dismissed/cancelled popup and never
+    // invokes `onSelected`, so use a non-null sentinel for "Default" and map
+    // it back to `null`.
+    return PopupMenuButton<int>(
       tooltip: l10n.snippetsCategoryColorLabel,
       offset: const Offset(0, 24),
       color: AppColors.v3Elevated,
@@ -2815,10 +2820,10 @@ class _ArrangeColorDot extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: AppColors.v3BorderDefault, width: 0.5),
       ),
-      onSelected: onSelected,
+      onSelected: (v) => onSelected(v == _kDefaultColorValue ? null : v),
       itemBuilder: (context) => [
-        PopupMenuItem<int?>(
-          value: null,
+        PopupMenuItem<int>(
+          value: _kDefaultColorValue,
           child: Row(
             children: [
               Container(
@@ -2844,7 +2849,7 @@ class _ArrangeColorDot extends StatelessWidget {
           ),
         ),
         for (var i = 0; i < AppColors.labelPalette.length; i++)
-          PopupMenuItem<int?>(
+          PopupMenuItem<int>(
             value: i,
             child: Row(
               children: [

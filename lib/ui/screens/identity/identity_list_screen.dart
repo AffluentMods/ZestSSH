@@ -1,3 +1,4 @@
+import 'package:zestssh/features/keys/delete_key.dart';
 import 'package:zestssh/features/orchards/certs/crate_authorities.dart' show authorityOfKey;
 import 'package:zestssh/features/orchards/move/item_transfer.dart' show TransferKinds, TransferMode;
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show showMoveCopyDialog, transferOffer;
@@ -96,6 +97,8 @@ class _IdentityCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    // Known by the time its sheet is opened or its delete asked for.
+    authorityOfKey(ref, identity);
     final isKey = identity.authMethod == 'publicKey';
     final accentColor = isKey ? _keyColor : _passwordColor;
     // The kind's words and glyph on its own wash, in the shade that reads
@@ -459,6 +462,7 @@ class _IdentityCard extends ConsumerWidget {
                     style: TextStyle(color: AppColors.error)),
                 onTap: () async {
                   Navigator.pop(ctx);
+                  if (!await confirmAuthorityKeyDelete(context, ref, identity)) return;
                   // The hosts that use it, by name (up to five, then how
                   // many more).
                   final users = count > 0 ? await keyUsersLines(ref, l10n, identity.id) : const <String>[];
@@ -475,11 +479,7 @@ class _IdentityCard extends ConsumerWidget {
                     ],
                     confirmLabel: l10n.delete,
                   );
-                  if (confirmed == true) {
-                    await ref
-                        .read(identityCrudProvider)
-                        .delete(identity.id);
-                  }
+                  if (confirmed == true && context.mounted) await deleteOneKey(context, ref, identity.id);
                 },
               ),
               const SizedBox(height: 8),

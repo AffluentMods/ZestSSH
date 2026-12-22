@@ -14,7 +14,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -36,6 +36,7 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/workflow_provider.dart';
 import 'package:zestssh/ui/screens/automation/automation_wizard_screen.dart';
 import 'package:zestssh/ui/screens/settings/automation_settings_screen.dart';
+import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/utils/secret_clipboard.dart';
 
 class _Pro extends StateNotifier<bool> implements ProStatusNotifier {
@@ -390,6 +391,66 @@ void main() {
       await tester.pumpAndSettle();
       expect(clipboard, isNull, reason: 'a card copies nothing');
       expect(find.byKey(const ValueKey('api-key-once-secret')), findsNothing);
+    });
+
+    testWidgets("a phone's new API key: a missing name is said, a day picked shows as Custom, and it can be kept to one host",
+        (tester) async {
+      final c = await pump(tester, const AutomationSettingsScreen());
+      await tester.runAsync(() async {
+        await c.read(databaseProvider).connectionsDao.insertConnection(ConnectionsCompanion.insert(
+            id: 'h-web', label: 'web-01', host: '192.0.2.10', username: const Value('deploy'),
+            createdAt: DateTime(2026, 10, 1), updatedAt: DateTime(2026, 10, 1)));
+      });
+      await tester.tap(find.text(en.settingsMobApiKeys));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(en.settingsMobCreateApiKey));
+      await tester.pumpAndSettle();
+
+      final create = find.byKey(const ValueKey('zest-dialog-primary'));
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(find.text(en.triggersViewLabelRequired), findsOneWidget);
+      expect(c.read(automationKeysProvider), isEmpty);
+      await tester.enterText(find.byType(TextField), 'shortcuts');
+      await tester.pumpAndSettle();
+      expect(find.text(en.triggersViewLabelRequired), findsNothing);
+
+      final custom = find.byKey(const ValueKey('create-api-key-custom'));
+      bool chosen(Finder f) => tester.widget<ChoiceChip>(f).selected;
+      expect(chosen(custom), isFalse);
+      await tester.tap(custom);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(chosen(custom), isTrue);
+      expect(chosen(find.widgetWithText(ChoiceChip, en.settingsMobNever)), isFalse);
+
+      final oneHost = find.byKey(const ValueKey('create-api-key-one-host'));
+      await tester.tap(oneHost);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('web-01'));
+      await tester.pumpAndSettle();
+      expect(chosen(oneHost), isTrue);
+      expect(find.descendant(of: oneHost, matching: find.text('web-01')), findsOneWidget);
+      expect(find.text('shortcuts'), findsOneWidget, reason: 'the name typed is still there');
+
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      await takeFromOnceDialog(tester, c);
+      final key = c.read(automationKeysProvider).single;
+      expect(key.scopeConnectionId, 'h-web');
+      expect(key.daysUntilExpiry, inInclusiveRange(28, 30));
+      final scope = find.byKey(ValueKey('api-key-scope-${key.id}'));
+      expect(tester.widget<Text>(scope).data, 'web-01');
+
+      // While recording, the host's name is hidden here as everywhere.
+      Redactor.instance.enabled = true;
+      addTearDown(() => Redactor.instance.enabled = false);
+      c.read(recordingModeProvider.notifier).state = true;
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(scope).data, isNot(contains('web-01')));
     });
 
     testWidgets("the wizard's examples carry YOUR_KEY, or a key made on its page and shown once", (tester) async {

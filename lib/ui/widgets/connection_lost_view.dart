@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/features/serial/local_serial_service.dart' show serialEndCode;
+import 'package:zestssh/features/serial/serial_texts.dart' show isUnsavedConnection;
 import 'package:zestssh/features/screens/session/screen_errors.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
@@ -103,6 +105,8 @@ ConnectionError? lastTryOf(SessionState state, WidgetRef ref) {
 /// ("jumpHost.closedByHost").
 String dropKind(String? cause) {
   if (jumpHostEnded(cause) != null) return 'jumpHost.${dropKind(endReasonItself(cause))}';
+  final serialEnd = serialEndCode(cause);
+  if (serialEnd != null) return serialEnd == 'unplugged' ? 'serialUnplugged' : 'serialEnded';
   return sessionEnded(cause) != null
       ? 'sessionEndedByHost'
       : cause == hostClosedConnection
@@ -182,7 +186,7 @@ String terminalRefusalSaid(AppLocalizations l10n, TerminalRefusal refusal, Strin
 /// (its Crate decides, [ActiveSessionsNotifier.makeHostSftpOnly] asks again).
 bool mayOfferSftpOnlyHost(SessionState state) {
   final id = state.connectionId;
-  return id != null && id.isNotEmpty && !id.startsWith('quick_');
+  return id != null && id.isNotEmpty && !isUnsavedConnection(id);
 }
 
 /// The two ways on for a session whose host gave it no terminal: "Open its

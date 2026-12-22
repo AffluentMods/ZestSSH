@@ -41,31 +41,69 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
-    version: "6.0.0",
-    date: "December 2026",
+    version: "6.1.0",
+    date: "December 22, 2026",
     tag: "Plugins, SecureCRT migration, serial console, and Wake through",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
-        ChangelogNote("Plugins: install signed plugins from the Marketplace or a local .zestplugin file, or copy the Builder Kit prompt to have an AI write one. Every plugin runs in its own sandbox and reaches no host until you choose which of your hosts it may use, and its risky permissions start off. Every plugin is free", ChangelogTier.pro),
-        ChangelogNote("SSH Access Auditor, our first plugin: reads authorized_keys and the SSH server's settings on the hosts you choose, and lists old DSA keys, keys used on several hosts, keys without a name, and servers that allow root or password sign-in", ChangelogTier.pro),
+        ChangelogNote("Plugins, in the sidebar on a computer and under More on a phone: install signed plugins from the Marketplace or a local .zestplugin file, or copy the Builder Kit prompt to have an AI write one. Every plugin runs in its own sandbox and reaches no host until you choose which of your hosts it may use, and its risky permissions start off. Every plugin is free", ChangelogTier.pro),
+        ChangelogNote("Four plugins of our own, which only read: Server Health (disk, memory, load, waiting updates, restart needed), Certificate Expiry (TLS certificates that run out, soonest first), Containers (Docker and Podman, the stopped and unhealthy ones first), and SSH Access Auditor (old, shared and unnamed keys, and servers that allow root or password sign-in)", ChangelogTier.pro),
         ChangelogNote("Moving from SecureCRT: import its exported settings or a session file, folders, proxies and serial sessions included, with a review of what was found before anything is saved. Saved passwords are never read"),
-        ChangelogNote("SecureCRT scripts: run crt scripts in Python 3, JavaScript or JScript, on the terminal you have open or a host you saved, and convert VBScript in the Scripts editor, which refuses what it cannot convert for certain", ChangelogTier.pro),
-        ChangelogNote("Local Serial Console on Windows, macOS, and Linux: connect directly to COM and /dev/tty* serial ports with configurable baud rate, data bits, parity, stop bits, and flow control. Local serial ports stay device-local and are never synced to other machines"),
+        ChangelogNote("SecureCRT scripts: run crt scripts in Python 3, JavaScript or JScript, on the terminal you have open or a host you saved, with their message boxes and prompts. Convert VBScript in the Scripts page, which refuses what it cannot convert for certain", ChangelogTier.pro),
+        ChangelogNote("Local serial console on Windows, macOS and Linux: open a COM or /dev/tty port with its speed, data bits, parity, stop bits and flow control, and save it as a host. Such a host stays on this computer: it is in your backups and is never synced"),
         ChangelogNote("Wake-on-LAN through a saved SSH host: pick an always-on Pi, NAS or router on the sleeping machine's network under Wake through, for waking it from outside that network, over a VPN for example. The Broadcast address field is now Send to, and also takes the machine's own IP address"),
       ]),
       ChangelogSection(ChangelogCategory.security, [
-        ChangelogNote("Plugin signing and revocation: Marketplace packages carry dual-role Ed25519 signatures chained to an offline root key, plus a rollback-protected signed blocklist. Risky permissions start off, say what they allow, and ask you before each command, file change or host edit"),
-        ChangelogNote("Plugins reach only the hosts you chose for them, from your own space, never a team's; with a plugin installed, the signed blocklist is checked once a day, anonymously, and a plugin it blocks is paused"),
-        ChangelogNote("Scripts that type into a session on screen go through the same input checks as your own typing, and scripts get no access to files, dialogs or the clipboard"),
+        ChangelogNote("Marketplace plugins are signed down to a key we keep offline, and checked before they are installed and each time they load. Risky permissions start off, say what they allow, and a plugin asks you before each command or host edit"),
+        ChangelogNote("Plugins reach only the hosts you chose for them, from your own space, never a team's; with a plugin installed, the signed list of blocked plugins is checked once a day, anonymously, and a plugin it blocks is paused"),
+        ChangelogNote("A plugin you installed with 6.0.0 starts with nothing allowed: turn on what it may do again"),
+        ChangelogNote("A serial host opens only a real port on this computer. 6.0.0 also took a path to another computer, so opening a serial host from a file someone gave you could have sent that computer your Windows sign-in as a hash"),
+        ChangelogNote("Scripts that type into a session on screen go through the same input checks as your own typing. They get no access to files or the clipboard, and their message boxes and prompts appear only in scripts you start yourself"),
+        ChangelogNote("Approve from another device: the new device now takes your sync key only after you say, on that device too, that the three words match. Before, a sync server acting against you could have given the new device a key of its own making and then read what it synced"),
+        ChangelogNote("Joining a team by a code: the team is taken only when its record holds a change signed by the person who made the code, so a server cannot put a made-up team in its place"),
+        ChangelogNote("Copied keys, codes and passwords ZestSSH takes off the clipboard are now marked as secret: they stay out of Windows clipboard history and its cloud copy, and out of Android's copy preview. On Android they are now also removed when you come back to ZestSSH after pasting elsewhere"),
+        ChangelogNote("Save as root, and sudo upload and copy: a file someone else on the server swaps for a link while it is written is replaced, never followed"),
+        ChangelogNote("An image pasted into a local terminal goes into a folder only your account can open, and is removed after a day. Restoring a backup reads no further than its size limit"),
+        ChangelogNote("Remote desktop: a server you connect to can no longer freeze or end ZestSSH with one message that draws far more than your screen holds, and a VNC screen whose certificate you accepted is not opened when it stops offering TLS. FTPS: a download stops when the server sends more than the size it gave, so it cannot fill your disk"),
+      ]),
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("Scripts: a page to start from with working examples, colours and line numbers in the editor, and the same layout as the other pages"),
+        ChangelogNote("The Upgrade page is redrawn and says in plain words what each plan adds"),
+        ChangelogNote("SecureCRT import, the VBScript converter and the serial console open as windows you can read at a glance, in every language ZestSSH has"),
+        ChangelogNote("On a phone: command history has filters, Run again and Save as snippet, a snippet runs on its default host or on one you pick, an API key can be kept to one host, Files lists the bookmarks your team shares, and Settings has the default port, connection timeout, auto reconnect and transfer notifications a computer has"),
       ]),
       ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("Plugins on a phone or a tablet are still there after a restart, with what you allowed them (6.0.0 forgot them)"),
+        ChangelogNote("A serial device that is slow to take what you paste gets all of it, and an adapter that is unplugged says so (6.0.0 could end the session or hold up the app)"),
+        ChangelogNote("Opening a saved serial host types nothing into the device by itself (6.0.0 could type the port's settings)"),
         ChangelogNote("Terminal: text a program ends bold with the normal-intensity code (many Node command-line tools do) no longer stays bold"),
+        ChangelogNote("Reconnect, Duplicate and Split work for a Quick connect and for this computer's own terminal, and Reconnect on a files session opens its files again"),
+        ChangelogNote("Closing a split ends the session in it, and tabs you just closed no longer come back at the next start. On a tablet, a split keeps a session that dropped, so you can reconnect it in place"),
+        ChangelogNote("Stop during a reconnect stops it for good, without one more try"),
+        ChangelogNote("Duplicating a host keeps its proxy and its settings for each network. Dragging a host one place to the right, or to the end, works, and Clear filters clears every filter"),
+        ChangelogNote("Files: a slow folder no longer replaces the one you opened after it, Cancel stops a copy between two servers, and Retry works for transfers from the dock and on a phone"),
+        ChangelogNote("Editor: after a reconnect, a file changed on the server meanwhile is noticed before you save over it"),
+        ChangelogNote("Snippets: a secret variable stays secret when its default changes, and a double tap no longer skips a step"),
+        ChangelogNote("Settings: a number or text you typed is kept when you leave the field with Tab. Choosing no colour for a key, and clearing a workflow's description, are saved"),
+        ChangelogNote("Keys on a phone: the passphrase can be taken off, Export includes the .pub file, and a key put in another's place no longer keeps the old one's passphrase"),
+        ChangelogNote("A port forward or a scheduled task that could not be saved says so, and a port out of range in a host's network settings is pointed out instead of left out"),
+        ChangelogNote("Server monitor: muting an alert shows at once, a card's Refresh works for hosts with no open session, and on a phone a card's colours follow the host's own limits"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
+    version: "6.0.0",
+    date: "December 21, 2026",
+    tag: "The first build of 6.0",
+    sections: [
+      ChangelogSection(ChangelogCategory.features, [
+        ChangelogNote("Everything new in 6.0 is listed under 6.1.0, which replaced this version within days"),
       ]),
     ],
   ),
   ChangelogEntry(
     version: "5.5.4",
-    date: "December 2026",
+    date: "December 13, 2026",
     tag: "Easier to read, and steadier",
     sections: [
       ChangelogSection(ChangelogCategory.improvements, [
@@ -93,7 +131,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.5.3",
-    date: "December 2026",
+    date: "December 12, 2026",
     tag: "Fixes for Azure AI and sign-in",
     sections: [
       ChangelogSection(ChangelogCategory.fixes, [
@@ -105,7 +143,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.5.2",
-    date: "December 2026",
+    date: "December 11, 2026",
     tag: "Fixes across the app",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
@@ -131,7 +169,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.5.0",
-    date: "December 2026",
+    date: "December 10, 2026",
     tag: "Several networks at once",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
@@ -157,7 +195,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.4.2",
-    date: "December 2026",
+    date: "December 9, 2026",
     tag: "Host form fixes",
     sections: [
       ChangelogSection(ChangelogCategory.fixes, [
@@ -169,7 +207,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.4.1",
-    date: "December 2026",
+    date: "December 8, 2026",
     tag: "macOS start fix",
     sections: [
       ChangelogSection(ChangelogCategory.fixes, [
@@ -181,7 +219,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.4.0",
-    date: "December 2026",
+    date: "December 8, 2026",
     tag: "Sign-ins and chosen networks",
     sections: [
       ChangelogSection(ChangelogCategory.security, [
@@ -218,7 +256,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.3.0",
-    date: "December 2026",
+    date: "December 6, 2026",
     tag: "Keys on this device",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
@@ -243,7 +281,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.2.0",
-    date: "December 2026",
+    date: "December 4, 2026",
     tag: "The AI room",
     sections: [
       ChangelogSection(ChangelogCategory.security, [
@@ -281,7 +319,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.1.0",
-    date: "December 2026",
+    date: "December 3, 2026",
     sections: [
       ChangelogSection(ChangelogCategory.security, [
         ChangelogNote("AI apps can be made read only: a Read only switch beside each AI app in Settings > AI apps. A read-only app can list your hosts, sessions and scripts and read output and scripts, and is refused anything that types, runs or changes something. Off for every app until you turn it on", ChangelogTier.pro),
@@ -313,7 +351,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "5.0.0",
-    date: "December 2026",
+    date: "December 2, 2026",
     tag: "Scripts and AI",
     sections: [
       ChangelogSection(ChangelogCategory.breaking, [
@@ -385,7 +423,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.3.1",
-    date: "November 2026",
+    date: "November 24, 2026",
     tag: "iPhone Duo",
     sections: [
       ChangelogSection(ChangelogCategory.improvements, [
@@ -398,7 +436,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.3.0",
-    date: "November 2026",
+    date: "November 23, 2026",
     tag: "Ask Astryx",
     sections: [
       ChangelogSection(ChangelogCategory.security, [
@@ -436,7 +474,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.2.0",
-    date: "November 2026",
+    date: "November 21, 2026",
     tag: "Local programs",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
@@ -465,7 +503,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.1.1",
-    date: "November 2026",
+    date: "November 21, 2026",
     sections: [
       ChangelogSection(ChangelogCategory.improvements, [
         ChangelogNote("Tablets: Settings > General > Layout on a large screen chooses between the computer layout and the phone's tabs, however the tablet is held. A tablet with a keyboard is kept on its side, where 4.0 always showed the computer layout"),
@@ -481,7 +519,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.1.0",
-    date: "November 2026",
+    date: "November 20, 2026",
     tag: "Bring Your Own AI",
     sections: [
       ChangelogSection(ChangelogCategory.features, [
@@ -494,7 +532,7 @@ const List<ChangelogEntry> kChangelog = [
   ),
   ChangelogEntry(
     version: "4.0.1",
-    date: "November 2026",
+    date: "November 20, 2026",
     tag: "Room to Work",
     sections: [
       ChangelogSection(ChangelogCategory.improvements, [

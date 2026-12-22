@@ -61,6 +61,7 @@ String inviteErrorMessage(Object error, AppLocalizations l10n) {
       OrchardInviteProblem.notAccepted => l10n.orchardInviteStatusSent,
       OrchardInviteProblem.offerChanged => l10n.orchardInviteOfferChanged,
       OrchardInviteProblem.inviteOfferChanged => l10n.orchardInviteOfferChangedAddress,
+      OrchardInviteProblem.makerLetsIn => l10n.orchardInviteMakerLetsIn,
     };
   }
   if (error is OrchardServerException) {

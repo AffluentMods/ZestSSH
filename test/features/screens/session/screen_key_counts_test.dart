@@ -45,6 +45,7 @@ void main() {
     final log = <String>[];
     final toServer = StreamController<List<int>>();
     final fromServer = StreamController<Uint8List>();
+    toServer.stream.listen((_) {});
     addTearDown(() {
       unawaited(toServer.close());
       unawaited(fromServer.close());

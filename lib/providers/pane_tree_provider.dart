@@ -89,6 +89,36 @@ class PaneTreeNotifier extends StateNotifier<PaneNode?> {
     state = _left(before, removePaneLeaf(before, leafId));
   }
 
+  /// Closes [leafId] and returns the session ids from that leaf that are no
+  /// longer referenced by any remaining leaf in the tree or by
+  /// [otherSessionIds] (sessions in other tabs). Closing a docked SFTP pane
+  /// whose session is still shown in a terminal pane returns an empty list,
+  /// while closing a split terminal pane returns its now-unreferenced
+  /// sessions so the caller can end them instead of leaking live connections.
+  List<String> closePaneReturningOrphans(
+    String leafId, {
+    Iterable<String> otherSessionIds = const [],
+  }) {
+    final before = state;
+    if (before == null) return const [];
+    final target = before.findLeaf(leafId);
+    if (target == null) return const [];
+    final after = removePaneLeaf(before, leafId);
+    state = _left(before, after);
+    // One pane alone is no split: its session is the tab's own, and goes with
+    // the tab.
+    if (target.isPlaceholder || before is PaneLeaf) return const [];
+    final stillReferenced = <String>{
+      if (after != null)
+        for (final leaf in after.allLeaves) ...leaf.sessionIds,
+      ...otherSessionIds,
+    };
+    return [
+      for (final sid in target.sessionIds)
+        if (!stillReferenced.contains(sid)) sid,
+    ];
+  }
+
   /// Remove a session from the tree. If it was the last session in a leaf,
   /// the leaf itself is removed, and the room is shared again.
   void removeLeafBySessionId(String sessionId) {

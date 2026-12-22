@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/sftp/sftp_pane_paths.dart';
 import 'package:zestssh/models/pane_tree.dart';
 import 'package:zestssh/models/saved_tab_group.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -78,6 +79,44 @@ void main() {
     expect(kept.activeTabIndex, 0, reason: 'the tab in front, by its place among the tabs kept');
     final launches = kept.tabs.single.launches['l-db']!;
     expect([for (final l in launches) (l.host, l.account)], [('c-b', null), ('c-b', 'read-only')]);
+  });
+
+  testWidgets('tabs pending close are not saved in open-tab snapshots', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = LocalStateStore(db);
+    late WidgetRef ref;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        databaseProvider.overrideWithValue(db),
+        localStateStoreProvider.overrideWithValue(store),
+        activeSessionsProvider.overrideWith(_Sessions.new),
+      ],
+      child: Consumer(builder: (context, r, _) {
+        ref = r;
+        return const SizedBox();
+      }),
+    ));
+    final sessions = {
+      's-keep': const SessionState(status: SessionStatus.connected, connectionId: 'c-keep', connectionLabel: 'keep'),
+      's-undo': const SessionState(status: SessionStatus.connected, connectionId: 'c-undo', connectionLabel: 'undo'),
+    };
+    final notifier = ref.read(activeSessionsProvider.notifier) as _Sessions;
+    ref.read(workTabsProvider);
+    notifier.set(sessions);
+    final tabs = ref.read(workTabsProvider.notifier);
+    tabs.clearAllTabs();
+    tabs.createTab('s-keep');
+    final closingId = tabs.createTab('s-undo');
+    tabs.markPendingClose(closingId);
+
+    await tester.runAsync(() => saveOpenTabs(ref, sessions, inWindows: const []));
+    final kept = (await tester.runAsync(() => SessionPersistenceService(prefs, store).loadTabSnapshots()))!;
+    expect(kept.tabs, hasLength(1));
+    expect(kept.tabs.single.paneTreeOfConnIds.allLeaves.expand((l) => l.sessionIds).toList(), ['c-keep']);
   });
 
   group('opening the kept tabs', () {
@@ -160,6 +199,48 @@ void main() {
         ),
       ], started: started);
       expect(started, [('c-db', null), ('c-db', 'read-only')]);
+    });
+
+    test('a docked SFTP pane shares its tab\'s terminal session instead of opening a duplicate connection', () async {
+      final started = <(String, String?)>[];
+      final seeded = <String, SftpPanePaths>{};
+      var n = 0;
+      final result = await openKeptTabs(
+        [
+          // SFTP leaf on the first side, terminal leaf on the second side.
+          TabSnapshot(
+            paneTreeOfConnIds: PaneSplit(
+              first: PaneLeaf(id: 'l-sftp', sessionIds: ['c-web'], type: 'sftp'),
+              second: PaneLeaf(id: 'l-term', sessionIds: ['c-web'], type: 'terminal'),
+              axis: Axis.horizontal,
+            ),
+            panePaths: {
+              'l-sftp': const SftpPanePaths(remotePath: '/srv/app'),
+            },
+          ),
+          // Standalone files-only SFTP tab still starts its own session.
+          TabSnapshot(
+            paneTreeOfConnIds: PaneLeaf(id: 'l-only', sessionIds: ['c-db'], type: 'sftp'),
+            launches: {
+              'l-only': [const SessionLaunch(host: 'c-db', files: true)],
+            },
+          ),
+        ],
+        hostOf: (id) async => hosts[id],
+        start: (conn, launch) {
+          started.add((conn.id, launch?.account));
+          return 's-${++n}';
+        },
+        seedPaths: (sid, paths) => seeded[sid] = paths,
+      );
+      expect(started, [('c-web', null), ('c-db', null)], reason: 'docked SFTP must not spawn a second SSH session');
+      final split = result.first.tree as PaneSplit;
+      final sftpLeaf = split.first as PaneLeaf;
+      final termLeaf = split.second as PaneLeaf;
+      expect(sftpLeaf.sessionId, termLeaf.sessionId);
+      expect(seeded[termLeaf.sessionId]?.remotePath, '/srv/app');
+      final standalone = result[1].tree as PaneLeaf;
+      expect(standalone.sessionId, 's-2');
     });
   });
 }

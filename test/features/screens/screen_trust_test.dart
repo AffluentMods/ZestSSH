@@ -70,9 +70,18 @@ void main() {
         ('files.example.test', 21, null, KnownHostsService.certificateKeyType),
       });
 
-      // Replacing one route's certificate leaves the other's.
+      // Replacing one route's certificate leaves the other's; the new one
+      // was first seen now, the same one again keeps its day.
+      final long = DateTime.utc(2025, 1, 1);
+      await db.customStatement('UPDATE known_hosts SET first_seen = ?', [long.millisecondsSinceEpoch ~/ 1000]);
+      Future<DateTime> since(String? via) async =>
+          (await db.knownHostsDao.getAll()).singleWhere((r) => r.viaScope == via).firstSeen;
+      final before = await since(viaB);
       final a2 = _cert('desk behind gateway a, renewed');
       await known.trustCertificate('localhost', 5900, sha256Hex: a2.sha256, der: a2.der, viaScope: viaA);
+      await known.trustCertificate('localhost', 5900, sha256Hex: b.sha256, der: b.der, viaScope: viaB);
+      expect((await since(viaA)).isAfter(before), isTrue, reason: 'another certificate in its place');
+      expect((await since(viaB)).isAtSameMomentAs(before), isTrue, reason: 'the same certificate');
       expect(await known.pinnedCertificate('localhost', 5900, viaScope: viaA), a2.sha256);
       expect(await known.pinnedCertificate('localhost', 5900, viaScope: viaB), b.sha256);
       expect(await known.confirmCertificate('localhost', 5900, a2.sha256, viaScope: viaA), isNull,

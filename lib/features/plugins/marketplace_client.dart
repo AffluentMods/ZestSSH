@@ -121,6 +121,7 @@ class HttpMarketplaceClient implements MarketplaceClient {
     this.blocklistTimeout = const Duration(seconds: 5),
     this.maxPackageBytes = 4 * 1024 * 1024,
     this.maxBlocklistBytes = 1024 * 1024,
+    this.maxCatalogBytes = 8 * 1024 * 1024,
     HttpClient Function()? httpClientFactory,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
@@ -129,6 +130,7 @@ class HttpMarketplaceClient implements MarketplaceClient {
   final Duration blocklistTimeout;
   final int maxPackageBytes;
   final int maxBlocklistBytes;
+  final int maxCatalogBytes;
   final HttpClient Function() _httpClientFactory;
 
   @override
@@ -140,14 +142,18 @@ class HttpMarketplaceClient implements MarketplaceClient {
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final resp = await req.close().timeout(timeout);
       if (resp.statusCode != HttpStatus.ok) {
-        await resp.drain<void>();
         return MarketplaceCatalogResult(
           listings: const [],
           offline: true,
           notice: 'Marketplace returned HTTP ${resp.statusCode}. Installed plugins remain available offline.',
         );
       }
-      final body = await utf8.decodeStream(resp).timeout(timeout);
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(timeout)) {
+        bytes.add(chunk);
+        if (bytes.length > maxCatalogBytes) throw const FormatException('The catalog is too long.');
+      }
+      final body = utf8.decode(bytes.takeBytes());
       final decoded = jsonDecode(body);
       final rawList = (decoded is Map ? (decoded['listings'] ?? decoded['plugins']) : decoded) as List? ?? const [];
       final q = query.trim().toLowerCase();
@@ -206,7 +212,6 @@ class HttpMarketplaceClient implements MarketplaceClient {
       final req = await client.getUrl(uri).timeout(timeout);
       final resp = await req.close().timeout(timeout);
       if (resp.statusCode != HttpStatus.ok) {
-        await resp.drain<void>();
         throw HttpException('Marketplace download failed with HTTP ${resp.statusCode}', uri: uri);
       }
       final builder = BytesBuilder(copy: false);
@@ -234,7 +239,6 @@ class HttpMarketplaceClient implements MarketplaceClient {
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final resp = await req.close().timeout(blocklistTimeout);
       if (resp.statusCode != HttpStatus.ok) {
-        await resp.drain<void>();
         return null;
       }
       final builder = BytesBuilder(copy: false);

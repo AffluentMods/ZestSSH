@@ -119,6 +119,20 @@ void main() {
     expect(result.result, HostKeyVerifyResult.changed);
   });
 
+  test('a key accepted in another\'s place is trusted since then, the same key accepted again since its first day', () async {
+    final first = SSHHostKey(type: 'ssh-ed25519', bytes: _ed25519Blob(_pub(1)));
+    final second = SSHHostKey(type: 'ssh-ed25519', bytes: _ed25519Blob(_pub(2)));
+    Future<DateTime> since() async => (await service.trustedKeyInfo(host, port, 'ssh-ed25519'))!.trustedAt;
+
+    await service.trustHost(host, port, first);
+    await db.customStatement('UPDATE known_hosts SET first_seen = first_seen - 1000000');
+    final long = await since();
+    await service.trustHost(host, port, first);
+    expect(await since(), long);
+    await service.trustHost(host, port, second);
+    expect((await since()).isAfter(long), isTrue);
+  });
+
   test('a different key TYPE for a known host+port is changed '
       '(type-swap MITM cannot bypass a type-scoped lookup)', () async {
     final ed = SSHHostKey(type: 'ssh-ed25519', bytes: _ed25519Blob(_pub(1)));

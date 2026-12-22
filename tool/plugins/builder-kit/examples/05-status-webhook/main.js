@@ -1,31 +1,22 @@
-// Example 05: Domain-scoped HTTPS fetch (no host/terminal/key permissions).
-async function render(summary) {
-  await zest.panels.render("main", {
-    type: "section",
-    title: "Service Status",
-    children: [
-      {
-        type: "list",
-        title: "Endpoint",
-        items: [{ title: "https://status.example.com/health.json", badge: summary || "Idle" }]
-      },
-      {
-        type: "banner",
-        tone: "info",
-        message: summary || "Click Refresh to check endpoint status.",
-        actionLabel: "Refresh Status",
-        actionId: "refresh"
-      }
-    ]
+// Example 05: a request to the one address the manifest names. No host is involved.
+async function show(message, tone) {
+  await zest.panels.render('main', {
+    type: 'section',
+    title: 'Service status',
+    children: [{ type: 'banner', tone, message, actionLabel: 'Check now', actionId: 'check' }],
   });
 }
 
-zest.events.on("action", async function (payload) {
-  if (payload && payload.actionId === "refresh") {
-    const res = await zest.network.fetch("https://status.example.com/health.json");
-    await render("HTTP " + String((res && res.status) || 0));
+zest.events.on('panel.action', async (action) => {
+  if (action.actionId !== 'check') return;
+  try {
+    const answer = await zest.network.fetch('https://status.example.com/health.json', {
+      headers: { Accept: 'application/json' },
+    });
+    await show(`It answered with ${answer.status}.`, answer.status === 200 ? 'info' : 'warn');
+  } catch (error) {
+    await show(error.message, 'critical');
   }
 });
 
-await render("");
-"ok";
+if (zest.run.event === null) await show('Not checked yet.', 'info');

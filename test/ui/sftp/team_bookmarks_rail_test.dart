@@ -24,6 +24,7 @@ import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/ui/screens/sftp/sftp_dual_pane_screen.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_locations_rail.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/sftp_pane.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../../helpers/orchard_db_fixture.dart';
 import '../../helpers/played_sftp_host.dart';
@@ -105,10 +106,14 @@ void main() {
   /// The file screen with log-store (not a saved host) on the left and the
   /// saved host [_host], web-01, on the right; in a team whose vault gives
   /// [switches], or in your own space.
-  Future<AppDatabase> pumpFiles(WidgetTester tester, {Set<String>? switches, String? shared = _shared}) async {
+  Future<AppDatabase> pumpFiles(WidgetTester tester, {Set<String>? switches, String? shared = _shared, bool phone = false}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    tester.view.physicalSize = const Size(1600, 1000);
+    if (phone) {
+      debugTouchLayout = true;
+      addTearDown(() => debugTouchLayout = null);
+    }
+    tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final team = switches != null;
@@ -311,6 +316,41 @@ void main() {
     expect(find.text(en.sftpAddTeamBookmark), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await finish(tester);
+  });
+
+  final teamRow = find.byKey(const ValueKey('sftp-phone-team-pin-0'));
+
+  /// Opens the phone's folder sheet and scrolls it to its end.
+  Future<void> openFolderSheet(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('sftp-phone-more')));
+    await tester.pumpAndSettle();
+    final list = find
+        .descendant(of: find.byKey(const ValueKey('sftp-phone-folder-sheet')), matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(list, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets("a phone's folder sheet lists the team's bookmarks in their own group, and a tap opens the folder",
+      (tester) async {
+    await pumpFiles(tester, switches: _viewOnly, phone: true);
+    await openFolderSheet(tester);
+    expect(find.text(en.sftpTeamBookmarks), findsOneWidget);
+    expect(find.descendant(of: teamRow, matching: find.text('Service')), findsOneWidget);
+    await tester.tap(teamRow);
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(rightPane(tester).currentPath, '/opt/x/service');
+    expect(find.text('app.conf'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets("a phone's folder sheet on a personal host has no team group", (tester) async {
+    await pumpFiles(tester, phone: true);
+    await openFolderSheet(tester);
+    expect(find.text(en.sftpTeamBookmarks), findsNothing);
+    expect(teamRow, findsNothing);
     await finish(tester);
   });
 }

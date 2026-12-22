@@ -35,7 +35,11 @@ class ScriptCommandQuestion {
     this.editingKeys = false,
     this.secret = false,
     this.pending = '',
+    this.onScreen = false,
   });
+
+  /// The session is the one on screen the script was started on, not one of the script's own.
+  final bool onScreen;
 
   /// What the session's line held already, typed before [text] and run with it at its Enter (a
   /// security review): shown in the question, marked as typed already. For a saved password
@@ -165,24 +169,35 @@ class ScriptApprovals {
   /// what the dangerous command check reads (the text with what the session's line holds already;
   /// [text] where null). Yes at once where nothing needs asking; otherwise asks, in turn, and notes
   /// the question and its answer in [note].
+  ///
+  /// Where a password the run knows is in it, [text] and [checkText] have its mask in its place, as the plan, the
+  /// question and the record do, and [exact] is what is really typed, with what the line really holds before it:
+  /// the dangerous command check and the look for editing keys read that. Nothing of it is kept or shown.
   Future<ScriptAllow> allow({
     required String hostId,
     required String hostName,
     String hostAddress = '',
     required String text,
     String? checkText,
+    ({String line, String text})? exact,
     required bool runs,
+    bool onScreen = false,
     ScriptCallNote? note,
   }) async {
     final held = plan;
-    if (held != null && !held.sendsAnything) return ScriptAllow.notInPlan;
+    if (held != null && !held.sendsAnything && !held.asksPerson) return ScriptAllow.notInPlan;
     // The step as the plan showed it, and each line it ends as the plan composed it (D5).
     final line = checkText ?? text;
     final inPlan = held == null ||
         (held.holds(hostId, text, runs: runs) && held.holdsLines(hostId, scriptCompletedLines(line, text, runs: runs)));
     final asksFlagged = checkDangers || askEveryCommand;
-    final dangers = asksFlagged ? DangerousCommandService.checkFilled(checkText ?? text) : const <DangerousCommandMatch>[];
-    final editingKeys = !runs && kScriptEditingKeys.hasMatch(text);
+    final judged = exact ?? (line: line, text: text);
+    var dangers = asksFlagged ? DangerousCommandService.checkFilled(judged.line) : const <DangerousCommandMatch>[];
+    if (judged.line != line) {
+      // Where it was found, and its words, are of the exact text: only what was found goes on.
+      dangers = [for (final d in dangers) DangerousCommandMatch(d.pattern, d.kind)];
+    }
+    final editingKeys = !runs && kScriptEditingKeys.hasMatch(judged.text);
     final why = !inPlan
         ? ScriptApprovalWhy.notInPlan
         : dangers.isNotEmpty || (editingKeys && asksFlagged)
@@ -198,6 +213,7 @@ class ScriptApprovals {
           hostAddress: hostAddress,
           text: text,
           runs: runs,
+          onScreen: onScreen,
           why: why,
           dangers: dangers,
           editingKeys: editingKeys,
@@ -225,7 +241,7 @@ class ScriptApprovals {
     ScriptCallNote? note,
   }) async {
     final held = plan;
-    if (held != null && !held.sendsAnything) return ScriptAllow.notInPlan;
+    if (held != null && !held.sendsAnything && !held.asksPerson) return ScriptAllow.notInPlan;
     final key = jsonEncode([hostId, name, prompt]);
     final inPlan = held == null || held.holdsSecret(hostId, name);
     if (inPlan && _secretsAllowed.contains(key)) return ScriptAllow.yes;
@@ -249,7 +265,7 @@ class ScriptApprovals {
   Future<ScriptAllow> allowOpen(
       {required String hostId, required String hostName, String hostAddress = '', ScriptCallNote? note}) async {
     final held = plan;
-    if (held != null && !held.sendsAnything) return ScriptAllow.notInPlan;
+    if (held != null && !held.sendsAnything && !held.asksPerson) return ScriptAllow.notInPlan;
     if (_opened.contains(hostId)) return ScriptAllow.yes;
     final inPlan = held == null || held.opens(hostId);
     final why = !inPlan

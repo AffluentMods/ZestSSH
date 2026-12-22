@@ -47,6 +47,9 @@ class FakeFtpsNative implements FtpsNative {
   /// Files listed with no size (a server whose listing leaves it out).
   final noSize = <String>{};
 
+  /// Files listed with a size that is not theirs.
+  final wrongSize = <String, int>{};
+
   /// Files whose get never ends by itself: 64 KB at a time until it is cancelled.
   final endless = <String>{};
   var _cancelled = false;
@@ -95,7 +98,7 @@ class FakeFtpsNative implements FtpsNative {
     }
     final f = files[path];
     if (f == null) return null;
-    return {'name': name, 'dir': false, 'link': false, 'size': noSize.contains(path) ? 0 : f.length, 'mtime': 1700000000, 'mode': modes[path] ?? 420, 'target': null};
+    return {'name': name, 'dir': false, 'link': false, 'size': noSize.contains(path) ? 0 : wrongSize[path] ?? f.length, 'mtime': 1700000000, 'mode': modes[path] ?? 420, 'target': null};
   }
 
   @override
@@ -197,6 +200,11 @@ class FakeFtpsNative implements FtpsNative {
             sink.closeSync();
           }
           return _err('cancelled', 'cancelled');
+        }
+        final most = (r['maxBytes'] as num?)?.toInt();
+        if (most != null && f.length > most) {
+          out.writeAsBytesSync(f.sublist(offset, most), mode: offset > 0 ? FileMode.append : FileMode.write);
+          return _err('too-large', 'the file is larger than allowed here');
         }
         var rest = f.sublist(offset);
         final cut = breakAfter;

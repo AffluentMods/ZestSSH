@@ -549,6 +549,11 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
 
   Future<void> _importTheme() async {
     final l10n = AppLocalizations.of(context)!;
+    // Read before anything is waited for: the page may be closed while the
+    // file is read or its theme is kept, and the theme is imported still.
+    final prefs = ref.read(sharedPreferencesProvider);
+    final appThemes = ref.read(customAppThemesProvider.notifier);
+    final themes = ref.read(themeSyncCoordinatorProvider);
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
@@ -591,7 +596,6 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
           }
           return;
         }
-        final prefs = ref.read(sharedPreferencesProvider);
         await app_themes.TerminalThemes.saveCustomTheme(
           prefs: prefs,
           name: name,
@@ -617,8 +621,7 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
         // Mint a fresh local id so an import can never silently overwrite an
         // existing custom theme (or collide with a built-in id). Keep the
         // human-readable name from the file.
-        final notifier = ref.read(customAppThemesProvider.notifier);
-        final newId = notifier.nextId();
+        final newId = appThemes.nextId();
         final imported = scheme.copyWith(id: newId, name: name);
         final theme = ZestTheme(
           id: newId,
@@ -626,11 +629,11 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
           brightness: imported.isDark ? Brightness.dark : Brightness.light,
           colorScheme: imported,
         );
-        await notifier.save(theme);
+        await appThemes.save(theme);
         // Apply immediately, routed through the coordinator so the sync
         // toggle is honoured (a custom id has no terminal sibling, so this
         // just switches the app chrome).
-        await ref.read(themeSyncCoordinatorProvider).setAppTheme(newId);
+        await themes.setAppTheme(newId);
         if (mounted) {
           setState(() {});
           showTopSnackBar(
@@ -760,13 +763,16 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
     if (sure != true || !mounted) return;
     final prefs = ref.read(sharedPreferencesProvider);
     final currentId = ref.read(terminalThemeIdProvider);
+    // Read first: the page may be closed while the theme is deleted, and the
+    // one in use gives way still.
+    final updater = ref.read(settingsUpdaterProvider);
 
     await app_themes.TerminalThemes.deleteCustomTheme(prefs: prefs, id: id);
 
     // The theme in use deleted: the one a new install has, as the theme
     // picker does (it put Default Dark in its place).
     if (currentId == id) {
-      await ref.read(settingsUpdaterProvider).setTerminalTheme(app_themes.TerminalThemes.defaultId);
+      await updater.setTerminalTheme(app_themes.TerminalThemes.defaultId);
     }
 
     if (mounted) setState(() {}); // Refresh list
@@ -785,10 +791,13 @@ class _AppearanceScreenState extends ConsumerState<AppearanceScreen> {
       confirmLabel: l10n.themeDesignDeleteTheme,
     );
     if (confirmed != true || !mounted) return;
+    // Read first: the page may be closed while the theme is deleted.
+    final wasActive = ref.read(appThemeIdProvider) == theme.id;
+    final updater = ref.read(themeUpdaterProvider);
     await ref.read(customAppThemesProvider.notifier).delete(theme.id);
     // The one in use gives way to the theme a new install has.
-    if (ref.read(appThemeIdProvider) == theme.id) {
-      await ref.read(themeUpdaterProvider).setAppTheme(kDefaultAppThemeId);
+    if (wasActive) {
+      await updater.setAppTheme(kDefaultAppThemeId);
     }
   }
 }

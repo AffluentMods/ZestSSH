@@ -372,6 +372,11 @@ class HostKeyChangedDialog extends ConsumerWidget {
     final target =
         Redactable.address(hostWithPort(verification.host, verification.port))
             .displayIn(ref);
+    // The saved host it is of and the host it is reached through, where the
+    // address does not say which (two screens at localhost:5900).
+    final name = verification.name == null ? null : Redactable.host(verification.name!).displayIn(ref);
+    final via = verification.via == null ? null : l10n.pfPageVia(Redactable.host(verification.via!).displayIn(ref));
+    final where = name == null && via == null ? null : [?name, target, ?via].join(' \u00B7 ');
     // The team pinned another key here: only someone who
     // may edit the pin's Crate can replace it, for everyone.
     final team = verification.teamPin;
@@ -390,6 +395,7 @@ class HostKeyChangedDialog extends ConsumerWidget {
           : verification.certificate
               ? l10n.ftpsCertificateChangedTitle
               : l10n.hostKeyChangedTitle,
+      subtitle: where,
       maxWidth: 520,
       // The close button is the safe answer: do not trust.
       onClose: () => Navigator.of(context).pop(false),

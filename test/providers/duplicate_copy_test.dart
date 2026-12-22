@@ -83,6 +83,54 @@ void main() {
     expect((await host(copy)).host, '192.168.10.21');
   });
 
+  test("a host's copy keeps its proxy and per-network overrides (including allow-list rows)", () async {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    cruds();
+    const proxyJson = '{"type":"socks5","host":"192.168.10.50","port":1080}';
+    final now = DateTime(2026, 10, 24);
+    await db.into(db.networks).insert(NetworksCompanion.insert(
+      id: 'net-work',
+      name: 'Work',
+      iconCodePoint: 1,
+      createdAt: now,
+    ));
+    final id = await hosts.create(
+      label: 'prod-01',
+      host: '192.168.10.22',
+      proxy: proxyJson,
+      networksAllowOnly: true,
+    );
+    await db.networksDao.insertOverride(HostNetworkOverridesCompanion.insert(
+      id: 'ov-1',
+      connectionId: id,
+      networkId: 'net-work',
+      address: const Value('192.168.20.22'),
+      port: const Value(2222),
+      username: const Value('ops'),
+      skipHost: const Value(false),
+      proxy: const Value('{"type":"none"}'),
+      createdAt: now,
+      updatedAt: now,
+    ));
+
+    final copyId = await hosts.duplicate(await host(id), label: 'prod-01 (copy)');
+    final copied = await host(copyId);
+    expect(copied.proxy, proxyJson);
+    expect(copied.networksAllowOnly, isTrue);
+
+    final copiedOverrides = await db.networksDao.getOverridesForHost(copyId);
+    expect(copiedOverrides, hasLength(1));
+    final ov = copiedOverrides.single;
+    expect(ov.id, isNot('ov-1'));
+    expect(ov.connectionId, copyId);
+    expect(ov.networkId, 'net-work');
+    expect(ov.address, '192.168.20.22');
+    expect(ov.port, 2222);
+    expect(ov.username, 'ops');
+    expect(ov.skipHost, isFalse);
+    expect(ov.proxy, '{"type":"none"}');
+  });
+
   test("in a team's space a host's copy stays in its source's Crate", () async {
     await openOrchard();
     cruds();

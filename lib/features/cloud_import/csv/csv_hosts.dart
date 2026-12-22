@@ -12,6 +12,8 @@ import 'dart:convert';
 import 'package:zestssh/features/hosts/proxy_setting.dart';
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
 import 'package:zestssh/features/screens/model/screen_options.dart' show ScreenGateway;
+import 'package:zestssh/features/serial/serial_config.dart';
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/features/cloud_import/cloud_machine.dart' show cleanCloudText;
 
 /// The largest file read.
@@ -57,6 +59,8 @@ bool importTakes(String protocol, {required bool rdp}) =>
 
 /// The port a host has where a file names none: its protocol's own.
 int importDefaultPort(String protocol) => switch (protocol) {
+      // (A serial port's number is its speed.)
+      'local_serial' => 9600,
       'vnc' => 5900,
       kImportRdp => 3389,
       'telnet' => 23,
@@ -113,6 +117,9 @@ enum CsvRowProblem {
   /// Its port is no number from 1 to 65535.
   badPort,
 
+  /// It is on a serial port, at a speed or with settings none is opened with.
+  badSerial,
+
   /// Its way of connecting is none of [kCsvProtocols].
   badProtocol,
 }
@@ -168,7 +175,15 @@ class CsvHostRow {
     this.gateway,
     this.gatewayPort = 443,
     this.proxy,
+    this.serial,
   });
+
+  /// A host on a serial port of this computer: how its port is opened
+  /// ([SerialPortConfig]'s JSON, as the host keeps it); null for every other.
+  final String? serial;
+
+  /// Whether it is on a serial port of this computer.
+  bool get isSerial => protocol == ConnectionProtocol.local_serial.name;
 
   /// Its proxy as the host keeps it (ProxySetting's JSON, 5.0): from a
   /// PuTTY `.reg` file's or WinSCP's session. Never a sign-in.
@@ -231,6 +246,7 @@ class CsvHostRow {
         gateway: gateway,
         gatewayPort: gatewayPort,
         proxy: proxy,
+        serial: serial,
       );
 }
 
@@ -248,6 +264,7 @@ class CsvHostFile {
     this.gateway,
     this.secretsSkipped = 0,
     this.rangeCapped = false,
+    this.undecided = 0,
   });
 
   final List<CsvHostRow> rows;
@@ -268,6 +285,10 @@ class CsvHostFile {
 
   /// Whether a host range pattern (such as `web[01:500]`) was cut at its cap.
   final bool rangeCapped;
+
+  /// Sessions of the file that come in only where the person says so (plain
+  /// FTP as FTPS), and are not in [rows].
+  final int undecided;
 }
 
 /// The text of a file's [bytes]: UTF-16 where they start with its byte order
@@ -387,6 +408,13 @@ bool _isNoAddress(String host) => host.length > 253 || _noAddress.hasMatch(host)
 /// Desktop file's gateway) beside the hosts [importedHostRow] checks.
 bool importAddressIsNone(String host) => host.isEmpty || _isNoAddress(host);
 
+/// What is wrong with a host on a serial port as [config] has it.
+CsvRowProblem? _serialProblem(SerialPortConfig config) => switch (config.problem) {
+      null => null,
+      SerialConfigProblem.port => config.portName.trim().isEmpty ? CsvRowProblem.noHost : CsvRowProblem.badHost,
+      _ => CsvRowProblem.badSerial,
+    };
+
 /// [raw] (a field of a host column) split into an address, and the user and
 /// port written into it ("deploy@web-01.example.com:2222", "[2001:db8::1]:22"),
 /// where there are.
@@ -457,10 +485,34 @@ CsvHostFile readCsvHosts(String text, {bool rdp = false}) {
     return s.isEmpty ? null : s;
   }
 
+  List<String> tagsOf(List<String> fields) {
+    final tags = <String>[];
+    for (final t in field(fields, CsvHostColumn.tags).split(RegExp(r'[;|,]'))) {
+      final tag = ConnectionTagsDao.normalize(t);
+      if (tag != null && !tags.contains(tag) && tags.length < 12) tags.add(tag);
+    }
+    return tags;
+  }
+
   final rows = <CsvHostRow>[];
   final data = lines.skip(1).toList();
   for (var i = 0; i < data.length && rows.length < kCsvMaxHosts; i++) {
     final fields = data[i];
+    if (field(fields, CsvHostColumn.protocol).trim().toLowerCase() == ConnectionProtocol.local_serial.name) {
+      // A port of this computer and its speed: no address and no port number.
+      final speed = field(fields, CsvHostColumn.port).trim();
+      rows.add(importedHostRow(
+        line: i + 2,
+        name: field(fields, CsvHostColumn.name),
+        host: field(fields, CsvHostColumn.host),
+        port: speed.isEmpty ? null : int.tryParse(speed) ?? 0,
+        group: field(fields, CsvHostColumn.group),
+        tags: tagsOf(fields),
+        protocol: ConnectionProtocol.local_serial.name,
+        note: text0(field(fields, CsvHostColumn.note), 4096),
+      ));
+      continue;
+    }
     final address = _addressOf(field(fields, CsvHostColumn.host));
     CsvRowProblem? problem;
     var host = address.host;
@@ -489,11 +541,6 @@ CsvHostFile readCsvHosts(String text, {bool rdp = false}) {
     }
     final protocol = ftps?.protocol ?? (protocolText.isEmpty ? 'ssh' : named);
     if (!importTakes(protocol, rdp: rdp)) problem ??= CsvRowProblem.badProtocol;
-    final tags = <String>[];
-    for (final t in field(fields, CsvHostColumn.tags).split(RegExp(r'[;|,]'))) {
-      final tag = ConnectionTagsDao.normalize(t);
-      if (tag != null && !tags.contains(tag) && tags.length < 12) tags.add(tag);
-    }
     rows.add(CsvHostRow(
       line: i + 2,
       name: text0(field(fields, CsvHostColumn.name), 255) ?? (host.isEmpty ? '' : cleanCloudText(host, max: 255)),
@@ -501,7 +548,7 @@ CsvHostFile readCsvHosts(String text, {bool rdp = false}) {
       port: port,
       user: text0(field(fields, CsvHostColumn.user), 255) ?? (address.user == null ? null : text0(address.user!, 255)),
       group: text0(field(fields, CsvHostColumn.group), 255),
-      tags: tags,
+      tags: tagsOf(fields),
       key: text0(field(fields, CsvHostColumn.key), 255),
       protocol: importTakes(protocol, rdp: rdp) ? protocol : 'ssh',
       note: text0(field(fields, CsvHostColumn.note), 4096),
@@ -515,7 +562,9 @@ CsvHostFile readCsvHosts(String text, {bool rdp = false}) {
 /// A host read from another app's file (MobaXterm, SecureCRT, FileZilla,
 /// WinSCP), checked as a CSV line is: no host, a host that is no address, a
 /// port out of range. An FTPS host with no port has its TLS's own
-/// ([ftpsDefaultPort]).
+/// ([ftpsDefaultPort]). One on a serial port of this computer ([serial], or
+/// the protocol of that name) has the port's name for its address and its
+/// speed for its [port], and is checked as such.
 CsvHostRow importedHostRow({
   required int line,
   required String name,
@@ -530,11 +579,32 @@ CsvHostRow importedHostRow({
   String? gateway,
   int gatewayPort = 443,
   String? proxy,
+  List<String> tags = const [],
+  String? note,
+  SerialPortConfig? serial,
 }) {
   String? text0(String? raw, int max) {
     if (raw == null) return null;
     final s = cleanCloudText(raw, max: max);
     return s.isEmpty ? null : s;
+  }
+
+  if (protocol == ConnectionProtocol.local_serial.name) {
+    final config = serial ?? SerialPortConfig(portName: host.trim(), baudRate: port ?? importDefaultPort(protocol));
+    final wrong = _serialProblem(config);
+    final shown = cleanCloudText(config.portName, max: SerialPortConfig.maxPortName);
+    return CsvHostRow(
+      line: line,
+      name: text0(name, 255) ?? shown,
+      host: shown,
+      port: config.baudRate,
+      group: text0(group, 255),
+      tags: tags,
+      protocol: protocol,
+      note: note,
+      problem: wrong,
+      serial: wrong == null ? config.encode() : null,
+    );
   }
 
   var h = host.trim();
@@ -558,7 +628,9 @@ CsvHostRow importedHostRow({
     port: p < 1 || p > 65535 ? fallback : p,
     user: text0(user, 255),
     group: text0(group, 255),
+    tags: tags,
     protocol: known,
+    note: note,
     problem: problem,
     wasPlainFtp: wasPlainFtp && csvIsFtps(known),
     clipboardOff: clipboardOff && csvIsScreen(known),

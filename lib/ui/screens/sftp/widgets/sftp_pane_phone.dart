@@ -337,6 +337,18 @@ extension _PhonePane on SftpPaneState {
                         subtitle: Redactable.path(pin.path).displayIn(ref),
                       ),
                   ],
+                  if (widget.phoneTeamPins.isNotEmpty) ...[
+                    _phoneSheetHeading(l10n.sftpTeamBookmarks),
+                    for (final (i, pin) in widget.phoneTeamPins.indexed)
+                      _phoneSheetTile(
+                        'team-pin-$i',
+                        LucideIcons.folder,
+                        Redactable.freeText(pin.label).displayIn(ref),
+                        () => unawaited(_navigateTo(pin.path)),
+                        checked: pin.path == _path,
+                        subtitle: Redactable.path(pin.path).displayIn(ref),
+                      ),
+                  ],
                 ],
               ),
             ),

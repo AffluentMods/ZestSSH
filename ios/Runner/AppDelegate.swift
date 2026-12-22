@@ -134,6 +134,21 @@ final class AppChannels: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate 
     // A remote screen's picture: buffers the Rust library writes, drawn by the engine.
     screenTextures = ScreenTextureChannel(messenger: messenger, textures: registrar.textures())
 
+    // A copied secret (lib/utils/secret_clipboard.dart): the system itself takes it off, the app
+    // in front or not.
+    FlutterMethodChannel(name: "zestssh/secret_clipboard", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "copy", let args = call.arguments as? [String: Any],
+              let text = args["text"] as? String, let seconds = args["seconds"] as? Int else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        UIPasteboard.general.setItems(
+          [["public.utf8-plain-text": text]],
+          options: [.expirationDate: Date(timeIntervalSinceNow: TimeInterval(seconds))])
+        result(true)
+      }
+
     // Time to finish in the background: begun as the app leaves the
     // screen with a remote screen open, ended when it is back or done.
     let background = FlutterMethodChannel(name: "com.affluentlabs.zestssh/background", binaryMessenger: messenger)

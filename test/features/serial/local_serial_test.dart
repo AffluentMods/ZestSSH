@@ -18,6 +18,8 @@ import 'package:zestssh/features/scripting/script_runner.dart';
 import 'package:zestssh/features/serial/local_serial_service.dart';
 import 'package:zestssh/features/serial/serial_config.dart';
 import 'package:zestssh/features/serial/serial_connect_sheet.dart';
+import 'package:zestssh/features/serial/serial_texts.dart';
+import 'package:zestssh/l10n/generated/app_localizations.dart';
 
 import '../scripting/script_test_support.dart';
 
@@ -38,6 +40,30 @@ void main() {
     expect(const SerialPortConfig(portName: '').validate(), isNotNull);
     expect(const SerialPortConfig(portName: 'COM1', baudRate: 10).validate(), isNotNull);
     expect(const SerialPortConfig(portName: 'COM1', dataBits: 9).validate(), isNotNull);
+    // A UART has 1.5 stop bits with 5 data bits only, and 2 with the others.
+    SerialConfigProblem? stop(int data, SerialStopBits bits) =>
+        SerialPortConfig(portName: 'COM1', dataBits: data, stopBits: bits).problem;
+    expect(stop(8, SerialStopBits.onePointFive), SerialConfigProblem.stopBits);
+    expect(stop(5, SerialStopBits.two), SerialConfigProblem.stopBits);
+    expect(stop(5, SerialStopBits.onePointFive), isNull);
+    expect(stop(7, SerialStopBits.two), isNull);
+  });
+
+  test("a host's port: its address and speed count, and what 6.0.0 wrote in its variables or note is read", () {
+    const line = SerialPortConfig(portName: 'COM3', baudRate: 115200, dataBits: 7, parity: SerialParity.even);
+    expect(SerialPortConfig.ofHost(host: 'COM3', port: 115200, localProgram: line.encode()), line);
+    // Edited: another port, another speed.
+    final edited = SerialPortConfig.ofHost(host: 'COM5', port: 9600, localProgram: line.encode());
+    expect((edited.portName, edited.baudRate, edited.dataBits), ('COM5', 9600, 7));
+    // A console of 6.0.0, and an import of it with more in the note.
+    expect(SerialPortConfig.ofHost(host: 'COM3', port: 115200, envVars: line.encode()), line);
+    final note = 'Rack 4\nSerial: ${line.shortSummary} (${line.encode()})';
+    expect(SerialPortConfig.ofHost(host: 'COM3', port: 22, note: note), line);
+    expect(SerialPortConfig.noteWithoutConfig(note), 'Rack 4');
+    expect(SerialPortConfig.noteWithoutConfig('Rack 4 (left)'), 'Rack 4 (left)');
+    // Nothing that reads: the plain line, never a failure.
+    expect(SerialPortConfig.ofHost(host: '/dev/ttyUSB0', port: 22, localProgram: '{"portName":3}'),
+        const SerialPortConfig(portName: '/dev/ttyUSB0'));
   });
 
   test('platform status gracefully degrades on Mac App Store sandbox and guides Linux dialout', () {
@@ -138,6 +164,8 @@ const out = crt.Screen.ReadString("Switch#", 5);
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SerialConnectSheet(
             transport: transport,
@@ -151,7 +179,7 @@ const out = crt.Screen.ReadString("Switch#", 5);
     expect(find.text('Local serial console'), findsOneWidget);
     expect(find.text('COM3'), findsWidgets);
 
-    await tester.tap(find.text('Connect serial'));
+    await tester.tap(find.text('Open serial console'));
     await tester.pumpAndSettle();
     expect(submitted?.portName, 'COM3');
     expect(submitted?.baudRate, 9600);
@@ -167,6 +195,8 @@ const out = crt.Screen.ReadString("Switch#", 5);
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SerialConnectSheet(
             transport: masTransport,
@@ -176,8 +206,8 @@ const out = crt.Screen.ReadString("Switch#", 5);
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Mac App Store sandbox'), findsOneWidget);
-    expect(find.text('Connect serial'), findsNothing);
+    expect(find.textContaining('Mac App Store version cannot open serial ports'), findsOneWidget);
+    expect(find.text('Open serial console'), findsNothing);
   });
 
   test('natural COM port sorting and NativeSerialTransport structured error mapping', () async {
@@ -214,6 +244,8 @@ const out = crt.Screen.ReadString("Switch#", 5);
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Consumer(
             builder: (context, ref, _) => Scaffold(
               body: ElevatedButton(
@@ -232,8 +264,9 @@ const out = crt.Screen.ReadString("Switch#", 5);
     expect(startedConn!.protocol, 'local_serial');
     expect(startedConn!.host, 'COM7');
     expect(startedConn!.port, 115200);
-    final decoded = SerialPortConfig.tryDecode(startedConn!.envVars);
-    expect(decoded, cfg);
+    expect(startedConn!.envVars, '', reason: 'variables are typed into a shell: a serial line has none');
+    expect(serialConfigOf(startedConn!), cfg);
+    expect(unsavedSerialConfig(startedConn), cfg);
     expect(container.read(sidebarSectionProvider), SidebarSection.sessions);
     expect(container.read(workTabsProvider).tabs, isNotEmpty);
   });

@@ -519,6 +519,7 @@ enum NavSection {
   commandHistory,
   // The Orchard on screen (3.0): shown in the rail only while one is open.
   team,
+  plugins,
 }
 
 /// Which sidebar item is active in the v3 narrow sidebar.

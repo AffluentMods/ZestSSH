@@ -22,27 +22,48 @@ const _kPyRouter = ScriptHostInfo(
   user: 'netops',
 );
 
-/// Runs [pySource] with system CPython 3 if available on PATH, returning stdout lines.
-List<String>? _runCPython(String pySource) {
-  for (final exe in ['python', 'python3', 'py']) {
-    try {
-      final res = Process.runSync(
-        exe,
-        ['-c', pySource],
-        environment: {'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'},
-        stdoutEncoding: utf8,
-      );
-      if (res.exitCode == 0) {
-        final raw = (res.stdout as String).replaceAll('\r\n', '\n');
-        final lines = raw.split('\n');
-        if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-        return lines;
-      }
-    } catch (_) {
-      continue;
-    }
+class _PythonCase {
+  const _PythonCase(this.name, this.source, this.prints);
+  final String name;
+  final String source;
+
+  /// What CPython 3.12 prints for it; null for one that depends on the clock or the time zone.
+  final String? prints;
+}
+
+List<_PythonCase> _pythonCases() {
+  final text = File('test/features/scripting/python_cases.txt').readAsStringSync().replaceAll('\r\n', '\n');
+  return [
+    for (final part in text.split(RegExp('^### ', multiLine: true)).skip(1))
+      if (part.split('\n--- prints\n') case [final head, ...final rest])
+        _PythonCase(
+          head.substring(0, head.indexOf('\n')),
+          head.substring(head.indexOf('\n') + 1),
+          rest.isEmpty ? null : rest.single.trim(),
+        ),
+  ];
+}
+
+final bool _hasCPython312 = () {
+  try {
+    return '${Process.runSync('python', ['--version']).stdout}'.startsWith('Python 3.12.');
+  } catch (_) {
+    return false;
   }
-  return null;
+}();
+
+/// The first line of a Python script.
+const _kHeader = '# zest-language: python\n';
+
+/// What CPython prints for [source], an error it ends with as python_cases.txt writes one.
+String _cpython(String source) {
+  final r = Process.runSync('python', ['-I', '-X', 'utf8', '-c', source], stdoutEncoding: utf8, stderrEncoding: utf8);
+  final out = (r.stdout as String).replaceAll('\r\n', '\n').trimRight();
+  if (r.exitCode == 0) return out.trim();
+  final error = (r.stderr as String).replaceAll('\r\n', '\n').trimRight();
+  final line = RegExp(r'File "<string>", line (\d+)').allMatches(error).last[1];
+  final said = error.split('\n').last.trim().replaceFirst(RegExp(r'^(?:\w+\.)+(?=\w+:)'), '');
+  return '$out\n!line $line $said'.trim();
 }
 
 void main() {
@@ -62,144 +83,126 @@ void main() {
     return runner.start(src, effectiveHost, timeout: timeout).done;
   }
 
-  test('differential suite against CPython 3: arithmetic, BigInt, floor-div/mod, Unicode slicing, collections, f-strings, regex, json, math, csv',
-      () async {
-    final cases = <String, String>{
-      'floor_div_and_mod_signs': '''
-print(-7 // 2, 7 // -2, -7 // -2, 7 // 2)
-print(-7 % 2, 7 % -2, -7 % -2, 7 % 2)
-print(divmod(-7, 2))
-print(round(2.5), round(3.5), round(4.5), round(-2.5))
-''',
-      'bigint_precision': '''
-big = 10 ** 30 + 12345678901234567890
-print(big)
-print(big // 3)
-print(big % 97)
-print(big == 10 ** 30 + 12345678901234567890)
-''',
-      'unicode_codepoint_slicing': '''
-s = "A😀B🚀C"
-print(len(s))
-print(s[1], s[-2])
-print(s[1:4])
-print(s[::-1])
-''',
-      'collections_and_comprehensions': '''
-nums = [3, 1, 4, 1, 5, 9]
-evens = [x * 2 for x in nums if x > 2]
-print(evens)
-d = {"b": 2, "a": 1}
-d["c"] = 3
-print(sorted(d.keys()))
-print(d.get("missing", 99), "a" in d, "z" not in d)
-print([1, 2] == [1, 2], {"x": 1} == {"x": 1})
-a, b = 10, 20
-a, b = b, a
-print(a, b)
-print(0 <= 5 < 10, 0 <= 12 < 10)
-trace = []
-def mark(v):
-    trace.append(v)
-    return v
-print(2 < 1 < mark(99), trace)
-print(1 < mark(2) < mark(3), trace)
-''',
-      'strings_fstrings_and_format': '''
-host = "core-sw-01"
-port = 22
-load = 1.2345
-print(f"{host}:{port} load={load:.2f}")
-print("host=%s port=%04d" % (host, port))
-print("{0} -> {val}".format("up", val=42))
-print("  a,b,c  ".strip().split(","))
-print("-".join(["x", "y", "z"]))
-''',
-      'functions_classes_exceptions': '''
-def greet(name, prefix="hi"):
-    return f"{prefix} {name}"
-
-print(greet("router"))
-print(greet("switch", prefix="yo"))
-
-class Counter:
-    def __init__(self, start=0):
-        self.n = start
-    def inc(self, step=1):
-        self.n += step
-        return self.n
-
-c = Counter(10)
-print(c.inc(), c.inc(5))
-
-try:
-    x = 1 // 0
-except ZeroDivisionError:
-    print("caught zero div")
-finally:
-    print("finally ran")
-''',
-      'stdlib_re_json_math_csv': '''
-import re
-import json
-import math
-import csv
-
-m = re.search(r"Version (?P<ver>[0-9.]+a)", "ZestOS Version 17.9.4a ready")
-print(m.group("ver"))
-print(re.findall(r"\\d+", "eth0/1 and eth2/3"))
-print(re.sub(r"\\d+", "X", "sw01-port22"))
-
-obj = json.loads('{"hosts": ["a", "b"], "count": 2}')
-print(obj["count"], obj["hosts"][1])
-print(math.gcd(48, 18), math.floor(-2.3), math.ceil(2.3))
-
-rows = csv.reader(["host,ip", 'sw1,"192.168.10.2"'])
-for r in rows:
-    print("|".join(r))
-''',
-      'int_vs_float_and_round': '''
-print(10 / 2)
-print(float(3))
-print(str(1.0))
-print(7.0 // 2)
-print(1e16)
-print(0 * -1)
-print(round(2.675, 2))
-print(divmod(7.5, 2))
-print(isinstance(1, int), isinstance(1.0, int), isinstance(1.0, float))
-''',
-      'exception_hierarchy_and_unicode_U': '''
-class MyErr(Exception):
-    pass
-out = []
-try:
-    d = {"a": 1}
-    _ = d["missing"]
-except LookupError as e:
-    out.append(str(e))
-try:
-    raise MyErr("boom")
-except Exception as e:
-    out.append(str(e))
-out.append(str(issubclass(KeyError, LookupError)))
-out.append(str(issubclass(MyErr, Exception)))
-out.append(str(type(1) is int))
-out.append(str(type(1.0) is float))
-s = "\\U0001F600"
-out.append(str(len(s)))
-print("|".join(out))
-''',
-    };
-
-    for (final entry in cases.entries) {
-      final sandboxResult = await runPy(entry.value);
-      expect(sandboxResult.status, ScriptRunStatus.ok, reason: '${entry.key}: ${sandboxResult.error}');
-
-      final cpythonOut = _runCPython(entry.value);
-      expect(cpythonOut, isNotNull, reason: 'CPython 3 must be installed on this dev PC for differential verification');
-      expect(sandboxResult.output, cpythonOut, reason: 'Mismatch vs CPython 3 on case "${entry.key}"');
+  // python_cases.txt: what CPython 3.12 prints, recorded, and compared with it where it is on this computer.
+  test('scripts print what CPython 3.12 prints, and end with the same error on the same line', () async {
+    final cases = _pythonCases();
+    expect(cases.length, greaterThan(100));
+    final differing = <String>[];
+    for (final c in cases) {
+      final r = await runPy(_kHeader + c.source, timeout: const Duration(seconds: 60));
+      final e = r.error;
+      // (The case begins on the line after the header.)
+      final said = [
+        ...r.output.join('\n').trimRight().split('\n'),
+        if (e != null) '!line ${(e.line ?? 0) - 1} ${e.name}${e.message.isEmpty ? '' : ': ${e.message}'}',
+      ].join('\n').trim();
+      final python = _hasCPython312 ? _cpython(c.source) : null;
+      if (c.prints != null && python != null && c.prints != python) {
+        differing.add('${c.name}: recorded\n${c.prints}\nCPython\n$python');
+      }
+      final expected = c.prints ?? python;
+      if (expected == null) {
+        if (r.status != ScriptRunStatus.ok) differing.add('${c.name}: $e');
+      } else if (said != expected) {
+        differing.add('${c.name}: expected\n$expected\nsaid\n$said');
+      }
     }
+    expect(differing, isEmpty, reason: differing.join('\n\n'));
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('what is not certainly run as Python runs it is refused, on its line', () async {
+    const refused = <(String, int, String)>[
+      ('def g():\n    yield 1', 2, 'Generators'),
+      ('x = 1\nasync def f(): pass', 2, 'async'),
+      ('x = 1\nmatch x:\n    case 1: pass', 2, 'match statements'),
+      ('class A(int): pass', 1, 'made from int'),
+      ('class A:\n    pass\nclass B(A, object): pass', 3, 'more than one base'),
+      ('class A:\n    def __getattr__(self, n): return 1', 2, '__getattr__'),
+      ('x = "\\N{BULLET}"', 1, 'Named characters'),
+      ('x = b"a"', 1, 'bytes'),
+      ('import re\nre.compile(r"(?>a)")', 2, 'atomic group'),
+      ('import re\n\nre.search(r"a++", "a")', 3, 'possessive'),
+      ('import re\nre.search(r"(a)?\\1", "a")', 2, 'may not have matched'),
+      ('import re\nre.search(r"(?:(a)|b)*", "ab")', 2, 'not every repeat'),
+      ('import re\nre.search(r"(a*)*", "ab")', 2, 'can match nothing'),
+      ('"a".encode()', 1, "'encode' of str"),
+      ('import os\nprint(os.environ)', 2, 'os.environ'),
+      ('import os\nprint(os.getcwd())', 2, 'os.getcwd'),
+      ('x = [1]\nx[0:1] += [2]', 2, 'slice'),
+      ('x = 1\nprint(input("a"))', 2, 'crt.Dialog.Prompt'),
+      ('import time\nprint(time.strftime("%-d"))', 2, 'strftime'),
+      ('print(format(1, "n"))', 1, "'n'"),
+      ('print(f"{1!a}")', 1, '!r and !s'),
+      ('import datetime\ndatetime.datetime.now(datetime.timezone.utc)', 2, 'timezone'),
+      ('open("x", "rb")', 1, "mode 'rb'"),
+      ('from os import *', 1, 'import *'),
+      ('from . import x', 1, 'Relative imports'),
+      ('x = 1\nzest.log("a")', 2, 'crt.*'),
+      ('import json\njson.dumps(1, cls=None)', 2, "unexpected keyword argument 'cls'"),
+      ('"a,b".split(",", limit=1)', 1, "unexpected keyword argument 'limit'"),
+      ('import math\nmath.gamma(3)', 2, 'math.gamma'),
+      ('getattr("a", "constructor")', 1, 'restricted'),
+      ('def f():\n    nonlocal y\n    y = 1', 2, 'nonlocal'),
+    ];
+    for (final (source, line, says) in refused) {
+      final r = await runPy(_kHeader + source);
+      expect(r.status, ScriptRunStatus.error, reason: source);
+      expect(r.output, isEmpty, reason: source);
+      expect(r.error!.message, contains(says), reason: source);
+      expect(r.error!.line, line + 1, reason: source);
+    }
+  });
+
+  test('crt in Python: its errors are caught as Python catches, text must be text, and Quit ends it', () async {
+    final caught = await runPy('''
+import sys
+try:
+    crt.Screen.Send("x")
+except Exception as e:
+    print("caught", type(e).__name__)
+try:
+    crt.Screen.Send(None)
+except TypeError as e:
+    print(e)
+try:
+    crt.Screen.Send("x", True, foo=1)
+except TypeError as e:
+    print("no keywords")
+crt.Sleep(1.0)
+crt.Sleep(0)
+print(crt.Arguments.Count, len(sys.argv))
+try:
+    print("quits", end="")
+    crt.Quit()
+except:
+    print("never")
+finally:
+    print("never")
+''');
+    expect(caught.status, ScriptRunStatus.ok, reason: '${caught.error}');
+    expect(caught.output, [
+      'caught ScriptError',
+      'Send() argument must be str, not NoneType',
+      'no keywords',
+      '0 1',
+      'quits',
+    ]);
+
+    final left = await runPy('$_kHeader\ndef go():\n    crt.Screen.Send("x")\n\ngo()');
+    expect(left.status, ScriptRunStatus.error);
+    expect(left.error!.line, 4, reason: '${left.error} ${left.error!.stack}');
+    expect(left.error!.stack, isNot(contains('script.js')));
+
+    final exits = await runPy('import sys\nprint("a")\nsys.exit("no such device")');
+    expect(exits.status, ScriptRunStatus.error);
+    expect('${exits.error}', contains('no such device'));
+  });
+
+  test('a Python loop of some size ends in good time', () async {
+    final took = Stopwatch()..start();
+    final r = await runPy('total = 0\nfor i in range(200000):\n    total += i % 7\nprint(total)');
+    expect(r.output, ['599994'], reason: '${r.error}');
+    expect(took.elapsed, lessThan(const Duration(seconds: 12)));
   });
 
   test('Python SecureCRT crt.* script drives FakeNetworkDevice and writes scoped file via with open()', () async {

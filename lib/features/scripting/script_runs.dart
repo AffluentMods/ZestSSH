@@ -102,6 +102,7 @@ class ScriptRuns {
     ShellService? attachedShell,
     ScriptHostInfo? attachedHost,
     bool Function(Uint8List bytes)? onAttachedSend,
+    ScriptScreen Function()? attachedScreen,
     ScriptFileGrant? fileGrant,
     CrtDialogHandler? crtDialogs,
   }) async {
@@ -119,14 +120,29 @@ class ScriptRuns {
       record.finish('locked');
       return ScriptRunOutcome(record);
     }
-    final going = _Going(record);
+    // Two scripts typing into one session, each at the other's prompts, would mix what they type: the second
+    // is not run.
+    if (attachedShell != null && _going.any((g) => identical(g.attachedTo, attachedShell))) {
+      record.finish(kScriptSessionBusy);
+      return ScriptRunOutcome(record);
+    }
+    final going = _Going(record, attachedTo: attachedShell);
     _going.add(going);
+    // The session on screen is the script's to use where the script's own hosts let it be: with none set, as
+    // its person started it there; a host that is not saved, only where the script may use every host.
+    Future<bool> attachedAllowed() async {
+      final id = attachedHost?.id;
+      if (outerScope == null && (scope == null || scope.kind == HostScopeKind.all)) return true;
+      return (await planned.list()).any((h) => h.id == id);
+    }
+
     try {
       final plan = await planScript(source, planned,
           runner: _runner,
           checkDangers: checkDangers,
           askEveryCommand: every,
           attachedHost: attachedHost,
+          attachedAllowed: attachedAllowed,
           started: (dry) => going.run = dry);
       if (going.stopped || isLocked()) {
         record.finish('locked');
@@ -167,8 +183,10 @@ class ScriptRuns {
       final approvals = ScriptApprovals(
           ask: ask, askEveryCommand: every, askEveryOpen: byAiApp, checkDangers: checkDangers, plan: plan);
       final reach = ScopedHostDirectory(within, () => scope ?? HostScope.hosts(plan.hostIds));
+      final slots = ScriptSessionSlots();
       final sshHost =
-          SshScriptHost(hosts: reach, connector: connector, approvals: approvals, byAiApp: byAiApp, secrets: secrets);
+          SshScriptHost(
+              hosts: reach, connector: connector, approvals: approvals, byAiApp: byAiApp, secrets: secrets, slots: slots);
       final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
       final usesCrt = attachedShell != null ||
           lang == ScriptLanguage.python ||
@@ -183,9 +201,13 @@ class ScriptRuns {
               attachedShell: attachedShell,
               attachedHost: attachedHost,
               onAttachedSend: onAttachedSend,
+              attachedScreen: attachedScreen,
+              attachedAllowed: attachedAllowed,
               fileGrant: fileGrant,
-              dialogs: crtDialogs,
+              // Shown to the person who started it, never for a run an AI app started.
+              dialogs: startedBy == ScriptStarter.person ? crtDialogs : null,
               byAiApp: byAiApp,
+              slots: slots,
             )
           : sshHost;
       going
@@ -217,8 +239,14 @@ class ScriptRuns {
   }
 }
 
+/// How the record of a run says it did not start: another script is using the session it was to run on.
+const kScriptSessionBusy = 'session_busy';
+
 class _Going {
-  _Going(this.record);
+  _Going(this.record, {this.attachedTo});
+
+  /// The shell of the session on screen it was started on.
+  final ShellService? attachedTo;
 
   final ScriptRunRecord record;
   final takenBack = Completer<void>();
@@ -281,6 +309,7 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
   HostScope? scope,
   HostScope Function()? outerScope,
   String? attachedSessionId,
+  CrtDialogHandler? crtDialogs,
 }) {
   final runs = read(scriptRunsProvider);
   if (runs.isLocked()) {
@@ -290,6 +319,7 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
   ShellService? attachedShell;
   ScriptHostInfo? attachedHost;
   bool Function(Uint8List bytes)? onAttachedSend;
+  ScriptScreen Function()? attachedScreen;
   if (attachedSessionId != null) {
     final lang = scriptLanguageOf(source) ?? ScriptLanguage.javascript;
     final wantsCrt = lang == ScriptLanguage.python || lang == ScriptLanguage.jscript || source.contains('crt.');
@@ -298,6 +328,8 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
       final shell = active?.session?.shell;
       if (active != null && shell != null) {
         attachedShell = shell;
+        final terminal = active.session!.terminal;
+        attachedScreen = () => ScriptScreen.of(terminal);
         attachedHost = ScriptHostInfo(
           id: active.connectionId ?? attachedSessionId,
           name: active.connectionLabel.isNotEmpty ? active.connectionLabel : (active.host ?? attachedSessionId),
@@ -328,5 +360,7 @@ Future<ScriptRunOutcome> runScriptOnSavedHosts(
     attachedShell: attachedShell,
     attachedHost: attachedHost,
     onAttachedSend: onAttachedSend,
+    attachedScreen: attachedScreen,
+    crtDialogs: crtDialogs,
   );
 }

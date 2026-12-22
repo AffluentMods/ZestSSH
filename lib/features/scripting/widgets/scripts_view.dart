@@ -12,8 +12,9 @@ import 'package:zestssh/features/scripting/script_api.dart' show scriptApiDeclar
 import 'package:zestssh/features/scripting/script_language.dart';
 import 'package:zestssh/features/scripting/script_password_note.dart';
 import 'package:zestssh/features/scripting/script_service.dart';
-import 'package:zestssh/features/scripting/vbscript_converter_service.dart';
+import 'package:zestssh/features/scripting/widgets/script_code_field.dart';
 import 'package:zestssh/features/scripting/widgets/script_run_panel.dart' show scriptEndedWords;
+import 'package:zestssh/features/scripting/widgets/script_start_pane.dart';
 import 'package:zestssh/features/scripting/widgets/vbscript_converter_dialog.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart' show treeDatabaseProvider;
@@ -24,7 +25,9 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_detail_scaffold.dart' show DiscardChoice, showZestDiscardDialog;
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
-import 'package:zestssh/ui/widgets/zest_empty_state.dart';
+import 'package:zestssh/ui/widgets/zest_field.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 
 /// What the Scripts page has open: a new script, a kept one, or an AI app's draft.
@@ -33,7 +36,10 @@ sealed class ScriptPick {
 }
 
 class NewScriptPick extends ScriptPick {
-  const NewScriptPick({this.initialSource, this.initialName});
+  const NewScriptPick({this.initialSource, this.initialName, this.template = false});
+
+  /// One of the page's own scripts to start from: as it came, there is nothing of the person's in it.
+  final bool template;
   final String? initialSource;
   final String? initialName;
   @override
@@ -124,7 +130,7 @@ class ScriptForm extends ChangeNotifier {
 
   final name = TextEditingController();
   final about = TextEditingController();
-  final source = TextEditingController();
+  final source = ScriptSourceController();
 
   /// The kept script it was filled from, as the database had it when it was last read or written.
   SavedScript? script;
@@ -168,6 +174,8 @@ class ScriptForm extends ChangeNotifier {
     if (s != null) return !_formIs(s.name, s.description, s.source);
     final d = draft;
     if (d != null) return !_formIs(d.name, d.description, d.source);
+    final p = _pick;
+    if (p is NewScriptPick && p.template && _formIs(p.initialName ?? '', null, p.initialSource ?? '')) return false;
     return name.text.trim().isNotEmpty || about.text.trim().isNotEmpty || !_isStarter(source.text);
   }
 
@@ -529,11 +537,29 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> with KeepsEditDrafts<
       final wide = box.maxWidth >= ScriptsView.wideFrom;
       _wide = wide;
       final form = _form;
+      void fresh() => _open(const NewScriptPick());
+      void template(ScriptTemplate t) =>
+          _open(NewScriptPick(initialSource: t.source, initialName: t.title(l10n), template: true));
+      void convert() => showVbScriptConverter(context, onUse: (code, target) {
+            _open(NewScriptPick(initialSource: code, initialName: l10n.vbScriptOutputLabel(target.label)));
+          });
+      final none = scripts.isEmpty && drafts.isEmpty;
+      if (none && (!wide || form == null)) {
+        return ScriptStartPane(
+          key: const ValueKey('scripts-empty'),
+          alone: true,
+          onTemplate: template,
+          onNew: fresh,
+          onConvert: convert,
+        );
+      }
       final list = _ScriptList(
         scripts: scripts,
         drafts: drafts,
         picked: wide ? form?.pick : null,
+        editorOpen: wide && form != null,
         onPick: _open,
+        onConvert: convert,
       );
       if (!wide) return list;
       return Row(
@@ -543,10 +569,11 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> with KeepsEditDrafts<
           VerticalDivider(width: 1, color: ZestTokens.border),
           Expanded(
             child: form == null
-                ? Center(
-                    child: Text(l10n.scriptsPickOne,
-                        key: const ValueKey('scripts-pick-one'),
-                        style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary)),
+                ? ScriptStartPane(
+                    key: const ValueKey('scripts-pick-one'),
+                    onTemplate: template,
+                    onNew: fresh,
+                    onConvert: convert,
                   )
                 : ScriptEditor(
                     key: ObjectKey(form),
@@ -562,125 +589,222 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> with KeepsEditDrafts<
   }
 }
 
-class _ScriptList extends ConsumerWidget {
-  const _ScriptList({required this.scripts, required this.drafts, required this.picked, required this.onPick});
+class _ScriptList extends StatelessWidget {
+  const _ScriptList({
+    required this.scripts,
+    required this.drafts,
+    required this.picked,
+    required this.editorOpen,
+    required this.onPick,
+    required this.onConvert,
+  });
 
   final List<SavedScript> scripts;
   final List<ScriptDraft> drafts;
   final ScriptPick? picked;
+
+  /// A script is open beside the list: its Save or Run is the page's one orange button.
+  final bool editorOpen;
   final ValueChanged<ScriptPick> onPick;
+  final VoidCallback onConvert;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final newButton = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          ZestButton(
-            key: const ValueKey('scripts-new'),
-            label: l10n.scriptsNew,
-            icon: LucideIcons.plus,
-            variant: ZestButtonVariant.primary,
-            onPressed: () => onPick(const NewScriptPick()),
-          ),
-          ZestButton(
-            key: const ValueKey('scripts-convert-vbs'),
-            label: l10n.scriptsConvertVbScript,
-            icon: LucideIcons.arrowLeftRight,
-            variant: ZestButtonVariant.secondary,
-            onPressed: () => showZestModal<void>(
-              context: context,
-              size: ZestModalSize.large,
-              child: Builder(
-                builder: (dialogCtx) => VbScriptConverterDialog(
-                  converter: VbScriptConverterService(),
-                  onUseConverted: (code, target) {
-                    Navigator.of(dialogCtx).pop();
-                    onPick(NewScriptPick(
-                      initialSource: code,
-                      initialName: 'Converted ${target.label} script',
-                    ));
-                  },
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    final clarityStrip = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Text(
-        l10n.clarityScriptsOneLiner,
-        key: const ValueKey('scripts-clarity-note'),
-        style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary),
-      ),
-    );
-    if (scripts.isEmpty && drafts.isEmpty) {
-      return ZestEmptyState(
-        key: const ValueKey('scripts-empty'),
-        icon: LucideIcons.fileCode,
-        title: l10n.scriptsEmptyTitle,
-        message: l10n.scriptsEmptyBody,
-        actionLabel: l10n.scriptsNew,
-        onAction: () => onPick(const NewScriptPick()),
-      );
-    }
-    Widget heading(String text) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-          child: Text(text.toUpperCase(),
-              style: TextStyle(
-                  fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.6, color: ZestTokens.textSecondary)),
+    Widget heading(String text, int count) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+          child: ZestSectionHeader(label: text, count: count),
         );
     return ListView(
       key: const ValueKey('scripts-list'),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        newButton,
-        clarityStrip,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ZestButton(
+                key: const ValueKey('scripts-new'),
+                label: l10n.scriptsNew,
+                icon: LucideIcons.plus,
+                variant: editorOpen ? ZestButtonVariant.secondary : ZestButtonVariant.primary,
+                onPressed: () => onPick(const NewScriptPick()),
+              ),
+              ZestButton(
+                key: const ValueKey('scripts-convert-vbs'),
+                label: l10n.scriptsConvertVbScript,
+                icon: LucideIcons.arrowLeftRight,
+                variant: ZestButtonVariant.secondary,
+                onPressed: onConvert,
+              ),
+            ],
+          ),
+        ),
         if (drafts.isNotEmpty) ...[
-          heading(l10n.scriptsDrafts),
+          heading(l10n.scriptsDrafts, drafts.length),
           for (final d in drafts)
-            ListTile(
+            _ScriptRow(
               key: ValueKey('script-draft-${d.id}'),
+              icon: LucideIcons.sparkles,
+              fresh: true,
               selected: picked == DraftScriptPick(d.id),
-              leading: Icon(LucideIcons.sparkles, size: 18, color: ZestTokens.brandInk),
-              title: Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(_draftBy(l10n, d.proposedBy), maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: d.name,
+              subtitle: _draftBy(l10n, d.proposedBy),
               onTap: () => onPick(DraftScriptPick(d.id)),
             ),
         ],
         if (scripts.isNotEmpty) ...[
-          if (drafts.isNotEmpty) heading(l10n.scriptsTitle),
+          heading(l10n.scriptsTitle, scripts.length),
           for (final s in scripts)
-            ListTile(
+            _ScriptRow(
               key: ValueKey('script-${s.id}'),
+              icon: LucideIcons.fileCode,
               selected: picked == KeptScriptPick(s.id),
-              leading: Icon(LucideIcons.fileCode, size: 18, color: ZestTokens.textSecondary),
-              title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                (s.description?.isNotEmpty ?? false)
-                    ? s.description!
-                    : s.lastEndedAs == null
-                        ? l10n.scriptsNeverRun
-                        : l10n.scriptsLastRun(scriptEndedWords(l10n, s.lastEndedAs!)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: IconButton(
+              title: s.name,
+              subtitle: (s.description?.isNotEmpty ?? false) ? s.description! : _lastRun(l10n, s),
+              language: scriptLanguageOf(s.source) ?? ScriptLanguage.javascript,
+              endedAs: s.lastEndedAs,
+              endedWords: _lastRun(l10n, s),
+              onTap: () => onPick(KeptScriptPick(s.id)),
+              run: IconButton(
                 key: ValueKey('script-run-${s.id}'),
                 tooltip: l10n.scriptsRun,
-                icon: const Icon(LucideIcons.play, size: 18),
+                icon: Icon(LucideIcons.play, size: 16, color: ZestTokens.textSecondary),
                 onPressed: () => startScript(context, s),
               ),
-              onTap: () => onPick(KeptScriptPick(s.id)),
             ),
         ],
       ],
+    );
+  }
+
+  static String _lastRun(AppLocalizations l10n, SavedScript s) => s.lastEndedAs == null
+      ? l10n.scriptsNeverRun
+      : l10n.scriptsLastRun(scriptEndedWords(l10n, s.lastEndedAs!));
+}
+
+/// A script or a draft in the list: what it is called, what it does (or how it last ended), the
+/// language it is in, and Run.
+class _ScriptRow extends StatefulWidget {
+  const _ScriptRow({
+    super.key,
+    required this.icon,
+    required this.selected,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.language,
+    this.endedAs,
+    this.endedWords,
+    this.fresh = false,
+    this.run,
+  });
+
+  final IconData icon;
+  final bool selected;
+
+  /// Not kept yet: its icon in the brand's colour.
+  final bool fresh;
+  final String title;
+  final String subtitle;
+
+  /// Shown short in the icon's place.
+  final ScriptLanguage? language;
+  final String? endedAs;
+  final String? endedWords;
+  final VoidCallback onTap;
+  final Widget? run;
+
+  @override
+  State<_ScriptRow> createState() => _ScriptRowState();
+}
+
+class _ScriptRowState extends State<_ScriptRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Container(
+        decoration: BoxDecoration(
+          color: w.selected
+              ? ZestTokens.brandSubtle
+              : _hover
+                  ? ZestTokens.surfaceHover
+                  : ZestTokens.surfaceRaised,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: w.selected ? ZestTokens.brandBorder : ZestTokens.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: ZestPressable(
+                onTap: w.onTap,
+                selected: w.selected,
+                onHover: (h) => setState(() => _hover = h),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(11, 10, w.run == null ? 11 : 4, 10),
+                  child: Row(
+                    children: [
+                      Semantics(
+                        label: w.language?.label,
+                        child: ExcludeSemantics(
+                          child: ScriptIconTile(w.icon, tinted: w.fresh || w.selected, short: w.language?.short),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(w.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 13.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary)),
+                                ),
+                                if (w.endedAs != null) ...[
+                                  const SizedBox(width: 8),
+                                  Tooltip(
+                                    message: w.endedWords ?? '',
+                                    child: Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color:
+                                            w.endedAs == 'ok' ? ZestTokens.statusHealthy : ZestTokens.statusWarning,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(w.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (w.run != null) Padding(padding: const EdgeInsets.only(right: 4), child: w.run!),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -920,20 +1044,21 @@ class _ScriptEditorState extends ConsumerState<ScriptEditor> {
     final draft = f.draft;
     final busy = f.busy;
     final changed = f.changedSince;
-    InputDecoration field(String label) => InputDecoration(labelText: label, border: const OutlineInputBorder());
     Widget note(Key key, List<Widget> children) => Container(
           key: key,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: ZestTokens.brandSubtle,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(color: ZestTokens.brandBorder),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
         );
-    return ListView(
+    // One orange button: Save while there is something to save, Run once there is not.
+    final toSave = f.dirty || f.script == null;
+    final body = LayoutBuilder(builder: (context, box) => ListView(
       key: const ValueKey('script-editor'),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
       children: [
         if (changed != null) ...[
           note(const ValueKey('script-changed-note'), [
@@ -957,87 +1082,115 @@ class _ScriptEditorState extends ConsumerState<ScriptEditor> {
           ]),
           const SizedBox(height: 16),
         ],
-        TextField(key: const ValueKey('script-name'), controller: f.name, decoration: field(l10n.scriptsFieldName)),
-        const SizedBox(height: 12),
-        TextField(
-            key: const ValueKey('script-about'), controller: f.about, decoration: field(l10n.scriptsFieldDescription)),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ZestSelect<ScriptLanguage>(
-              key: const ValueKey('script-language'),
-              width: 200,
-              semanticLabel: l10n.scriptsLanguage,
-              hint: scriptLanguageWords(_source.text) ?? l10n.scriptsLanguage,
-              value: _language,
-              items: [for (final l in ScriptLanguage.values) ZestSelectItem(l, l.label)],
-              onChanged: _setLanguage,
-            ),
-            if (_language == ScriptLanguage.typescript)
-              ZestButton(
-                key: const ValueKey('script-copy-types'),
-                label: l10n.scriptsCopyTypes,
-                icon: LucideIcons.copy,
-                variant: ZestButtonVariant.ghost,
-                onPressed: _copyTypes,
-              ),
-          ],
+        ZestFieldLabels(
+          labels: [l10n.scriptsFieldName, l10n.scriptsFieldDescription],
+          child: Column(
+            children: [
+              ZestField(key: const ValueKey('script-name'), controller: f.name, label: l10n.scriptsFieldName),
+              const SizedBox(height: 10),
+              ZestField(key: const ValueKey('script-about'), controller: f.about, label: l10n.scriptsFieldDescription),
+            ],
+          ),
         ),
-        if (_language == ScriptLanguage.typescript) ...[
-          const SizedBox(height: 6),
-          Text(l10n.scriptsTypeScriptNote,
-              key: const ValueKey('script-typescript-note'),
-              style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
+        if (_language == null && isVbScript(_source.text)) ...[
+          const SizedBox(height: 12),
+          note(const ValueKey('script-vbscript-note'), [
+            Text(l10n.scriptsVbScriptNote, style: TextStyle(fontSize: 12.5, color: ZestTokens.textPrimary)),
+            const SizedBox(height: 8),
+            ZestButton(
+              key: const ValueKey('script-vbscript-convert'),
+              label: l10n.scriptsConvertVbScript,
+              icon: LucideIcons.arrowLeftRight,
+              onPressed: busy
+                  ? null
+                  : () => showVbScriptConverter(context, source: _source.text, onUse: (code, _) => _source.text = code),
+            ),
+          ]),
         ],
         const SizedBox(height: 12),
-        TextField(
-          key: const ValueKey('script-source'),
-          controller: _source,
-          decoration: field((_language ?? ScriptLanguage.javascript).label),
-          minLines: 12,
-          maxLines: null,
-          keyboardType: TextInputType.multiline,
-          // Code, kept as typed: a system that turns quotes and dashes into typographic ones, or
-          // corrects words, would change what the script is.
-          autocorrect: false,
-          enableSuggestions: false,
-          smartQuotesType: SmartQuotesType.disabled,
-          smartDashesType: SmartDashesType.disabled,
-          textCapitalization: TextCapitalization.none,
-          style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.45),
+        ScriptCodeField(
+          fieldKey: const ValueKey('script-source'),
+          controller: f.source,
+          label: (_language ?? ScriptLanguage.javascript).label,
+          // On a computer it fills what is left of the page.
+          minLines: ((box.maxHeight - (draft == null ? 225 : 295)) / 19.5).floor().clamp(12, 60),
+          header: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ZestSelect<ScriptLanguage>(
+                key: const ValueKey('script-language'),
+                width: 170,
+                semanticLabel: l10n.scriptsLanguage,
+                hint: scriptLanguageWords(_source.text) ?? l10n.scriptsLanguage,
+                value: _language,
+                items: [for (final l in ScriptLanguage.values) ZestSelectItem(l, l.label)],
+                onChanged: _setLanguage,
+              ),
+              if (_language == ScriptLanguage.typescript)
+                ZestButton(
+                  key: const ValueKey('script-copy-types'),
+                  label: l10n.scriptsCopyTypes,
+                  icon: LucideIcons.copy,
+                  variant: ZestButtonVariant.ghost,
+                  onPressed: _copyTypes,
+                ),
+            ],
+          ),
         ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ZestButton(
-              key: const ValueKey('script-save'),
-              label: draft != null ? l10n.scriptsSaveDraft : l10n.save,
-              icon: LucideIcons.save,
-              variant: ZestButtonVariant.primary,
-              isLoading: busy,
-              onPressed: busy ? null : _save,
+        if (_language == ScriptLanguage.typescript) ...[
+          const SizedBox(height: 8),
+          Text(l10n.scriptsTypeScriptNote,
+              key: const ValueKey('script-typescript-note'),
+              style: TextStyle(fontSize: 12, height: 1.45, color: ZestTokens.textSecondary)),
+        ],
+      ],
+    ));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: body),
+        // Its buttons stay in view however long the script is.
+        Container(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: ZestTokens.border))),
+          child: SafeArea(
+            top: false,
+            left: false,
+            right: false,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (draft != null || f.script != null)
+                  ZestButton(
+                    key: const ValueKey('script-delete'),
+                    label: l10n.delete,
+                    icon: LucideIcons.trash2,
+                    variant: ZestButtonVariant.ghost,
+                    onPressed: busy ? null : _delete,
+                  ),
+                if (draft == null)
+                  ZestButton(
+                    key: const ValueKey('script-run'),
+                    label: l10n.scriptsRun,
+                    icon: LucideIcons.play,
+                    variant: toSave ? ZestButtonVariant.secondary : ZestButtonVariant.primary,
+                    onPressed: busy ? null : _run,
+                  ),
+                ZestButton(
+                  key: const ValueKey('script-save'),
+                  label: draft != null ? l10n.scriptsSaveDraft : l10n.save,
+                  icon: LucideIcons.save,
+                  variant: toSave ? ZestButtonVariant.primary : ZestButtonVariant.secondary,
+                  isLoading: busy,
+                  onPressed: busy ? null : _save,
+                ),
+              ],
             ),
-            if (draft == null)
-              ZestButton(
-                key: const ValueKey('script-run'),
-                label: l10n.scriptsRun,
-                icon: LucideIcons.play,
-                onPressed: busy ? null : _run,
-              ),
-            if (draft != null || f.script != null)
-              ZestButton(
-                key: const ValueKey('script-delete'),
-                label: l10n.delete,
-                icon: LucideIcons.trash2,
-                variant: ZestButtonVariant.ghost,
-                onPressed: busy ? null : _delete,
-              ),
-          ],
+          ),
         ),
       ],
     );

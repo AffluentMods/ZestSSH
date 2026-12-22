@@ -1471,8 +1471,12 @@ class _CategoryFieldState extends ConsumerState<_CategoryField> {
     _allCategories = ref.watch(snippetCategoriesProvider);
     _metaMap = ref.watch(snippetCategoryMetaMapProvider);
     // Reflect provider changes (a category added/recolored elsewhere) in an
-    // already-open dropdown.
-    _overlay?.markNeedsBuild();
+    // already-open dropdown after the current build phase completes.
+    if (_overlay != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _overlay?.markNeedsBuild();
+      });
+    }
 
     // No manual tap-outside handling: the inner TextField (EditableText)
     // unfocuses on any tap outside its region on desktop, which fires the focus

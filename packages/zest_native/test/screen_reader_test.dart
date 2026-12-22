@@ -79,7 +79,9 @@ void main() {
     expect(r.owner.closeViewsOf(0), 0, reason: 'a view with no owner is closed by its reader only');
     expect(r.owner.openViews, 2);
     // What is left of the reader finds its view gone and ends, as when its session ends.
-    await looks(40);
+    for (var i = 0; i < 100 && !left.isClosed; i++) {
+      await looks(40);
+    }
     expect(left.isClosed, isTrue);
     expect(other.isClosed, isFalse);
     expect(nobodys.isClosed, isFalse);

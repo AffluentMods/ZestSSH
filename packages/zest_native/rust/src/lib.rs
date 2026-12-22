@@ -4,7 +4,6 @@
 
 use std::ffi::{CStr, CString, c_char};
 
-#[cfg(any(feature = "vnc", feature = "rdp", feature = "mosh", feature = "script"))]
 pub mod callback;
 pub mod crash;
 pub mod ftps;
@@ -847,52 +846,64 @@ pub extern "C" fn zest_serial_list_ports() -> *mut c_char {
     CString::new(serial::list_ports_json()).unwrap_or_default().into_raw()
 }
 
-/// Opens a local serial port from a JSON [serial::SerialOpenConfig], returning JSON
-/// `{"handle":N}` or `{"error":{"kind":"...","message":"..."}}`, freed with [zest_string_free].
+/// Opens a local serial port from a JSON [serial::SerialOpenConfig] on a thread of its own. Returns
+/// its handle at once, or 0 where no thread could start. Everything later comes through [callback]
+/// (serial::event), why it did not open included; CLOSED last.
 ///
 /// # Safety
-/// [config_json] must be a valid NUL-terminated UTF-8 string.
+/// [config_json] must be a valid NUL-terminated string; [callback] must stay callable from any
+/// thread until CLOSED came or [zest_serial_release] returned.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn zest_serial_open(config_json: *const c_char) -> *mut c_char {
-    let out = if config_json.is_null() {
-        r#"{"error":{"kind":"bad_config","message":"missing serial config"}}"#.to_string()
-    } else {
-        let cfg = unsafe { CStr::from_ptr(config_json) }.to_string_lossy();
-        serial::open_json(&cfg)
-    };
-    CString::new(out).unwrap_or_default().into_raw()
-}
-
-/// Reads up to [cap] bytes from serial [handle] into [buf]. Returns bytes read (>=0) or -1 on error.
-///
-/// # Safety
-/// [buf] must be valid for writes of [cap] bytes when [cap] > 0.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zest_serial_read(handle: u64, buf: *mut u8, cap: usize) -> i32 {
-    if buf.is_null() || cap == 0 {
+pub unsafe extern "C" fn zest_serial_start(config_json: *const c_char, callback: callback::Callback) -> u64 {
+    if config_json.is_null() {
         return 0;
     }
-    let slice = unsafe { std::slice::from_raw_parts_mut(buf, cap) };
-    serial::read_bytes(handle, slice)
+    // SAFETY: the caller hands a valid NUL-terminated string.
+    serial::start(&unsafe { CStr::from_ptr(config_json) }.to_string_lossy(), callback)
 }
 
-/// Writes [len] bytes from [data] to serial [handle]. Returns bytes written (>=0) or -1 on error.
+/// Queues [len] bytes for serial port [handle] and returns at once: 1, or 0 where the port is
+/// closed or far too much waits already.
 ///
 /// # Safety
-/// [data] must be valid for reads of [len] bytes when [len] > 0.
+/// [data] must point at [len] readable bytes (or be null with 0).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zest_serial_write(handle: u64, data: *const u8, len: usize) -> i32 {
     if data.is_null() || len == 0 {
-        return 0;
+        return 1;
     }
-    let slice = unsafe { std::slice::from_raw_parts(data, len) };
-    serial::write_bytes(handle, slice)
+    // SAFETY: the caller hands len readable bytes.
+    i32::from(serial::write(handle, unsafe { std::slice::from_raw_parts(data, len) }))
 }
 
-/// Closes a local serial [handle] and releases its OS handle/fd.
+/// Closes serial port [handle]. Returns at once; CLOSED comes last, when the system has it back.
 #[unsafe(no_mangle)]
 pub extern "C" fn zest_serial_close(handle: u64) {
-    serial::close_handle(handle);
+    serial::close(handle);
+}
+
+/// The caller is done with serial port [handle]'s callback: nothing calls it from now on. Returns
+/// once no call to it is under way; the callback may go then.
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_serial_release(handle: u64) {
+    serial::release(handle);
+}
+
+/// A Dart `NativeFinalizer`'s: the isolate that made serial port [token]'s callback (its handle, as
+/// a pointer's address) is gone. Nothing calls the callback again, and the port is closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn zest_serial_forget(token: *mut std::ffi::c_void) {
+    serial::forget(token as usize as u64);
+}
+
+/// Frees bytes a serial callback handed over.
+///
+/// # Safety
+/// [data] and [len] must be a pair a callback gave, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zest_serial_free_bytes(data: *mut u8, len: usize) {
+    // SAFETY: as the caller promises.
+    unsafe { serial::free_bytes(data, len) }
 }
 
 /// Frees a string this library returned.

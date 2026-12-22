@@ -103,8 +103,9 @@ class CommandHistoryDao extends DatabaseAccessor<AppDatabase>
     return row?.read<String>('command');
   }
 
-  /// Case-insensitive substring search over the command text, newest first.
-  Future<List<CommandHistoryEntry>> search(String query, {int limit = 500}) {
+  /// Case-insensitive substring search over the command text, newest first,
+  /// and again whenever the history changes.
+  Stream<List<CommandHistoryEntry>> watchSearch(String query, {int limit = 500}) {
     final q = query.trim();
     final sel = select(commandHistory)
       ..orderBy([(t) => OrderingTerm.desc(t.createdAt)])
@@ -112,7 +113,7 @@ class CommandHistoryDao extends DatabaseAccessor<AppDatabase>
     if (q.isNotEmpty) {
       sel.where((t) => t.command.lower().contains(q.toLowerCase()));
     }
-    return sel.get();
+    return sel.watch();
   }
 
   /// All rows, for the sync dump.

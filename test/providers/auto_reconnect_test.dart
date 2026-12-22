@@ -34,6 +34,7 @@ void main() {
   // after it connects or fails as the test says.
   late List<_Shell> shells;
   late List<Object?> nextFailures;
+  late List<Completer<void>?> nextGates;
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -51,8 +52,13 @@ void main() {
     ActiveSessionsNotifier.debugReconnectDelay = const Duration(milliseconds: 20);
     shells = [];
     nextFailures = [];
+    nextGates = [];
     container.read(activeSessionsProvider.notifier).debugShellFor = (connection) {
-      final shell = _Shell(fails: shells.isEmpty || nextFailures.isEmpty ? null : nextFailures.removeAt(0));
+      final isFirst = shells.isEmpty;
+      final shell = _Shell(
+        fails: isFirst || nextFailures.isEmpty ? null : nextFailures.removeAt(0),
+        gate: isFirst || nextGates.isEmpty ? null : nextGates.removeAt(0),
+      );
       shells.add(shell);
       return shell;
     };
@@ -316,6 +322,31 @@ void main() {
     expect(stateOf(id)!.isReconnecting, isFalse);
     sessions().reconnectNow(id);
     await until(() => stateOf(id)?.status == SessionStatus.connected, 'connected again after Cancel');
+    await sessions().endSession(id);
+  });
+
+  test('Cancel during an in-flight reconnect attempt stops the loop without firing an error dialog', () async {
+    final id = await connected();
+    final gate = Completer<void>();
+    nextGates.add(gate);
+    nextFailures.add(const SocketException('Connection refused'));
+    shells.first.drop();
+    await until(() => shells.length == 2, 'attempt 1 in flight');
+
+    sessions().stopAutoReconnect(id);
+    expect(stateOf(id)!.isReconnecting, isFalse);
+    expect(stateOf(id)!.status, SessionStatus.disconnected);
+
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    expect(container.read(connectionErrorProvider), isNull,
+        reason: 'a cancelled reconnect attempt must not trigger the new-connection error modal');
+    expect(stateOf(id), isNotNull);
+    expect(stateOf(id)!.status, SessionStatus.disconnected);
+    expect(stateOf(id)!.isReconnecting, isFalse,
+        reason: 'must not schedule attempt 2 after Cancel');
+    expect(shells, hasLength(2), reason: 'no further reconnect attempts after Cancel');
     await sessions().endSession(id);
   });
 
@@ -602,9 +633,10 @@ class _AsSaved implements ConnectionResolver {
 /// connection can drop (not a shell that ended), saying why or not, then or
 /// a moment later.
 class _Shell extends ShellService implements ShellEndReason {
-  _Shell({this.fails});
+  _Shell({this.fails, this.gate});
 
   final Object? fails;
+  final Completer<void>? gate;
   final _state = StreamController<bool>.broadcast();
   final _out = StreamController<Uint8List>.broadcast();
   final _reason = Completer<String?>();
@@ -626,6 +658,7 @@ class _Shell extends ShellService implements ShellEndReason {
 
   @override
   Future<void> connect() async {
+    if (gate != null) await gate!.future;
     final failure = fails;
     if (failure != null) throw failure;
     _connected = true;

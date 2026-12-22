@@ -100,6 +100,22 @@ void main() {
           r'echo ${NAME}');
     });
 
+    test('preserves :secret and :password markers when saving or clearing defaults', () {
+      expect(
+        setVariableDefault(r'curl -H "Bearer ${TOKEN:secret}" https://example.com', 'TOKEN', null),
+        r'curl -H "Bearer ${TOKEN:secret}" https://example.com',
+      );
+      expect(
+        setVariableDefault(r'mysql -p${DB_PASS:password}', 'DB_PASS', ''),
+        r'mysql -p${DB_PASS:password}',
+      );
+      final withDef = setVariableDefault(r'curl -H "Bearer ${TOKEN:secret}" https://example.com', 'TOKEN', 'dev');
+      expect(withDef, r'curl -H "Bearer ${TOKEN:-dev:secret}" https://example.com');
+      final parsed = parseVariablesWithOptions(withDef).single;
+      expect(parsed.secret, isTrue);
+      expect(parsed.defaultValue, 'dev');
+    });
+
     test('rewrites every occurrence of the variable', () {
       expect(setVariableDefault(r'${N} and ${N:-x}', 'N', 'y'),
           r'${N:-y} and ${N:-y}');

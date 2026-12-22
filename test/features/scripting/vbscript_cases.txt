@@ -1,0 +1,3921 @@
+VBScript, and what Windows Script Host (cscript) prints for it: read by vbscript_converter_test.dart, which
+converts each script to JavaScript, TypeScript and Python, runs all three in the engine, and on Windows runs
+cscript too. A case is "### its name", the script, "--- prints" and its output; "!error" is one it ends with.
+OUT prints a value in square brackets.
+
+### sel1
+s="10"
+Select Case s
+Case 10
+OUT "num"
+Case "10"
+OUT "str"
+Case Else
+OUT "else"
+End Select
+--- prints
+[num]
+### sel2
+n=10
+Select Case n
+Case "10"
+OUT "str"
+Case 10
+OUT "num"
+End Select
+--- prints
+[str]
+### sel3
+Select Case True
+Case 1=2
+OUT "a"
+Case 2=2
+OUT "b"
+End Select
+--- prints
+[b]
+### sel4
+s="abc"
+Select Case s
+Case 1
+OUT "a"
+Case "abc"
+OUT "b"
+End Select
+--- prints
+!error
+### sel5
+x=5
+Select Case x
+Case 1,5
+OUT "a"
+End Select
+--- prints
+[a]
+### if str
+If "abc" Then OUT 1
+--- prints
+!error
+### if str1
+If "True" Then OUT 1
+--- prints
+[1]
+### if str2
+s="5"
+If s Then OUT 1
+--- prints
+[1]
+### if empty string
+s=""
+If s Then OUT 1 Else OUT 2
+--- prints
+!error
+### if empty
+If x Then OUT 1 Else OUT 2
+--- prints
+[2]
+### if 0.5
+If 0.5 Then OUT 1 Else OUT 2
+--- prints
+[1]
+### for strings
+For i="1" To "3"
+OUT i
+Next
+--- prints
+[1]
+[2]
+[3]
+### for step 0
+c=0
+For i=1 To 3 Step 0
+c=c+1
+If c>4 Then Exit For
+Next
+OUT c & i
+--- prints
+[51]
+### for float
+For i=0 To 1 Step 0.25
+OUT i
+Next
+OUT i
+--- prints
+[0]
+[0.25]
+[0.5]
+[0.75]
+[1]
+[1.25]
+### for modifies bound
+n=3
+For i=1 To n
+n=1
+OUT i
+Next
+--- prints
+[1]
+[2]
+[3]
+### for eval order
+Function T(s,v)
+OUT s
+T=v
+End Function
+For i=T("s",1) To T("e",2) Step T("st",1)
+Next
+--- prints
+[s]
+[e]
+[st]
+### array copy
+a=Array(1,2)
+b=a
+b(0)=9
+OUT a(0) & b(0)
+--- prints
+[19]
+### array param byref
+Sub S(x)
+x(0)=5
+End Sub
+Dim a(2)
+S a
+OUT a(0)
+a(0)=1
+S (a)
+OUT a(0)
+--- prints
+[5]
+[1]
+### array elem byref
+Sub S(x)
+x=5
+End Sub
+Dim a(2)
+S a(0)
+OUT a(0)
+--- prints
+[5]
+### dim in loop
+For i=1 To 3
+Dim x
+x=x+1
+OUT x
+Next
+--- prints
+[1]
+[2]
+[3]
+### dim after use
+x=5
+Dim x
+OUT x
+--- prints
+[5]
+### redim new
+ReDim q(1)
+q(0)=1
+ReDim q(2)
+OUT q(0) & "|" & UBound(q)
+--- prints
+[|2]
+### dim empty arr ubound
+Dim z()
+OUT UBound(z)
+--- prints
+!error
+### dim empty arr index
+Dim z()
+z(0)=1
+--- prints
+!error
+### func no parens
+Function F
+F=5
+End Function
+OUT F
+OUT F+1
+x=F
+OUT x
+--- prints
+[5]
+[6]
+[5]
+### func recursion name
+Function F(n)
+If n<=1 Then
+F=1
+Else
+F=n*F(n-1)
+End If
+End Function
+OUT F(5)
+--- prints
+[120]
+### local shadows
+x=1
+Sub S
+Dim x
+x=2
+End Sub
+S
+OUT x
+--- prints
+[1]
+### implicit local assigned earlier global
+y=1
+Sub S
+y=2
+End Sub
+S
+OUT y
+--- prints
+[2]
+### implicit read later global
+Sub S
+OUT y & "|"
+End Sub
+S
+y=3
+S
+--- prints
+[|]
+[3|]
+### exec y in sub before toplevel
+Sub S
+y=7
+End Sub
+S
+OUT y & "|"
+Dim y
+--- prints
+[7|]
+### foreach arr modifies
+a=Array(1,2,3)
+For Each v In a
+v=v*2
+Next
+OUT a(0) & v
+--- prints
+[1]
+### dict add dup
+Set d=CreateObject("Scripting.Dictionary")
+d.Add 1,"n"
+d.Add "1","s"
+OUT d(1) & d("1") & d(1.0)
+d.Add 1,"x"
+--- prints
+[nsn]
+!error
+### dict missing remove
+Set d=CreateObject("Scripting.Dictionary")
+d.Remove "x"
+--- prints
+!error
+### dict compare
+Set d=CreateObject("Scripting.Dictionary")
+d.CompareMode=1
+d("A")=1
+OUT d("a")
+--- prints
+[1]
+### msg paren
+OUT ("a") & "b"
+--- prints
+[ab]
+### byref const
+Const K=1
+Sub S(x)
+x=2
+End Sub
+S K
+OUT K
+--- prints
+[1]
+### byref literal
+Sub S(x)
+x=2
+OUT x
+End Sub
+S 1
+--- prints
+[2]
+### byref expr
+Sub S(x)
+x=2
+End Sub
+a=1
+S a+1
+OUT a
+S (a)
+OUT a
+Call S(a)
+OUT a
+--- prints
+[1]
+[1]
+[2]
+### byref same var
+Sub S(x,y)
+x=1
+OUT y
+End Sub
+a=5
+S a,a
+--- prints
+[1]
+### byref global alias
+Sub S(x)
+x=9
+OUT a
+End Sub
+a=5
+S a
+--- prints
+[9]
+### byref member
+Sub S(x)
+x=2
+End Sub
+Set d=CreateObject("Scripting.Dictionary")
+d("k")=1
+S d("k")
+OUT d("k")
+--- prints
+[1]
+### oneline if
+If True Then OUT 1 : OUT 2 Else OUT 3 : OUT 4
+If False Then OUT 1 : OUT 2 Else OUT 3 : OUT 4
+OUT 5
+--- prints
+[1]
+[2]
+[3]
+[4]
+[5]
+### oneline if nested
+If True Then If False Then OUT 1 Else OUT 2
+OUT 9
+--- prints
+[2]
+[9]
+### oneline colon end
+If False Then OUT 1 : OUT 2
+OUT 3
+--- prints
+[3]
+### oneline else empty
+If True Then OUT 1 Else
+OUT 2
+--- prints
+[1]
+[2]
+### line then
+If True Then : OUT 1 : End If
+--- prints
+[1]
+### elseif same line
+If False Then
+OUT 1
+ElseIf True Then OUT 2
+OUT 3
+Else OUT 4
+End If
+--- prints
+[2]
+[3]
+### end if oneline
+If True Then OUT 1 End If
+--- prints
+[1]
+### exit do nested while
+Do
+x=x+1
+While True
+Exit Do
+Wend
+Loop
+OUT x
+--- prints
+[1]
+### exit for in do
+For i=1 To 3
+Do
+Exit For
+Loop
+Next
+OUT i
+--- prints
+[1]
+### do until
+Do Until x>=3
+x=x+1
+Loop
+OUT x
+--- prints
+[3]
+### loop
+Do
+x=x+1
+Loop While x<3
+OUT x
+--- prints
+[3]
+### const order
+OUT K
+Const K=5
+--- prints
+[5]
+### const expr
+Const A=-5
+OUT A
+--- prints
+[-5]
+### num key
+a=3
+b="3"
+OUT (a=b)
+OUT a<b
+--- prints
+[False]
+[True]
+### nested func call no paren arg
+Function G(x)
+G=x
+End Function
+OUT G(1)+G(2)
+--- prints
+[3]
+### str compare case
+OUT "abc"="ABC"
+--- prints
+[False]
+### mod neg
+OUT -7 \ 2 & "," & 7 \ -2 & "," & -7 Mod 2
+--- prints
+[-3,-3,-1]
+### on array out
+a=Array(1)
+OUT a(1)
+--- prints
+!error
+### array func arg ByVal arr
+a=Array(1,2)
+x=a(0)+a(1)
+OUT x
+--- prints
+[3]
+### func returning array indexed
+Function A2
+A2=Array(7,8)
+End Function
+OUT A2()(1)
+x=A2
+OUT x(1)
+--- prints
+[8]
+[8]
+### with
+Set d=CreateObject("Scripting.Dictionary")
+With d
+.Add "a",1
+OUT .Count
+End With
+--- prints
+[1]
+### overflow int
+x=2147483647
+x=x+1
+OUT x
+OUT 1E308*10
+--- prints
+[2147483648]
+!error
+### double loop var
+For i=1 To 3
+i=i+1
+OUT i
+Next
+--- prints
+[2]
+[4]
+### func assign other
+Function F()
+Exit Function
+End Function
+OUT F() & "|"
+--- prints
+[|]
+### set nothing
+Set x=Nothing
+OUT x Is Nothing
+--- prints
+[True]
+### isobject eq nothing
+Set d=CreateObject("Scripting.Dictionary")
+OUT (d Is Nothing)
+OUT Not d Is Nothing
+--- prints
+[False]
+[True]
+### empty is nothing
+OUT x Is Nothing
+--- prints
+!error
+### bool concat
+OUT "a" & True & Empty & 1.50
+--- prints
+[aTrue1.5]
+### vbs cr
+OUT Len("a" & vbNewLine)
+--- prints
+[3]
+### string neg cmp
+x="-5"
+OUT x<0
+OUT x+0<0
+--- prints
+[True]
+[True]
+### input like
+x="3"
+If x>=1 And x<=5 Then OUT "ok"
+--- prints
+[ok]
+### x var cmp var
+x="3"
+hi=5
+OUT x<=hi
+--- prints
+[False]
+### split elem cmp
+p=Split("a 5 b")
+OUT p(1)=5
+OUT p(1)>4
+n=5
+OUT p(1)=n
+OUT CInt(p(1))=n
+--- prints
+[True]
+[True]
+[False]
+[True]
+### func byval array assign
+Function M()
+Dim r(1)
+r(0)=1
+M=r
+End Function
+z=M()
+OUT z(0)
+--- prints
+[1]
+### nested sub call with byref func result
+Function F(x)
+x=x+1
+F=x
+End Function
+n=1
+OUT F(n)+F(n)
+OUT n
+--- prints
+[5]
+[3]
+### and eager
+Function T(v)
+OUT "t" & v
+T=v
+End Function
+If T(False) And T(True) Then OUT 1
+--- prints
+[tFalse]
+[tTrue]
+### toplevel byref only
+Sub Fill(x)
+x=5
+End Sub
+Sub Show
+OUT "z" & z
+End Sub
+Fill z
+Show
+OUT z
+--- prints
+[z5]
+[5]
+### toplevel read only then sub assign
+Sub S
+y=2
+OUT y
+End Sub
+OUT "a" & y
+S
+OUT "b" & y
+--- prints
+[a]
+[2]
+[b2]
+### select literal num
+Select Case 5
+Case "5"
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[a]
+### select literal str
+Select Case "5"
+Case 5
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[a]
+### select literal str2
+n=5
+Select Case "5"
+Case n
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[a]
+### select lit vs var str
+s="5"
+Select Case 5
+Case s
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[a]
+### case neg literal
+s="-5"
+Select Case s
+Case -5
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[b]
+### case empty
+Select Case x
+Case ""
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+[a]
+### const cmp
+Const K="10"
+n=10
+OUT n=K
+OUT K=10
+--- prints
+[False]
+[True]
+### vbconst cmp
+n=6
+OUT n=vbYes
+s="6"
+OUT s=vbYes
+--- prints
+[True]
+[False]
+### len literal cmp
+OUT Len("abc")="3"
+OUT "3"=Len("abc")
+--- prints
+[True]
+[True]
+### dim builtin
+Dim left
+left = 5
+OUT left
+--- prints
+[5]
+### dim builtin arr
+Dim left
+left=Array(7,8)
+OUT left(1)
+--- prints
+[8]
+### param named as proc
+Function F(x)
+F=x
+End Function
+Sub S(F)
+OUT F
+End Sub
+S 3
+--- prints
+[3]
+### foreach nothing
+For Each x In 5
+Next
+--- prints
+!error
+### foreach empty
+For Each x In y
+Next
+--- prints
+!error
+### foreach string
+For Each x In "abc"
+OUT x
+Next
+--- prints
+!error
+### foreach empty array
+For Each x In Array()
+OUT x
+Next
+OUT "done" & IsEmpty(x)
+--- prints
+[doneTrue]
+### foreach exit keeps
+For Each x In Array(1,2)
+Exit For
+Next
+OUT x
+--- prints
+[1]
+### foreach array changed during
+a=Array(1,2,3)
+For Each v In a
+a(2)=9
+OUT v
+Next
+--- prints
+[1]
+[2]
+[9]
+### foreach dict add during
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=1
+For Each k In d
+If d.Count<3 Then d.Add k & "x",1
+OUT k
+Next
+--- prints
+[a]
+### for var string start
+For i="a" To 3
+Next
+--- prints
+!error
+### for bool
+For i=True To 1
+OUT i
+Next
+--- prints
+[-1]
+[0]
+[1]
+### for empty
+For i=x To 1
+OUT i
+Next
+--- prints
+[0]
+[1]
+### let object
+Set d=CreateObject("Scripting.Dictionary")
+x=d
+--- prints
+!error
+### func ret object
+Function F
+Set F=CreateObject("Scripting.Dictionary")
+End Function
+Set x=F
+OUT x.Count
+--- prints
+[0]
+### index string
+s="abc"
+OUT s(0)
+--- prints
+!error
+### redim param
+Sub S(q)
+ReDim q(2)
+q(2)=1
+End Sub
+Dim a()
+S a
+OUT UBound(a)
+--- prints
+[2]
+### redim param not array
+Sub S(q)
+ReDim q(2)
+End Sub
+a=5
+S a
+OUT UBound(a)
+--- prints
+[2]
+### redim array() value
+a=Array(1,2)
+ReDim Preserve a(2)
+a(2)=3
+OUT Join(a)
+--- prints
+[1 2 3]
+### redim split preserve
+a=Split("a b")
+ReDim Preserve a(2)
+OUT Join(a,"-")
+--- prints
+[a-b-]
+### redim neg
+ReDim a(-1)
+OUT UBound(a)
+--- prints
+[-1]
+### redim neg2
+ReDim a(-2)
+--- prints
+!error
+### redim shrink
+a=Array(1,2,3)
+ReDim Preserve a(0)
+OUT Join(a)
+--- prints
+[1]
+### redim preserve empty
+ReDim Preserve a(1)
+OUT UBound(a)
+--- prints
+[1]
+### redim round
+ReDim a(1.5)
+OUT UBound(a)
+--- prints
+[2]
+### isarray
+Dim a(),b(1)
+OUT IsArray(a) & IsArray(b) & IsArray(c)
+--- prints
+[TrueTrueFalse]
+### array of arrays
+a=Array(Array(1,2),3)
+OUT a(0)(1)
+a(0)(1)=7
+OUT a(0)(1)
+--- prints
+[2]
+[7]
+### array concat
+a=Array(1)
+OUT "x" & a
+--- prints
+!error
+### array truth
+a=Array(1)
+If a Then OUT 1
+--- prints
+!error
+### array eq
+a=Array(1)
+OUT a=a
+--- prints
+!error
+### dict item array elem
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=Array(1,2)
+OUT d("a")(1)
+d("a")(1)=5
+OUT d("a")(1)
+--- prints
+[2]
+[2]
+### dict missing num
+Set d=CreateObject("Scripting.Dictionary")
+OUT "[" & d("q") & "]" & d.Count
+--- prints
+[[]1]
+### dict key case cmp after
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=1
+d.CompareMode=1
+--- prints
+!error
+### dict removeall
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=1
+d.RemoveAll
+OUT d.Count
+--- prints
+[0]
+### dict keys idx
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=1
+OUT d.Keys()(0)
+k=d.Items
+OUT k(0)
+--- prints
+[a]
+[1]
+### dict foreach items
+Set d=CreateObject("Scripting.Dictionary")
+d("a")=1
+For Each i In d.Items
+OUT i
+Next
+--- prints
+[1]
+### dict numeric types
+Set d=CreateObject("Scripting.Dictionary")
+d.Add CInt(1),"i"
+OUT d.Exists(CLng(1)) & d.Exists(1.0) & d.Exists(CDbl(1))
+--- prints
+[TrueTrueTrue]
+### dict add statement paren
+Set d=CreateObject("Scripting.Dictionary")
+Call d.Add("a",1)
+d.Remove("a")
+OUT d.Count
+--- prints
+[0]
+### eval order paren var
+Function F(x)
+x=x+1
+F=x
+End Function
+n=1
+OUT (n)+F(n)
+--- prints
+[3]
+### assign target index order
+Function F(x)
+x=x+1
+F=x
+End Function
+Dim a(5)
+i=1
+a(i)=F(i)
+OUT a(1) & "|" & a(2)
+--- prints
+[|2]
+### assign target idx call
+Function T(v)
+OUT "t" & v
+T=v
+End Function
+Dim a(5)
+a(T(1))=T(2)
+--- prints
+[t2]
+[t1]
+### func return default type
+Function F
+End Function
+OUT "x" & (F="") & (F=0)
+--- prints
+[xTrueTrue]
+### not bool
+OUT Not 5=5
+OUT Not True And False
+--- prints
+[False]
+[False]
+### is prec
+x=5
+OUT Not x=5 Or True
+--- prints
+[True]
+### cmp chain
+OUT 1<2=True
+OUT 3>2>1
+--- prints
+[True]
+[False]
+### neg pow
+OUT -2^2
+OUT 2^-1
+OUT 2^-1^2
+--- prints
+[4]
+[0.5]
+[0.25]
+### amp num tight
+x=1
+OUT x&"a"
+--- prints
+[1a]
+### unary plus str
+OUT +"5"
+--- prints
+[5]
+### unary plus str2
+OUT +"abc"
+--- prints
+[abc]
+### unary minus str
+OUT -"5"
+--- prints
+[-5]
+### minus empty
+OUT -x
+--- prints
+[0]
+### not empty
+OUT Not x
+--- prints
+[-1]
+### colon in then newline
+If True Then
+OUT 1: OUT 2
+Else: OUT 3
+End If
+--- prints
+[1]
+[2]
+### select colon
+x=1
+Select Case x
+Case 1: OUT "a"
+Case Else: OUT "b"
+End Select
+--- prints
+[a]
+### while exit
+Do While x<3
+x=x+1
+If x=2 Then Exit Do
+Loop
+OUT x
+--- prints
+[2]
+### call zero
+Sub S
+OUT 1
+End Sub
+Call S
+Call S()
+S()
+--- prints
+[1]
+[1]
+[1]
+### func as stmt
+Function F(a)
+OUT a
+End Function
+F 1
+F(2)
+Call F(3)
+--- prints
+[1]
+[2]
+[3]
+### stmt paren idx
+Sub S(a)
+OUT a
+End Sub
+x=Array(4)
+S(x(0))
+S (x(0)) + 1
+--- prints
+[4]
+[5]
+### stmt paren comma
+Sub S(a,b)
+OUT a & b
+End Sub
+S (1),2
+S (1),(2)
+--- prints
+[12]
+[12]
+### dim colon
+Dim a: a = 1: OUT a
+--- prints
+[1]
+### rem
+Rem hello
+x=1 : Rem hi
+OUT x 'c
+--- prints
+[1]
+### line cont
+x="a" & _
+ "b"
+OUT x
+--- prints
+[ab]
+### private const
+Private Const Z=1
+Public Q
+Private R(2)
+Q=2
+OUT Z & Q & UBound(R)
+--- prints
+[122]
+### num big
+OUT 12345678901234567890
+--- prints
+[1.23456789012346E+19]
+### num trailing dot
+OUT 5.
+--- prints
+[5]
+### hex amp
+OUT &HFF&
+OUT &HFFFF&
+--- prints
+[255]
+[65535]
+### oct
+OUT &O17
+--- prints
+[15]
+### ident long
+a_b1=5
+OUT A_B1
+--- prints
+[5]
+### keywords member
+Set d=CreateObject("Scripting.Dictionary")
+d.exists "a"
+OUT d.count
+--- prints
+[0]
+### prop get arg
+Sub S(a)
+a=a & "!"
+End Sub
+x="q"
+S x
+Call S(x)
+S(x)
+OUT x
+--- prints
+[q!!]
+### amp tight chain2
+x=5
+OUT "a"&x&"b"
+--- prints
+[a5b]
+### use before dim array
+z(0)=1
+Dim z(2)
+--- prints
+!error
+### empty and bool
+OUT (x And True) & "|" & (x Or False) & "|" & (x And x)
+--- prints
+[0|0|0]
+### cbool lower
+OUT CBool("true")
+If "TRUE" Then OUT 1
+--- prints
+[True]
+[1]
+### cbool space
+OUT CBool(" true ")
+--- prints
+!error
+### paren str lit
+n=10
+OUT n=("10")
+--- prints
+[True]
+### foreach undim
+Dim z()
+For Each x In z
+OUT x
+Next
+OUT "done"
+--- prints
+[done]
+### case first match stops
+s="abc"
+Select Case s
+Case "abc",1
+OUT "a"
+End Select
+--- prints
+[a]
+### case or mismatch
+s="abc"
+Select Case s
+Case "x",1
+OUT "a"
+Case Else
+OUT "b"
+End Select
+--- prints
+!error
+### cstr tie
+OUT 1000000000000.125
+OUT 1000000000000.375
+OUT 100000000000000.5
+OUT 100000000000001.5
+OUT 123456789012345.5
+OUT 1.0000000000000005
+OUT 4503599627370497.5
+--- prints
+[1000000000000.13]
+[1000000000000.38]
+[100000000000001]
+[100000000000002]
+[123456789012346]
+[1]
+[4.5035996273705E+15]
+### copy fixed redim
+Dim a(1)
+a(0)=1
+b=a
+ReDim Preserve b(3)
+b(3)=4
+OUT Join(b,",")
+--- prints
+[1,,,4]
+### redim preserve scalar
+a=5
+ReDim Preserve a(2)
+--- prints
+!error
+### redim scalar
+a=5
+ReDim a(2)
+OUT UBound(a)
+--- prints
+[2]
+### is empty
+OUT x Is Nothing
+--- prints
+!error
+### instr empty at end
+OUT InStr(3,"ab","") & InStr(2,"ab","") & InStr(1,"","a")
+--- prints
+[020]
+### replace edge
+OUT Replace("aaa","a","b",2) & "|" & Replace("aaa","a","b",1,2) & "|" & Replace("AbA","a","x",1,-1,1) & "|" & Replace("abc","b","",5) & "|" & Replace("","a","b")
+--- prints
+[bb|bba|xbx||]
+### replace start 0
+OUT Replace("aaa","a","b",0)
+--- prints
+!error
+### replace neg count
+OUT Replace("aaa","a","b",1,-2)
+--- prints
+!error
+### split edge
+OUT Join(Split("a,b,c",",",2),"|") & UBound(Split("a,b,c",",",0)) & UBound(Split("a,b,c",",",-1)) & Join(Split("aXbxc","x",-1,1),"|") & UBound(Split("abc",""))
+--- prints
+[a|b,c-12a|b|c0]
+### split neg
+OUT UBound(Split("a,b,c",",",-2))
+--- prints
+!error
+### join obj
+OUT Join(Array(1,True,x,1.5),"")
+--- prints
+[1True1.5]
+### join array elt
+OUT Join(Array(Array(1)),"")
+--- prints
+!error
+### const string num
+Const K="5"
+x=5
+OUT x=K
+--- prints
+[False]
+### with again
+Set d=CreateObject("Scripting.Dictionary")
+With d
+.Add "a",1
+.Item("b")=2
+d("c")=.Item("b")+1
+OUT .Count & d("c")
+End With
+--- prints
+[33]
+### with change
+Set d=CreateObject("Scripting.Dictionary")
+With d
+Set d=Nothing
+.Add "a",1
+OUT .Count
+End With
+--- prints
+[1]
+### 0 pow neg
+OUT 0^-1
+--- prints
+!error
+### 0 pow 0
+OUT 0^0
+--- prints
+[1]
+### filter
+OUT Join(Filter(Array("ab","b","AC"),"a"),",") & Join(Filter(Array("ab","b","AC"),"a",False,1),",")
+--- prints
+[abb]
+### strreverse
+OUT StrReverse("abc") & StrReverse(12)
+--- prints
+[cba21]
+### sub reads then foreach top
+Sub S
+OUT "v" & v
+End Sub
+For Each v In Array(1,2)
+S
+Next
+--- prints
+[v1]
+[v2]
+### sub redims top declared
+Dim q
+Sub S
+ReDim q(1)
+End Sub
+S
+OUT "x" & IsArray(q)
+--- prints
+[xTrue]
+### isempty of missing
+OUT IsEmpty("") & IsEmpty(0) & IsEmpty(x)
+--- prints
+[FalseFalseTrue]
+### int big
+OUT Int(1E15+0.5) & Fix(-2.7) & Int(-0.5) & Round(-0.4)
+--- prints
+[1E+15-2-10]
+### int large str
+OUT Int("5.7") & Abs("-3")
+--- prints
+[53]
+### round digits big
+OUT Round(1.23456789,20)
+--- prints
+!error
+### round digits 15
+OUT Round(1.23456789012345678,15)
+--- prints
+[1.23456789012346]
+### string num char
+OUT String(3,65) & String(2,"abc") & String(2,"6") & String(0,"a")
+--- prints
+[AAAaa66]
+### mid round
+OUT Mid("abcdef",1.5,2.5) & Left("abc",0.5) & Left("abc","2")
+--- prints
+[bcab]
+### xor
+OUT (True Xor True) & (5 Xor 3) & (True Xor 1)
+--- prints
+[False6-2]
+### object concat
+Set d=CreateObject("Scripting.Dictionary")
+OUT "a" & d
+--- prints
+!error
+### dict obj val
+Set d=CreateObject("Scripting.Dictionary")
+Set e=CreateObject("Scripting.Dictionary")
+Set d("x")=e
+d("x").Add "k",1
+OUT e("k")
+d.Add "y",e
+OUT d("y").Count
+--- prints
+[1]
+[1]
+### dict let obj
+Set d=CreateObject("Scripting.Dictionary")
+Set e=CreateObject("Scripting.Dictionary")
+d("x")=e
+OUT d.Count
+--- prints
+!error
+### arr let obj
+Set e=CreateObject("Scripting.Dictionary")
+a=Array(1)
+a(0)=e
+--- prints
+!error
+### get obj no set
+Set e=CreateObject("Scripting.Dictionary")
+a=Array(e)
+x=a(0)
+--- prints
+!error
+### return arr elem mutate param
+Sub S(x)
+x(0)=9
+End Sub
+a=Array(1)
+S a
+OUT a(0)
+--- prints
+[9]
+### byval arr
+Sub S(ByVal x)
+x(0)=9
+End Sub
+a=Array(1)
+S a
+OUT a(0)
+--- prints
+[1]
+### param byref unassigned global change
+Sub S(x)
+g=7
+OUT x
+End Sub
+g=1
+S g
+--- prints
+[7]
+### param byval
+Sub S(ByVal x)
+g=7
+OUT x
+End Sub
+g=1
+S g
+--- prints
+[1]
+### hex oct
+OUT Hex(255) & Hex("16") & Oct(8) & Hex(15.5)
+--- prints
+[FF101010]
+### neg of str var
+s="abc"
+OUT -s
+--- prints
+!error
+### type num bool cmp
+b=True
+OUT (b=-1) & (b=1) & (b>0) 
+x=-1
+OUT b=x
+--- prints
+[TrueFalseFalse]
+[True]
+### empty eq false
+OUT (x=False) & (x="") & (x=0)
+y=False
+OUT x=y
+--- prints
+[TrueTrueTrue]
+[True]
+### nested if
+x=2
+If x=1 Then
+OUT 1
+ElseIf x=2 Then
+If x=2 Then OUT "two" Else OUT "no"
+Else
+OUT 3
+End If
+--- prints
+[two]
+### exit do from for each
+n=0
+Do While n<10
+For Each h In Array(1,2,3)
+n=n+1
+For i=1 To 5
+If i=2 Then Exit For
+If n=4 Then Exit Do
+Next
+Next
+n=n+0
+Loop
+OUT n & "," & i & "," & h
+--- prints
+[4,1,1]
+### exit for past two dos
+For i=1 To 5
+x=0
+Do
+x=x+1
+Do
+If x=3 And i=2 Then Exit For
+Exit Do
+Loop
+If x>4 Then Exit Do
+Loop
+OUT i & x
+Next
+OUT i
+--- prints
+[15]
+[2]
+### foreach dict after
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "a",1
+For Each k In d
+OUT k
+Next
+OUT "k" & k & IsEmpty(k)
+--- prints
+[a]
+[kTrue]
+### nested foreach same list
+a=Array(1,2)
+For Each x In a
+For Each y In a
+OUT x & y
+Next
+Next
+--- prints
+[11]
+[12]
+[21]
+[22]
+### param array resized
+Sub Add(list,item)
+ReDim Preserve list(UBound(list)+1)
+list(UBound(list))=item
+End Sub
+Dim l()
+ReDim l(0)
+l(0)="a"
+Add l,"b"
+Add l,"c"
+OUT Join(l,"-")
+--- prints
+[a-b-c]
+### arr elem byref
+Sub Inc(x)
+x=x+1
+End Sub
+Dim a(2)
+Inc a(0)
+Inc a(0)
+i=1
+Inc a(i)
+OUT a(0) & a(1)
+--- prints
+[21]
+### nested arr elem byref
+Sub Inc(x)
+x=x+1
+End Sub
+a=Array(Array(1,2),3)
+Inc a(0)(1)
+OUT a(0)(1)
+--- prints
+[3]
+### func changes global read after
+Function Nxt()
+c=c+1
+Nxt=c
+End Function
+Dim c
+c=0
+OUT Nxt() & Nxt & Nxt()
+OUT c
+--- prints
+[123]
+[3]
+### ret read and pass
+Function Build(n)
+Build=""
+For i=1 To n
+AddTo Build,i
+Next
+End Function
+Sub AddTo(s,x)
+s=s & x
+End Sub
+OUT Build(3)
+--- prints
+[123]
+### ret in recursion
+Function Fib(n)
+If n<2 Then
+Fib=n
+Else
+Fib=Fib(n-1)+Fib(n-2)
+End If
+End Function
+OUT Fib(10)
+--- prints
+[55]
+### byref recursion
+Sub Down(n)
+If n>0 Then
+n=n-1
+Down n
+End If
+End Sub
+x=3
+Down x
+OUT x
+--- prints
+[0]
+### byval box
+Sub P(ByVal x)
+Q x
+OUT x
+End Sub
+Sub Q(y)
+y=y*2
+End Sub
+z=4
+P z
+OUT z
+--- prints
+[8]
+[4]
+### alias read
+Sub S(x,y)
+x=x+1
+OUT y
+End Sub
+a=1
+S a,a
+--- prints
+[2]
+### alias global via param
+Dim g
+Sub S(x)
+Bump
+OUT x
+End Sub
+Sub Bump
+g=g+1
+End Sub
+g=1
+S g
+--- prints
+[2]
+### alias chain
+Dim g
+Sub A(x)
+B x
+End Sub
+Sub B(y)
+g=5
+OUT y
+End Sub
+g=1
+A g
+--- prints
+[5]
+### with dict
+Set d=CreateObject("Scripting.Dictionary")
+With d
+.Add "x",1
+If .Exists("x") Then OUT .Item("x")
+.Item("y")=.Item("x")+1
+OUT .Count
+For Each k In .Keys
+OUT k
+Next
+End With
+--- prints
+[1]
+[2]
+[x]
+[y]
+### case insens dict
+Set D=CreateObject("scripting.dictionary")
+d.ADD "x",1
+OUT D.count & d.exists("x") & d.ITEM("x")
+--- prints
+[1True1]
+### set nothing then use
+Set d=CreateObject("Scripting.Dictionary")
+Set d=Nothing
+OUT d Is Nothing
+d.Add "a",1
+--- prints
+[True]
+!error
+### dict func ret
+Function Make()
+Dim r
+Set r=CreateObject("Scripting.Dictionary")
+r("a")=1
+Set Make=r
+End Function
+Set q=Make()
+Set w=q
+w("b")=2
+OUT q.Count
+OUT Make().Count
+OUT Make.Item("a")
+--- prints
+[2]
+[1]
+[1]
+### dict in array
+Dim a(1)
+Set a(0)=CreateObject("Scripting.Dictionary")
+a(0).Add "k","v"
+a(0)("z")=5
+OUT a(0)("k") & a(0).Count
+Set x=a(0)
+OUT x("z")
+--- prints
+[v2]
+[5]
+### dict pass param
+Sub Fill(d)
+d("n")=d("n")+1
+End Sub
+Set c=CreateObject("Scripting.Dictionary")
+Fill c
+Fill c
+OUT c("n")
+--- prints
+[2]
+### count words
+s="a b a c b a"
+Set d=CreateObject("Scripting.Dictionary")
+For Each w In Split(s," ")
+If d.Exists(w) Then
+d(w)=d(w)+1
+Else
+d.Add w,1
+End If
+Next
+For Each k In d.Keys
+OUT k & "=" & d(k)
+Next
+OUT d.Count
+--- prints
+[a=3]
+[b=2]
+[c=1]
+[3]
+### text compare dict
+Set d=CreateObject("Scripting.Dictionary")
+d.CompareMode=vbTextCompare
+d("Ab")=1
+d("aB")=2
+OUT d.Count & d.Keys()(0) & d("AB")
+--- prints
+[1Ab2]
+### parse table
+t="Gi0/1  up   up" & vbCrLf & "Gi0/2  down down" & vbCrLf & vbCrLf
+n=0
+For Each l In Split(t,vbCrLf)
+l=Trim(l)
+Do While InStr(l,"  ")>0
+l=Replace(l,"  "," ")
+Loop
+If Len(l)>0 Then
+p=Split(l," ")
+If p(1)="down" Then n=n+1: OUT p(0)
+End If
+Next
+OUT n
+--- prints
+[Gi0/2]
+[1]
+### bubble
+a=Array(5,3,9,1)
+For i=0 To UBound(a)-1
+For j=0 To UBound(a)-1-i
+If a(j)>a(j+1) Then
+t=a(j)
+a(j)=a(j+1)
+a(j+1)=t
+End If
+Next
+Next
+OUT Join(a)
+--- prints
+[1 3 5 9]
+### str num sort
+a=Split("10 9 2")
+OUT (a(0)<a(1)) & (CInt(a(0))<CInt(a(1)))
+--- prints
+[TrueFalse]
+### loop while byref
+Function More(n)
+n=n+1
+More=n<4
+End Function
+c=0
+Do
+c=c+1
+Loop While More(k)
+OUT k & c
+Do Until Not More(k)
+Loop
+OUT k
+--- prints
+[44]
+[5]
+### select nested exits
+For i=1 To 4
+Select Case i
+Case 2: OUT "two"
+Case 3
+Exit For
+Case Else: OUT "e" & i
+End Select
+Next
+OUT i
+--- prints
+[e1]
+[two]
+[3]
+### select on func once
+Function T()
+n=n+1
+T=n
+End Function
+Dim n
+Select Case T
+Case 5: OUT 5
+Case 1: OUT "one" & n
+End Select
+--- prints
+[one1]
+### select str vs num var
+s="5": n=5
+Select Case s
+Case n: OUT "eq"
+Case Else: OUT "ne"
+End Select
+--- prints
+[ne]
+### global array in sub
+Dim a(3)
+Sub F
+For i=0 To UBound(a)
+a(i)=i*i
+Next
+End Sub
+F
+OUT Join(a,",")
+--- prints
+[0,1,4,9]
+### redim global in sub
+Dim a()
+Sub F(n)
+ReDim a(n)
+a(n)=1
+End Sub
+F 2
+F 3
+OUT UBound(a) & a(3) & "|" & a(2)
+--- prints
+[31|]
+### names reserved
+Dim class1, str, len2, list, print, name, type1, object, this, def, None, Nil
+str="s": list=1: print=2: name="n": object="o": this="t": def="d": None="x"
+OUT str & list & print & name & object & this & def & None & Nil
+--- prints
+[s12notdx]
+### case names
+Dim Foo
+foo=1
+FOO=FOO+1
+OUT Foo & fOO
+--- prints
+[22]
+### sub named like helper
+Sub Print(x)
+OUT x
+End Sub
+Print "a"
+Call PRINT("b")
+--- prints
+[a]
+[b]
+### local same as global loop var
+Sub S
+Dim i
+For i=1 To 2
+Next
+End Sub
+For i=1 To 2
+S
+OUT i
+Next
+--- prints
+[1]
+[2]
+### shared loop var
+Sub S
+For i=1 To 5
+Next
+End Sub
+Dim i
+For i=1 To 6
+S
+OUT i
+Next
+--- prints
+[6]
+### steps
+For i=10 To 1 Step -3
+OUT i
+Next
+OUT i
+s=2
+For i=1 To 6 Step s
+s=100
+OUT i
+Next
+For i=5 To 1
+OUT "never"
+Next
+OUT i
+--- prints
+[10]
+[7]
+[4]
+[1]
+[-2]
+[1]
+[3]
+[5]
+[5]
+### float step end
+For x=0.1 To 0.5 Step 0.1
+OUT x
+Next
+OUT x
+--- prints
+[0.1]
+[0.2]
+[0.3]
+[0.4]
+[0.5]
+[0.6]
+### one line loops
+For i=1 To 3: OUT i: Next
+Do: k=k+1: Loop Until k=3
+OUT k
+--- prints
+[1]
+[2]
+[3]
+[3]
+### if chain oneline
+x=3
+If x=1 Then OUT 1 Else If x=3 Then OUT 3 Else OUT 0
+If x=1 Then OUT 1 Else If x=2 Then OUT 3 Else OUT 0
+--- prints
+[3]
+[0]
+### comment ends
+x=1 ' It's "quoted"
+If x=1 Then ' yes
+OUT "ok" ' done
+End If ' end
+--- prints
+[ok]
+### percent
+u=37: t=113
+OUT "Used " & Round(u/t*100,1) & "%"
+OUT u/t*100
+OUT 1/3+1/3
+OUT 1e10*3 & " " & 2^31 & " " & 2^53 & " " & 10^15 & " " & 123456789*1000
+--- prints
+[Used 32.7%]
+[32.7433628318584]
+[0.666666666666667]
+[30000000000 2147483648 9.00719925474099E+15 1E+15 123456789000]
+### string mult
+OUT "3"*"4" & "|" & "7"/2 & "|" & "7"\2 & "|" & "3"+"4" & "|" & "3"+4 & "|" & "10"-1
+--- prints
+[12|3.5|3|34|7|9]
+### and mixed
+s="show"
+OUT (Len(s)>2 And s<>"") & (Len(s) And 6) & (InStr(s,"h") And InStr(s,"w"))
+If InStr(s,"h") And InStr(s,"w") Then OUT "bits"
+If InStr(s,"s") And InStr(s,"h") Then OUT "yes" Else OUT "no"
+--- prints
+[True40]
+[no]
+### array func result copy
+g=Array(1,2)
+Function Get1()
+Get1=g
+End Function
+b=Get1()
+b(0)=9
+OUT g(0) & b(0)
+--- prints
+[19]
+### array element assign array
+Dim a(1)
+b=Array(1,2)
+a(0)=b
+b(0)=9
+OUT a(0)(0)
+a(0)(1)=7
+OUT a(0)(1) & b(1)
+--- prints
+[1]
+[72]
+### exit function mid
+Function Find(a,x)
+Dim i
+Find=-1
+For i=0 To UBound(a)
+If a(i)=x Then
+Find=i
+Exit Function
+End If
+Next
+End Function
+OUT Find(Array("a","b","c"),"c") & Find(Array("a"),"z")
+--- prints
+[2-1]
+### sub using later func
+Sub A1
+OUT Later(2)
+End Sub
+A1
+Function Later(x)
+Later=x*x
+End Function
+--- prints
+[4]
+### mid overflow
+OUT Mid("abc",2) & Mid("abc",5) & Mid("abc",3,9)
+--- prints
+[bcc]
+### index with float str
+a=Array(1,2,3)
+OUT a("1") & a(1.5) & a(0.5)
+--- prints
+[231]
+### empty array param
+Function Cnt(a)
+Cnt=UBound(a)+1
+End Function
+OUT Cnt(Array()) & Cnt(Split("",","))
+--- prints
+[00]
+### const in proc
+Const A=1
+Sub S
+Const A=2
+OUT A
+End Sub
+S
+OUT A
+--- prints
+[2]
+[1]
+### vb const names
+OUT Len(vbCrLf) & Asc(vbTab) & (vbYes=6) & vbTrue & vbNullString
+--- prints
+[29True-1]
+### with dict again
+Set d=CreateObject("Scripting.Dictionary")
+With d
+.Add "x",1
+If .Exists("x") Then OUT .Item("x")
+.Item("y")=.Item("x")+1
+OUT .Count & "," & .Count
+For Each k In .Keys
+OUT k
+Next
+If .Count>1 Then .RemoveAll
+OUT(.Count)
+End With
+--- prints
+[1]
+[2,2]
+[x]
+[y]
+[0]
+### with nested
+Set d=CreateObject("Scripting.Dictionary")
+Set e=CreateObject("Scripting.Dictionary")
+With d
+.Add "x",1
+With e
+.Add "y",2
+.Add "z",3
+OUT .Count
+End With
+OUT .Count
+End With
+--- prints
+[2]
+[1]
+### oneline nested blocks
+For i=1 To 3: If i=2 Then OUT "two": OUT "2" Else OUT "no" & i
+Next
+--- prints
+[no1]
+[two]
+[2]
+[no3]
+### sub call in if with parens
+Sub P(a,b)
+OUT a & b
+End Sub
+If True Then P "a","b" Else P "c","d"
+If True Then Call P("a","b")
+If True Then P ("a"),"b"
+--- prints
+[ab]
+[ab]
+[ab]
+### cont inside call
+OUT "a" & _
+  "b" & _
+  "c"
+--- prints
+[abc]
+### elseif chain
+For n=1 To 5
+If n=1 Then
+OUT "a"
+ElseIf n=2 Or n=3 Then
+OUT "b"
+ElseIf n=4 Then OUT "c"
+Else
+OUT "d"
+End If
+Next
+--- prints
+[a]
+[b]
+[b]
+[c]
+[d]
+### not is
+Set d=CreateObject("Scripting.Dictionary")
+If Not d Is Nothing Then OUT "set"
+If Not (d Is Nothing) Then OUT "set"
+--- prints
+[set]
+[set]
+### func param default byref from loop
+Sub T(n)
+n=n+10
+End Sub
+For i=1 To 30
+T i
+OUT i
+Next
+--- prints
+[11]
+[22]
+[33]
+### while wend exit
+x=0
+While x<5
+x=x+1
+If x=3 Then x=10
+Wend
+OUT x
+--- prints
+[10]
+### string building loop
+s=""
+For i=65 To 70
+s=s & Chr(i)
+Next
+OUT s & Len(s)
+--- prints
+[ABCDEF6]
+### instr args
+OUT InStr("abcabc","c") & InStr(4,"abcabc","c") & InStr(1,"ABC","b",1) & InStr(1,"ABC","b",0) & InStr("abc","z") & InStr("",""&"")
+--- prints
+[362000]
+### ucase compare
+x="Yes"
+If UCase(x)="YES" Then OUT 1
+If LCase(x)<>"yes" Then OUT 2
+--- prints
+[1]
+### number formats
+OUT 1/3 & " " & 2/3 & " " & 1/7*1000000 & " " & 1e-5/3 & " " & 123456789.123456789
+--- prints
+[0.333333333333333 0.666666666666667 142857.142857143 3.33333333333333E-06 123456789.123457]
+### left of number
+OUT Left(12345,2) & Right(12345,2) & Mid(12345,2,2) & Len(12345)
+--- prints
+[1245235]
+### array ubound expr
+a=Split("a b c d")
+OUT a(UBound(a)) & a(UBound(a)-1) & UBound(a)
+--- prints
+[dc3]
+### join number array
+OUT Join(Array(1,2.5,True),";")
+--- prints
+[1;2.5;True]
+### bad index
+a=Array(1)
+OUT a(5)
+--- prints
+!error
+### type err
+OUT "a"+1
+--- prints
+!error
+### div zero
+OUT 1/0
+--- prints
+!error
+### cint of text
+OUT CInt("12abc")
+--- prints
+!error
+### parenless sendable
+Function Prompt1()
+  Prompt1 = "sw1#"
+End Function
+s = Prompt1
+OUT s & "x"
+--- prints
+[sw1#x]
+### paramless method
+Set d = CreateObject("Scripting.Dictionary")
+d.Add "b", 2
+k = d.Keys
+OUT "" & k(0)
+--- prints
+[b]
+### nested if colon multi
+x = 1
+If x = 2 Then y = 5 : z = 6
+OUT "y" & y & "z" & z
+--- prints
+[yz]
+### exit do in for each
+n = 0
+Do
+  For Each h In Array(1,2,3)
+    If h = 2 Then Exit Do
+    n = n + 1
+  Next
+  n = n + 100
+Loop
+OUT "n" & n
+--- prints
+[n1]
+### exit for in for with do parent
+c = 0
+For i = 1 To 3
+  Do
+    c = c + 1
+    If c > 1 Then Exit For
+    Exit Do
+  Loop
+  c = c + 10
+Next
+OUT "c" & c & "i" & i
+--- prints
+[c12i2]
+### function result used in cond and args
+Function Has(s, t)
+  Has = False
+  If InStr(s, t) > 0 Then Has = True
+End Function
+If Has("abc", "b") Then OUT "yes"
+If Not Has("abc", "z") Then OUT "no"
+--- prints
+[yes]
+[no]
+### default prop case
+crtx = "a"
+OUT CRTX
+--- prints
+[a]
+### case method
+Dim s, arr
+s = "a;b"
+arr = split(s, ";")
+OUT "" & UBOUND(arr) & Lcase("AB")
+--- prints
+[1ab]
+### empty compare
+If x = "" Then OUT "empty"
+If x = 0 Then OUT "zero"
+--- prints
+[empty]
+[zero]
+### number formatting
+OUT "" & 1.50 & " " & 100 & " " & 3 / 2 & " " & 1.0
+--- prints
+[1.5 100 1.5 1]
+### cint rounding str
+OUT "" & CInt("7.5") & CLng(8.5)
+--- prints
+[88]
+### sub no paren args multi
+Sub Two(a, b)
+  OUT a & b
+End Sub
+Two "x", "y"
+Call Two("p", "q")
+--- prints
+[xy]
+[pq]
+### select range is
+x = 5
+Select Case x
+  Case 1, 2, 5
+    OUT "hit"
+End Select
+--- prints
+[hit]
+### vbs step float
+For x = 0 To 1 Step 0.25
+  s = s & x & ","
+Next
+OUT s
+--- prints
+[0,0.25,0.5,0.75,1,]
+### mid replace nested
+OUT Replace(Mid("abc" & vbTab & "def", 2), vbTab, "_")
+--- prints
+[bc_def]
+### byref function in expression
+Function NextN(n)
+  n = n + 1
+  NextN = n * 10
+End Function
+v = 1
+OUT "" & NextN(v) & v
+--- prints
+[202]
+### while with byref cond
+Function More(n)
+  n = n + 1
+  More = (n < 4)
+End Function
+k = 0
+c = 0
+Do While More(k)
+  c = c + 1
+  If c > 20 Then Exit Do
+Loop
+OUT "k" & k & "c" & c
+--- prints
+[k4c3]
+### and non short circuit with byref
+Function A1(n)
+  n = n + 1
+  A1 = True
+End Function
+q = 0
+If False And A1(q) Then OUT "z"
+OUT "q" & q
+--- prints
+[q1]
+### local uninit each call
+Sub Cnt()
+  t = t + 1
+  OUT "t" & t
+End Sub
+Cnt
+Cnt
+--- prints
+[t1]
+[t1]
+### elseif byref two
+Function Chk(n)
+  n = n + 1
+  Chk = False
+End Function
+w = 0
+If Chk(w) Then
+  OUT "a"
+ElseIf Chk(w) Then
+  OUT "b"
+Else
+  OUT "none" & w
+End If
+--- prints
+[none2]
+### values 1
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (10 = "10")
+OUT (n10 = "10")
+OUT (10 = s10)
+OUT (n10 = s10)
+OUT (n10 = KS)
+OUT (K10 = s10)
+OUT (K10 = "10")
+OUT (F(10) = "10")
+OUT (F(10) = s10)
+OUT (F("10") = 10)
+OUT (Len("abc") = "3")
+OUT ((n10) = "10")
+OUT ((n10+0) = s10)
+OUT ((n10) = s10)
+OUT (CInt(s10) = s10)
+--- prints
+[True]
+[True]
+[True]
+[False]
+[False]
+[False]
+[True]
+[True]
+[False]
+[True]
+[True]
+[True]
+[False]
+[False]
+[False]
+### values 2
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (s10 = CStr(10))
+OUT (n10 = CStr(10))
+OUT (arr(0) = "10")
+OUT (arr(0) = s10)
+OUT (arr(1) = 10)
+OUT (d("k") = "10")
+OUT (9 < "10")
+OUT (n10 < "9")
+OUT (n10 < s10)
+OUT (s10 < n10)
+OUT (s10 = "abc")
+OUT (n10 < "abc")
+OUT (s10 > 9)
+OUT (s10 < 9)
+OUT (s10 & "" = 10)
+--- prints
+[True]
+[False]
+[True]
+[False]
+[True]
+[True]
+[True]
+[True]
+[True]
+[False]
+[False]
+[True]
+[True]
+[False]
+[True]
+### values 3
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT ((s10 & "") = 10)
+OUT (Trim(s10) = 10)
+OUT (Trim(s10) = n10)
+OUT (t = "True")
+OUT (True = "True")
+OUT (t = -1)
+OUT (True = 1)
+OUT (t = s10)
+OUT ("True" = True)
+OUT (s10 = True)
+OUT (e = "")
+OUT (e = 0)
+OUT (e = False)
+OUT (e = s10)
+OUT (s10 = 0)
+--- prints
+[True]
+[True]
+[False]
+[True]
+[True]
+[True]
+[False]
+[False]
+[True]
+[False]
+[True]
+[True]
+[True]
+[False]
+[False]
+### values 4
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Nothing Is Nothing)
+OUT (1/3)
+OUT (0.1+0.2)
+OUT (1E20)
+OUT (1E15)
+OUT (1E14)
+OUT (123456789012345678)
+OUT (1.5E-5)
+OUT (0.0001)
+OUT (0.00001)
+OUT (2^0.5)
+OUT (2^64)
+OUT (-2^2)
+OUT (2^-1)
+OUT ("1"+1)
+--- prints
+[True]
+[0.333333333333333]
+[0.3]
+[1E+20]
+[1E+15]
+[100000000000000]
+[1.23456789012346E+17]
+[0.000015]
+[0.0001]
+[0.00001]
+[1.4142135623731]
+[1.84467440737096E+19]
+[4]
+[0.5]
+[2]
+### values 5
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT ("1"+"1")
+OUT (1+"1")
+OUT (s10+n10)
+OUT ("5"*"2")
+OUT (t+1)
+OUT (t&"")
+OUT (Not 5)
+OUT (Not "5")
+OUT (Not t)
+OUT (5 And t)
+OUT (CInt("3.5"))
+OUT (CInt(" 7 "))
+OUT (CLng(40000))
+OUT (CLng(2.5))
+OUT (CDbl("1e3"))
+--- prints
+[11]
+[2]
+[20]
+[10]
+[0]
+[True]
+[-6]
+[-6]
+[False]
+[5]
+[4]
+[7]
+[40000]
+[2]
+[1000]
+### values 6
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (CDbl(3))
+OUT (CBool("True"))
+OUT (CBool("5"))
+OUT (CBool(e))
+OUT (CStr(e))
+OUT (CStr(1.10))
+OUT (CStr(-0.5))
+OUT (CStr(1.0))
+OUT (CStr(True))
+OUT (&HFFFF)
+OUT (&HFF)
+OUT (&H8000)
+OUT (&H10000)
+OUT (&HFFFFFFFF)
+OUT (&H7FFFFFFF)
+--- prints
+[3]
+[True]
+[True]
+[False]
+[]
+[1.1]
+[-0.5]
+[1]
+[True]
+[-1]
+[255]
+[-32768]
+[65536]
+[-1]
+[2147483647]
+### values 7
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Hex(255))
+OUT (Hex(65535))
+OUT (Oct(8))
+OUT (Round(2.5))
+OUT (Round(2.675,2))
+OUT (Round(-1.5))
+OUT (Round(1.25,1))
+OUT (Round("2.7"))
+OUT (Int(-2.5))
+OUT (Fix(-2.5))
+OUT (Int("3.7"))
+OUT (Sgn(-3))
+OUT (Abs("-3"))
+OUT (Abs(t))
+OUT (5\2)
+--- prints
+[FF]
+[FFFF]
+[10]
+[2]
+[2.68]
+[-2]
+[1.2]
+[3]
+[-3]
+[-2]
+[3]
+[-1]
+[3]
+[1]
+[2]
+### values 8
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (-7\2)
+OUT (7.5\2)
+OUT (5.5\1)
+OUT (-7 Mod 3)
+OUT (5.5 Mod 2)
+OUT (2147483647+1)
+OUT (32767+1)
+OUT (200*200)
+OUT (sT = True)
+OUT (True = sT)
+OUT (sM = True)
+OUT (t = sT)
+OUT (sT = t)
+OUT (s10 = (10))
+OUT (s10 = -10)
+--- prints
+[-3]
+[4]
+[6]
+[-1]
+[0]
+[2147483648]
+[32768]
+[40000]
+[False]
+[False]
+[False]
+[False]
+[False]
+[True]
+[False]
+### values 9
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (sM = -1)
+OUT (s10 = 5+5)
+OUT (s10 = 10.0)
+OUT (s10 = &HA)
+OUT (n10 = ("10"))
+OUT (n10 = "1" & "0")
+OUT (n10 = "10.0")
+OUT (n10 = " 10")
+OUT (5 = "5.0")
+OUT (t = "true")
+OUT (t = "-1")
+OUT (s10 = Empty)
+OUT (n10 = Empty)
+OUT (e = e)
+OUT (e < 1)
+--- prints
+[False]
+[False]
+[True]
+[True]
+[True]
+[False]
+[False]
+[False]
+[True]
+[False]
+[False]
+[False]
+[False]
+[True]
+[True]
+### values 10
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (e < s10)
+OUT (s10 > e)
+OUT ("" = e)
+OUT (e = "0")
+OUT (s10 < "9")
+OUT (n10 > "9")
+OUT (n10 >= s10)
+OUT (t < s10)
+OUT ("a" = "A")
+OUT ("a" < "B")
+OUT ("Z" < "a")
+OUT (s10 And 3)
+OUT (e And 1)
+OUT (Not e)
+OUT (e + e)
+--- prints
+[True]
+[True]
+[True]
+[False]
+[True]
+[False]
+[False]
+[True]
+[False]
+[False]
+[True]
+[2]
+[0]
+[-1]
+[0]
+### values 11
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (e & e)
+OUT (e + "a")
+OUT (e + 1)
+OUT (e - 1)
+OUT (e * 5)
+OUT (t * 2)
+OUT (-s10)
+OUT (-"5")
+OUT (-t)
+OUT (+s10)
+OUT (-e)
+OUT (CStr(5/2))
+OUT (7/2)
+OUT (6/2)
+OUT ("6"/"2")
+--- prints
+[]
+[a]
+[1]
+[-1]
+[0]
+[-2]
+[-10]
+[-5]
+[1]
+[10]
+[0]
+[2.5]
+[3.5]
+[3]
+[3]
+### values 12
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (InStr("abc","c"))
+OUT (InStr("abc",""))
+OUT (InStr("","a"))
+OUT (InStr("",""))
+OUT (InStr(2,"abcabc","a"))
+OUT (InStr(10,"abc","a"))
+OUT (InStr("aBc","b"))
+OUT (InStr(1,"aBc","b",1))
+OUT (InStr("5","abc5","5"))
+OUT (InStr(5,"abc"))
+OUT (InStrRev("abcabc","b"))
+OUT (InStrRev("abcabc","b",4))
+OUT (InStrRev("abc","z"))
+OUT (Mid("abc",2))
+OUT (Mid("abc",5))
+--- prints
+[3]
+[1]
+[0]
+[0]
+[4]
+[0]
+[0]
+[2]
+[0]
+[0]
+[5]
+[2]
+[0]
+[bc]
+[]
+### values 13
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Mid("abc",2,0))
+OUT (Mid("abc",2,50))
+OUT (Left("abc",0))
+OUT (Left("abc",10))
+OUT (Right("abc",2))
+OUT (Left(12345,2))
+OUT (Len(12345))
+OUT (Len(e))
+OUT (Len(True))
+OUT (Trim("  a ") & "|")
+OUT (LTrim(" a ") & "|")
+OUT (UBound(Split("a,b",",")))
+OUT (UBound(Split("",",")))
+OUT (UBound(Split("a b")))
+OUT (UBound(Split("a,b,c",",",2)))
+--- prints
+[]
+[bc]
+[]
+[abc]
+[bc]
+[12]
+[5]
+[0]
+[4]
+[a|]
+[a |]
+[1]
+[-1]
+[1]
+[1]
+### values 14
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Split("a,b,c",",",2)(1))
+OUT (UBound(Split("a,b,c",",",0)))
+OUT (UBound(Split("a,b,c",",",-1)))
+OUT (Split("aXbxc","x",-1,1)(1))
+OUT (UBound(Split("abc","")))
+OUT (UBound(Split("a,,b",",")))
+OUT (Join(Split("a,b",",")))
+OUT (Join(Array(1,True,2.5),"-"))
+OUT (Join(Array(),"-"))
+OUT (Replace("aaa","a","b"))
+OUT (Replace("aaa","a","b",2))
+OUT (Replace("aaa","a","b",1,2))
+OUT (Replace("abcabc","b","x",3))
+OUT (Replace("aAa","a","b",1,-1,1))
+OUT (Replace("abc","","x"))
+--- prints
+[b,c]
+[-1]
+[2]
+[b]
+[0]
+[2]
+[a b]
+[1-True-2.5]
+[]
+[bbb]
+[bb]
+[bba]
+[caxc]
+[bbb]
+[abc]
+### values 15
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Replace("","a","b"))
+OUT (Replace("abc","b",""))
+OUT (Replace("aaa","a","b",1,0))
+OUT (UBound(arr))
+OUT (UBound(ar2))
+OUT (LBound(arr))
+OUT (ar2(1))
+OUT (ar2(0))
+OUT (ar2("1"))
+OUT (ar2(1.5))
+OUT (Asc("A"))
+OUT (Chr(65))
+OUT (String(3,"ab"))
+OUT (String(3,65))
+OUT (String(0,"a"))
+--- prints
+[]
+[ac]
+[aaa]
+[1]
+[2]
+[0]
+[]
+[5]
+[]
+[]
+[65]
+[A]
+[aaa]
+[AAA]
+[]
+### values 16
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Space(3) & "|")
+OUT (LCase("ABC"))
+OUT (StrReverse("abc"))
+OUT (StrComp("a","b"))
+OUT (StrComp("a","A",1))
+OUT (IsNumeric("192.168.10.1"))
+OUT (IsNumeric("1.2"))
+OUT (IsNumeric(""))
+OUT (IsNumeric(" 5 "))
+OUT (IsNumeric("1e5"))
+OUT (IsNumeric("0x1F"))
+OUT (IsNumeric("abc"))
+OUT (IsNumeric("5a"))
+OUT (IsNumeric("1-2"))
+OUT (IsNumeric("-5"))
+--- prints
+[   |]
+[abc]
+[cba]
+[-1]
+[0]
+[False]
+[True]
+[False]
+[True]
+[True]
+[False]
+[False]
+[False]
+[False]
+[True]
+### values 17
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (IsNumeric("+5"))
+OUT (IsNumeric(".5"))
+OUT (IsNumeric("5."))
+OUT (IsNumeric("1 2"))
+OUT (IsNumeric("5%"))
+OUT (IsNumeric(e))
+OUT (IsNumeric(True))
+OUT (IsNumeric(5))
+OUT (IsNumeric(arr))
+OUT (IsNumeric("10/24"))
+OUT (IsNumeric("10:20"))
+OUT (IsEmpty(em))
+OUT (IsEmpty(e))
+OUT (IsEmpty(""))
+OUT (IsNull(e))
+--- prints
+[True]
+[True]
+[True]
+[False]
+[False]
+[True]
+[True]
+[True]
+[False]
+[False]
+[False]
+[True]
+[True]
+[False]
+[False]
+### values 18
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (IsArray(arr))
+OUT (IsArray(5))
+OUT (d("k"))
+OUT (d("zz"))
+OUT (d.Count)
+OUT (d.Exists("zz"))
+OUT (d.Exists("K"))
+OUT (d.Item("k"))
+OUT (UBound(d.Keys))
+OUT (d.Keys()(0))
+OUT (Array(1,2)(1))
+OUT (F(5))
+OUT (0.1*3)
+OUT (1.005*100)
+OUT (100*1.1)
+--- prints
+[True]
+[False]
+[10]
+[]
+[2]
+[True]
+[False]
+[10]
+[1]
+[k]
+[2]
+[5]
+[0.3]
+[100.5]
+[110]
+### values 19
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (1E-7)
+OUT (123456.789)
+OUT (12345678901234567890)
+OUT (-1E-10)
+OUT (99999999999999.9)
+OUT (999999999999999)
+OUT (9999999999999999)
+OUT (0.000123456789012345678)
+OUT (1/7)
+OUT (2/3*100)
+OUT (1.0E3)
+OUT (em & em)
+OUT (Len(em))
+OUT (-em)
+OUT (em + "a")
+--- prints
+[0.0000001]
+[123456.789]
+[1.23456789012346E+19]
+[-0.0000000001]
+[99999999999999.9]
+[999999999999999]
+[1E+16]
+[1.23456789012346E-04]
+[0.142857142857143]
+[66.6666666666667]
+[1000]
+[]
+[0]
+[0]
+[a]
+### values 21
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Abs(em))
+OUT (Array(1,2)(0) = "1")
+OUT (IsEmpty(Empty))
+OUT (CInt(True))
+OUT (CDbl(True))
+OUT (Int(1E10))
+OUT (CInt(32767.4))
+OUT (Hex("255"))
+OUT (Hex(em))
+OUT (Round(-2.345,2))
+OUT (Round(5,2))
+OUT (Round(0.5))
+OUT (Round(1.005,2))
+OUT (CStr(CDbl("0.1")+0))
+OUT ((1=1)+1)
+--- prints
+[0]
+[True]
+[True]
+[-1]
+[-1]
+[10000000000]
+[32767]
+[FF]
+[0]
+[-2.35]
+[5]
+[0]
+[1]
+[0.1]
+[0]
+### values 22
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (1 = 1 = True)
+OUT (2 > 1 > 0)
+OUT (Not 1 = 2)
+OUT ("a" & 1 + 2)
+OUT (1 + 2 & "a")
+OUT (2 ^ 3 ^ 2)
+OUT (10 / 2 / 5)
+OUT (10 \ 3 * 2)
+OUT (7 Mod 4 * 2)
+OUT (- 2 ^ 2)
+OUT (2 * -3)
+OUT (100 - 5 Mod 3)
+OUT (5 = 5 And 3)
+OUT ("10" + 5)
+OUT ("10" & 5)
+--- prints
+[True]
+[False]
+[True]
+[a3]
+[3a]
+[64]
+[1]
+[1]
+[7]
+[4]
+[-6]
+[98]
+[3]
+[15]
+[105]
+### values 23
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (s10 & n10)
+OUT (Chr(13) = vbCr)
+OUT (vbCrLf = Chr(13) & Chr(10))
+OUT (vbTrue)
+OUT (vbTextCompare)
+OUT (vbBinaryCompare)
+OUT (Len(vbNullChar))
+OUT (vbNullString = "")
+OUT (vbObjectError)
+OUT (" 5 " + 1)
+OUT ("5." + 1)
+OUT (".5" + 1)
+OUT ("5e2" + 1)
+OUT ("+5" + 1)
+OUT (InStr(1,"abc","B"))
+--- prints
+[1010]
+[True]
+[True]
+[-1]
+[1]
+[0]
+[1]
+[True]
+[-2147221504]
+[6]
+[6]
+[1.5]
+[501]
+[6]
+[0]
+### values 24
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Filter(Array("a","b"),"a")(0))
+OUT (Trim(em) & "|")
+OUT (Mid("abc",1.5))
+OUT (Mid("abc",2.5))
+OUT (Left("abc",1.5))
+OUT (Left("abc","2"))
+OUT (Space("2") & "|")
+OUT (Chr("65"))
+OUT (LCase(5))
+OUT (Join(Array("a"),""))
+OUT (1/30)
+OUT (1/300)
+OUT (1/3000)
+OUT (1/15)
+OUT (12.5/1000)
+--- prints
+[a]
+[|]
+[bc]
+[bc]
+[ab]
+[ab]
+[  |]
+[A]
+[5]
+[a]
+[3.33333333333333E-02]
+[3.33333333333333E-03]
+[3.33333333333333E-04]
+[6.66666666666667E-02]
+[0.0125]
+### values 25
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (0.012345678901234)
+OUT (0.0123456789012345)
+OUT (100/7)
+OUT (1E100)
+OUT (-1/3)
+OUT (123456.7891234567)
+OUT (CInt("5" & vbCr))
+OUT (CInt("5" & vbTab))
+OUT (CInt("5" & vbLf))
+OUT (CInt(vbCrLf & "5"))
+OUT (IsNumeric("5" & vbCr))
+OUT (IsNumeric("5" & vbCrLf))
+OUT (IsNumeric(vbTab & "5"))
+OUT (IsNumeric("1e400"))
+OUT (IsNumeric("."))
+--- prints
+[0.012345678901234]
+[1.23456789012345E-02]
+[14.2857142857143]
+[1E+100]
+[-0.333333333333333]
+[123456.789123457]
+[5]
+[5]
+[5]
+[5]
+[True]
+[True]
+[True]
+[False]
+[False]
+### values 26
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (IsNumeric("-"))
+OUT (IsNumeric("e5"))
+OUT (IsNumeric("1e"))
+OUT (IsNumeric("1.2.3"))
+OUT (IsNumeric(",5"))
+OUT (IsNumeric("5 GB"))
+OUT (IsNumeric("100%"))
+OUT (IsNumeric("0-5"))
+OUT (IsNumeric("2024-01-02"))
+OUT (IsNumeric("10:20:30"))
+OUT (IsNumeric("fe80::1"))
+OUT (IsNumeric("d5"))
+OUT (IsNumeric("Infinity"))
+OUT (IsNumeric("NaN"))
+OUT (IsNumeric("1_000"))
+--- prints
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+[False]
+### values 27
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (InStr(3,"ab",""))
+OUT (InStr(5,"ab",""))
+OUT (InStr("abc",em))
+OUT (InStrRev("abc",""))
+OUT (InStrRev("abc","b",10))
+OUT (InStrRev("abc","b",-1))
+OUT (StrComp("a","B"))
+OUT (StrComp("a","B",0))
+OUT (Round(2.345,2))
+OUT (Round(1.115,2))
+OUT (Round(1.125,2))
+OUT (Round(1.135,2))
+OUT (Round(33.335,2))
+OUT (Round(0.285,2))
+OUT (Round(99.995,2))
+--- prints
+[0]
+[0]
+[1]
+[3]
+[0]
+[2]
+[1]
+[1]
+[2.35]
+[1.12]
+[1.12]
+[1.14]
+[33.34]
+[0.28]
+[100]
+### values 28
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Round(12.345,2))
+OUT (Round(-1.25,1))
+OUT (Split("a b c"," ")(2))
+OUT (Mid("abc",1,1))
+OUT (Right("abc",0))
+OUT (Right("abc",9))
+OUT (CLng("0005"))
+OUT (CLng("1.5e1"))
+OUT (Len(1.50))
+--- prints
+[12.34]
+[-1.2]
+[c]
+[a]
+[]
+[abc]
+[5]
+[15]
+[3]
+### error "abc" = 5
+OUT ("abc" = 5)
+--- prints
+!error
+### error 5 < "abc"
+OUT (5 < "abc")
+--- prints
+!error
+### error "abc" < 5
+OUT ("abc" < 5)
+--- prints
+!error
+### error "abc" > 9
+OUT ("abc" > 9)
+--- prints
+!error
+### error UCase("a") = 5
+OUT (UCase("a") = 5)
+--- prints
+!error
+### error "" = 0
+OUT ("" = 0)
+--- prints
+!error
+### error "" < 1
+OUT ("" < 1)
+--- prints
+!error
+### error 1/0
+OUT (1/0)
+--- prints
+!error
+### error 1\0
+OUT (1\0)
+--- prints
+!error
+### error 1 Mod 0
+OUT (1 Mod 0)
+--- prints
+!error
+### error 0/0
+OUT (0/0)
+--- prints
+!error
+### error (-8)^(1/3)
+OUT ((-8)^(1/3))
+--- prints
+!error
+### error "abc"+1
+OUT ("abc"+1)
+--- prints
+!error
+### error CInt("abc")
+OUT (CInt("abc"))
+--- prints
+!error
+### error CInt("")
+OUT (CInt(""))
+--- prints
+!error
+### error CInt(40000)
+OUT (CInt(40000))
+--- prints
+!error
+### error CLng(3000000000)
+OUT (CLng(3000000000))
+--- prints
+!error
+### error CDbl("")
+OUT (CDbl(""))
+--- prints
+!error
+### error CBool("abc")
+OUT (CBool("abc"))
+--- prints
+!error
+### error CBool("")
+OUT (CBool(""))
+--- prints
+!error
+### error 3000000000\2
+OUT (3000000000\2)
+--- prints
+!error
+### error 3000000000 Mod 7
+OUT (3000000000 Mod 7)
+--- prints
+!error
+### error 3000000000 And 1
+OUT (3000000000 And 1)
+--- prints
+!error
+### error True And "abc"
+OUT (True And "abc")
+--- prints
+!error
+### error "" + 1
+OUT ("" + 1)
+--- prints
+!error
+### error "" * 1
+OUT ("" * 1)
+--- prints
+!error
+### error s10 - "a"
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (s10 - "a")
+--- prints
+!error
+### error InStr(0,"abc","a")
+OUT (InStr(0,"abc","a"))
+--- prints
+!error
+### error Mid("abc",0)
+OUT (Mid("abc",0))
+--- prints
+!error
+### error Mid("abc",-1)
+OUT (Mid("abc",-1))
+--- prints
+!error
+### error Mid("abc",2,-1)
+OUT (Mid("abc",2,-1))
+--- prints
+!error
+### error Left("abc",-1)
+OUT (Left("abc",-1))
+--- prints
+!error
+### error Right("abc",-1)
+OUT (Right("abc",-1))
+--- prints
+!error
+### error UBound(5)
+OUT (UBound(5))
+--- prints
+!error
+### error ar2(5)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (ar2(5))
+--- prints
+!error
+### error ar2(-1)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (ar2(-1))
+--- prints
+!error
+### error arr(2)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (arr(2))
+--- prints
+!error
+### error Asc("")
+OUT (Asc(""))
+--- prints
+!error
+### error Chr(300)
+OUT (Chr(300))
+--- prints
+!error
+### error String(-1,"a")
+OUT (String(-1,"a"))
+--- prints
+!error
+### error String(3,"")
+OUT (String(3,""))
+--- prints
+!error
+### error Space(-1)
+OUT (Space(-1))
+--- prints
+!error
+### error CStr(d)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (CStr(d))
+--- prints
+!error
+### error CStr(arr)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (CStr(arr))
+--- prints
+!error
+### error 1.7976931348623157E308*10
+OUT (1.7976931348623157E308*10)
+--- prints
+!error
+### error Split(em,",")(0)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Split(em,",")(0))
+--- prints
+!error
+### error Asc(em)
+Function F(x)
+F=x
+End Function
+Dim a,b,c,s10,n10,e,t,arr,d
+s10="10":n10=10:t=True
+arr=Array(10,"10")
+Set d=CreateObject("Scripting.Dictionary")
+d.Add "k",10
+Const K10=10
+sT="True":sM="-1":Dim ar2(2),em
+ar2(0)=5
+Const KS="10"
+OUT (Asc(em))
+--- prints
+!error
+### error CStr(Nothing)
+OUT (CStr(Nothing))
+--- prints
+!error
+### error Nothing = 1
+OUT (Nothing = 1)
+--- prints
+!error
+### error CLng("2147483648")
+OUT (CLng("2147483648"))
+--- prints
+!error
+### error CInt(32767.5)
+OUT (CInt(32767.5))
+--- prints
+!error
+### error Hex(2147483648)
+OUT (Hex(2147483648))
+--- prints
+!error
+### error Round(1234.5,-1)
+OUT (Round(1234.5,-1))
+--- prints
+!error
+### error Sgn("a")
+OUT (Sgn("a"))
+--- prints
+!error
+### error CInt("  ")
+OUT (CInt("  "))
+--- prints
+!error
+### error "5 6" + 1
+OUT ("5 6" + 1)
+--- prints
+!error
+### error Join(5)
+OUT (Join(5))
+--- prints
+!error
+### error CDbl("1e400")
+OUT (CDbl("1e400"))
+--- prints
+!error
+### error InStrRev("abc","b",0)
+OUT (InStrRev("abc","b",0))
+--- prints
+!error
+### error StrComp("a","b",5)
+OUT (StrComp("a","b",5))
+--- prints
+!error
+### error String(2,"")
+OUT (String(2,""))
+--- prints
+!error

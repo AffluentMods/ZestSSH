@@ -24,7 +24,8 @@ import 'package:zestssh/features/plugins/plugin_package_verifier.dart';
 import 'package:zestssh/features/plugins/plugin_policy.dart';
 import 'package:zestssh/features/plugins/plugin_runtime.dart';
 import 'package:zestssh/features/plugins/plugin_schema.dart';
-import 'package:zestssh/providers/core_providers.dart' show treeDatabaseProvider;
+import 'package:zestssh/features/scripting/script_api.dart' show ScriptCallError;
+import 'package:zestssh/providers/core_providers.dart' show databaseSessionProvider, treeDatabaseProvider;
 import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/services/profiles/active_profile.dart';
@@ -65,39 +66,34 @@ SimplePublicKey parsePinnedPluginRootPublicKey(String raw) {
   }
 }
 
-/// Resolves a durable, profile-scoped local-only directory for plugin state (blocklist high-water
-/// mark + encrypted KV store). NEVER uses temporary OS directories (`Directory.systemTemp`).
-Directory resolveDurablePluginStorageDir() {
-  final active = Profiles.current;
-  if (active != null) {
-    return Directory(p.join(active.dir.path, 'plugins'));
-  }
-  if (Platform.isWindows) {
-    final localAppData = Platform.environment['LOCALAPPDATA'] ?? Platform.environment['APPDATA'];
-    if (localAppData != null && localAppData.isNotEmpty) {
-      return Directory(p.join(localAppData, 'ZestSSH', 'plugins'));
-    }
-  } else if (Platform.isMacOS) {
-    final home = Platform.environment['HOME'];
-    if (home != null && home.isNotEmpty) {
-      return Directory(p.join(home, 'Library', 'Application Support', 'ZestSSH', 'plugins'));
-    }
-  } else {
-    final xdg = Platform.environment['XDG_DATA_HOME'];
-    if (xdg != null && xdg.isNotEmpty) {
-      return Directory(p.join(xdg, 'zestssh', 'plugins'));
-    }
-    final home = Platform.environment['HOME'];
-    if (home != null && home.isNotEmpty) {
-      return Directory(p.join(home, '.local', 'share', 'zestssh', 'plugins'));
-    }
-  }
-  throw StateError('No durable profile or application support directory available for plugin state.');
+/// A phone's own folder for the app, which only the system can name ([preparePluginStorage]).
+Directory? _phoneBase;
+
+/// Finds where plugins are kept on a device without profiles (a phone or a tablet). Awaited before
+/// the Plugins page is shown and before the check at the app's start.
+Future<void> preparePluginStorage() async {
+  if (Profiles.current == null) _phoneBase = await ProfilePaths.base();
 }
+
+/// Where the plugins of the open profile are kept: their packages, what was allowed, their data and
+/// the blocklist. In the profile's own folder on a computer, in the app's on a phone; never a
+/// temporary folder. Never synced.
+Directory resolveDurablePluginStorageDir() {
+  final base = Profiles.current?.dir ?? _phoneBase;
+  if (base == null) throw StateError('The folder for plugins was not looked up yet.');
+  return Directory(p.join(base.path, kPluginFolderName));
+}
+
+/// The folder's name, which the wipe of this device's data goes by too.
+const String kPluginFolderName = 'plugins';
 
 /// Loads or generates a cryptographically random 256-bit AES-GCM key stored in the profile's
 /// OS-backed [appKeychain] (Windows DPAPI / macOS Keychain / Linux secret service / mobile keystore).
-Future<SecretKey> loadOrCreatePluginKvSecretKey({FlutterSecureStorage? keychain}) async {
+///
+/// With [mayCreate] false (there are files the key made) a key that is not there is an error, never
+/// a new key: a new one would open nothing, and what the lost one opens may come back with a
+/// keychain that was locked.
+Future<SecretKey> loadOrCreatePluginKvSecretKey({FlutterSecureStorage? keychain, bool mayCreate = true}) async {
   final store = keychain ?? appKeychain;
   final existing = await store.read(key: kPluginKvKeychainEntry);
   if (existing != null && existing.isNotEmpty) {
@@ -106,6 +102,7 @@ Future<SecretKey> loadOrCreatePluginKvSecretKey({FlutterSecureStorage? keychain}
       return SecretKey(bytes);
     }
   }
+  if (!mayCreate) throw StateError('The key of the plugin files is not in the keychain.');
   final rng = Random.secure();
   final fresh = List<int>.generate(32, (_) => rng.nextInt(256));
   await store.write(key: kPluginKvKeychainEntry, value: base64Encode(fresh));
@@ -141,12 +138,36 @@ String redactPluginTerminalOutput(String raw) {
 
 /// Overrideable durable, profile-scoped directory storing persisted plugin blocklist watermarks
 /// and encrypted plugin KV state (excluded from vault sync).
-final pluginStorageDirProvider = Provider<Directory>((ref) => resolveDurablePluginStorageDir());
+///
+/// It follows the open profile: another account's plugins are another folder.
+final pluginStorageDirProvider = Provider<Directory>((ref) {
+  ref.watch(databaseSessionProvider);
+  return resolveDurablePluginStorageDir();
+});
+
+/// Done once the folder for plugins is known ([preparePluginStorage]).
+final pluginStorageReadyProvider = FutureProvider<void>((ref) {
+  ref.watch(databaseSessionProvider);
+  return preparePluginStorage();
+});
+
+/// The files the key in the keychain made.
+const _kKeyedFiles = ['installed_plugins.json', 'plugin_kv.enc.json'];
 
 /// Overrideable async loader for the per-profile random 256-bit AES-GCM key protecting
 /// [PluginKvStore] at rest via OS-backed [appKeychain] (zero hardcoded key material).
 final pluginKvKeyLoaderProvider = Provider<Future<SecretKey> Function()>((ref) {
-  return () => loadOrCreatePluginKvSecretKey();
+  final dir = ref.watch(pluginStorageDirProvider);
+  return () => loadOrCreatePluginKvSecretKey(
+        mayCreate: !_kKeyedFiles.any((f) => File(p.join(dir.path, f)).existsSync()),
+      );
+});
+
+/// Puts a new key in the keychain where the plugins' key is gone for good.
+final pluginConsentKeyResetProvider = Provider<Future<void> Function()>((ref) {
+  return () async {
+    await loadOrCreatePluginKvSecretKey();
+  };
 });
 
 /// Overrideable pinned offline Ed25519 root public key for package & blocklist verification.
@@ -171,7 +192,11 @@ class PluginUiApprovalBridge implements PluginActionApprover {
 
   bool get hasOsAuthHandler => _osAuthStepUpHandler != null;
 
-  void attach({
+  Object? _attached;
+
+  /// Gives what [detach] takes: a page that goes away after another took its
+  /// place must not take that one's questions with it.
+  Object attach({
     required Future<bool> Function({
       required String pluginId,
       required String pluginName,
@@ -186,9 +211,12 @@ class PluginUiApprovalBridge implements PluginActionApprover {
     _confirmActionHandler = confirmAction;
     _personalStepUpHandler = personalStepUp;
     _osAuthStepUpHandler = osAuthStepUp;
+    return _attached = Object();
   }
 
-  void detach() {
+  void detach(Object attached) {
+    if (!identical(attached, _attached)) return;
+    _attached = null;
     _confirmActionHandler = null;
     _personalStepUpHandler = null;
     _osAuthStepUpHandler = null;
@@ -241,17 +269,20 @@ class ZestAppPluginBackend implements PluginHostBackend {
     AppDatabase? Function()? readDatabase,
     Future<Map<String, Object?>> Function(String hostId, String command)? runSshCommand,
     String? Function(String sessionId)? readSessionHostId,
+    List<({String id, String title})> Function()? readSessions,
     String Function(String sessionId, int lines)? readSessionTerminal,
     GuardedPluginHttpClient? httpClient,
   })  : _readDatabase = readDatabase,
         _runSshCommand = runSshCommand,
         _readSessionHostId = readSessionHostId,
+        _readSessions = readSessions,
         _readSessionTerminal = readSessionTerminal,
         _http = httpClient ?? GuardedPluginHttpClient();
 
   final AppDatabase? Function()? _readDatabase;
   final Future<Map<String, Object?>> Function(String hostId, String command)? _runSshCommand;
   final String? Function(String sessionId)? _readSessionHostId;
+  final List<({String id, String title})> Function()? _readSessions;
   final String Function(String sessionId, int lines)? _readSessionTerminal;
   final GuardedPluginHttpClient _http;
 
@@ -261,6 +292,7 @@ class ZestAppPluginBackend implements PluginHostBackend {
     final db = _readDatabase?.call();
     if (db == null) return const [];
     final all = await db.connectionsDao.getAll();
+    final groups = {for (final g in await db.connectionGroupsDao.getAll()) g.id: g.name};
     final q = query?.trim().toLowerCase();
     final out = <Map<String, Object?>>[];
     for (final c in all) {
@@ -276,7 +308,7 @@ class ZestAppPluginBackend implements PluginHostBackend {
         'port': c.port,
         'protocol': c.protocol,
         'user': c.username ?? '',
-        'group': c.groupId,
+        'group': groups[c.groupId],
       });
     }
     return out;
@@ -293,6 +325,14 @@ class ZestAppPluginBackend implements PluginHostBackend {
 
   @override
   Future<String?> hostIdForSession(String sessionId) async => _readSessionHostId?.call(sessionId);
+
+  @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => [
+        for (final s in _readSessions?.call() ?? const <({String id, String title})>[])
+          // The host is asked for as terminal.read does: by the app's own record of the session.
+          if (_readSessionHostId?.call(s.id) case final String hostId when allowedHostIds.contains(hostId))
+            {'id': s.id, 'hostId': hostId, 'title': s.title},
+      ];
 
   @override
   Future<String> readTerminal(String sessionId, {required int lines}) async =>
@@ -423,13 +463,37 @@ Future<Map<String, Object?>> collectPluginSshSession(
       maxBytes: maxBytes,
     );
 
+/// Why no command was run on a host, in words a plugin can show.
+String pluginConnectProblem(MonitorExecOutcome outcome, {String? detail}) => switch (outcome) {
+      MonitorExecOutcome.needsCredentials =>
+        'It needs a password or a key that is not saved. Save it in the host, or connect to it once.',
+      MonitorExecOutcome.needsHostKeyReview => 'Its host key is new or has changed. Connect to it once to look at it.',
+      MonitorExecOutcome.signInRefused => 'It refused the saved sign-in.',
+      MonitorExecOutcome.notEligible when detail != null && detail.startsWith('protocol=') => 'It is not an SSH host.',
+      MonitorExecOutcome.notEligible => 'It may not be connected to from here${detail == null ? '' : ' ($detail)'}.',
+      _ => 'It could not be reached.',
+    };
+
 /// Shared local-first [PluginRuntimeManager] provider for the ZestSSH 6.0 Plugin Platform.
 /// Wires durable profile-scoped blocklist watermarks, OS-keychain-backed AES-256-GCM KV storage,
 /// live database host access, and pinned-IP guarded HTTPS transport.
 final pluginRuntimeProvider = Provider<PluginRuntimeManager>((ref) {
   final dir = ref.watch(pluginStorageDirProvider);
   final rootKey = ref.watch(pluginRootPublicKeyProvider);
-  final masterKeyLoader = ref.watch(pluginKvKeyLoaderProvider);
+  // Read once for this runtime: after a switch of account the keychain gives
+  // another profile's key, and nothing of this one's may be signed with it.
+  final loadMasterKey = ref.watch(pluginKvKeyLoaderProvider);
+  Future<SecretKey>? masterKey;
+  Future<SecretKey> masterKeyLoader() async {
+    final loading = masterKey ??= loadMasterKey();
+    try {
+      return await loading;
+    } catch (_) {
+      if (identical(masterKey, loading)) masterKey = null;
+      rethrow;
+    }
+  }
+
   final bridge = ref.watch(pluginUiApprovalBridgeProvider);
   final blocklistFile = File(p.join(dir.path, 'blocklist_state.json'));
   final kvFile = File(p.join(dir.path, 'plugin_kv.enc.json'));
@@ -445,7 +509,7 @@ final pluginRuntimeProvider = Provider<PluginRuntimeManager>((ref) {
     }
   }
 
-  return PluginRuntimeManager(
+  final runtime = PluginRuntimeManager(
     // Every plugin is free; using them is part of Squeezed.
     mayUsePlugins: () => ref.read(isProProvider),
     verifier: PluginPackageVerifier(pinnedRootPublicKey: rootKey),
@@ -479,12 +543,20 @@ final pluginRuntimeProvider = Provider<PluginRuntimeManager>((ref) {
           return null;
         }
       },
+      readSessions: () => [
+        for (final s in ref.read(activeSessionsProvider).entries)
+          if (s.value.session?.terminal != null) (id: s.key, title: s.value.connectionLabel),
+      ],
       readSessionTerminal: (sessionId, lines) {
         try {
           final term = ref.read(activeSessionsProvider)[sessionId]?.session?.terminal;
           if (term == null) return '';
           final buf = term.buffer;
-          final total = buf.lines.length;
+          // The rows under the last line printed are empty: not part of what is on it.
+          var total = buf.lines.length;
+          while (total > 0 && buf.lines[total - 1].getText().trim().isEmpty) {
+            total--;
+          }
           final start = (total - lines).clamp(0, total);
           final out = <String>[];
           for (var i = start; i < total; i++) {
@@ -498,15 +570,15 @@ final pluginRuntimeProvider = Provider<PluginRuntimeManager>((ref) {
       runSshCommand: (hostId, command) async {
         final db = readDb();
         if (db == null) {
-          throw StateError('No open profile database available.');
+          throw const ScriptCallError('failed', 'ZestSSH is locked.');
         }
         final conn = await db.connectionsDao.getById(hostId);
         if (conn == null) {
-          throw StateError('Host "$hostId" not found.');
+          throw const ScriptCallError('unknown_host', 'The host is no longer saved.');
         }
         final opened = await ref.read(activeSessionsProvider.notifier).openExecClient(conn);
         if (opened.outcome != MonitorExecOutcome.ok || opened.service == null) {
-          throw StateError('Could not open SSH exec session for "${conn.label}" (${opened.outcome.name}).');
+          throw ScriptCallError('connect_failed', pluginConnectProblem(opened.outcome, detail: opened.detail));
         }
         final svc = opened.service!;
         try {
@@ -524,6 +596,8 @@ final pluginRuntimeProvider = Provider<PluginRuntimeManager>((ref) {
       },
     ),
   );
+  ref.onDispose(runtime.close);
+  return runtime;
 });
 
 /// Configured Marketplace Worker base URL (`--dart-define=ZEST_MARKETPLACE_URL=https://...`).

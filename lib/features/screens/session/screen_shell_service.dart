@@ -24,6 +24,7 @@ import 'package:zestssh/features/screens/session/screen_errors.dart';
 import 'package:zestssh/features/screens/session/screen_key_counts.dart';
 import 'package:zestssh/features/screens/session/screen_gateway_route.dart';
 import 'package:zestssh/features/screens/session/screen_target.dart';
+import 'package:zestssh/features/screens/session/screen_trust.dart' show ScreenRouteTrust;
 import 'package:zestssh/features/screens/xprogram/x_program_run.dart';
 import 'package:zestssh/services/ssh_service.dart';
 
@@ -101,7 +102,7 @@ Future<ScreenChannel> openScreenChannelVia(SshService carrier, ScreenTarget targ
 Future<ScreenChannel> openDirectScreenSocket(String host, int port, Duration timeout) async {
   final socket = await Socket.connect(host, port, timeout: timeout);
   socket.setOption(SocketOption.tcpNoDelay, true);
-  return ScreenChannel(socket, socket);
+  return ScreenChannel(socket, socket, abort: socket.destroy);
 }
 
 /// An X program's screen takes no certificate: its VNC server is the private
@@ -547,6 +548,8 @@ class ScreenShellService implements ShellService, ShellEndReason, ShellExit {
             gatewayTrust: gatewayTrust,
             native: native,
             handshakeTimeout: handshakeTimeout,
+            // (A console's certificate is the Proxmox API's: the VNC inside it has none.)
+            pinNeedsTls: target is! ProxmoxConsoleTarget,
             // Closed by a Disconnect that comes while it is still connecting.
             onSession: (s) {
               _opening = s;
@@ -590,7 +593,18 @@ class ScreenShellService implements ShellService, ShellEndReason, ShellExit {
             asked++;
             continue;
           }
-          throw _withPlace(ScreenFailure.ofClosed(e.closed, rdp: rdp));
+          final failure = ScreenFailure.ofClosed(e.closed, rdp: rdp);
+          // None with TLS, where this screen's certificate was accepted before.
+          if (failure.kind == ScreenFailureKind.noSecurity &&
+              e.closed.message.contains('the server offers') &&
+              target is! ProxmoxConsoleTarget &&
+              await trust.pinned() != null) {
+            final route = trust;
+            final team = route is ScreenRouteTrust && await route.pinnedByTeam();
+            throw _withPlace(ScreenFailure(ScreenFailureKind.noSecurity, failure.detail,
+                hint: team ? 'tls_before_team' : 'tls_before'));
+          }
+          throw _withPlace(failure);
         }
       }
       final session = _session!;

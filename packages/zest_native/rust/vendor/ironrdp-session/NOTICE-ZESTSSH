@@ -59,6 +59,11 @@ for the one change taken from upstream as it is):
     pipeline (MAX_RFX_CLIPPING_WORK); this older path, for RemoteFX in surface commands, had
     none, and a frame may name 65,535 rectangles and 65,535 tiles. Found by reading; the tests
     at the end of src/rfx.rs hold it (run with `cargo test` in this folder).
+  - src/rfx.rs, tiles_fit and process_frame, and src/fast_path.rs, process (21 December 2026): the
+    RemoteFX frames of one fast-path PDU may name MAX_TILE_COVER (4) times the picture's tiles in
+    all (1,024 at least), each tile named counted; the frame that passes it is an error. Each
+    is decoded, the same tile again too, and one fragmented update could name some 380,000 in one
+    call, which an application cannot stop. Found by reading; a test in src/rfx.rs holds it.
   - The package's Cargo.toml.orig, Cargo.lock and .cargo_vcs_info.json are left out: they are
     not used by a build from a path.
   - One long dash in a comment (src/active_stage.rs) is a plain hyphen: this repository keeps

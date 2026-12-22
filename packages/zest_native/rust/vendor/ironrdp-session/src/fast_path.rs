@@ -214,6 +214,7 @@ impl Processor {
 
         // ZestSSH: the count is for all the bitmap updates of this PDU together.
         self.bitmap_pixels = 0;
+        self.rfx_handler.begin_pdu();
 
         let header = decode_cursor::<FastPathHeader>(&mut input).map_err(SessionError::decode)?;
         trace!(fast_path_header = ?header, "Received Fast-Path packet");

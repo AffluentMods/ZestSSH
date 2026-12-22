@@ -42,18 +42,32 @@ external int zestCrashReportsInstallC(Pointer<Utf8> folder, Pointer<Utf8> app, P
 @Native<Pointer<Utf8> Function()>(symbol: 'zest_serial_list_ports')
 external Pointer<Utf8> zestSerialListPortsC();
 
-/// `zest_serial_open`: opens a local serial port from JSON config; freed with [zestStringFreeC].
-@Native<Pointer<Utf8> Function(Pointer<Utf8>)>(symbol: 'zest_serial_open')
-external Pointer<Utf8> zestSerialOpenC(Pointer<Utf8> configJson);
+/// The callback Rust calls from a serial port's thread: (port, kind, a, data, len).
+typedef SerialCallbackC = Void Function(Uint64, Uint32, Int64, Pointer<Uint8>, Size);
 
-/// `zest_serial_read`: reads up to [cap] bytes from [handle] into [buf].
-@Native<Int32 Function(Uint64, Pointer<Uint8>, IntPtr)>(symbol: 'zest_serial_read')
-external int zestSerialReadC(int handle, Pointer<Uint8> buf, int cap);
+/// `zest_serial_start`: opens a local serial port (JSON settings) on a thread of its own; returns
+/// its handle at once, or 0. Everything later comes through the callback.
+@Native<Uint64 Function(Pointer<Utf8>, Pointer<NativeFunction<SerialCallbackC>>)>(symbol: 'zest_serial_start')
+external int zestSerialStartC(Pointer<Utf8> configJson, Pointer<NativeFunction<SerialCallbackC>> callback);
 
-/// `zest_serial_write`: writes [len] bytes from [data] to [handle].
-@Native<Int32 Function(Uint64, Pointer<Uint8>, IntPtr)>(symbol: 'zest_serial_write')
+/// `zest_serial_write`: queues bytes for a port and returns at once; 0 where it takes none.
+@Native<Int32 Function(Uint64, Pointer<Uint8>, Size)>(symbol: 'zest_serial_write', isLeaf: true)
 external int zestSerialWriteC(int handle, Pointer<Uint8> data, int len);
 
-/// `zest_serial_close`: closes a local serial [handle].
-@Native<Void Function(Uint64)>(symbol: 'zest_serial_close')
+/// `zest_serial_close`: closes a port; returns at once, CLOSED comes last.
+@Native<Void Function(Uint64)>(symbol: 'zest_serial_close', isLeaf: true)
 external void zestSerialCloseC(int handle);
+
+/// `zest_serial_free_bytes`: frees what the callback handed over.
+@Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'zest_serial_free_bytes', isLeaf: true)
+external void zestSerialFreeBytesC(Pointer<Uint8> data, int len);
+
+/// `zest_serial_release`: nothing calls the port's callback from now on; returns once no call to it
+/// is under way (rust/src/callback.rs), so the callable may then be closed.
+@Native<Void Function(Uint64)>(symbol: 'zest_serial_release')
+external void zestSerialReleaseC(int handle);
+
+/// `zest_serial_forget`, a NativeFinalizer's: the isolate that made the port's callback is gone
+/// ([token] is its handle). Nothing calls the callback again, and the port is closed.
+@Native<Void Function(Pointer<Void>)>(symbol: 'zest_serial_forget')
+external void zestSerialForgetC(Pointer<Void> token);

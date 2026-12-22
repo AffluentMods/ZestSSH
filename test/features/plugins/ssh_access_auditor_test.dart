@@ -145,6 +145,9 @@ class _AuditorPluginBackend implements PluginHostBackend {
   }
 
   @override
+  Future<List<Map<String, Object?>>> listSessions(Set<String> allowedHostIds) async => const [];
+
+  @override
   Future<String?> hostIdForSession(String sessionId) async => null;
 
   @override
@@ -356,7 +359,7 @@ PasswordAuthentication no
       },
       pluginId: kSshAccessAuditorPluginId,
       publisherId: 'affluentlabs',
-      version: '1.0.0',
+      version: (jsonDecode(manifestJson) as Map)['version'] as String,
       reviewTier: PluginTrustTier.official,
       rootKeyPair: rootKey,
       publisherKeyPair: pubKey,

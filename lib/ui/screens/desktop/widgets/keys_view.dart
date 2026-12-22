@@ -8,6 +8,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/features/cloud_import/import_detect.dart' show ImportKind;
 import 'package:zestssh/features/cloud_import/ui/import_file.dart' show ImportFile, readImportFile, readKeyFileToImport;
 import 'package:zestssh/features/orchards/spaces.dart';
+import 'package:zestssh/features/keys/delete_key.dart';
 import 'package:zestssh/features/keys/key_action_dialogs.dart';
 import 'package:zestssh/features/keys/key_agent.dart' show canAddToSystemAgent, systemAgentProvider;
 import 'package:zestssh/features/keys/key_passphrase.dart';
@@ -24,10 +25,8 @@ import 'package:zestssh/features/orchards/move/item_transfer.dart' show SavePlac
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show defaultSavePlace, savePlaces, showMoveCopyDialog, transferOffer;
 import 'package:zestssh/features/orchards/move/move_copy_menu.dart';
 import 'package:zestssh/features/orchards/move/save_in_field.dart';
-import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart' show ActivityKind;
 import 'package:zestssh/features/orchards/rules/reveal_gate.dart';
-import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
 import 'package:zestssh/features/run/install_key_view.dart';
 import 'package:zestssh/features/selection/item_selection.dart' show shownItemIdsProvider;
 import 'package:zestssh/database/database.dart';
@@ -572,20 +571,7 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     if (!mayChangeItem(ref, 'key', identity.id, delete: true, watch: false)) return;
     // A certificate authority's key: its vault signs nothing without
     // it, so it is said first.
-    final authority = authorityOfKey(ref, identity);
-    if (authority != null) {
-      final l10n = AppLocalizations.of(context)!;
-      final crate = ref.read(activeOrchardProvider).valueOrNull?.crates.where((c) => c.id == authority.crateId).firstOrNull;
-      final sure = await ZestConfirmDialog.show(
-        context,
-        tone: ZestDialogTone.destructive,
-        title: l10n.certAuthorityKeyDeleteTitle,
-        body: l10n.certAuthorityKeyDeleteBody(crate == null ? l10n.crateUnnamed : crateDisplayName(crate, l10n)),
-        confirmLabel: l10n.certAuthorityKeyDeleteConfirm,
-      );
-      if (sure != true || !mounted) return;
-    }
-    if (!mounted) return;
+    if (!await confirmAuthorityKeyDelete(context, ref, identity) || !mounted) return;
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await ZestConfirmDialog.show(
       context,
@@ -601,16 +587,7 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
       confirmLabel: l10n.zestKeysDeleteConfirm,
     );
     if (confirmed != true || !mounted) return;
-    try {
-      await ref.read(identityCrudProvider).delete(id!);
-    } catch (e) {
-      if (mounted) {
-        final refused = isOrchardWriteRefused(e);
-        showTopSnackBar(context, refused ? l10n.orchardWriteNotAllowed : l10n.zestKeysNotDeleted,
-            isError: true, details: refused ? null : '$e');
-      }
-      return;
-    }
+    if (!await deleteOneKey(context, ref, identity.id) || !mounted) return;
     // Nothing open, so the deleted identity's now-stale draft can't later
     // prompt a spurious "save?".
     _dropDraft();

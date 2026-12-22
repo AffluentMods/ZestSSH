@@ -1,30 +1,25 @@
-// Example 02: Private KV-backed scratchpad (local only, never synced).
-async function render(saved) {
-  await zest.panels.render("main", {
-    type: "section",
-    title: "Operator Scratchpad",
+// Example 02: a note kept on this device. Shows a form, and storage between runs.
+async function show() {
+  const note = (await zest.storage.get('note')) || '';
+  await zest.panels.render('main', {
+    type: 'section',
+    title: 'Quick notes',
     children: [
       {
-        type: "form",
-        id: "scratchpad",
-        submitLabel: "Save Note",
-        fields: [
-          { name: "notes", label: "Local Notes", type: "text", value: saved || "" }
-        ]
+        type: 'form',
+        id: 'note',
+        submitLabel: 'Save note',
+        fields: [{ name: 'text', label: 'Note', defaultValue: note }],
       },
-      { type: "code", title: "Current Saved Note", text: saved || "(empty)" }
-    ]
+      { type: 'code', title: 'Saved', text: note || 'Nothing saved yet' },
+    ],
   });
 }
 
-zest.events.on("action", async function (payload) {
-  if (payload && payload.formId === "scratchpad") {
-    await zest.storage.set("notes", String((payload.values && payload.values.notes) || ""));
-  }
-  const latest = (await zest.storage.get("notes")) || "";
-  await render(latest);
+// A form sends "form:" and its id, with what was typed under each field's name.
+zest.events.on('panel.action', async (action) => {
+  if (action.actionId === 'form:note') await zest.storage.set('note', action.payload.text);
+  await show();
 });
 
-const initial = (await zest.storage.get("notes")) || "";
-await render(initial);
-"ok";
+if (zest.run.event === null) await show();

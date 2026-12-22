@@ -381,8 +381,12 @@ Future<KeyFileRead?> readKeyFileToImport(BuildContext context, String path) asyn
   final l10n = AppLocalizations.of(context)!;
   try {
     // No key is anywhere near this long: what is, is not read into memory.
-    if (await File(path).length() > kMaxKeyFileBytes) throw const FormatException('Longer than any private key');
-    final content = utf8.decode(await File(path).readAsBytes(), allowMalformed: true);
+    final bytes = <int>[];
+    await for (final chunk in File(path).openRead(0, kMaxKeyFileBytes + 1)) {
+      bytes.addAll(chunk);
+    }
+    if (bytes.length > kMaxKeyFileBytes) throw const FormatException('Longer than any private key');
+    final content = utf8.decode(bytes, allowMalformed: true);
     final service = KeyImportService();
     // A form it cannot read is said at once, before any question of a passphrase.
     if (!service.readsForm(content)) throw const FormatException('Not a form of private key this reads');

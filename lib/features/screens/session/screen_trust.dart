@@ -187,6 +187,10 @@ class ScreenRouteTrust implements engine.ScreenTrust {
   @override
   Future<String?> pinned() => trust.pinnedFor(host, port);
 
+  /// Whether [pinned] is the team's pin, not one kept on this device.
+  Future<bool> pinnedByTeam() async =>
+      (await trust.team?.certificatePin(host, port, viaScope: trust.viaScope))?.certificateSha256 != null;
+
   @override
   Future<bool> ask(engine.ScreenCertificate presented, {String? previous}) => trust.ask(of(presented), host: host, port: port);
 

@@ -20,6 +20,10 @@ enum ScriptStarter {
   /// A workflow's Script step (5.0, step 4): held to the plan its person said yes to; with
   /// nobody there (a schedule, a link, another app), anything off it is refused.
   workflow,
+
+  /// An alert (a trigger's action): the plan and the questions of a person's run, and no message
+  /// boxes or prompts of the script, which nobody sat down for.
+  alert,
 }
 
 /// How a question to the person was answered.

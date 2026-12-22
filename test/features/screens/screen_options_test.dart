@@ -170,14 +170,14 @@ void main() {
       expect(ConnectionProtocol.kindClassOf('vnc'), ConnectionProtocol.kindClassScreen);
       expect(ConnectionProtocol.kindClassOf('ftps'), ConnectionProtocol.kindClassFtps);
       expect(ConnectionProtocol.kindClassOf('ftpsImplicit'), ConnectionProtocol.kindClassFtps);
-      for (final p in ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo', 'spice', '', null]) {
+      for (final p in ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo', 'local_serial', 'spice', '', null]) {
         expect(ConnectionProtocol.kindClassOf(p), ConnectionProtocol.kindClassShell, reason: '$p');
       }
       expect(ConnectionProtocol.storedNamesOfClass(ConnectionProtocol.kindClassScreen), ['vnc']);
       expect(ConnectionProtocol.storedNamesOfClass(ConnectionProtocol.kindClassFtps), ['ftps', 'ftpsImplicit']);
       expect(
         ConnectionProtocol.storedNamesOfClass(ConnectionProtocol.kindClassShell),
-        ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo'],
+        ['ssh', 'sftp', 'mosh', 'et', 'telnet', 'serial', 'localShell', 'demo', 'local_serial'],
       );
     });
 

@@ -433,6 +433,7 @@ class _HostCaFormState extends State<HostCaForm> {
             hintText: l10n.hostCasKeyHint,
             autofocus: false,
             literal: true,
+            readOnly: editing != null,
             minLines: editing == null ? 3 : 2,
             maxLines: editing == null ? 5 : 2,
             errorText: _keyError,

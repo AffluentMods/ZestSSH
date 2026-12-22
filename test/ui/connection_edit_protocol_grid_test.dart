@@ -16,7 +16,7 @@ import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import '../visual/shots_util.dart';
 
 /// A computer's host editor at its narrowest (460 wide, docked beside the
-/// Hosts page): the ten protocols stand in two rows of five, every name
+/// Hosts page): the eleven protocols stand in three rows, every name
 /// whole (in one row each was 31 wide: "SF...", "FT...", "Te..."), and the
 /// one chosen is in the brand's soft fill and border, so the solid orange
 /// stays the Save button's alone.
@@ -78,17 +78,17 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
   }
 
-  const names = ['ssh', 'sftp', 'ftps', 'vnc', 'rdp', 'mosh', 'et', 'telnet', 'serial', 'localShell'];
+  const names = ['ssh', 'sftp', 'ftps', 'vnc', 'rdp', 'mosh', 'et', 'telnet', 'serial', 'local_serial', 'localShell'];
   Finder tile(String name) => find.byKey(ValueKey('host-form-protocol-$name'));
 
-  testWidgets('460 wide: two rows of five, each name whole', (tester) async {
+  testWidgets('460 wide: three rows, each name whole', (tester) async {
     await open(tester, 460);
     for (final n in names) {
       expect(tile(n), findsOneWidget, reason: n);
     }
     final rects = [for (final n in names) tester.getRect(tile(n))];
-    expect(rects.map((r) => r.top).toSet(), hasLength(2), reason: 'two rows');
-    expect(rects.take(5).map((r) => r.top).toSet(), hasLength(1), reason: 'five in the first');
+    expect(rects.map((r) => r.top).toSet(), hasLength(3), reason: 'three rows');
+    expect(rects.take(4).map((r) => r.top).toSet(), hasLength(1), reason: 'four in the first');
     for (final r in rects) {
       expect(r.height, 32);
       expect(r.width, greaterThan(60), reason: 'room for a name (it was 31)');

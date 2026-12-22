@@ -21,7 +21,6 @@ abstract final class ScriptFileHandleOps {
   static const int _fileShareWrite = 0x00000002;
   static const int _fileShareDelete = 0x00000004;
   static const int _openExisting = 3;
-  static const int _openAlways = 4;
   static const int _fileFlagOpenReparsePoint = 0x00200000;
   static const int _fileFlagBackupSemantics = 0x02000000;
   static const int _fileAttributeNormal = 0x00000080;
@@ -320,33 +319,60 @@ abstract final class ScriptFileHandleOps {
     }
   }
 
-  /// Appends [bytes] directly through an opened, verified Win32 handle (never truncating and
-  /// refusing symlinks/reparse points and hard links before writing a single byte).
+  /// Appends [bytes] to [leafName] in [parentDirPath] through an opened, verified Win32 handle (never
+  /// truncating and refusing symlinks/reparse points and hard links before writing a single byte).
+  ///
+  /// The parent directory handle is opened and authorized FIRST, and the file is opened or created
+  /// strictly relative to it: a file that does not exist yet is never created anywhere the grant
+  /// does not reach (opening the full path with OPEN_ALWAYS created it before anything was checked,
+  /// outside the grant where a folder on the way was swapped for a junction meanwhile).
   static void appendBytesWindows(
-    String path,
+    String parentDirPath,
+    String leafName,
     Uint8List bytes, {
+    required bool Function(String finalPath) authorizeParentDirPath,
     required bool Function(String finalPath) authorizePath,
   }) {
-    final wPath = path.toNativeUtf16();
-    final handle = _createFileW(
-      wPath,
-      _fileAppendData | _fileReadAttributes,
-      0,
+    final wParent = parentDirPath.toNativeUtf16();
+    final parentHandle = _createFileW(
+      wParent,
+      _fileListDirectory | _fileAddFile | _fileReadAttributes | _synchronize,
+      _fileShareRead | _fileShareWrite | _fileShareDelete,
       nullptr,
-      _openAlways,
-      _fileAttributeNormal | _fileFlagOpenReparsePoint,
+      _openExisting,
+      _fileFlagBackupSemantics | _fileFlagOpenReparsePoint,
       0,
     );
-    malloc.free(wPath);
-    if (handle == _invalidHandle || handle == 0) {
+    malloc.free(wParent);
+    if (parentHandle == _invalidHandle || parentHandle == 0) {
       final err = _getLastError();
-      throw ScriptCallError('permission_denied', 'Unable to open file for append (Win32 error $err).');
+      throw ScriptCallError('permission_denied', 'Unable to open granted parent folder (Win32 error $err).');
     }
     try {
-      _verifyOpenHandle(handle, authorizePath);
-      _writeAllToHandle(handle, bytes);
+      _verifyOpenDirectoryHandle(parentHandle, authorizeParentDirPath);
+      final res = _ntOpenRelativeWindows(
+        rootDirHandle: parentHandle,
+        leafName: leafName,
+        desiredAccess: _fileAppendData | _fileReadAttributes | _synchronize,
+        fileAttributes: _fileAttributeNormal,
+        shareAccess: 0,
+        createDisposition: _ntFileOpenIf,
+        createOptions: _ntFileNonDirectoryFile | _ntFileOpenReparsePoint | _ntFileSynchronousIoNonalert,
+      );
+      if (res.status != 0 || res.handle == _invalidHandle || res.handle == 0) {
+        throw ScriptCallError(
+          'permission_denied',
+          'Unable to open file for append (NTSTATUS 0x${(res.status & 0xFFFFFFFF).toRadixString(16)}).',
+        );
+      }
+      try {
+        _verifyOpenHandle(res.handle, authorizePath);
+        _writeAllToHandle(res.handle, bytes);
+      } finally {
+        _closeHandle(res.handle);
+      }
     } finally {
-      _closeHandle(handle);
+      _closeHandle(parentHandle);
     }
   }
 

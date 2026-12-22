@@ -1,0 +1,20 @@
+{
+  "id": "com.affluentlabs.certificate-expiry",
+  "name": "Certificate Expiry",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "main.js",
+  "description": "When the TLS certificates your servers answer with run out, soonest first. Checks the usual ports on each server itself. Changes nothing.",
+  "author": "Affluent Labs",
+  "permissions": [
+    {
+      "name": "hosts.read",
+      "reason": "Know the names of the servers you chose for it."
+    },
+    {
+      "name": "commands.run",
+      "reason": "Read the certificates each server answers with on its own ports, with one command on each server."
+    }
+  ],
+  "domains": []
+}

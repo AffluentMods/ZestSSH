@@ -3386,11 +3386,10 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
 
     final destPath = dst.join(destDir, destName);
     final id = _uuid.v4();
-    // Record exactly which panes this transfer runs between, so Retry can
-    // re-run it against the same source/destination instead of guessing from
-    // direction (which is ambiguous for local→local and remote→remote).
-    final srcSide = identical(src, _leftFileSource) ? 0 : 1;
-    final dstSide = identical(dst, _leftFileSource) ? 0 : 1;
+    // Record which pane each end belongs to (null when an end is `_thisDevice()`
+    // outside either pane, as in dock Upload/Download or phone Upload/Save).
+    final srcSide = paneSideOf(src, left: _leftFileSource, right: _rightFileSource);
+    final dstSide = paneSideOf(dst, left: _leftFileSource, right: _rightFileSource);
     final item = TransferItem(
       id: id,
       localPath: srcEntry.path,
@@ -3506,22 +3505,17 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       // Between hosts of which one at least is FTPS (3.4): FTP has no copy on
       // the server, so through a file on this device, as two SFTP hosts are.
       await _bridgedThroughHere(src, dst, srcPath, destPath, progress, cancelToken);
-    } else if (src.sharesBackendWith(dst)) {
-      // Same-host remote → remote: pipe through the one channel.
-      await _remoteToRemoteSameHost(
-        src,
-        srcPath,
-        destPath,
-        progress,
-      );
     } else {
-      // Remote↔Remote, different hosts - bridge through a local temp file.
-      await _remoteToRemoteBridged(
-        src,
-        dst,
-        srcPath,
-        destPath,
-        progress,
+      // Remote -> remote (same host or different hosts): bridge through a
+      // local temp file on the dedicated transfer channels, forwarding
+      // cancelToken to both download and upload phases.
+      await bridgeRemoteSftpTransfer(
+        src: src,
+        dst: dst,
+        srcPath: srcPath,
+        destPath: destPath,
+        progress: progress,
+        cancelToken: cancelToken,
       );
     }
 
@@ -3640,50 +3634,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     }
   }
 
-  /// Same-host remote→remote copy. Reads the source remote file in
-  /// chunks and writes to the destination in the same SFTP channel.
-  /// Avoids the local-disk round trip.
-  Future<void> _remoteToRemoteSameHost(
-    RemotePaneFileSource src,
-    String srcPath,
-    String destPath,
-    PaneTransferProgress progress,
-  ) async {
-    // SftpService doesn't currently expose a streaming server-side
-    // copy. Rather than carve a new method now (and risk subtle bugs
-    // in a hot path), bridge via a local temp file. The data still
-    // moves locally, but only once - and the user-visible result is
-    // identical. Future optimisation: open both SftpFile handles on
-    // the same SftpClient and pipe between them.
-    final tmp = await Directory.systemTemp.createTemp('zest_sftp_xfer_');
-    final tmpPath = p.join(tmp.path, 'xfer.bin');
-    try {
-      await src.service.downloadFileToPath(
-        srcPath,
-        tmpPath,
-        onProgress: (sent, total) => progress(sent ~/ 2, total),
-        useTransferChannel: true,
-      );
-      await src.service.uploadFileFromPath(
-        tmpPath,
-        destPath,
-        onProgress: (sent, total) =>
-            progress((total ~/ 2) + (sent ~/ 2), total),
-        useTransferChannel: true,
-      );
-    } finally {
-      try {
-        await tmp.delete(recursive: true);
-      } catch (_) {/* best effort */}
-    }
-  }
-
-  /// Different-host remote→remote: download to a temp file on the
-  /// local machine, then upload to the destination host. The progress
-  /// readout shows total wall-clock progress (download = first half,
-  /// upload = second half) so the user sees something moving the
-  /// whole time.
-  /// [_remoteToRemoteBridged] for any two sources (an FTPS host on either
+  /// [_bridgedThroughHere] for any two sources (an FTPS host on either
   /// side): down to a file on this device, then up, each half of the progress.
   Future<void> _bridgedThroughHere(
     PaneFileSource src,
@@ -3702,38 +3653,6 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
           onProgress: (sent, total) => progress((total ~/ 2) + (sent ~/ 2), total),
           cancelToken: cancelToken,
           bulk: true);
-    } finally {
-      try {
-        await tmp.delete(recursive: true);
-      } catch (_) {/* best effort */}
-    }
-  }
-
-  Future<void> _remoteToRemoteBridged(
-    RemotePaneFileSource src,
-    RemotePaneFileSource dst,
-    String srcPath,
-    String destPath,
-    PaneTransferProgress progress,
-  ) async {
-    final tmp = await Directory.systemTemp.createTemp('zest_sftp_bridge_');
-    final tmpPath = p.join(tmp.path, 'bridge.bin');
-    try {
-      // Download phase - first half of overall progress.
-      await src.service.downloadFileToPath(
-        srcPath,
-        tmpPath,
-        onProgress: (sent, total) => progress(sent ~/ 2, total),
-        useTransferChannel: true,
-      );
-      // Upload phase - second half.
-      await dst.service.uploadFileFromPath(
-        tmpPath,
-        destPath,
-        onProgress: (sent, total) =>
-            progress((total ~/ 2) + (sent ~/ 2), total),
-        useTransferChannel: true,
-      );
     } finally {
       try {
         await tmp.delete(recursive: true);
@@ -4017,41 +3936,20 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     final item = _transfersNotifier.findById(id);
     // (A ZMODEM transfer is run again on the host, not here.)
     if (item == null || !item.retryable) return;
-    // Resolve the ORIGINAL source/destination panes by the sides recorded at
-    // enqueue time. Guessing from direction (the old behaviour) sent
-    // local→local and remote→remote retries to the wrong pane - in the worst
-    // case uploading a file to the wrong server.
-    PaneFileSource? src;
-    PaneFileSource? dst;
-    if (item.srcSide != null && item.dstSide != null) {
-      src = item.srcSide == 0 ? _leftFileSource : _rightFileSource;
-      dst = item.dstSide == 0 ? _leftFileSource : _rightFileSource;
-      // A pane may have been reconnected to a different host since the
-      // transfer ran - the side is still there but points somewhere else.
-      // Refuse rather than silently transfer against the wrong endpoint.
-      if (src.sourceId != item.srcSourceId ||
-          dst.sourceId != item.dstSourceId) {
-        showTopSnackBar(
-          context,
-          AppLocalizations.of(context)!.sftpRetryPaneChanged(item.fileName),
-          isError: true,
-        );
-        return;
-      }
-    } else {
-      // Legacy items enqueued before sides were tracked: fall back to the
-      // old best-effort guess.
-      if (item.direction == TransferDirection.upload) {
-        src = _leftFileSource is LocalPaneFileSource
-            ? _leftFileSource
-            : _rightFileSource;
-        dst = src == _leftFileSource ? _rightFileSource : _leftFileSource;
-      } else {
-        src = _leftFileSource is RemotePaneFileSource
-            ? _leftFileSource
-            : _rightFileSource;
-        dst = src == _leftFileSource ? _rightFileSource : _leftFileSource;
-      }
+    final resolved = resolveRetryTransferEndpoints(
+      item: item,
+      left: _leftFileSource,
+      right: _rightFileSource,
+    );
+    final src = resolved.src;
+    final dst = resolved.dst;
+    if (src == null || dst == null) {
+      showTopSnackBar(
+        context,
+        AppLocalizations.of(context)!.sftpRetryPaneChanged(item.fileName),
+        isError: true,
+      );
+      return;
     }
     item.status = TransferStatus.active;
     item.transferredBytes = 0;
@@ -4158,6 +4056,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
       phone: phone,
       phoneSourceSwitcher: phone ? _phoneSourceSwitcher() : null,
       phonePins: phone ? _pinsForSide(side) : const [],
+      phoneTeamPins: phone ? _sharedPinsForSide(side) : const [],
       // A host's files to this device; this device's are there already.
       onSaveToDevice: phone && desc is! LocalPaneSource ? (entries) => _saveToDevice(side, entries) : null,
       onShare: phone ? (entries) => _shareEntries(side, entries) : null,
@@ -4581,3 +4480,97 @@ Future<String> _sha256FileHex(String path) async {
 /// One end of a transfer: a pane's source, its files and the pane's key (a key with no pane for an
 /// end that is no pane, [_SftpDualPaneScreenState._thisDevice]).
 typedef _PaneEnd = ({SftpPaneSource desc, PaneFileSource fs, GlobalKey<SftpPaneState> key});
+
+/// Returns `0` for [left], `1` for [right], or `null` when [source] is an
+/// off-pane endpoint such as `_thisDevice()` (dock/phone local upload/save).
+@visibleForTesting
+int? paneSideOf(
+  PaneFileSource source, {
+  required PaneFileSource left,
+  required PaneFileSource right,
+}) {
+  if (identical(source, left)) return 0;
+  if (identical(source, right)) return 1;
+  return null;
+}
+
+/// Resolves the original source and destination endpoints for retrying [item].
+/// Returns `(src: null, dst: null)` if a pane was switched to a different host
+/// since the transfer was enqueued.
+@visibleForTesting
+({PaneFileSource? src, PaneFileSource? dst}) resolveRetryTransferEndpoints({
+  required TransferItem item,
+  required PaneFileSource left,
+  required PaneFileSource right,
+  PaneFileSource Function()? localFactory,
+}) {
+  if (item.srcSide != null ||
+      item.dstSide != null ||
+      item.srcSourceId != null ||
+      item.dstSourceId != null) {
+    PaneFileSource? resolveEnd(int? side, String? expectedSourceId) {
+      if (side == 0) return left;
+      if (side == 1) return right;
+      if (expectedSourceId == 'local') {
+        return (localFactory ?? LocalPaneFileSource.new)();
+      }
+      return null;
+    }
+
+    final src = resolveEnd(item.srcSide, item.srcSourceId);
+    final dst = resolveEnd(item.dstSide, item.dstSourceId);
+    if (src == null ||
+        dst == null ||
+        src.sourceId != item.srcSourceId ||
+        dst.sourceId != item.dstSourceId) {
+      return (src: null, dst: null);
+    }
+    return (src: src, dst: dst);
+  }
+
+  // Legacy items enqueued before sides were tracked: best-effort guess.
+  if (item.direction == TransferDirection.upload) {
+    final src = left is LocalPaneFileSource ? left : right;
+    final dst = identical(src, left) ? right : left;
+    return (src: src, dst: dst);
+  }
+  final src = left is RemotePaneFileSource ? left : right;
+  final dst = identical(src, left) ? right : left;
+  return (src: src, dst: dst);
+}
+
+/// Bridges a remote-to-remote SFTP copy (same host or different hosts) through
+/// a local temporary file, forwarding [cancelToken] to both the download and
+/// upload phases so cancelling stops the transfer immediately.
+@visibleForTesting
+Future<void> bridgeRemoteSftpTransfer({
+  required RemotePaneFileSource src,
+  required RemotePaneFileSource dst,
+  required String srcPath,
+  required String destPath,
+  required PaneTransferProgress progress,
+  required TransferCancelToken cancelToken,
+}) async {
+  final tmp = await Directory.systemTemp.createTemp('zest_sftp_bridge_');
+  final tmpPath = p.join(tmp.path, 'bridge.bin');
+  try {
+    await src.service.downloadFileToPath(
+      srcPath,
+      tmpPath,
+      onProgress: (sent, total) => progress(sent ~/ 2, total),
+      cancelToken: cancelToken,
+      useTransferChannel: true,
+    );
+    await dst.service.uploadFileFromPath(
+      tmpPath,
+      destPath,
+      onProgress: (sent, total) => progress((total ~/ 2) + (sent ~/ 2), total),
+      cancelToken: cancelToken,
+      useTransferChannel: true,
+    );
+  } finally {
+    try {
+      await tmp.delete(recursive: true);
+    } catch (_) {/* best effort */}
+  }
+}

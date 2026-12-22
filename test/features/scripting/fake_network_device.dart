@@ -71,6 +71,9 @@ class FakeNetworkDevice implements ShellService {
   var _lineBuf = '';
   final _pendingPages = <String>[];
 
+  /// Something listens to what it prints.
+  bool get listened => _out.hasListener;
+
   String get currentPrompt {
     if (scenario == FakeDeviceScenario.wrongPrompt) {
       return 'unexpected-banner%% ';

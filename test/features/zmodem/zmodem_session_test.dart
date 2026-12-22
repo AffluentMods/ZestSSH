@@ -395,6 +395,10 @@ void main() {
         final sentSoFar = got.subpackets.fold<int>(0, (n, s) => n + s.data.length);
         expect(sentSoFar, lessThan(data.length));
         expect(got.subpackets.any((s) => s.end == Zm.zcrcq), isTrue);
+        // An acknowledgement of more than was sent is none: nothing more goes.
+        h.session.receive(hex(Zm.zack, 0xffffffff));
+        async.flushMicrotasks();
+        expect(_Peer.read(h.sent).subpackets.fold<int>(0, (n, s) => n + s.data.length), sentSoFar);
         // The host acknowledges as it reads; the rest goes.
         for (var i = 0; i < 10 && !_Peer.read(h.sent).headers.any((x) => x.type == Zm.zeof); i++) {
           h.session.receive(hex(Zm.zack, _Peer.read(h.sent).subpackets.fold<int>(0, (n, s) => n + s.data.length)));

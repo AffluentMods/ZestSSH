@@ -27,14 +27,14 @@ enum PluginPermissionTier {
 enum PluginPermission {
   hostsRead(
     id: 'hosts.read',
-    title: 'Read scoped host list',
+    title: 'See the hosts you choose for it',
     warning: 'Can see names, addresses, ports, groups, and tags of hosts you explicitly add to its scope (never passwords or private keys).',
     highestRisk: false,
     requiresPerActionConfirm: false,
   ),
   commandsRun(
     id: 'commands.run',
-    title: 'Run commands on scoped hosts',
+    title: 'Run commands on the hosts you choose',
     warning: 'HIGHEST RISK: Can run shell commands on scoped hosts. Remote commands can themselves read or send data over the network. Every command requires your approval.',
     highestRisk: true,
     requiresPerActionConfirm: true,
@@ -96,6 +96,13 @@ enum PluginPermission {
   final bool highestRisk;
   final bool requiresPerActionConfirm;
 
+  /// Whether this version of the app carries it out. The others can be
+  /// declared, stay off, and are not offered to authors.
+  bool get available => switch (this) {
+        PluginPermission.sftpWrite || PluginPermission.portsManage || PluginPermission.keysManage => false,
+        _ => true,
+      };
+
   static PluginPermission? byId(String id) {
     for (final p in PluginPermission.values) {
       if (p.id == id) return p;
@@ -123,35 +130,39 @@ class PluginBlockSpec {
     required this.summary,
     required this.requiredProps,
     required this.optionalProps,
+    required this.props,
   });
 
   final String type;
   final String summary;
   final List<String> requiredProps;
   final List<String> optionalProps;
+
+  /// Every property and what goes in it, as an author has to write it.
+  final String props;
 }
 
 /// All 19 described-screen building blocks supported by [PluginPanelRenderer] (B3).
 const List<PluginBlockSpec> kPluginPanelBlocks = [
-  PluginBlockSpec(type: 'table', summary: 'Sortable/filterable data table with row actions.', requiredProps: ['columns', 'rows'], optionalProps: ['title', 'searchable', 'rowActions']),
-  PluginBlockSpec(type: 'list', summary: 'Structured list of items with subtitle, badge, and tap action.', requiredProps: ['items'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'tree', summary: 'Expandable hierarchical tree view.', requiredProps: ['nodes'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'form', summary: 'Input form with text, toggle, and select fields submitting an action event.', requiredProps: ['id', 'fields', 'submitLabel'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'chart', summary: 'Lightweight bar or sparkline metric chart.', requiredProps: ['series'], optionalProps: ['title', 'kind']),
-  PluginBlockSpec(type: 'stat_tiles', summary: 'Row of KPI metric summary tiles.', requiredProps: ['tiles'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'tabs', summary: 'Tabbed sub-views containing child blocks.', requiredProps: ['tabs'], optionalProps: ['activeIndex']),
-  PluginBlockSpec(type: 'section', summary: 'Titled container grouping child blocks.', requiredProps: ['title', 'children'], optionalProps: ['subtitle', 'collapsible']),
-  PluginBlockSpec(type: 'code', summary: 'Monospace syntax/snippet block with copy button.', requiredProps: ['text'], optionalProps: ['language', 'title']),
-  PluginBlockSpec(type: 'terminal_output', summary: 'Read-only ANSI/plain terminal output transcript.', requiredProps: ['lines'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'diff', summary: 'Unified or side-by-side text diff block.', requiredProps: ['before', 'after'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'timeline', summary: 'Chronological event timeline.', requiredProps: ['events'], optionalProps: ['title']),
-  PluginBlockSpec(type: 'progress', summary: 'Determinate or indeterminate progress bar with caption.', requiredProps: ['label'], optionalProps: ['value', 'detail']),
-  PluginBlockSpec(type: 'badge', summary: 'Status badge pill (info, ok, warn, critical).', requiredProps: ['text'], optionalProps: ['tone']),
-  PluginBlockSpec(type: 'banner', summary: 'Notice banner (info, warn, critical) with optional action.', requiredProps: ['message'], optionalProps: ['tone', 'actionLabel', 'actionId']),
-  PluginBlockSpec(type: 'dialog', summary: 'In-panel confirmation card (never spoofs app/OS auth modal).', requiredProps: ['title', 'message', 'confirmLabel', 'confirmAction'], optionalProps: ['cancelLabel']),
-  PluginBlockSpec(type: 'empty_state', summary: 'Empty placeholder with title, description, and optional action.', requiredProps: ['title', 'message'], optionalProps: ['actionLabel', 'actionId']),
-  PluginBlockSpec(type: 'loading_state', summary: 'Loading indicator with caption.', requiredProps: ['message'], optionalProps: []),
-  PluginBlockSpec(type: 'error_state', summary: 'Error display with message and optional retry action.', requiredProps: ['message'], optionalProps: ['retryLabel', 'retryAction']),
+  PluginBlockSpec(type: 'table', summary: 'A table. It scrolls sideways where it is wide.', requiredProps: ['columns', 'rows'], optionalProps: ['title'], props: 'columns: string[]; rows: string[][]; title?: string'),
+  PluginBlockSpec(type: 'list', summary: 'A list, each item with a second line, a badge and an action where given.', requiredProps: ['items'], optionalProps: ['title'], props: 'items: { title: string; subtitle?: string; badge?: string; actionId?: string }[]; title?: string. A tap sends the item as the payload'),
+  PluginBlockSpec(type: 'tree', summary: 'A tree, drawn open.', requiredProps: ['nodes'], optionalProps: ['title'], props: 'nodes: { label: string; children?: nodes }[]; title?: string'),
+  PluginBlockSpec(type: 'form', summary: 'Text fields and a button that sends them.', requiredProps: ['id', 'fields', 'submitLabel'], optionalProps: ['title'], props: 'id: string; fields: { name: string; label: string; defaultValue?: string }[]; submitLabel: string; title?: string. Sends actionId "form:<id>" with { <name>: <text> } as the payload. Every field is a line of text'),
+  PluginBlockSpec(type: 'chart', summary: 'Bars, one for each value.', requiredProps: ['series'], optionalProps: ['title'], props: 'series: { label: string; value: number }[]; title?: string'),
+  PluginBlockSpec(type: 'stat_tiles', summary: 'A row of numbers with their names.', requiredProps: ['tiles'], optionalProps: [], props: 'tiles: { label: string; value: string }[]'),
+  PluginBlockSpec(type: 'tabs', summary: 'Tabs, one block in each.', requiredProps: ['tabs'], optionalProps: ['activeIndex'], props: 'tabs: { label: string; content: block }[]; activeIndex?: number'),
+  PluginBlockSpec(type: 'section', summary: 'A titled group of blocks: what a panel usually starts with.', requiredProps: ['title', 'children'], optionalProps: ['subtitle'], props: 'title: string; children: block[]; subtitle?: string'),
+  PluginBlockSpec(type: 'code', summary: 'Text in a fixed-width font, which can be selected.', requiredProps: ['text'], optionalProps: ['title'], props: 'text: string; title?: string'),
+  PluginBlockSpec(type: 'terminal_output', summary: 'Lines in a fixed-width font. Colour codes are not read.', requiredProps: ['lines'], optionalProps: ['title'], props: 'lines: string[]; title?: string'),
+  PluginBlockSpec(type: 'diff', summary: 'One text before and after.', requiredProps: ['before', 'after'], optionalProps: ['title'], props: 'before: string; after: string; title?: string'),
+  PluginBlockSpec(type: 'timeline', summary: 'What happened when.', requiredProps: ['events'], optionalProps: ['title'], props: 'events: { time: string; text: string }[]; title?: string'),
+  PluginBlockSpec(type: 'progress', summary: 'A progress bar.', requiredProps: ['label'], optionalProps: ['value', 'detail'], props: 'label: string; value?: number from 0 to 1; detail?: string'),
+  PluginBlockSpec(type: 'badge', summary: 'A short word in a colour.', requiredProps: ['text'], optionalProps: ['tone'], props: 'text: string; tone?: "info" | "ok" | "warn" | "critical"'),
+  PluginBlockSpec(type: 'banner', summary: 'A notice, with a button where given.', requiredProps: ['message'], optionalProps: ['tone', 'actionLabel', 'actionId'], props: 'message: string; tone?: "info" | "warn" | "critical"; actionLabel?: string; actionId?: string'),
+  PluginBlockSpec(type: 'dialog', summary: 'A question on a card in the panel.', requiredProps: ['title', 'message', 'confirmLabel', 'confirmAction'], optionalProps: ['cancelLabel'], props: 'title: string; message: string; confirmLabel: string; confirmAction: string, the actionId sent; cancelLabel?: string, which sends actionId "cancel"'),
+  PluginBlockSpec(type: 'empty_state', summary: 'What to say where there is nothing to show.', requiredProps: ['title', 'message'], optionalProps: ['actionLabel', 'actionId'], props: 'title: string; message: string; actionLabel?: string; actionId?: string'),
+  PluginBlockSpec(type: 'loading_state', summary: 'A spinner with a line of text.', requiredProps: ['message'], optionalProps: [], props: 'message: string'),
+  PluginBlockSpec(type: 'error_state', summary: 'What went wrong, with a button where given.', requiredProps: ['message'], optionalProps: ['retryLabel', 'retryAction'], props: 'message: string; retryLabel?: string; retryAction?: string, the actionId sent'),
 ];
 
 final Map<String, PluginBlockSpec> kPluginPanelBlocksByType = {
@@ -175,28 +186,29 @@ class PluginApiCallSpec {
   final PluginPermission? requiredPermission;
   final bool requiresHostScope;
   final bool requiresPerActionConfirm;
+
+  bool get available => requiredPermission?.available ?? true;
 }
 
 /// Complete Plugin API v2 surface (B5).
 const List<PluginApiCallSpec> kPluginApiV2Calls = [
   // Tier 0 - Default
-  PluginApiCallSpec(name: 'panels.render', tsSignature: 'render(panelId: string, tree: PluginPanelNode): Promise<void>', about: 'Renders a described-screen panel from the 19 allowed building blocks.'),
+  PluginApiCallSpec(name: 'panels.render', tsSignature: 'render(panelId: string, tree: PluginPanelNode): Promise<void>', about: 'Shows a panel made of the building blocks. The app shows the panel named "main" when the run ends; render it again to replace it.'),
   PluginApiCallSpec(name: 'storage.get', tsSignature: 'get(key: string): Promise<string | null>', about: 'Reads a value from this plugin\'s isolated local KV store (5 MB cap).'),
   PluginApiCallSpec(name: 'storage.set', tsSignature: 'set(key: string, value: string): Promise<void>', about: 'Writes a value (max 256 KB) into this plugin\'s isolated local KV store.'),
   PluginApiCallSpec(name: 'storage.delete', tsSignature: 'delete(key: string): Promise<void>', about: 'Deletes a key from this plugin\'s isolated local KV store.'),
   PluginApiCallSpec(name: 'storage.list', tsSignature: 'list(): Promise<string[]>', about: 'Lists all keys in this plugin\'s isolated local KV store.'),
-  PluginApiCallSpec(name: 'events.on', tsSignature: 'on(event: PluginEventName, handler: (payload: unknown) => void): void', about: 'Subscribes to panel action or lifecycle events (2,000 ms per-event CPU cap).'),
-  PluginApiCallSpec(name: 'commands.register', tsSignature: 'register(id: string, title: string, handler: () => void): void', about: 'Registers a command palette entry declared in manifest.json.'),
-  PluginApiCallSpec(name: 'settings.get', tsSignature: 'get(key: string): Promise<unknown>', about: 'Reads a plugin-declared setting value.'),
+  PluginApiCallSpec(name: 'events.on', tsSignature: 'on(event: "panel.action", handler: (action: PluginPanelAction) => void | Promise<void>): void', about: 'Sets what runs when a button or an item of the panel is used. The file is run again from its top for each one, then the handler is called: see zest.run.event.'),
 
   // Tier 1 - Risky (all OFF by default)
-  PluginApiCallSpec(name: 'hosts.list', tsSignature: 'list(query?: string): Promise<ZestHost[]>', about: 'Lists hosts inside this plugin\'s granted HostScope.', requiredPermission: PluginPermission.hostsRead, requiresHostScope: true),
-  PluginApiCallSpec(name: 'hosts.write', tsSignature: 'write(hostId: string, patch: HostPatch): Promise<void>', about: 'Edits allowed host metadata (never host key pins or known_hosts).', requiredPermission: PluginPermission.hostsWrite, requiresHostScope: true, requiresPerActionConfirm: true),
-  PluginApiCallSpec(name: 'commands.run', tsSignature: 'run(hostId: string, command: string): Promise<{ output: string; exitCode: number }>', about: 'Runs a shell command on a scoped host with per-action confirmation.', requiredPermission: PluginPermission.commandsRun, requiresHostScope: true, requiresPerActionConfirm: true),
-  PluginApiCallSpec(name: 'terminal.read', tsSignature: 'read(sessionId: string, lines?: number): Promise<string>', about: 'Reads recent plain-text lines from a scoped terminal session.', requiredPermission: PluginPermission.terminalRead, requiresHostScope: true),
+  PluginApiCallSpec(name: 'hosts.list', tsSignature: 'list(query?: string): Promise<ZestHost[]>', about: 'Lists the hosts the person chose for this plugin. Empty until they choose some.', requiredPermission: PluginPermission.hostsRead, requiresHostScope: true),
+  PluginApiCallSpec(name: 'hosts.write', tsSignature: 'write(hostId: string, patch: HostPatch): Promise<void>', about: 'Changes a host\'s name or notes, asking the person first.', requiredPermission: PluginPermission.hostsWrite, requiresHostScope: true, requiresPerActionConfirm: true),
+  PluginApiCallSpec(name: 'commands.run', tsSignature: 'run(hostId: string, command: string): Promise<{ output: string; stderr: string; exitCode: number }>', about: 'Runs one command on a host, asking the person first with the command shown. 15 seconds and 1 MiB of output at most. output is what it printed, stderr its errors; exitCode is -1 where there is none.', requiredPermission: PluginPermission.commandsRun, requiresHostScope: true, requiresPerActionConfirm: true),
+  PluginApiCallSpec(name: 'terminal.sessions', tsSignature: 'sessions(): Promise<{ id: string; hostId: string; title: string }[]>', about: 'Lists the terminals open now on the hosts the person chose.', requiredPermission: PluginPermission.terminalRead, requiresHostScope: true),
+  PluginApiCallSpec(name: 'terminal.read', tsSignature: 'read(hostId: string, sessionId: string, lines?: number): Promise<string>', about: 'Reads the last lines of an open terminal, 100 unless said. Passwords and keys it recognises are taken out.', requiredPermission: PluginPermission.terminalRead, requiresHostScope: true),
   PluginApiCallSpec(name: 'sftp.write', tsSignature: 'write(hostId: string, remotePath: string, content: string): Promise<void>', about: 'Writes a remote file over SFTP on a scoped host with per-action approval.', requiredPermission: PluginPermission.sftpWrite, requiresHostScope: true, requiresPerActionConfirm: true),
   PluginApiCallSpec(name: 'ports.manage', tsSignature: 'manage(hostId: string, spec: PortForwardSpec): Promise<void>', about: 'Opens or closes a port forward on a scoped host.', requiredPermission: PluginPermission.portsManage, requiresHostScope: true),
-  PluginApiCallSpec(name: 'network.fetch', tsSignature: 'fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string }>', about: 'Makes an HTTPS request strictly to an exact declared domain (SSRF/rebind guarded).', requiredPermission: PluginPermission.network),
+  PluginApiCallSpec(name: 'network.fetch', tsSignature: 'fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string }>', about: 'Makes an HTTPS request to a domain named in the manifest, and no other. A redirect to another server goes without your own headers, such as Authorization, and is refused for a request with a body. 15 seconds and 2 MiB at most.', requiredPermission: PluginPermission.network),
   PluginApiCallSpec(name: 'keys.manage', tsSignature: 'manage(hostId: string, action: KeyManageAction): Promise<{ backedUpPath?: string; ok: boolean }>', about: 'Installs or removes public keys in authorized_keys with backup and per-key confirmation.', requiredPermission: PluginPermission.keysManage, requiresHostScope: true, requiresPerActionConfirm: true),
 ];
 
@@ -222,10 +234,22 @@ final _kCredentialSpoofPattern = RegExp(
   caseSensitive: false,
 );
 
-/// Strips zero-width format characters and folds common Cyrillic/Greek Latin lookalikes
-/// before credential-harvesting detection.
+/// Whether [raw] asks for a password, a PIN or a key ([_kCredentialSpoofPattern]), read as it is
+/// and with its lookalike letters folded: folded alone, a word written in Cyrillic (пароль)
+/// would be one in two alphabets that the pattern no longer finds.
+bool _asksForCredentials(String raw) {
+  final stripped = _stripInvisible(raw);
+  return _kCredentialSpoofPattern.hasMatch(stripped) ||
+      _kCredentialSpoofPattern.hasMatch(_normalizeForSpoofCheck(stripped));
+}
+
+String _stripInvisible(String raw) =>
+    raw.replaceAll(RegExp(r'[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]'), '');
+
+/// Strips zero-width format characters and folds full-width letters and common Cyrillic/Greek
+/// Latin lookalikes before credential-harvesting detection.
 String _normalizeForSpoofCheck(String raw) {
-  final stripped = raw.replaceAll(RegExp(r'[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]'), '');
+  final stripped = _stripInvisible(raw);
   const confusables = <int, String>{
     0x0430: 'a', 0x0410: 'A', // Cyrillic a/A
     0x0435: 'e', 0x0415: 'E', // Cyrillic e/E
@@ -239,7 +263,9 @@ String _normalizeForSpoofCheck(String raw) {
   };
   final buf = StringBuffer();
   for (final r in stripped.runes) {
-    buf.write(confusables[r] ?? String.fromCharCode(r));
+    // Full-width forms (U+FF01 to U+FF5E) are the ASCII ones, drawn wider.
+    final folded = r >= 0xFF01 && r <= 0xFF5E ? r - 0xFEE0 : r;
+    buf.write(confusables[folded] ?? String.fromCharCode(folded));
   }
   return buf.toString();
 }
@@ -286,6 +312,75 @@ void _collectPanelText(Object? node, StringBuffer out, {int depth = 0}) {
   }
 }
 
+/// What a panel's properties must be: 's' text, 'n' a number, 't' texts, 'r' rows of cells, 'c'
+/// blocks, and a map the objects of a list with what each holds. A property that is not here may be
+/// anything (it is not drawn). A cell and a tile's value may be a number as well: it is shown.
+const Map<String, Map<String, Object>> _kBlockTypes = {
+  'table': {'columns': 't', 'rows': 'r', 'title': 's'},
+  'list': {
+    'items': {'title': 's', 'subtitle': 's', 'badge': 's', 'actionId': 's'},
+    'title': 's',
+  },
+  'tree': {'nodes': {'label': 's'}, 'title': 's'},
+  'form': {
+    'id': 's',
+    'fields': {'name': 's', 'label': 's', 'defaultValue': 's'},
+    'submitLabel': 's',
+    'title': 's',
+  },
+  'chart': {'series': {'label': 's', 'value': 'n'}, 'title': 's'},
+  'stat_tiles': {'tiles': {'label': 's', 'value': 's'}},
+  'tabs': {'tabs': {'label': 's'}, 'activeIndex': 'n'},
+  'section': {'title': 's', 'subtitle': 's', 'children': 'c'},
+  'code': {'text': 's', 'title': 's'},
+  'terminal_output': {'lines': 't', 'title': 's'},
+  'diff': {'before': 's', 'after': 's', 'title': 's'},
+  'timeline': {'events': {'time': 's', 'text': 's'}, 'title': 's'},
+  'progress': {'label': 's', 'value': 'n', 'detail': 's'},
+  'badge': {'text': 's', 'tone': 's'},
+  'banner': {'message': 's', 'tone': 's', 'actionLabel': 's', 'actionId': 's'},
+  'dialog': {'title': 's', 'message': 's', 'confirmLabel': 's', 'confirmAction': 's', 'cancelLabel': 's'},
+  'empty_state': {'title': 's', 'message': 's', 'actionLabel': 's', 'actionId': 's'},
+  'loading_state': {'message': 's'},
+  'error_state': {'message': 's', 'retryLabel': 's', 'retryAction': 's'},
+};
+
+/// What is not of its type in a block, said so that its author finds it.
+List<String> _wrongTypes(String type, Map<Object?, Object?> node) {
+  final errors = <String>[];
+  bool shown(Object? v) => v == null || v is String || v is num || v is bool;
+  void check(String where, Object expected, Object? value) {
+    if (value == null) return;
+    switch (expected) {
+      case 's' when !shown(value):
+        errors.add('$where must be a text.');
+      case 'n' when value is! num || !value.isFinite:
+        errors.add('$where must be a number.');
+      case 't' when value is! List || !value.every(shown):
+        errors.add('$where must be a list of texts.');
+      case 'r' when value is! List || !value.every((r) => r is List && r.every(shown)):
+        errors.add('$where must be a list of rows, each a list of texts.');
+      case 'c' when value is! List:
+        errors.add('$where must be a list of blocks.');
+      case final Map<String, Object> each:
+        if (value is! List || !value.every((x) => x is Map)) {
+          errors.add('$where must be a list of objects.');
+          return;
+        }
+        for (final item in value) {
+          for (final p in each.entries) {
+            check('$where: ${p.key}', p.value, (item as Map)[p.key]);
+          }
+        }
+    }
+  }
+
+  for (final p in (_kBlockTypes[type] ?? const <String, Object>{}).entries) {
+    check('"$type" ${p.key}', p.value, node[p.key]);
+  }
+  return errors;
+}
+
 /// Validates a described-screen panel tree against [kPluginPanelBlocks] and anti-spoofing rules.
 /// Returns a list of validation error strings (empty means valid).
 List<String> validatePluginPanelTree(Object? node, {int depth = 0}) {
@@ -299,8 +394,7 @@ List<String> validatePluginPanelTree(Object? node, {int depth = 0}) {
   if (depth == 0 && _panelTreeHasFormOrDialog(node)) {
     final allText = StringBuffer();
     _collectPanelText(node, allText);
-    final normalized = _normalizeForSpoofCheck(allText.toString());
-    if (_kCredentialSpoofPattern.hasMatch(normalized)) {
+    if (_asksForCredentials(allText.toString())) {
       errors.add('Plugin panels with forms or dialogs cannot solicit passwords, PINs, sudo credentials, or ZestSSH app-lock/vault unlocks.');
     }
   }
@@ -314,9 +408,10 @@ List<String> validatePluginPanelTree(Object? node, {int depth = 0}) {
       errors.add('Block "$type" is missing required property "$req".');
     }
   }
+  errors.addAll(_wrongTypes(type, node));
   if (type == 'form' || type == 'dialog') {
     final textBlob = '${node['title'] ?? ''} ${node['message'] ?? ''} ${jsonEncode(node['fields'] ?? const [])}';
-    if (_kCredentialSpoofPattern.hasMatch(textBlob)) {
+    if (_asksForCredentials(textBlob)) {
       errors.add('Block "$type" cannot solicit ZestSSH app lock, vault, or private key credentials.');
     }
   }
@@ -355,14 +450,14 @@ String generatePluginTypeScriptDeclarations() {
     ..writeln('// Generated from lib/features/plugins/plugin_schema.dart (API v$kPluginApiVersion). Do not edit by hand.')
     ..writeln()
     ..writeln('export type PluginPermission =')
-    ..writeln(PluginPermission.values.map((p) => "  | '${p.id}'").join('\n'))
+    ..writeln(PluginPermission.values.where((p) => p.available).map((p) => "  | '${p.id}'").join('\n'))
     ..writeln(';')
     ..writeln()
     ..writeln('export type PluginBlockType =')
     ..writeln(kPluginPanelBlocks.map((blk) => "  | '${blk.type}'").join('\n'))
     ..writeln(';')
     ..writeln()
-    ..writeln('export type PluginEventName = "panel.action" | "plugin.start" | "plugin.stop";')
+    ..writeln('export interface PluginPanelAction { actionId: string; payload: Record<string, unknown>; }')
     ..writeln()
     ..writeln('export interface PluginPanelNode {')
     ..writeln('  type: PluginBlockType;')
@@ -370,17 +465,19 @@ String generatePluginTypeScriptDeclarations() {
     ..writeln('}')
     ..writeln()
     ..writeln('export interface ZestHost {')
-    ..writeln('  id: string; name: string; address: string; port: number; protocol: string; user: string | null; group: string | null; tags: string[];')
+    ..writeln('  id: string; name: string; address: string; port: number; protocol: string; user: string; group: string | null;')
     ..writeln('}')
     ..writeln()
     ..writeln('export interface HostPatch { name?: string; notes?: string; }')
-    ..writeln('export interface PortForwardSpec { kind: "local" | "remote" | "dynamic"; bindPort: number; remoteHost?: string; remotePort?: number; }')
-    ..writeln('export interface KeyManageAction { op: "add" | "remove" | "rotate"; username: string; publicKey: string; fingerprint: string; }')
     ..writeln()
-    ..writeln('declare const zest: {');
+    ..writeln('declare const zest: {')
+    ..writeln('  readonly run: {')
+    ..writeln('    /** null when the person chose Run; "panel.action" when a button of the panel started this run. */')
+    ..writeln('    readonly event: "panel.action" | null;')
+    ..writeln('  };');
 
   final byNs = <String, List<PluginApiCallSpec>>{};
-  for (final c in kPluginApiV2Calls) {
+  for (final c in kPluginApiV2Calls.where((c) => c.available)) {
     final ns = c.name.split('.').first;
     (byNs[ns] ??= []).add(c);
   }
@@ -420,7 +517,7 @@ String generatePluginJsonSchema() {
           'properties': {
             'name': {
               'type': 'string',
-              'enum': [for (final p in PluginPermission.values) p.id],
+              'enum': [for (final p in PluginPermission.values) if (p.available) p.id],
             },
             'reason': {'type': 'string', 'minLength': 10, 'maxLength': 300},
           },
@@ -449,38 +546,13 @@ String generatePluginJsonSchema() {
 /// Generates the single-file AI Builder Kit reference (`ZESTSSH-PLUGIN-REFERENCE.md`, B6).
 String generateAiBuilderReference() {
   final b = StringBuffer()
-    ..writeln('# ZestSSH 6.0 Plugin Builder Reference (API v$kPluginApiVersion)')
+    ..writeln('# ZestSSH Plugin Builder Reference (API v$kPluginApiVersion)')
     ..writeln()
-    ..writeln('Generated automatically from `lib/features/plugins/plugin_schema.dart`. Do not edit by hand.')
+    ..writeln('Generated from `lib/features/plugins/plugin_schema.dart`. Do not edit by hand.')
     ..writeln()
-    ..writeln('## 1. Package Layout (.zestplugin)')
-    ..writeln('- `manifest.json`: plugin id (reverse-DNS; `com.affluentlabs.*` reserved for Official), name, SemVer version, `apiVersion: $kPluginApiVersion`, `entry` (`main.js` or `main.ts`), `description`, `author`, `permissions` (each with plain-word `reason`), optional `domains` (exact HTTPS hostnames, no wildcards), `panels`, `commands`, `settings`.')
-    ..writeln('- `main.js` or `main.ts`: runs in ZestSSH QuickJS-ng sandbox (64 MB RAM, 2,000 ms per-event CPU cap).')
-    ..writeln('- Max archive size: 4 MB uncompressed, max 64 files. No symlinks, no `..`, no duplicate entries.')
+    ..write(_authorGuide())
     ..writeln()
-    ..writeln('## 2. Permissions (Tier 1 - All OFF by default, local step-up required)')
-    ..writeln();
-  for (final p in PluginPermission.values) {
-    b.writeln('- `${p.id}` (${p.title}): ${p.warning}');
-  }
-  b
-    ..writeln()
-    ..writeln('## 3. Described-Screen Panel Blocks (${kPluginPanelBlocks.length} blocks)')
-    ..writeln();
-  for (final blk in kPluginPanelBlocks) {
-    b.writeln('- `${blk.type}`: ${blk.summary} Required: `${blk.requiredProps.join(', ')}`.');
-  }
-  b
-    ..writeln()
-    ..writeln('## 4. Plugin API v$kPluginApiVersion Calls')
-    ..writeln();
-  for (final c in kPluginApiV2Calls) {
-    final perm = c.requiredPermission == null ? 'Tier 0 (default)' : 'Requires `${c.requiredPermission!.id}`';
-    b.writeln('- `zest.${c.name}` (`${c.tsSignature}`): ${c.about} ($perm)');
-  }
-  b
-    ..writeln()
-    ..writeln('## 5. TypeScript Declarations (`zest-plugin.d.ts`)')
+    ..writeln('## Types (`zest-plugin.d.ts`)')
     ..writeln()
     ..writeln('```ts')
     ..write(generatePluginTypeScriptDeclarations())
@@ -488,19 +560,124 @@ String generateAiBuilderReference() {
   return b.toString();
 }
 
-/// Generates the ready-to-paste AI Prompt Page text (B13) strictly from the single-source tables.
-String generateAiBuilderPrompt() {
-  final permList = PluginPermission.values.map((p) => p.id).join(', ');
-  final blockList = kPluginPanelBlocks.map((b) => b.type).join(', ');
-  final callList = kPluginApiV2Calls.map((c) => 'zest.${c.name}').join(', ');
-  return '''Build a ZestSSH 6.0 plugin (API v$kPluginApiVersion) as two files: manifest.json and main.js (or main.ts).
-
-Hard constraints:
-- Manifest must include id (reverse-DNS, never com.affluentlabs.*), name, version (SemVer), apiVersion: $kPluginApiVersion, entry ("main.js" or "main.ts"), description, author, and permissions (each with a plain-English reason).
-- Allowed Tier 1 permissions (request only what is strictly needed; all start OFF): $permList.
-- Allowed described-screen panel blocks (${kPluginPanelBlocks.length} total): $blockList.
-- Never use remote image URLs in panels, never request wildcards in domains, never store secrets in plugin storage, and never spoof system/auth dialogs.
-- Allowed API calls: $callList.
-- Test locally with the ZestSSH Plugin Checker CLI before packaging as a .zestplugin ZIP archive.
-''';
+/// What an author, a person or an AI app, has to know to write a plugin that
+/// works: said once, for the reference and for the prompt.
+String _authorGuide() {
+  final b = StringBuffer()
+    ..writeln('## The two files')
+    ..writeln()
+    ..writeln('- `manifest.json`: `id` (like `org.example.my-plugin`: lower case, at least three parts; `com.affluentlabs.*` is reserved), `name`, `version` (like `1.0.0`), `apiVersion` ($kPluginApiVersion), `entry` (`main.js` or `main.ts`), `description`, `author`, `permissions` (each `{ "name", "reason" }`, the reason at least 10 letters, in plain words, shown to the person), and `domains` (exact names such as `api.example.com`, no wildcards) where it uses the network. Nothing else.')
+    ..writeln('- `main.js` or `main.ts`: one file, plain JavaScript or TypeScript. There is no import, no `require`, no DOM, no `setTimeout`, no Node.js and no `fetch`: only the language and `zest`.')
+    ..writeln()
+    ..writeln('To try it: put both files in a ZIP file, not in a folder inside it, and choose **Plugins > Install local file**. At most 64 files and 4 MB.')
+    ..writeln()
+    ..writeln('## How it runs')
+    ..writeln()
+    ..writeln('- **Run** runs the whole file once, from its top. When it ends, the app shows the panel named `main`. Nothing runs in the background, and there is no panel without `await zest.panels.render("main", ...)`.')
+    ..writeln('- When the person uses a button or an item of the panel, the file is run again from its top, and then the handler given to `zest.events.on("panel.action", ...)` is called with `{ actionId, payload }`. Nothing is left from the run before: keep what is needed in `zest.storage`. `zest.run.event` is `"panel.action"` in such a run and `null` after Run, so that work meant for Run is not done twice.')
+    ..writeln('- Await every call. A call that is refused, not allowed or fails throws an Error whose message says why: catch it for each host, so that one host does not end the rest.')
+    ..writeln('- A run has 2 seconds of its own time. Waiting for the person, a server or the network does not count.')
+    ..writeln('- The person is asked before every command, so do all that is needed on a host in one readable command, and only read unless the plugin is for changing something.')
+    ..writeln()
+    ..writeln('## Permissions')
+    ..writeln()
+    ..writeln('All are off, and no host is chosen, until the person changes that. Declare only what is used.')
+    ..writeln();
+  for (final p in PluginPermission.values.where((p) => p.available)) {
+    b.writeln('- `${p.id}`: ${p.warning}');
+  }
+  b
+    ..writeln()
+    ..writeln('## Calls')
+    ..writeln();
+  for (final c in kPluginApiV2Calls.where((c) => c.available)) {
+    final perm = c.requiredPermission == null ? 'No permission needed.' : 'Needs `${c.requiredPermission!.id}`.';
+    b.writeln('- `zest.${c.name.split('.').first}.${c.tsSignature}`: ${c.about} $perm');
+  }
+  b
+    ..writeln()
+    ..writeln('A host is `{ id, name, address, port, protocol, user, group }`, the group by its name. Commands run only on hosts whose `protocol` is `"ssh"`.')
+    ..writeln()
+    ..writeln('## Blocks')
+    ..writeln()
+    ..writeln('A panel is one block, `{ "type": ..., ... }`, usually a `section` with others in its `children`. Values are shown as text. Images and links to other sites are not shown, and a form must not ask for a password, a PIN or a key.')
+    ..writeln();
+  for (final blk in kPluginPanelBlocks) {
+    b.writeln('- `${blk.type}`: ${blk.summary} `${blk.props}`.');
+  }
+  b
+    ..writeln()
+    ..writeln('## A whole plugin')
+    ..writeln()
+    ..writeln('```json')
+    ..writeln(kPluginExampleManifest.trim())
+    ..writeln('```')
+    ..writeln()
+    ..writeln('```js')
+    ..writeln(kPluginExampleSource.trim())
+    ..writeln('```');
+  return b.toString();
 }
+
+/// The example the guide gives, which a test installs and runs.
+const String kPluginExampleManifest = r"""
+{
+  "id": "org.example.kernel-versions",
+  "name": "Kernel versions",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "main.js",
+  "description": "Shows which kernel each of your servers runs.",
+  "author": "Example",
+  "permissions": [
+    { "name": "hosts.read", "reason": "Know the names of the servers you chose." },
+    { "name": "commands.run", "reason": "Ask each server for its kernel with uname." }
+  ],
+  "domains": []
+}
+""";
+
+const String kPluginExampleSource = r"""
+async function check() {
+  const hosts = (await zest.hosts.list()).filter((h) => h.protocol === 'ssh');
+  if (hosts.length === 0) {
+    await zest.panels.render('main', {
+      type: 'empty_state',
+      title: 'No servers chosen',
+      message: 'Choose the servers under Host access, then run it again.',
+    });
+    return;
+  }
+  const rows = [];
+  for (const host of hosts) {
+    try {
+      const result = await zest.commands.run(host.id, 'uname -sr');
+      rows.push([host.name, result.exitCode === 0 ? result.output.trim() : result.stderr.trim()]);
+    } catch (error) {
+      rows.push([host.name, error.message]);
+    }
+  }
+  await zest.panels.render('main', {
+    type: 'section',
+    title: 'Kernel versions',
+    children: [
+      { type: 'table', columns: ['Server', 'Kernel'], rows },
+      { type: 'banner', message: 'All of them were asked.', actionLabel: 'Check again', actionId: 'again' },
+    ],
+  });
+}
+
+zest.events.on('panel.action', async (action) => {
+  if (action.actionId === 'again') await check();
+});
+
+if (zest.run.event === null) await check();
+""";
+
+/// Generates the ready-to-paste AI Prompt Page text (B13) strictly from the single-source tables.
+String generateAiBuilderPrompt() => """
+Write a plugin for ZestSSH, an SSH app. Give me two files, manifest.json and main.js, complete and ready to use, and nothing I have to fill in. Use only what is described below: a call, a permission or a block that is not listed does not exist. If what I ask for cannot be done with it, say so instead of inventing something.
+
+${_authorGuide()}
+What I want the plugin to do:
+""";

@@ -407,6 +407,9 @@ void main() {
   Future<void> pumpEditor(WidgetTester tester, Size size, TargetPlatform platform, {bool touch = true}) async {
     await seed(tester, size, platform);
     debugTouchLayout = touch;
+    // (A phone offers no kind of host that is a computer's own.)
+    debugHostFormOnComputer = !touch;
+    addTearDown(() => debugHostFormOnComputer = null);
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockStreamHandler(const EventChannel('dev.fluttercommunity.plus/connectivity_status'),
         MockStreamHandler.inline(onListen: (arguments, events) {}));

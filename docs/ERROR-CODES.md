@@ -393,6 +393,51 @@ the names of hosts, people and folders, addresses, keys and passwords taken out.
 
 *Since ZestSSH 5.0.*
 
+## ZS-1033: The serial port is not on this computer
+
+**What it means.** The host is a serial port of this computer (COM3, /dev/ttyUSB0) and there is no port of that name now. A USB serial adapter has its port only while it is plugged in and its driver is installed, and it can get another name in another USB socket.
+
+**What to do.**
+
+1. Plug the adapter in and connect again.
+2. Edit the host and choose the port from the ones found on this computer.
+3. Where the adapter is plugged in and no port shows, install the driver of its maker.
+
+*Since ZestSSH 6.1.0.*
+
+## ZS-1034: Another program has the serial port open
+
+**What it means.** One program at a time can use a serial port, and another one, or another session in ZestSSH, has this one open. Nothing was sent to the device.
+
+**What to do.**
+
+1. Close the other terminal program or the other session, then connect again.
+2. On Linux, ModemManager can hold a new adapter for some seconds: wait and connect again.
+
+*Since ZestSSH 6.1.0.*
+
+## ZS-1035: This account may not open the serial port
+
+**What it means.** The port is there, and the system does not let this account open it. Nothing was sent to the device, and the host is saved as it was.
+
+**What to do.**
+
+1. On Linux, add your account to the group that owns the port (sudo usermod -aG dialout $USER, or uucp on Arch Linux), then sign out and in again.
+2. On a computer that others manage, ask whoever manages it.
+
+*Since ZestSSH 6.1.0.*
+
+## ZS-1036: The serial port could not be opened as it is set
+
+**What it means.** The adapter or its driver did not take the settings of the line (its speed, data bits, parity or stop bits), or the system could not open the port. What the system said is with the message.
+
+**What to do.**
+
+1. Edit the host and use the settings the device asks for, often 9600 or 115200 with 8 data bits, no parity and 1 stop bit.
+2. Unplug the adapter, plug it in again and connect again.
+
+*Since ZestSSH 6.1.0.*
+
 ## ZS-1101: ZestSSH Cloud is not responding
 
 **What it means.** The app asked ZestSSH Cloud for something and got no answer, while this device has a network. Nothing on the device is affected: your hosts, saved logins and keys, sessions that are running, and team certificates the device already holds all keep working. What waits until the service answers again is whatever goes through it: sync to ZestSSH Cloud, changes to a team (members, roles, rules, invitations), new team certificates, access requests, live session sharing and support tickets. The app keeps checking by itself and catches up when the service is back.

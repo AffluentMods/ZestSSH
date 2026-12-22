@@ -236,20 +236,28 @@ class SftpEditorSource extends EditorSource {
     return i < 0 ? path : path.substring(i + 1);
   }
 
+  Future<void> _ensureOpen() async {
+    // A file service closed under the tab (the files screen it came from
+    // closed it as it went): one try at a live one before the call fails.
+    if (!_service.isOpen) await reconnect();
+  }
+
   @override
-  Future<Uint8List> read() => _service.downloadFile(path, maxBytes: kMaxInlineEditBytes);
+  Future<Uint8List> read() async {
+    await _ensureOpen();
+    return _service.downloadFile(path, maxBytes: kMaxInlineEditBytes);
+  }
 
   @override
   Future<void> write(Uint8List bytes) async {
-    // A file service closed under the tab (the files screen it came from
-    // closed it as it went): one try at a live one before the save fails.
-    if (!_service.isOpen) await reconnect();
+    await _ensureOpen();
     await _service.uploadFile(path, bytes);
     onSaved?.call();
   }
 
   @override
   Future<FileVersion?> version() async {
+    await _ensureOpen();
     final attrs = await _service.statOrNull(path);
     final hash = await _service.sha256Remote(path);
     final seconds = attrs?.modifyTime;
@@ -263,6 +271,7 @@ class SftpEditorSource extends EditorSource {
 
   @override
   Future<FileAccess?> access() async {
+    await _ensureOpen();
     final a = await _service.fileAccess(path);
     if (a == null) return null;
     return FileAccess(owner: a.owner, mode: a.mode, writable: a.writable, canSudo: a.sudo);
@@ -270,6 +279,7 @@ class SftpEditorSource extends EditorSource {
 
   @override
   Future<void> writeAsRoot(Uint8List bytes, String password) async {
+    await _ensureOpen();
     await _service.writeFileAsRoot(path, bytes, password);
     onSaved?.call();
   }

@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemChannels;
+import 'package:flutter/services.dart' show SystemChannels, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -9,7 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/scripting/script_api.dart' show scriptApiDeclarations;
 import 'package:zestssh/features/scripting/script_language.dart';
+import 'package:zestssh/features/scripting/widgets/script_code_field.dart';
 import 'package:zestssh/features/scripting/widgets/scripts_view.dart';
+import 'package:zestssh/ui/widgets/zest_field.dart';
+import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
@@ -31,7 +34,11 @@ class _Pro extends StateNotifier<bool> implements ProStatusNotifier {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final en = lookupAppLocalizations(const Locale('en'));
-  setUp(() => L10nGlobal.update(en));
+  setUp(() {
+    L10nGlobal.update(en);
+    // A file one test loads is kept with that test's clock, which no other test turns.
+    rootBundle.clear();
+  });
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 8; i++) {
@@ -91,6 +98,20 @@ void main() {
     return db;
   }
 
+  /// Until [button] can be pressed (a conversion runs in the script engine, for as long as it takes).
+  Future<void> press(WidgetTester tester, String button) async {
+    final found = find.byKey(ValueKey(button));
+    for (var i = 0; i < 100; i++) {
+      // (A dialog's own buttons are not ZestButtons: whatever is drawn says it itself.)
+      if (found.evaluate().isNotEmpty && (tester.widget(found) as dynamic).onPressed != null) break;
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await settle(tester);
+    await tester.tap(found);
+    await settle(tester);
+  }
+
   Future<void> finish(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
@@ -102,8 +123,58 @@ void main() {
   testWidgets('with none: what a script is, and New script', (tester) async {
     await pump(tester, scripts: false);
     expect(find.byKey(const ValueKey('scripts-empty')), findsOneWidget);
-    expect(find.text(en.scriptsEmptyTitle), findsOneWidget);
+    expect(find.text(en.scriptsStartTitle), findsOneWidget);
     expect(find.text(en.scriptsNew), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('a script to start from opens in the editor; left as it came, another opens without a question',
+      (tester) async {
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('scripts-template-diskSpace')));
+    await settle(tester);
+    String source() => tester.widget<TextField>(find.byKey(const ValueKey('script-source'))).controller!.text;
+    expect(source(), contains('df -h /'));
+    await tester.tap(scriptRow);
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(source(), isNot(contains('hosts.list({ query: "web" })')));
+    await finish(tester);
+  });
+
+  testWidgets('with none: Convert VBScript is there too, and what it converts opens in the editor', (tester) async {
+    await pump(tester, scripts: false);
+    await tester.tap(find.byKey(const ValueKey('scripts-convert-vbs')));
+    await settle(tester);
+    await tester.enterText(find.byKey(const ValueKey('vbs-input')), 'crt.Screen.Send "show ver" & vbCr');
+    await press(tester, 'vbs-convert');
+    // What was typed changes: the output that no longer belongs to it goes.
+    await tester.enterText(find.byKey(const ValueKey('vbs-input')), 'crt.Screen.Send "show clock" & vbCr');
+    await settle(tester);
+    expect(find.textContaining('show ver'), findsNothing);
+    await press(tester, 'vbs-convert');
+    await press(tester, 'vbs-use');
+    final source = tester.widget<TextField>(find.byKey(const ValueKey('script-source'))).controller!.text;
+    expect(source, contains('show clock'));
+    await finish(tester);
+  });
+
+  testWidgets('VBScript in the editor: said so, and converted in place', (tester) async {
+    await pump(tester);
+    await tester.tap(scriptRow);
+    await settle(tester);
+    await tester.enterText(find.byKey(const ValueKey('script-source')),
+        '# \$language = "VBScript"\n# \$interface = "1.0"\nDim n\nn = 1\ncrt.Screen.Send "vlan " & n & vbCr\n');
+    await settle(tester);
+    expect(find.byKey(const ValueKey('script-vbscript-note')), findsOneWidget);
+    expect(find.text(en.scriptsVbScriptNote), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('script-vbscript-convert')));
+    await settle(tester);
+    await press(tester, 'vbs-convert');
+    await press(tester, 'vbs-use');
+    expect(find.byKey(const ValueKey('script-vbscript-note')), findsNothing);
+    final source = tester.widget<TextField>(find.byKey(const ValueKey('script-source'))).controller!.text;
+    expect(source, contains('crt.Screen.Send('));
     await finish(tester);
   });
 
@@ -236,7 +307,8 @@ void main() {
     expect(source(), scriptStarter(ScriptLanguage.typescript));
     expect(select().value, ScriptLanguage.typescript);
     expect(find.text(en.scriptsTypeScriptNote), findsOneWidget);
-    expect(find.widgetWithText(TextField, 'TypeScript'), findsOneWidget, reason: "the field is named for its language");
+    expect(tester.widget<ScriptCodeField>(find.byType(ScriptCodeField)).label, 'TypeScript',
+        reason: 'the field is named for its language');
     await tester.tap(find.byKey(const ValueKey('script-copy-types')));
     await settle(tester);
     expect(copied, scriptApiDeclarations());
@@ -281,20 +353,18 @@ void main() {
     expect(find.text('Convert SecureCRT VBScript'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'SecureCRT VBScript (.vbs)'),
+      find.byKey(const ValueKey('vbs-input')),
       'crt.Screen.Send "show ver" & vbCr',
     );
-    await tester.tap(find.text('Convert'));
-    await settle(tester);
-
-    await tester.tap(find.text('Use in script editor'));
-    await settle(tester);
+    await press(tester, 'vbs-convert');
+    await press(tester, 'vbs-use');
 
     final sourceText = tester.widget<TextField>(find.byKey(const ValueKey('script-source'))).controller!.text;
-    final nameText = tester.widget<TextField>(find.byKey(const ValueKey('script-name'))).controller!.text;
+    final nameText = 
+        tester.widget<ZestField>(find.byKey(const ValueKey('script-name'))).controller!.text;
     expect(sourceText, contains('crt.Screen.Send'));
     expect(sourceText, contains('show ver'));
-    expect(nameText, 'Converted JavaScript script');
+    expect(nameText, en.vbScriptOutputLabel('JavaScript'));
     await finish(tester);
   });
 }

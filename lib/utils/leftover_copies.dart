@@ -23,6 +23,9 @@ import 'package:zestssh/utils/logger.dart';
 ///   for the editor, or an image to show, or saved. Nothing makes them any
 ///   more.
 ///
+/// - `zestssh_sent_...`, holding one image pasted into a local terminal, which
+///   the program in it may read for a while: removed after a day.
+///
 /// A copy still being fetched from a host stands as its `.zestpart`, with a
 /// `.zestpart.meta` beside it.
 ///
@@ -34,7 +37,8 @@ import 'package:zestssh/utils/logger.dart';
 /// starts it again). Anything else that bears the name is left alone, and so
 /// is one that cannot be removed. Never throws. [now] is for tests.
 Future<int> clearLeftoverCopies({@visibleForTesting DateTime? now}) async {
-  final changedBefore = (now ?? DateTime.now()).subtract(leftoverAfter);
+  final at = now ?? DateTime.now();
+  final changedBefore = at.subtract(leftoverAfter);
   var cleared = 0;
   try {
     await for (final entry in Directory.systemTemp.list(followLinks: false)) {
@@ -44,10 +48,11 @@ Future<int> clearLeftoverCopies({@visibleForTesting DateTime? now}) async {
       if (kind == null) continue;
       try {
         final inside = await entry.list(followLinks: false).toList();
-        if (inside.any((held) => held is! File || !kind.files.contains(p.basename(held.path)))) continue;
+        if (inside.any((held) => held is! File || !kind.files(p.basename(held.path)))) continue;
+        final before = kind.after == null ? changedBefore : at.subtract(kind.after!);
         if (!kind.anyAge) {
           final changed = [for (final item in [entry, ...inside]) (await item.stat()).modified];
-          if (changed.any((at) => !at.isBefore(changedBefore))) continue;
+          if (changed.any((on) => !on.isBefore(before))) continue;
         }
         await entry.delete(recursive: true);
         cleared++;
@@ -67,14 +72,17 @@ Future<int> clearLeftoverCopies({@visibleForTesting DateTime? now}) async {
 const leftoverAfter = Duration(hours: 1);
 
 /// The folders the app makes in the temporary folder: what their names start
-/// with, the files they hold, and whether one is removed whatever its age
-/// (what nothing makes any more).
-final _made = [
-  (prefix: 'zest_read_', files: _fetched('data.bin'), anyAge: true),
-  (prefix: 'zest_write_', files: _fetched('data.bin'), anyAge: true),
-  (prefix: 'zestssh_mosh_', files: {'id_key'}, anyAge: false),
-  (prefix: 'zest_sftp_xfer_', files: _fetched('xfer.bin'), anyAge: false),
-  (prefix: 'zest_sftp_bridge_', files: _fetched('bridge.bin'), anyAge: false),
+/// with, the files they hold, whether one is removed whatever its age (what
+/// nothing makes any more), and how long one is left where that is not
+/// [leftoverAfter].
+final List<({String prefix, bool Function(String name) files, bool anyAge, Duration? after})> _made = [
+  (prefix: 'zest_read_', files: _fetched('data.bin').contains, anyAge: true, after: null),
+  (prefix: 'zest_write_', files: _fetched('data.bin').contains, anyAge: true, after: null),
+  (prefix: 'zestssh_mosh_', files: {'id_key'}.contains, anyAge: false, after: null),
+  (prefix: 'zest_sftp_xfer_', files: _fetched('xfer.bin').contains, anyAge: false, after: null),
+  (prefix: 'zest_sftp_bridge_', files: _fetched('bridge.bin').contains, anyAge: false, after: null),
+  // <date>-<time>-<name> (sentStamp).
+  (prefix: 'zestssh_sent_', files: RegExp(r'^\d{8}-\d{6}-').hasMatch, anyAge: false, after: const Duration(days: 1)),
 ];
 
 /// [file], and what stands in its place while it is fetched from a host.

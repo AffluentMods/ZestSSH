@@ -80,6 +80,25 @@ class MainFlutterWindow: NSWindow {
     // Active network interfaces, VPN state, and SCDynamicStore change notifications (5.4).
     networkState = NetworkStateChannel(messenger: flutterViewController.engine.binaryMessenger)
 
+    // A copied secret (lib/utils/secret_clipboard.dart), marked as one (nspasteboard.org) for
+    // clipboard managers to pass over.
+    FlutterMethodChannel(
+      name: "zestssh/secret_clipboard",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    ).setMethodCallHandler { call, result in
+      guard call.method == "copy", let args = call.arguments as? [String: Any],
+            let text = args["text"] as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+      let board = NSPasteboard.general
+      board.clearContents()
+      board.declareTypes([.string, concealed], owner: nil)
+      board.setString("", forType: concealed)
+      result(board.setString(text, forType: .string))
+    }
+
     // Window drag from stored left-mouse-down event (5.4): avoids window_manager's
     // async performDrag(with: window.currentEvent!) reading a later mouse-moved event.
     let dragChannel = FlutterMethodChannel(

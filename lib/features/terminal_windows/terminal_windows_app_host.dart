@@ -137,6 +137,7 @@ class TerminalWindowsAppHost implements TerminalWindowsHost {
     ConnectionProtocol.telnet,
     ConnectionProtocol.serial,
     ConnectionProtocol.localShell,
+    ConnectionProtocol.local_serial,
     ConnectionProtocol.demo,
   };
 

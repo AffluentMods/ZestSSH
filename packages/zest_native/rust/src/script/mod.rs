@@ -127,6 +127,10 @@ pub struct OpenRequest {
     pub prelude: String,
     /// The run's time limit (ms), at most [MAX_TIMEOUT_MS].
     pub timeout_ms: u64,
+    /// The blocking calls whose wait is a person's to end (a dialog the script shows): while one
+    /// waits for its answer the time limit does not count. Stop ends it as any other.
+    #[serde(default)]
+    pub untimed_calls: Vec<String>,
 }
 
 /// Input from Dart for a run, in the order it came.

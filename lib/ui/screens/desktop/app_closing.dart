@@ -103,10 +103,17 @@ Future<void> saveOpenTabs(
   // kept moves the ones after it up.
   int? activeTabIndex;
   final windowTabs = inWindows ?? TerminalWindows.instance.tabsInWindows;
+  final pendingCloseSessionIds = <String>{};
+  final keptSessionIds = <String>{};
   for (final (tab, window) in [
     for (final tab in workTabsState.tabs) (tab, null),
     for (final (:number, :tab) in windowTabs) (tab, number),
   ]) {
+    if (tab.pendingClose) {
+      pendingCloseSessionIds.addAll(tab.paneTree.allLeaves.expand((l) => l.sessionIds));
+      continue;
+    }
+    keptSessionIds.addAll(tab.paneTree.allLeaves.expand((l) => l.sessionIds));
     final snapTree = mapPaneTreeIds(tab.paneTree, (sid) {
       final s = sessions[sid];
       if (s == null || s.connectionId == null || xProgram(sid)) return null;
@@ -133,10 +140,12 @@ Future<void> saveOpenTabs(
   await persistence.saveTabSnapshots(tabSnapshots, activeTabIndex: activeTabIndex);
 
   // (2) Legacy flat list - still useful for users without WorkTab data.
+  final droppedPendingIds = pendingCloseSessionIds.difference(keptSessionIds);
   final toSave = sessions.entries
       .where((e) =>
           e.value.status == SessionStatus.connected &&
           e.value.connectionId != null &&
+          !droppedPendingIds.contains(e.key) &&
           !xProgram(e.key))
       .map((e) => PersistedSession(
             connectionId: e.value.connectionId!,
@@ -165,42 +174,79 @@ Future<List<({int index, PaneNode tree})>> openKeptTabs(
   required String Function(Connection host, SessionLaunch? launch) start,
   void Function(String sessionId, SftpPanePaths paths)? seedPaths,
 }) async {
-  Future<PaneNode?> walk(PaneNode node, TabSnapshot snap) async {
-    if (node is PaneLeaf) {
-      if (node.isPlaceholder) return PaneLeaf.placeholder(type: node.type);
-      final launches = [...?snap.launches[node.id]];
-      SessionLaunch? launchFor(String cid) {
-        final at = launches.indexWhere((l) => l.host == cid);
-        if (at < 0) return null;
-        final launch = launches.removeAt(at);
-        return launch.isDefault ? null : launch;
-      }
+  Future<PaneLeaf?> resolveLeaf(
+    PaneLeaf node,
+    TabSnapshot snap,
+    Map<(String, String?), String> sharedTerminalSids,
+  ) async {
+    if (node.isPlaceholder) return PaneLeaf.placeholder(type: node.type);
+    final launches = [...?snap.launches[node.id]];
+    SessionLaunch? launchFor(String cid) {
+      final at = launches.indexWhere((l) => l.host == cid);
+      if (at < 0) return null;
+      final launch = launches.removeAt(at);
+      return launch.isDefault ? null : launch;
+    }
 
-      final sids = <String>[];
-      for (final cid in node.sessionIds) {
-        final launch = launchFor(cid);
-        final conn = await hostOf(cid);
-        if (conn == null) continue;
-        sids.add(start(conn, launch));
+    final sids = <String>[];
+    for (final cid in node.sessionIds) {
+      final launch = launchFor(cid);
+      if (node.type == 'sftp' && launch?.files != true) {
+        final reused = sharedTerminalSids[(cid, launch?.account)];
+        if (reused != null) {
+          sids.add(reused);
+          continue;
+        }
       }
-      if (sids.isEmpty) return null;
-      final paths = snap.panePaths[node.id];
-      if (node.type == 'sftp' && paths != null) seedPaths?.call(sids.first, paths);
-      return PaneLeaf(sessionIds: sids, activeIndex: node.activeIndex.clamp(0, sids.length - 1), type: node.type);
+      final conn = await hostOf(cid);
+      if (conn == null) continue;
+      final sid = start(conn, launch);
+      sids.add(sid);
+      if (node.type != 'sftp') {
+        sharedTerminalSids.putIfAbsent((cid, launch?.account), () => sid);
+      }
     }
-    if (node is PaneSplit) {
-      final first = await walk(node.first, snap);
-      final second = await walk(node.second, snap);
-      if (first == null) return second;
-      if (second == null) return first;
-      return PaneSplit(first: first, second: second, axis: node.axis, ratio: node.ratio);
+    if (sids.isEmpty) return null;
+    final paths = snap.panePaths[node.id];
+    if (node.type == 'sftp' && paths != null) seedPaths?.call(sids.first, paths);
+    return PaneLeaf(sessionIds: sids, activeIndex: node.activeIndex.clamp(0, sids.length - 1), type: node.type);
+  }
+
+  Future<PaneNode?> openTree(PaneNode root, TabSnapshot snap) async {
+    // Resolve non-SFTP leaves first so a docked SFTP pane shares its tab's
+    // terminal session regardless of whether SFTP is on the first or second
+    // side of a split.
+    final resolved = <String, PaneLeaf?>{};
+    final sharedTerminalSids = <(String, String?), String>{};
+    for (final leaf in root.allLeaves) {
+      if (leaf.type != 'sftp') {
+        resolved[leaf.id] = await resolveLeaf(leaf, snap, sharedTerminalSids);
+      }
     }
-    return null;
+    for (final leaf in root.allLeaves) {
+      if (leaf.type == 'sftp') {
+        resolved[leaf.id] = await resolveLeaf(leaf, snap, sharedTerminalSids);
+      }
+    }
+
+    PaneNode? rebuild(PaneNode node) {
+      if (node is PaneLeaf) return resolved[node.id];
+      if (node is PaneSplit) {
+        final first = rebuild(node.first);
+        final second = rebuild(node.second);
+        if (first == null) return second;
+        if (second == null) return first;
+        return PaneSplit(first: first, second: second, axis: node.axis, ratio: node.ratio);
+      }
+      return null;
+    }
+
+    return rebuild(root);
   }
 
   final out = <({int index, PaneNode tree})>[];
   for (var i = 0; i < snapshots.length; i++) {
-    final tree = await walk(snapshots[i].paneTreeOfConnIds, snapshots[i]);
+    final tree = await openTree(snapshots[i].paneTreeOfConnIds, snapshots[i]);
     if (tree == null || tree.allLeaves.every((l) => l.isPlaceholder)) continue;
     out.add((index: i, tree: tree));
   }

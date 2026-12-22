@@ -1,11 +1,9 @@
 // A phone's switches of what it tells of (found while comparing
 // the five versions): security alerts had no switch on a phone, and sync did
 // not carry a computer's, so a phone told of every certificate running out
-// always; and "Transfer complete" was there, which a phone tells of on the
-// screen of the transfer itself, so it changed nothing on the phone. Now a
-// phone has the switch of security alerts, sync carries it (and the switch of
-// failed transfers, beside that of finished ones), and the phone's screen has
-// no switch that changes nothing there.
+// always. Now a phone has the switch of security alerts, and those of finished
+// and failed transfers, which its files page tells of as a computer's does;
+// and sync carries each.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,8 +19,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final en = lookupAppLocalizations(const Locale('en'));
 
-  testWidgets("a phone's notification switches: security alerts, which it can turn off; none for a finished "
-      'transfer, which a phone tells of where it happens', (tester) async {
+  testWidgets("a phone's notification switches: security alerts, and transfers that "
+      'finished or failed, each of which it can turn off', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(420, 900);
@@ -58,10 +56,21 @@ void main() {
     expect(tester.widget<SwitchListTile>(alerts).value, isFalse, reason: 'and the switch says so');
     expect(prefs.getBool('notify_security_alerts'), isFalse);
 
-    expect(find.text(en.settingsTransferComplete), findsNothing);
-    expect(find.text(en.notifPrefsTransferComplete), findsNothing);
-    expect(find.text('Transfers'), findsNothing);
-    // What a phone does tell of is still there.
+    // A transfer that finished or failed: each its own switch.
+    for (final (key, provider, stored) in [
+      ('settings-transfer-complete', notifyTransferCompleteProvider, 'notify_transfer_complete'),
+      ('settings-transfer-failed', notifyTransferFailedProvider, 'notify_transfer_failed'),
+    ]) {
+      final row = find.byKey(ValueKey(key));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(row).value, isTrue);
+      await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
+      await tester.pumpAndSettle();
+      expect(container.read(provider), isFalse, reason: key);
+      expect(prefs.getBool(stored), isFalse, reason: key);
+    }
+    // What else a phone tells of.
     expect(find.text(en.settingsConnectionLost), findsOneWidget);
     expect(find.text(en.notificationsResourceAlerts), findsOneWidget);
   });

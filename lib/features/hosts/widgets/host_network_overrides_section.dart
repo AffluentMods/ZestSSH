@@ -232,7 +232,12 @@ class HostNetworkOverridesSection extends ConsumerStatefulWidget {
 }
 
 class HostNetworkOverridesSectionState
-    extends ConsumerState<HostNetworkOverridesSection> {
+    extends ConsumerState<HostNetworkOverridesSection> with AutomaticKeepAliveClientMixin {
+  /// Kept while the form's list is scrolled away from it: the edits are held
+  /// here until the form saves them.
+  @override
+  bool get wantKeepAlive => true;
+
   /// One draft per network. Keyed by network id, populated when the
   /// section finishes loading the existing overrides + networks list.
   final Map<String, _OverrideDraft> _drafts = {};
@@ -387,7 +392,8 @@ class HostNetworkOverridesSectionState
   /// loaded over an override another device added or changed meanwhile (a sync).
   bool get changed =>
       _loaded &&
-      (_print(bakeDrafts('')) != _loadedPrint ||
+      (hasInvalidPort ||
+          _print(bakeDrafts('')) != _loadedPrint ||
           _allowOnly != widget.initialAllowOnly);
 
   /// Whether the reachable-on mode is another than the host's own, as the
@@ -399,7 +405,12 @@ class HostNetworkOverridesSectionState
   /// The rules and the reachable-on mode as a save would write them, in one
   /// value: the form holding this compares it with the one it saved last, to
   /// tell whether anything here is still to be saved.
-  String get savePrint => '$_allowOnly|${_print(bakeDrafts(''))}';
+  String get savePrint => '$_allowOnly|$hasInvalidPort|${_print(bakeDrafts(''))}';
+
+  /// Whether a network's own port holds a number that is no port. The form
+  /// holding this saves nothing while it does: the rule would be written
+  /// without it, and the host dialled on its usual port.
+  bool get hasInvalidPort => _drafts.values.any((d) => d.portInvalid);
 
   /// Build the list of overrides the parent should persist via
   /// [HostNetworkOverridesRepository.replaceForHost].
@@ -457,6 +468,7 @@ class HostNetworkOverridesSectionState
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
 
     if (_loadError != null) {
@@ -712,6 +724,14 @@ class _OverrideDraft {
         ProxyKind.none => ProxySetting.none,
         ProxyKind.inherit => ProxySetting.inherit,
       };
+
+  /// The port typed for this network is none (0, or above 65535).
+  bool get portInvalid {
+    final text = portController.text.trim();
+    if (mode != _RowMode.override || text.isEmpty) return false;
+    final port = int.tryParse(text);
+    return port == null || port < 1 || port > 65535;
+  }
 
   /// "(direct)" was chosen for the jump host: on this network the host is
   /// reached with no jump, whatever jump host the host itself has. Saved as
@@ -1086,6 +1106,7 @@ class _OverrideRowState extends ConsumerState<_OverrideRow> {
                     label: l10n.hostNetworksPort,
                     controller: draft.portController,
                     hint: l10n.hostNetworksPortPlaceholder(widget.basePort),
+                    errorText: draft.portInvalid ? l10n.connectionEditPortRange1To65535 : null,
                     keyboardType: TextInputType.number,
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,
@@ -2026,11 +2047,15 @@ class _OverrideField extends StatelessWidget {
     this.keyboardType,
     this.inputFormatters,
     this.identifier,
+    this.errorText,
   });
 
   final String label;
   final TextEditingController controller;
   final String hint;
+
+  /// What is wrong with the value, said under the field.
+  final String? errorText;
   final ValueChanged<String> onChanged;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
@@ -2048,6 +2073,8 @@ class _OverrideField extends StatelessWidget {
     );
     final decoration = InputDecoration(
       hintText: hint,
+      errorText: errorText,
+      errorMaxLines: 3,
       hintStyle: TextStyle(
         color: AppColors.v3TextTertiary,
         fontSize: 12,

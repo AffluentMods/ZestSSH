@@ -254,9 +254,9 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
     return null;
   }
 
-  Future<void> _delete() async {
+  Future<bool> _delete() async {
     final rule = _controller.original;
-    if (rule == null) return;
+    if (rule == null) return false;
     final l10n = AppLocalizations.of(context)!;
     final name = _displayNameShown(rule, ref);
     final confirmed = await ZestConfirmDialog.show(
@@ -266,21 +266,22 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
       body: l10n.portForwardListDeleteConfirmBody,
       confirmLabel: MaterialLocalizations.of(context).deleteButtonTooltip,
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
     try {
       await ref.read(portForwardRulesDaoProvider).deleteRule(rule.id);
     } catch (e) {
       if (mounted) {
         showTopSnackBar(context, l10n.portForwardNotDeleted, isError: true, details: '$e');
       }
-      return;
+      return false;
     }
     forgetEditDraft(rule.id);
-    if (!mounted) return;
+    if (!mounted) return false;
     // Reset to a blank new rule so the deleted rule's now-stale draft can't
     // later prompt a spurious "save?".
     _controller.bind(null);
     setState(() => _selectedId = _kNewSelection);
+    return true;
   }
 
   Future<void> _onModeChanged(PfEditorMode mode) async {
@@ -349,8 +350,8 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
               }
             },
             onDelete: () async {
-              await _delete();
-              if (_selectedId == null && routeContext.mounted) {
+              final deleted = await _delete();
+              if (deleted && routeContext.mounted) {
                 Navigator.of(routeContext).pop();
               }
             },

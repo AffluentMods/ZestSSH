@@ -403,7 +403,7 @@ void main() {
       expect(phone, contains('.duplicate(identity, label: l10n.homeCopyLabelSuffix(identity.label));'));
       // Every row of the list is made in one place (3.4), and a key's sheet
       // opened from the selection's More asks the same.
-      expect('canAddKeys && IdentityCrudNotifier.canDuplicate(identity) ?'.allMatches(phone).length, 1);
+      expect('canAddKeys && IdentityCrudNotifier.canDuplicate(identity) &&'.allMatches(phone).length, 1);
       expect(phone, contains('mayAddScreenSpace(ref, watch: false) && IdentityCrudNotifier.canDuplicate(identity)'));
       expect(phone, isNot(contains('onDuplicate: canAddKeys ?')));
     });

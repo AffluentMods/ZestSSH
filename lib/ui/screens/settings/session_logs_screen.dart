@@ -60,8 +60,11 @@ class _SessionLogsScreenState extends ConsumerState<SessionLogsScreen> {
     try {
       await f.delete();
     } catch (_) {
-      // Already gone or locked by an open session: the list refresh shows
-      // whichever it is.
+      // Keep the row if the file is still on disk (e.g. locked by an active
+      // session); only drop it if it was already removed externally.
+      if (!mounted || f.existsSync()) return;
+      setState(() => _files = _files?.where((e) => e.path != f.path).toList());
+      return;
     }
     if (!mounted) return;
     setState(() => _files = _files?.where((e) => e.path != f.path).toList());
@@ -83,7 +86,7 @@ class _SessionLogsScreenState extends ConsumerState<SessionLogsScreen> {
       });
     }
 
-    final files = _files;
+    final files = _files ?? (dir.hasError ? const <FileSystemEntity>[] : null);
     return ResponsiveScaffold(
       title: l10n.settingsSessionLogBrowse,
       maxWidth: isDesktopPlatform ? DesktopDimensions.settingsMaxWidth : 680,

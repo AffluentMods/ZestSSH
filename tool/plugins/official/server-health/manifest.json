@@ -1,0 +1,20 @@
+{
+  "id": "com.affluentlabs.server-health",
+  "name": "Server Health",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "main.js",
+  "description": "Disk space, memory, load, waiting updates and whether a restart is needed, for the Linux servers you choose. Changes nothing.",
+  "author": "Affluent Labs",
+  "permissions": [
+    {
+      "name": "hosts.read",
+      "reason": "Know the names of the servers you chose for it."
+    },
+    {
+      "name": "commands.run",
+      "reason": "Read disk, memory, load and the list of waiting updates, with one command on each server."
+    }
+  ],
+  "domains": []
+}

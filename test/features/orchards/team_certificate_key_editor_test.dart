@@ -23,7 +23,10 @@ import 'package:zestssh/providers/identity_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/services/identity_secret_store.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_view.dart';
+import 'package:zestssh/ui/screens/home/home_screen.dart';
 import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
+import 'package:zestssh/ui/screens/identity/identity_list_screen.dart';
+import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/utils/redactor.dart';
 
 import '../../helpers/orchard_db_fixture.dart';
@@ -33,7 +36,8 @@ import '../../helpers/orchard_db_fixture.dart';
 /// name to sign in as, nothing secret); a key that becomes one keeps nothing
 /// it held; where the Crate signs none, the choice is not offered. The key
 /// an authority signs with is labelled as such, and deleting it says what
-/// that stops first. On the phone editor and on the desktop Keys screen.
+/// that stops first. On the phone editor, a phone's Keys and the desktop Keys
+/// screen.
 
 const _orchard = kFixtureOrchardId;
 const _certCrate = kFixtureCrateId;
@@ -240,6 +244,98 @@ void main() {
     });
   });
 
+  group("a phone's Keys", () {
+    const ca = 'Production certificate authority';
+
+    /// Keys, and a ref to open a key's sheet with.
+    Future<WidgetRef> pumpKeys(WidgetTester tester) async {
+      late WidgetRef ref;
+      await pumpApp(
+        tester,
+        Consumer(builder: (context, r, _) {
+          ref = r;
+          // The keys as the app has them read by then (the sheet reads them).
+          r.watch(identitiesProvider);
+          return const KeysPhoneScreen();
+        }),
+        size: const Size(412, 1400),
+      );
+      return ref;
+    }
+
+    Future<void> openSheet(WidgetTester tester, WidgetRef ref, String id) async {
+      openPhoneKeySheet(tester.element(find.byType(KeysPhoneScreen)), ref, id);
+      await settle(tester);
+    }
+
+    testWidgets("the authority's key offers no Duplicate, by its sheet or a swipe; another key does", (tester) async {
+      await build(tester);
+      addTearDown(() => tester.runAsync(db.close));
+      final ref = await pumpKeys(tester);
+      Finder swipe(String name) => find.ancestor(of: find.text(name), matching: find.byType(Dismissible));
+      expect(swipe('backup'), findsWidgets);
+      expect(swipe(ca), findsNothing);
+      await openSheet(tester, ref, authorityKey);
+      expect(find.widgetWithText(ListTile, l10n.delete), findsOneWidget);
+      expect(find.widgetWithText(ListTile, l10n.commonDuplicate), findsNothing);
+      Navigator.of(tester.element(find.widgetWithText(ListTile, l10n.delete))).pop();
+      await settle(tester);
+      await openSheet(tester, ref, backupKey);
+      expect(find.widgetWithText(ListTile, l10n.commonDuplicate), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets("deleting the authority's key says what it stops first; declining keeps it", (tester) async {
+      await build(tester);
+      addTearDown(() => tester.runAsync(db.close));
+      final ref = await pumpKeys(tester);
+      await openSheet(tester, ref, authorityKey);
+      await tester.tap(find.widgetWithText(ListTile, l10n.delete));
+      await settle(tester);
+      expect(find.text(l10n.certAuthorityKeyDeleteTitle), findsOneWidget);
+      expect(find.text(l10n.certAuthorityKeyDeleteBody('Fixture')), findsOneWidget);
+      await tester.tap(find.text(l10n.cancel).last);
+      await settle(tester);
+      expect(find.text(l10n.delete), findsNothing, reason: 'declined: nothing more is asked');
+      expect(await stored(tester, authorityKey), isNotNull);
+      await finish(tester);
+    });
+
+    testWidgets('the list of keys asks the same', (tester) async {
+      await build(tester);
+      addTearDown(() => tester.runAsync(db.close));
+      await pumpApp(tester, const IdentityListScreen(), size: const Size(412, 1400));
+      await tester.longPress(find.text(ca));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(ListTile, l10n.delete));
+      await settle(tester);
+      expect(find.text(l10n.certAuthorityKeyDeleteTitle), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('a key that could not be deleted is said, and not called deleted', (tester) async {
+      await build(tester);
+      addTearDown(() => tester.runAsync(db.close));
+      debugTopSnackBarOnPhone = true;
+      addTearDown(() => debugTopSnackBarOnPhone = null);
+      crud = _NotDeleted(
+          db.identitiesDao, IdentitySecretStore.forDatabase(db, const FlutterSecureStorage()), db.connectionsDao);
+      final ref = await pumpKeys(tester);
+      await openSheet(tester, ref, backupKey);
+      await tester.tap(find.widgetWithText(ListTile, l10n.delete));
+      await settle(tester);
+      await tester.tap(find.text(l10n.delete).last);
+      for (var i = 0; i < 10 && find.text(l10n.zestKeysNotDeleted).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text(l10n.zestKeysNotDeleted), findsOneWidget);
+      expect(find.text(l10n.homeIdentityDeleted('backup')), findsNothing);
+      await settle(tester);
+      await finish(tester);
+    });
+  });
+
   group('desktop Keys screen', () {
     Finder segment(String label) => find.text(label);
 
@@ -287,6 +383,14 @@ void main() {
       await finish(tester);
     });
   });
+}
+
+/// Keys whose delete fails, as a full or locked database makes it.
+class _NotDeleted extends IdentityCrudNotifier {
+  _NotDeleted(super.dao, super.secrets, super.connectionsDao);
+
+  @override
+  Future<void> delete(String id) async => throw StateError('database is locked');
 }
 
 /// Takes the screen down while the test still runs, so what closes with it

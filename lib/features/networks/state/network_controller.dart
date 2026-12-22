@@ -269,13 +269,22 @@ class HostOverrideDraft {
       ).overridesProxy;
 
   String get _address => addressController.text.trim();
-  int? get _port => int.tryParse(portController.text.trim());
+  String get _portText => portController.text.trim();
+  int? get _port {
+    final port = int.tryParse(_portText);
+    return port != null && port >= 1 && port <= 65535 ? port : null;
+  }
+
+  /// What is wrong with the port typed, or null: empty is the host's own, and
+  /// a host that is unreachable here has none.
+  String? portError(AppLocalizations l10n) =>
+      skip || _portText.isEmpty || _port != null ? null : l10n.connectionEditPortRange1To65535;
 
   /// True when this override would behave identically to no override at all -
   /// the row is then deleted on save rather than persisted.
   bool get isEmptyDraft =>
       _address.isEmpty &&
-      _port == null &&
+      _portText.isEmpty &&
       !skip &&
       !explicitAllow &&
       jumpChain.isEmpty &&
@@ -731,6 +740,15 @@ class NetworkEditController extends ChangeNotifier {
     if (triggers.isEmpty) return l10n.networkEditorAtLeastOneTrigger;
     for (final t in triggers) {
       final err = t.fieldError(l10n);
+      if (err != null) return err;
+    }
+    return null;
+  }
+
+  /// Every host's port here must be one: the first that is not, or null.
+  String? validateOverrides(AppLocalizations l10n) {
+    for (final o in overrides) {
+      final err = o.portError(l10n);
       if (err != null) return err;
     }
     return null;

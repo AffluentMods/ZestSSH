@@ -24,12 +24,18 @@ final _kBenignUsernamePromptPattern = RegExp(
 /// Regex matching unexpanded custom XML entities (e.g. `&xxe;`) that must be warned about.
 final _kUnexpandedEntityPattern = RegExp(r'&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)[A-Za-z_][A-Za-z0-9_.-]*;');
 
-/// Known SecureCRT session keys mapped by ZestSSH (any other non-empty key is listed in `unmappedFields`).
+/// The SecureCRT session keys an import reads (any other non-empty key is listed in
+/// `unmappedFields`, which the review says are left untouched). A password is never read and is
+/// said so on its own. What the import brings in nowhere (port forwards, logon actions, emulation,
+/// colors, font, the log file) is not here, so that the review does not pass over it.
 const Set<String> _kMappedSessionKeys = {
   'Protocol Name',
   'Hostname',
   '[SSH2] Port',
   '[SSH1] Port',
+  '[SFTP] Port',
+  '[FTPS] Port',
+  '[FTP/TLS] Port',
   '[Telnet] Port',
   '[FTP] Port',
   'Port',
@@ -39,10 +45,6 @@ const Set<String> _kMappedSessionKeys = {
   'Identity Filename',
   'Password V2',
   'Password',
-  'Emulation',
-  'Color Scheme',
-  'Normal Font V2',
-  'Log Filename V2',
   'Com Port',
   'Baud Rate',
   'Data Bits',
@@ -50,9 +52,6 @@ const Set<String> _kMappedSessionKeys = {
   'Stop Bits',
   'RTS/CTS Flow Control',
   'XON/XOFF Flow Control',
-  'Login Script V3',
-  'Port Forward Table V2',
-  'Reverse Forward Table V2',
 };
 
 /// A single SecureCRT Logon Action (Expect / Send pair) extracted during import (A1).
@@ -207,13 +206,20 @@ class SecureCrtImportPlan {
     this.keywordSets = const [],
     this.warnings = const [],
     this.skippedEncryptedPasswords = 0,
+    this.hadEntities = false,
+    this.skippedDeepFolders = 0,
   });
 
   final List<SecureCrtImportedSession> sessions;
   final List<SecureCrtButton> buttons;
   final List<SecureCrtKeywordSet> keywordSets;
+  /// For the log and for tests; the review says these in the person's language, from the counts below.
   final List<String> warnings;
   final int skippedEncryptedPasswords;
+
+  /// The XML had references of its own, which are never followed.
+  final bool hadEntities;
+  final int skippedDeepFolders;
 
   int get plainFtpCount => sessions.where((s) => s.isPlainFtp).length;
   int get serialCount => sessions.where((s) => s.protocol == 'serial').length;
@@ -244,8 +250,10 @@ SecureCrtImportPlan parseSecureCrtExport(
   final keywordSets = <SecureCrtKeywordSet>[];
   final warnings = <String>[];
   var skippedPasswords = 0;
+  var skippedDeepFolders = 0;
+  final hadEntities = _kUnexpandedEntityPattern.hasMatch(text);
 
-  if (_kUnexpandedEntityPattern.hasMatch(text)) {
+  if (hadEntities) {
     warnings.add('Unexpanded XML entity reference(s) detected and left as literal text for safety (XXE disabled).');
   }
 
@@ -290,6 +298,7 @@ SecureCrtImportPlan parseSecureCrtExport(
       while (stack.isNotEmpty) {
         final (node, path, isRoot) = stack.removeLast();
         if (path.length > kSecureCrtMaxDepth) {
+          skippedDeepFolders++;
           warnings.add('Skipped session folder deeper than $kSecureCrtMaxDepth levels.');
           continue;
         }
@@ -398,6 +407,8 @@ SecureCrtImportPlan parseSecureCrtExport(
     keywordSets: keywordSets,
     warnings: warnings,
     skippedEncryptedPasswords: skippedPasswords,
+    hadEntities: hadEntities,
+    skippedDeepFolders: skippedDeepFolders,
   );
 }
 
@@ -514,7 +525,10 @@ SecureCrtImportedSession? _buildSession({
       if (fwType.contains('ssh') || fwType.contains('session')) {
         jumpHostName = fwHost.isNotEmpty ? fwHost : fwName;
       } else if (fwType.contains('socks')) {
-        proxySpec = 'socks5://$fwHost${fwPort.isNotEmpty ? ':$fwPort' : ':1080'}';
+        // "SOCKS version 4", "4A" and "5": another version is another
+        // protocol, and the host is said not to go through it.
+        final version = RegExp(r'[45]').firstMatch(fwType)?.group(0) ?? '5';
+        proxySpec = 'socks$version://$fwHost${fwPort.isNotEmpty ? ':$fwPort' : ':1080'}';
       } else if (fwType.contains('http')) {
         proxySpec = 'http://$fwHost${fwPort.isNotEmpty ? ':$fwPort' : ':8080'}';
       }

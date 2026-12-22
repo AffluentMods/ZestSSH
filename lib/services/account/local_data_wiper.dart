@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/plugins/plugin_providers.dart' show kPluginFolderName;
 import 'package:zestssh/services/backup_service.dart';
 import 'package:zestssh/services/crash_report_file.dart' show CrashReport;
 import 'package:zestssh/services/migration_backup_service.dart';
@@ -124,7 +125,11 @@ class WipeTargets {
     if (!Profiles.on) {
       try {
         final base = crashBase ?? (Platform.isAndroid || Platform.isIOS ? await ProfilePaths.base() : null);
-        if (base != null) directories.add(Directory(p.join(base.path, CrashReport.folderName)));
+        if (base != null) {
+          directories.add(Directory(p.join(base.path, CrashReport.folderName)));
+          // The plugins, what they may reach and their data.
+          directories.add(Directory(p.join(base.path, kPluginFolderName)));
+        }
       } catch (e) {
         AppLogger.warning('Wipe: no crash reports folder (${errorKind(e)})');
       }

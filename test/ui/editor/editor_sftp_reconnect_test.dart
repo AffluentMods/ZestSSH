@@ -67,6 +67,31 @@ void main() {
     expect(utf8.decode(files.web.files['/srv/app/deploy.sh']!.bytes), 'changed on the phone\n');
   });
 
+  testWidgets('version() and read() reconnect after the files screen went so server-side edits are detected',
+      (tester) async {
+    late PhoneSftp files;
+    final source = await () async {
+      files = await pumpPhoneSftp(tester);
+      await tester.tap(find.byKey(const ValueKey('sftp-phone-row-deploy.sh')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settlePhoneSftp(tester);
+      final c = files.container;
+      final s = c.read(editorWorkspaceProvider).docs.singleWhere((d) => d.source.path == '/srv/app/deploy.sh').source
+          as SftpEditorSource;
+      await tester.pumpWidget(UncontrolledProviderScope(container: c, child: const SizedBox()));
+      final held = c.read(sftpSessionsProvider)['s1']!;
+      await tester.runAsync(() => held.close());
+      c.read(sftpSessionsProvider.notifier).unregister('s1', only: held);
+      return s;
+    }();
+    // Someone else edits the file on the server while the old SFTP handle is closed.
+    files.web.files['/srv/app/deploy.sh']!.bytes = Uint8List.fromList(utf8.encode('edited on server\n'));
+    final ver = await tester.runAsync(source.version);
+    expect(ver, isNotNull, reason: 'version() must reconnect instead of returning null and skipping conflict detection');
+    final bytes = await tester.runAsync(source.read);
+    expect(utf8.decode(bytes!), 'edited on server\n');
+  });
+
   testWidgets('a file of no known language (notes.txt) opens and is typed in with no error from the highlighter',
       (tester) async {
     final files = await pumpPhoneSftp(tester);

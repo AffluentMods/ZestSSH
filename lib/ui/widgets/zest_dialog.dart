@@ -444,6 +444,7 @@ class ZestTextField extends StatefulWidget {
     this.autofillHints,
     this.likeSelect = false,
     this.literal = false,
+    this.readOnly = false,
   });
 
   /// One line drawn as a [ZestSelect] is (its height, box, fill and text
@@ -460,6 +461,9 @@ class ZestTextField extends StatefulWidget {
   /// would change before it is sent, and which a suggestion strip would show
   /// while the field is masked for recording).
   final bool literal;
+
+  /// When true, the field can be focused and copied from but not edited.
+  final bool readOnly;
 
   final TextEditingController controller;
 
@@ -646,6 +650,7 @@ class _ZestTextFieldState extends State<ZestTextField> {
             child: enterTypesNewLine(TextField(
             controller: widget.controller,
             focusNode: _focusNode,
+            readOnly: widget.readOnly,
             // Desktop platforms select everything when a one-line field
             // gains focus, which would undo a stem or caret-at-end
             // preselection (it runs just after initState's). Leave the

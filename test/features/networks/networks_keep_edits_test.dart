@@ -143,6 +143,49 @@ void main() {
     await settle(tester);
   }
 
+  for (final (port, why) in const [('70000', 'out of range'), ('0', 'out of range'), ('22a', 'no number')]) {
+    testWidgets("a host's port on this network that is $why ($port) is said and not saved; one that is, is",
+        (tester) async {
+      final (container, _) = await open(tester);
+      await tester.runAsync(() => db.into(db.connections).insert(ConnectionsCompanion.insert(
+            id: 'h-web',
+            label: 'web-01',
+            host: '192.168.20.11',
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          )));
+      await tester.tap(find.text('Office').first);
+      await settle(tester);
+      final c = editor(tester);
+      c.setMode(EditorMode.advanced);
+      c.addOverride('h-web');
+      final draft = c.overrides.single;
+      draft.addressController.text = '192.168.20.12';
+      draft.portController.text = port;
+      // From Simple, which shows no ports: Save shows where it is.
+      c.setMode(EditorMode.simple);
+      await settle(tester);
+
+      final saving = pane(tester).onSave();
+      await settle(tester);
+      expect(await saving, isFalse);
+      expect(await tester.runAsync(() => db.select(db.hostNetworkOverrides).get()), isEmpty);
+      expect(c.mode, EditorMode.advanced);
+      expect(field(draft.portController), findsOneWidget, reason: 'the row that says it is open');
+      expect(find.text(en.connectionEditPortRange1To65535), findsWidgets);
+
+      await tester.ensureVisible(field(draft.portController));
+      await tester.enterText(field(draft.portController), '2222');
+      await settle(tester);
+      final again = pane(tester).onSave();
+      await settle(tester);
+      expect(await again, isTrue);
+      final saved = (await tester.runAsync(() => db.select(db.hostNetworkOverrides).get()))!.single;
+      expect((saved.address, saved.port), ('192.168.20.12', 2222));
+      await finish(tester, container);
+    });
+  }
+
   Future<void> typeNew(WidgetTester tester) async {
     final c = editor(tester);
     await tester.enterText(field(c.nameController), 'Lab-7 bench');

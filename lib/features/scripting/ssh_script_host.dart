@@ -10,11 +10,13 @@ import 'package:zestssh/features/scripting/host_scope.dart' show ScopedHostDirec
 import 'package:zestssh/features/scripting/script_api.dart';
 import 'package:zestssh/features/scripting/script_approvals.dart';
 import 'package:zestssh/features/scripting/script_host.dart';
+export 'package:zestssh/features/scripting/script_host.dart' show kScriptSecretMask;
 import 'package:zestssh/features/scripting/script_record.dart';
 import 'package:zestssh/services/ssh_service.dart';
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/type_name.dart';
+import 'package:xterm/core.dart' show Terminal;
 
 /// Opens a shell on a host for a script, signed in as the host is set up to sign in. The script
 /// never sees what it signed in with: it gets the shell's text and nothing else.
@@ -64,14 +66,10 @@ final _pastAscii = RegExp(r'[^\x00-\x7f]');
 
 /// What is left of [text] after its last line end (the line a shell is still being typed): whole,
 /// as a line longer than [kScriptLineMax] is refused before it is typed ([scriptLineAfter]).
-String _afterLastEnter(String text) {
+String afterLastEnter(String text) {
   final at = text.lastIndexOf(RegExp(r'[\r\n]'));
   return at < 0 ? text : text.substring(at + 1);
 }
-
-/// What stands where a saved password the run typed was printed back: the same for every password,
-/// so that it says nothing of one (not its length either).
-const kScriptSecretMask = '********';
 
 /// How much of a session's last line a question about a saved password shows as the prompt it is
 /// typed at (its end, where it is longer).
@@ -85,6 +83,81 @@ const kScriptSessionKept = 1 << 20;
 /// looks: the layer asks again for what follows (a security review: each answer copied
 /// all that was kept, up to a megabyte and more, on the app's own thread).
 const kScriptWaitTextMax = 64 << 10;
+
+/// The places of one run's sessions (those still connecting count): the zest.* and the crt.* calls of
+/// a run share them, so that neither gets a second [kScriptMaxSessions].
+class ScriptSessionSlots {
+  var _used = 0;
+}
+
+/// Opens a session on [host] for a run, as every session of a script is opened: SSH hosts only, asked
+/// about where it must be ([ScriptApprovals.allowOpen]), within [kScriptMaxSessions] for the run
+/// ([slots]) and [kScriptMaxSessionsAcross] for every run, its failure said as a
+/// [ScriptConnectFailure] says it, and nothing left open where the run ends meanwhile ([ended]).
+/// [text] keeps what it prints.
+Future<ScriptSessionText> openScriptSession(
+  ScriptCall call,
+  ScriptHostInfo host, {
+  required ScriptConnector connector,
+  required ScriptSessionSlots slots,
+  required bool Function() ended,
+  required ScriptSessionText Function() text,
+  ScriptApprovals? approvals,
+  ScriptCallNote? note,
+}) async {
+  note
+    ?..hostId = host.id
+    ..hostName = host.name;
+  if (host.protocol != 'ssh') {
+    throw ScriptCallError('not_supported', '${call.signature}: ${host.name} is a ${host.protocol} host; SSH only for now.');
+  }
+  final gate = approvals;
+  if (gate != null) {
+    final verdict = await gate.allowOpen(hostId: host.id, hostName: host.name, hostAddress: host.address, note: note);
+    if (ended()) throw const ScriptCallError('closed', 'The run has ended.');
+    if (verdict == ScriptAllow.notInPlan) {
+      throw ScriptCallError('not_in_plan', '${call.signature}: the plan you approved sends nothing; nothing was opened.');
+    }
+    if (verdict == ScriptAllow.no) {
+      throw ScriptCallError('refused', '${call.signature}: not allowed to open ${host.name}; nothing was opened.');
+    }
+  }
+  if (slots._used >= kScriptMaxSessions) {
+    throw ScriptCallError('failed', '${call.signature}: a run may have $kScriptMaxSessions sessions open at once.');
+  }
+  if (SshScriptHost._across >= kScriptMaxSessionsAcross) {
+    throw ScriptCallError(
+        'busy', '${call.signature}: scripts have $kScriptMaxSessionsAcross sessions open at once already.');
+  }
+  // Its place is taken before it connects: opens at once (Promise.all) each count, here and
+  // across every run. It is given back when the session closes, however that comes.
+  slots._used++;
+  SshScriptHost._across++;
+  final kept = text()
+    ..onClosed = () {
+      slots._used--;
+      SshScriptHost._across--;
+    };
+  try {
+    final shell = await connector.connect(host, ended: ended, listen: kept.attach);
+    kept.attach(shell);
+  } catch (e) {
+    // What listened to it before it connected lets go of it.
+    await kept.close();
+    if (e is ScriptConnectFailure) {
+      throw ScriptCallError(e.code, '${call.signature}: could not connect to ${host.name} (${e.reason}).',
+          zsCode: e.zsCode);
+    }
+    // Its kind, never its text (a server's words, a library's).
+    throw ScriptCallError('connect_failed', '${call.signature}: could not connect to ${host.name} (${errorKind(e)}).');
+  }
+  if (ended()) {
+    // The run ended while it connected: nothing is left open.
+    await kept.close();
+    throw const ScriptCallError('closed', 'The run has ended.');
+  }
+  return kept;
+}
 
 /// The most a run may note with zest.log (UTF-16 code units, together).
 const kScriptRecordKept = 256 << 10;
@@ -103,13 +176,25 @@ const kScriptRecordKept = 256 << 10;
 /// safe to keep ([ScriptSessionText] keeps it only where the shell echoed it back), a zest.log
 /// line and zest.fail's message.
 class SshScriptHost implements ScriptHost {
-  SshScriptHost({required this.hosts, required this.connector, this.approvals, this.byAiApp = false, this.secrets});
+  SshScriptHost(
+      {required this.hosts,
+      required this.connector,
+      this.approvals,
+      this.byAiApp = false,
+      this.secrets,
+      ScriptSessionSlots? slots})
+      : _slots = slots ?? ScriptSessionSlots();
+
+  /// The places of the run's sessions, shared with its crt.* sessions.
+  final ScriptSessionSlots _slots;
 
   /// Where zest.secret's passwords come from (by name); none: a run types none.
   final ScriptSecretOf? secrets;
 
-  /// The passwords this run typed: what any of its sessions prints back has each masked.
-  final _typedSecrets = <String>{};
+  /// The passwords this run typed, or its person gave it (crt.Dialog.Prompt): what any of its sessions prints
+  /// back, a question, the plan and the record have each masked. The run's crt.* sessions share it
+  /// (CrtScriptHost).
+  final typedSecrets = <String>{};
 
   final ScriptHostDirectory hosts;
   final ScriptConnector connector;
@@ -121,9 +206,6 @@ class SshScriptHost implements ScriptHost {
 
   final _sessions = <String, ScriptSessionText>{};
   var _opened = 0;
-
-  /// Sessions being connected: they count against [kScriptMaxSessions] from the start.
-  var _opening = 0;
   var _ended = false;
   final _sleeps = <Completer<void>>{};
 
@@ -154,11 +236,16 @@ class SshScriptHost implements ScriptHost {
           _lineFits(call, s.pendingLine, text);
           // Checked with what this session's line holds already, read in its turn: a command typed in
           // pieces is the whole line when its Enter comes.
-          await _allowed(call, arguments, note, s, text, checkText: s.pendingLine + text, runs: false);
+          final hidden = await _allowed(call, arguments, note, s, text, runs: false);
           // As a keyboard types it: one Enter for each line end, however the text ends its lines.
           final typed = CommandText.typed(text);
-          s.typed(typed, note);
-          s.pendingLine = _afterLastEnter(s.pendingLine + text);
+          if (hidden) {
+            s.secretTyped();
+            note?.notKept = ScriptNotKept.looksSecret;
+          } else {
+            s.typed(typed, note);
+          }
+          s.pendingLine = afterLastEnter(s.pendingLine + text);
           final bytes = utf8.encode(typed);
           s.shell.write(Uint8List.fromList(bytes));
           return {'sent': bytes.length};
@@ -198,7 +285,7 @@ class SshScriptHost implements ScriptHost {
           }
           // Masked before it is typed, and the line it is typed on is not kept at all, so that its echo
           // is never read, however it comes back.
-          _typedSecrets.add(value);
+          typedSecrets.add(value);
           s.secretTyped();
           note?.keepSent('(the secret $name)');
           s.pendingLine = '';
@@ -240,10 +327,18 @@ class SshScriptHost implements ScriptHost {
                 'run it where the shell takes a paste, or send it.');
           }
           _lineFits(call, s.pendingLine, command);
-          await _allowed(call, arguments, note, s, command, checkText: s.pendingLine + command, runs: true);
+          final hidden = await _allowed(call, arguments, note, s, command, runs: true);
+          if (hidden) {
+            note?.notKept = ScriptNotKept.looksSecret;
+            // Its echo has a single quote in a password as run types one, inside the quotes of its line.
+            typedSecrets.addAll([
+              for (final secret in typedSecrets.toList())
+                if (secret.contains("'")) secret.replaceAll("'", r"'\''"),
+            ]);
+          }
           // run types its line before it waits for anything: the turn ends with the typing, and the
           // next write in this session goes while the command's output is awaited.
-          final output = s.run(command, timeout, call.signature, note: note);
+          final output = s.run(command, timeout, call.signature, note: hidden ? null : note);
           unawaited(output.then<void>((_) {}, onError: (Object _) {}));
           return (output,);
         });
@@ -278,10 +373,10 @@ class SshScriptHost implements ScriptHost {
           throw ScriptCallError('limit', '${call.signature}: the record holds $kScriptRecordKept characters at most.');
         }
         _recorded += text.length;
-        note?.text = text;
+        note?.text = maskScriptSecrets(text, typedSecrets);
         return null;
       case 'fail':
-        note?.text = arguments['message'] as String;
+        note?.text = maskScriptSecrets(arguments['message'] as String, typedSecrets);
         return null;
     }
     throw ScriptCallError('not_supported', '${call.signature}: not in this step.');
@@ -298,57 +393,14 @@ class SshScriptHost implements ScriptHost {
       }
       throw ScriptCallError('unknown_host', '${call.signature}: no host has that id.');
     }
-    note
-      ?..hostId = host.id
-      ..hostName = host.name;
-    if (host.protocol != 'ssh') {
-      throw ScriptCallError('not_supported', '${call.signature}: ${host.name} is a ${host.protocol} host; SSH only for now.');
-    }
-    final gate = approvals;
-    if (gate != null) {
-      final verdict = await gate.allowOpen(hostId: host.id, hostName: host.name, hostAddress: host.address, note: note);
-      if (_ended) throw const ScriptCallError('closed', 'The run has ended.');
-      if (verdict == ScriptAllow.notInPlan) {
-        throw ScriptCallError('not_in_plan', '${call.signature}: the plan you approved sends nothing; nothing was opened.');
-      }
-      if (verdict == ScriptAllow.no) {
-        throw ScriptCallError('refused', '${call.signature}: not allowed to open ${host.name}; nothing was opened.');
-      }
-    }
-    if (_sessions.length + _opening >= kScriptMaxSessions) {
-      throw ScriptCallError('failed', '${call.signature}: a run may have $kScriptMaxSessions sessions open at once.');
-    }
-    if (_across >= kScriptMaxSessionsAcross) {
-      throw ScriptCallError(
-          'busy', '${call.signature}: scripts have $kScriptMaxSessionsAcross sessions open at once already.');
-    }
-    // Its place is taken before it connects: opens at once (Promise.all) each count, here and
-    // across every run.
-    _opening++;
-    _across++;
-    // Its place across every run is given back when it closes, however that comes.
-    final text = ScriptSessionText(host: host, secrets: _typedSecrets)..onClosed = () => _across--;
-    try {
-      final shell = await connector.connect(host, ended: () => _ended, listen: text.attach);
-      text.attach(shell);
-    } catch (e) {
-      // What listened to it before it connected lets go of it.
-      await text.close();
-      if (e is ScriptConnectFailure) {
-        throw ScriptCallError(e.code, '${call.signature}: could not connect to ${host.name} (${e.reason}).',
-            zsCode: e.zsCode);
-      }
-      // Its kind, never its text (a server's words, a library's).
-      throw ScriptCallError('connect_failed', '${call.signature}: could not connect to ${host.name} (${errorKind(e)}).');
-    } finally {
-      _opening--;
-    }
+    final text = await openScriptSession(call, host,
+        connector: connector,
+        slots: _slots,
+        ended: () => _ended,
+        text: () => ScriptSessionText(host: host, secrets: typedSecrets),
+        approvals: approvals,
+        note: note);
     final shell = text.shell;
-    if (_ended) {
-      // The run ended while it connected: nothing is left open.
-      await text.close();
-      throw const ScriptCallError('closed', 'The run has ended.');
-    }
     shell.resize(512, 50);
     final id = 's${++_opened}';
     _sessions[id] = text;
@@ -412,28 +464,31 @@ class SshScriptHost implements ScriptHost {
     if (s._closed) throw ScriptCallError('closed', '${call.signature}: the session closed; nothing was typed.');
   }
 
-  /// Once what a send or a run would type into [s] is allowed: asked about where it must be
-  /// ([checkText] is what the dangerous command check reads). A No, a plan that sent nothing, or a
+  /// Once what a send or a run would type into [s] is allowed: asked about where it must be, with what
+  /// the line of [s] holds already. True where it has a password of the run in it: checked as it is, and
+  /// shown with its mask. A No, a plan that sent nothing, or a
   /// run that ended (or a session closed, or its host out of scope) while it was asked, types
   /// nothing.
-  Future<void> _allowed(
+  Future<bool> _allowed(
     ScriptCall call,
     Map<String, Object?> arguments,
     ScriptCallNote? note,
     ScriptSessionText s,
     String text, {
-    String? checkText,
     required bool runs,
   }) async {
+    final shown = maskScriptTyped(s.pendingLine, text, typedSecrets);
+    final hidden = shown.text != text;
     final gate = approvals;
-    if (gate == null) return;
+    if (gate == null) return hidden;
     final name = s.host?.name ?? '';
     final verdict = await gate.allow(
         hostId: s.host?.id ?? '',
         hostName: name,
         hostAddress: s.host?.address ?? '',
-        text: text,
-        checkText: checkText,
+        text: shown.text,
+        checkText: shown.pending + shown.text,
+        exact: (line: s.pendingLine + text, text: text),
         runs: runs,
         note: note);
     if (_ended) throw const ScriptCallError('closed', 'The run has ended.');
@@ -445,6 +500,7 @@ class SshScriptHost implements ScriptHost {
     }
     // Closed, or its host taken out of the run's hosts, while it was asked about.
     await _stillOpen(call, arguments, note, s);
+    return hidden;
   }
 
   /// Refuses (code limit) what would make the line a session is being typed longer than
@@ -527,14 +583,52 @@ class SshScriptHost implements ScriptHost {
   }
 }
 
+/// How many lines a crt.* session's own screen keeps, those scrolled away included (it reads its rows
+/// alone, so few).
+const kScriptScreenKept = 1000;
+
+/// What a terminal on screen shows when a script starts on its session: its size, the text of its rows
+/// and its cursor's place (rows and columns from 1).
+class ScriptScreen {
+  const ScriptScreen(
+      {required this.rows, required this.columns, required this.lines, required this.cursorRow, required this.cursorColumn});
+
+  /// What [terminal] shows now.
+  factory ScriptScreen.of(Terminal terminal) {
+    final buffer = terminal.buffer;
+    return ScriptScreen(
+      rows: terminal.viewHeight,
+      columns: terminal.viewWidth,
+      lines: [for (var r = 0; r < terminal.viewHeight; r++) buffer.lines[buffer.scrollBack + r].getText()],
+      cursorRow: buffer.cursorY + 1,
+      cursorColumn: buffer.cursorX + 1,
+    );
+  }
+
+  final int rows;
+  final int columns;
+  final List<String> lines;
+  final int cursorRow;
+  final int cursorColumn;
+}
+
 /// What one session printed, as plain text, and the waits on it. Its text is kept in pieces (one
 /// for each piece of output, joined only when a call reads it), and a wait looks only at what
 /// came after it last looked: a session that prints a lot costs as much as it prints.
 class ScriptSessionText {
-  ScriptSessionText({this.host, Set<String>? secrets})
-      : _secrets = secrets ?? const {},
+  ScriptSessionText({this.host, Set<String>? secrets, this.keepReturns = false, bool withScreen = false})
+      : _screen = withScreen ? (Terminal(maxLines: kScriptScreenKept)..resize(80, 24)) : null,
+        _secrets = secrets ?? const {},
         _kept = _Kept(secrets ?? const {}),
         _rawKept = _Kept(secrets ?? const {});
+
+  /// Its line ends are kept as they came (a carriage return and a line feed), as the crt.* calls wait for
+  /// them; otherwise each is one line feed.
+  final bool keepReturns;
+
+  /// The session's screen, for the crt.* calls that read it by row and column: what is printed drawn as
+  /// a terminal draws it (nothing on it answers the host). Null for a zest.* session.
+  final Terminal? _screen;
 
   /// The passwords the run typed (zest.secret), in any of its sessions.
   final Set<String> _secrets;
@@ -581,15 +675,31 @@ class ScriptSessionText {
   /// Optional live output listener (used by continuous `crt.Session.Log(true)`).
   void Function(String chunk)? onOutputChunk;
 
-  /// Screen geometry reported to crt.Screen (default 24x80, updated via [resizeScreen]).
-  var screenRows = 24;
-  var screenColumns = 80;
+  /// The screen's size (24 rows of 80 where the session has none).
+  int get screenRows => _screen?.viewHeight ?? 24;
+  int get screenColumns => _screen?.viewWidth ?? 80;
 
-  /// Updates the live terminal grid geometry on resize.
+  /// The screen has [rows] rows of [cols] columns from now on.
   void resizeScreen(int rows, int cols) {
-    screenRows = rows.clamp(1, 500);
-    screenColumns = cols.clamp(1, 512);
+    final screen = _screen;
+    final r = rows.clamp(1, 500);
+    final c = cols.clamp(1, 512);
+    if (screen == null || screen.viewHeight == r && screen.viewWidth == c) return;
+    screen.resize(c, r);
   }
+
+  /// The screen starts as [seen]: what is on the screen of the terminal the session is of, with its
+  /// cursor where it is there.
+  void seedScreen(ScriptScreen seen) {
+    final screen = _screen;
+    if (screen == null) return;
+    resizeScreen(seen.rows, seen.columns);
+    screen
+      ..write(seen.lines.take(screen.viewHeight).map((l) => l.replaceAll(_control, ' ')).join('\r\n'))
+      ..write('\x1b[${seen.cursorRow};${seen.cursorColumn}H');
+  }
+
+  static final _control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
 
   /// Whether the session is still open and not aborted.
   bool get isOpen => !_closed && !_aborted;
@@ -796,50 +906,25 @@ class ScriptSessionText {
     return _end > beforeEnd;
   }
 
-  /// Wraps logical output lines to [screenColumns] and returns the visible [screenRows] grid rows.
-  List<String> _visibleGridRows() {
-    final logical = lastLines(screenRows * 4).split('\n');
-    final wrapped = <String>[];
-    final cols = max(1, screenColumns);
-    for (final line in logical) {
-      if (line.length <= cols) {
-        wrapped.add(line);
-      } else {
-        for (var i = 0; i < line.length; i += cols) {
-          wrapped.add(line.substring(i, min(i + cols, line.length)));
-        }
-      }
-    }
-    if (wrapped.length <= screenRows) return wrapped;
-    return wrapped.sublist(wrapped.length - screenRows);
-  }
-
-  /// Reads a 1-based rectangular region from the wrapped [screenRows]x[screenColumns] screen grid,
-  /// clamping [col2] to [screenColumns], matching SecureCRT's `crt.Screen.Get(row1, col1, row2, col2)`.
-  String getScreenRect(int row1, int col1, int row2, int col2) {
-    final grid = _visibleGridRows();
+  /// The characters of the screen between two corners (from 1; a column 0 is the first), row after row
+  /// with [lineEnds] after each but the last, or nothing between them. A cell with nothing in it is a
+  /// space.
+  String getScreenRect(int row1, int col1, int row2, int col2, {String lineEnds = ''}) {
+    final screen = _screen;
+    if (screen == null) return '';
     final r1 = row1.clamp(1, screenRows);
     final r2 = row2.clamp(r1, screenRows);
     final c1 = col1.clamp(1, screenColumns);
     final c2 = col2.clamp(c1, screenColumns);
-    final out = <String>[];
-    for (var r = r1; r <= r2; r++) {
-      final line = (r - 1) < grid.length ? grid[r - 1] : '';
-      final start = (c1 - 1).clamp(0, line.length);
-      final end = c2.clamp(start, line.length);
-      out.add(line.substring(start, end));
-    }
-    return out.join('\n');
+    final buffer = screen.buffer;
+    return [
+      for (var r = r1; r <= r2; r++) buffer.lines[buffer.scrollBack + r - 1].getText(c1 - 1, c2).padRight(c2 - c1 + 1),
+    ].join(lineEnds);
   }
 
-  /// Current 1-based cursor row within the wrapped [screenRows] grid.
-  int get currentRow {
-    final count = _visibleGridRows().length;
-    return count.clamp(1, screenRows);
-  }
-
-  /// Current 1-based cursor column on the current line.
-  int get currentColumn => (promptLine.length + 1).clamp(1, screenColumns);
+  /// The row and the column of the screen's cursor (from 1).
+  int get currentRow => (_screen?.buffer.cursorY ?? 0) + 1;
+  int get currentColumn => (_screen?.buffer.cursorX ?? 0) + 1;
 
   /// What waits for text to come: each is given each new piece, with where it starts.
   final _watching = <_Watch>{};
@@ -889,12 +974,12 @@ class ScriptSessionText {
   int get _end => _kept.end;
 
   void _strip(String chunk) {
-    if (!_echoHidden && chunk.isNotEmpty) {
-      final rawPiece = _secrets.isEmpty ? chunk : _maskPlain(chunk);
-      _rawKept.add(rawPiece);
-    }
     final out = StringBuffer();
+    // What the crt.* calls read with its escape sequences, and what their screen draws: without the line a
+    // password was typed on.
+    final raw = _screen == null ? null : StringBuffer();
     for (final rune in chunk.runes) {
+      if (raw != null && !_echoHidden) raw.writeCharCode(rune);
       if (_escape != _Escape.none && ++_escapeLength > _kMaxEscape) {
         // An escape sequence that never ends (an OSC with no terminator) swallowed everything
         // after it: past this length it is taken to have ended.
@@ -912,14 +997,16 @@ class ScriptSessionText {
             // whose carriage return came before the password was typed).
             if (rune == 0x0a && !_lastWasReturn) {
               _echoHidden = false;
+              if (keepReturns) out.writeCharCode(0x0d);
               out.writeCharCode(0x0a);
+              raw?.write('\r\n');
             }
           } else if (rune == 0x0d) {
-            out.writeCharCode(0x0a);
+            out.writeCharCode(keepReturns ? 0x0d : 0x0a);
             _lastWasReturn = true;
             continue;
           } else if (rune == 0x0a) {
-            if (!_lastWasReturn) out.writeCharCode(0x0a);
+            if (keepReturns || !_lastWasReturn) out.writeCharCode(0x0a);
           } else if (rune == 0x09 || rune >= 0x20 && rune != 0x7f && !(rune >= 0x80 && rune < 0xa0)) {
             out.writeCharCode(rune);
           }
@@ -951,6 +1038,11 @@ class ScriptSessionText {
       }
       _lastWasReturn = false;
     }
+    if (raw != null && raw.isNotEmpty) {
+      final piece = _secrets.isEmpty ? raw.toString() : maskScriptSecrets(raw.toString(), _secrets);
+      _rawKept.add(piece);
+      _screen!.write(piece);
+    }
     if (out.isEmpty) {
       for (final w in _watching.toList()) {
         w.seen('', _end);
@@ -962,14 +1054,6 @@ class ScriptSessionText {
       _add(piece);
       onOutputChunk?.call(piece);
     }
-  }
-
-  String _maskPlain(String text) {
-    var s = text;
-    for (final secret in _secrets) {
-      if (secret.isNotEmpty) s = s.replaceAll(secret, '[redacted]');
-    }
-    return s;
   }
 
   /// Keeps [piece] and shows it to what waits: the one way text reaches a wait, a read or the
@@ -1260,6 +1344,25 @@ class ScriptSessionText {
       if (left <= Duration.zero) throw ScriptCallError('timeout', '$where: the command did not end in time.');
       await w.done.timeout(left, onTimeout: () {});
     }
+  }
+
+  /// Stops listening to a session that is not the run's own (one on screen the run was started on): it
+  /// goes on as it was, and nothing of the run reads it any more.
+  Future<void> detach() async {
+    abortWaits();
+    _closed = true;
+    onOutputChunk = null;
+    for (final t in _typedNotes) {
+      t
+        ..last()
+        ..decide();
+    }
+    _typedNotes.clear();
+    await _sub?.cancel();
+    await _stateSub?.cancel();
+    try {
+      _bytes?.close();
+    } catch (_) {}
   }
 
   Future<void> close() async {

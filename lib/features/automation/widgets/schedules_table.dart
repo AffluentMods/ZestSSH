@@ -76,7 +76,12 @@ class SchedulesTable extends ConsumerWidget {
           children: [
             banner,
             const SizedBox(height: 12),
-            for (final t in tasks) ScheduledTaskCard(task: t, demo: demo),
+            for (final t in tasks)
+              ScheduledTaskCard(
+                task: t,
+                demo: demo,
+                onDelete: demo ? null : () => deleteScheduledTaskFromPage(context, ref, t),
+              ),
           ],
         );
       }
@@ -358,7 +363,7 @@ class _ScheduleRow extends ConsumerWidget {
             key: ValueKey('sched-task-on-${task.id}'),
             value: task.enabled,
             semanticLabel: task.name,
-            onChanged: demo ? null : (on) => ref.read(scheduledTasksProvider.notifier).setEnabled(task.id, on),
+            onChanged: demo ? null : (on) => switchScheduledTaskFromPage(context, ref, task, on),
           ),
           const SizedBox(width: 6),
           SizedBox(
@@ -431,8 +436,6 @@ class _ScheduleRow extends ConsumerWidget {
       ],
     );
     if (picked != 'delete' || !context.mounted) return;
-    if (await confirmScheduledTaskDelete(context) == true) {
-      await ref.read(scheduledTasksProvider.notifier).deleteTask(task.id);
-    }
+    await deleteScheduledTaskFromPage(context, ref, task);
   }
 }

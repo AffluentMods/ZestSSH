@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/serial/serial_config.dart';
 import 'package:zestssh/models/saved_tab_group.dart' show kSavedTabGroupsKey;
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/profile_providers.dart';
@@ -178,6 +179,24 @@ void main() {
     await manager.bringGuestInto(serviceOf(db, Profiles.current!), db: db, keychain: world.keychainOf(Profiles.current!, db));
     final came = await db.identitiesDao.getById('chip-key');
     expect((came?.authMethod, came?.publicKeyData), ('deviceKey', 'ecdsa-sha2-nistp256 AAAAE2VjZHNh Phone key'));
+    await db.close();
+  });
+
+  test('a serial port of this computer comes into the account too: the same device, so its port is here', () async {
+    const line = SerialPortConfig(portName: 'COM3', baudRate: 115200, dataBits: 7, parity: SerialParity.even);
+    final manager = world.launch();
+    await manager.start();
+    final guest = await manager.openCurrent();
+    SecretSeal.openTree = guest;
+    final at = DateTime.utc(2026, 12, 21);
+    await guest.into(guest.connections).insert(ConnectionsCompanion.insert(
+        id: 'bench', label: 'Bench board', host: 'COM3', port: const Value(115200), protocol: const Value('local_serial'),
+        localProgram: Value(line.encode()), createdAt: at, updatedAt: at));
+    final db = await signIn(manager, guest);
+    await manager.bringGuestInto(serviceOf(db, Profiles.current!), db: db, keychain: world.keychainOf(Profiles.current!, db));
+    final came = (await db.connectionsDao.getById('bench'))!;
+    expect((came.protocol, came.host, came.port), ('local_serial', 'COM3', 115200));
+    expect(SerialPortConfig.tryDecode(came.localProgram), line);
     await db.close();
   });
 

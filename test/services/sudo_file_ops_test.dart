@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:logging/logging.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/services/sftp_service.dart';
@@ -22,7 +23,7 @@ void main() {
     test('each action runs the command that does it in a terminal, every path in single quotes', () {
       expect(
         SudoFileOps.program(const SudoMove('/etc/a.conf', '/etc/b.conf')),
-        "sh -c '${SudoFileOps.noClobber}exec mv -- \"\$1\" \"\$2\"' sh '/etc/a.conf' '/etc/b.conf'",
+        "sh -c '${SudoFileOps.asName}${SudoFileOps.noClobber}exec mv \$n -- \"\$1\" \"\$2\"' sh '/etc/a.conf' '/etc/b.conf'",
       );
       expect(
         SudoFileOps.program(const SudoCopy('/srv/a', '/srv/b')),
@@ -30,7 +31,7 @@ void main() {
       );
       expect(
         SudoFileOps.program(const SudoCopy('/srv/site', '/var/www/site', folder: true)),
-        "sh -c '${SudoFileOps.noClobber}exec cp -rp -- \"\$1\" \"\$2\"' sh '/srv/site' '/var/www/site'",
+        "sh -c '${SudoFileOps.asName}${SudoFileOps.noClobber}exec cp -rp \$n -- \"\$1\" \"\$2\"' sh '/srv/site' '/var/www/site'",
       );
       expect(SudoFileOps.program(const SudoDelete('/var/log/old.log')), "rm -- '/var/log/old.log'");
       expect(SudoFileOps.program(const SudoDelete('/var/cache/app', folder: true)), "rm -r -- '/var/cache/app'");
@@ -449,6 +450,57 @@ void main() {
         expect(File('${dir.path}/conf').readAsStringSync(), 'old', reason: 'nothing is put in place: $program');
         expect(r.exitCode, isNot(0), reason: program);
         await run(dir, 'for f in *.zestpart.*; do [ -h "\$f" ] && command -p rm -f -- "\$f"; done; command -p rm -f fresh');
+      }
+    }, skip: sh == null ? 'no sh on this computer' : false);
+
+    // The file was looked at once, at the start, and the part then moved over
+    // it with a plain `mv`: where another account that may write the folder
+    // had put a link to a folder in the file's place meanwhile, `mv` put the
+    // part into that folder, as root. Played by a `cat` and a `cp` that swap
+    // the file for a link while the content is copied.
+    test('a file swapped for a link to a folder while it is written: nothing lands in that folder', () async {
+      final dir = await Directory.systemTemp.createTemp('zestssh_sudo_sh_');
+      addTearDown(() => dir.delete(recursive: true));
+      await run(dir, 'ln -s victim link');
+      if ((await run(dir, '[ -h link ]')).exitCode != 0) {
+        markTestSkipped('this sh makes no symbolic links');
+        return;
+      }
+      final elsewhere = Directory('${dir.path}/elsewhere')..createSync();
+      final bin = Directory('${dir.path}/bin')..createSync();
+      const swap = 'command -p rm -f "\$TARGET"; command -p ln -s "\$ELSEWHERE" "\$TARGET"\n';
+      File('${bin.path}/cat').writeAsStringSync('#!/bin/sh\ncommand -p cat "\$@"\n$swap');
+      File('${bin.path}/cp').writeAsStringSync('#!/bin/sh\ncommand -p cp "\$@"\n$swap');
+      // An `mv` with neither option (an old one): it is looked at again.
+      File('${bin.path}/mv').writeAsStringSync('#!/bin/sh\n'
+          'if [ -n "\$OLD_MV" ]; then for a in "\$@"; do case \$a in -T|-h) exit 1;; esac; done; fi\n'
+          'command -p mv "\$@"\n');
+      await run(dir, 'chmod +x bin/cat bin/cp bin/mv');
+      File('${dir.path}/tmpfile').writeAsStringSync('new text');
+      for (final old in ['', '1']) {
+        for (final (program, target) in [
+          (SftpService.rootWriteProgram('tmpfile', 'conf'), 'conf'),
+          (SudoFileOps.program(const SudoUpload('x', 'fresh'), temp: 'tmpfile'), 'fresh'),
+          (SudoFileOps.program(const SudoCopy('tmpfile', 'conf')), 'conf'),
+        ]) {
+          await run(dir, 'command -p rm -f conf fresh');
+          File('${dir.path}/conf').writeAsStringSync('old');
+          final r = await run(
+            dir,
+            'PATH="\$PWD/bin:\$PATH"; TARGET="\$PWD/$target"; ELSEWHERE="\$PWD/elsewhere"; OLD_MV=$old; '
+            'export PATH TARGET ELSEWHERE OLD_MV; $program',
+          );
+          expect(elsewhere.listSync(), isEmpty, reason: '$program\n${r.stderr}');
+          if (old.isEmpty) {
+            expect(r.exitCode, 0, reason: '${r.stderr}');
+            expect(FileSystemEntity.isLinkSync('${dir.path}/$target'), isFalse);
+            expect(File('${dir.path}/$target').readAsStringSync(), 'new text');
+          } else {
+            expect(r.exitCode, isNot(0));
+            expect('${r.stderr}', contains('changed by another account'));
+          }
+          expect(dir.listSync(followLinks: false).map((e) => p.basename(e.path)).where((n) => n.contains('.zestpart')), isEmpty);
+        }
       }
     }, skip: sh == null ? 'no sh on this computer' : false);
 

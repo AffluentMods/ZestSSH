@@ -347,6 +347,7 @@ Future<bool> _oneSaveAtATime(EditorDocument doc, Future<bool> Function() save) a
 }
 
 Future<bool> _saveOnceIn(BuildContext context, EditorDocument doc) async {
+  if (!context.mounted || doc.isDisposed) return false;
   final l10n = AppLocalizations.of(context)!;
   if (!doc.source.canSave) {
     showTopSnackBar(context, l10n.editorReadOnly, isError: true);
@@ -432,6 +433,7 @@ Future<bool> _saveAsRootIn(BuildContext context, EditorDocument doc, {bool check
     _oneSaveAtATime(doc, () => _saveAsRootOnceIn(context, doc, checked: checked));
 
 Future<bool> _saveAsRootOnceIn(BuildContext context, EditorDocument doc, {bool checked = false}) async {
+  if (!context.mounted || doc.isDisposed) return false;
   final l10n = AppLocalizations.of(context)!;
   if (!checked && !await _checkedOnHostIn(context, doc)) return false;
   if (!context.mounted) return false;
@@ -2473,6 +2475,16 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
                     unawaited(_goToLine());
                   },
                 ),
+                if (source.canReload)
+                  EditorSheetRow(
+                    key: const ValueKey('editor-sheet-reload'),
+                    icon: LucideIcons.refreshCw,
+                    title: l10n.textEditorReload,
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      unawaited(_reload(doc));
+                    },
+                  ),
                 EditorSheetRow(
                   icon: LucideIcons.wrapText,
                   title: l10n.editorWrapLines,

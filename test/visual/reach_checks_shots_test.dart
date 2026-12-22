@@ -47,7 +47,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await saveShot(tester, key, 'reach_${tag}_1_off');
-    await tester.tap(find.byKey(const ValueKey('settings-reach-checks')));
+    // (The switch itself: its row's middle can be the row's help.)
+    final row = find.byKey(const ValueKey('settings-reach-checks'));
+    await tester.ensureVisible(row);
+    await tester.tap(find.descendant(of: row, matching: find.byType(Switch)).first);
     await tester.pumpAndSettle();
     await saveShot(tester, key, 'reach_${tag}_2_asked');
     await tester.tap(find.text(l10n.reachChecksAskTurnOn).last);

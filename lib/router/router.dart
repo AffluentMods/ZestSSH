@@ -4,16 +4,12 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:zestssh/features/plugins/plugin_providers.dart';
-import 'package:zestssh/features/plugins/ui/plugins_page.dart';
-import 'package:zestssh/features/serial/local_serial_service.dart';
-import 'package:zestssh/features/serial/serial_connect_sheet.dart';
+import 'package:zestssh/features/plugins/ui/plugins_section.dart';
 import 'package:zestssh/features/activity/activity_screen.dart' show ActivityScreen;
 import 'package:zestssh/services/foreground_service.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
-import 'package:zestssh/providers/purchase_providers.dart' show isProProvider;
 import 'package:zestssh/providers/security_providers.dart';
 import 'package:zestssh/features/cloud_import/ui/import_file.dart' show ImportFile;
 import 'package:zestssh/router/routes.dart';
@@ -23,10 +19,11 @@ import 'package:zestssh/ui/screens/connection/connection_edit_screen.dart';
 import 'package:zestssh/ui/screens/connection/qr_scan_screen.dart';
 import 'package:zestssh/ui/screens/desktop/desktop_shell.dart';
 import 'package:zestssh/ui/screens/home/home_screen.dart';
+import 'package:zestssh/providers/desktop_providers.dart' show NavSection;
 import 'package:zestssh/providers/settings_providers.dart' show largeScreenLayoutProvider;
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/features/automation/automation_tab.dart';
-import 'package:zestssh/router/link_pages.dart' show OpenInShell, openAutomationTab;
+import 'package:zestssh/router/link_pages.dart' show OpenInShell, openAutomationTab, openShellSection;
 import 'package:zestssh/ui/screens/identity/identity_edit_screen.dart';
 import 'package:zestssh/ui/screens/identity/identity_list_screen.dart';
 import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
@@ -804,36 +801,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       // ── Plugins & Marketplace (6.0 B4, B8) ────────────────────────
       GoRoute(
         path: Routes.plugins,
-        builder: (context, state) => Consumer(
-          builder: (context, ref, _) => Scaffold(
-            appBar: AppBar(title: Text(AppLocalizations.of(context)?.pluginsTitle ?? 'Plugins')),
-            body: PluginsPage(
-              runtime: ref.watch(pluginRuntimeProvider),
-              marketplace: ref.watch(pluginMarketplaceProvider),
-              approvalBridge: ref.watch(pluginUiApprovalBridgeProvider),
-              blocklistSync: ref.watch(pluginBlocklistSyncProvider),
-              loadPersonalHostCatalog: ref.watch(pluginPersonalHostCatalogLoaderProvider),
-              entitled: ref.watch(isProProvider),
-              onUpgrade: () => context.push(Routes.upgrade),
-            ),
-          ),
-        ),
-      ),
-
-      // ── Local Serial Console (6.0 A10) ────────────────────────────
-      GoRoute(
-        path: Routes.serial,
-        builder: (context, state) => Consumer(
-          builder: (context, ref, _) => Scaffold(
-            appBar: AppBar(title: Text(AppLocalizations.of(context)?.serialConsoleTitle ?? 'Local serial console')),
-            body: Center(
-              child: SerialConnectSheet(
-                transport: NativeSerialTransport(),
-                onConnect: (config) => openLocalSerialSession(context, ref, config),
+        // The computer's shell has it as a page of its own.
+        builder: (context, state) => usesDesktopShell(context)
+            ? OpenInShell(open: (ref) => openShellSection(ref, NavSection.plugins))
+            : Scaffold(
+                appBar: AppBar(title: Text(AppLocalizations.of(context)?.pluginsTitle ?? 'Plugins')),
+                body: const PluginsSection(),
               ),
-            ),
-          ),
-        ),
       ),
 
       // ── Command History ───────────────────────────────────────────

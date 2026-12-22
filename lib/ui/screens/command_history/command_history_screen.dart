@@ -3,11 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/database/daos/command_history_dao.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/command_history/history_actions.dart';
 import 'package:zestssh/features/command_history/history_demo.dart';
+import 'package:zestssh/features/command_history/history_table.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/providers/command_history_providers.dart';
+import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
@@ -18,10 +22,13 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/locked_feature_view.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
+import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/utils/line_breaks.dart';
 
-/// Searchable, synced command history (Squeezed / Pro). Tapping an entry copies
-/// it; entries can be deleted individually or cleared, and recording can be
+/// Searchable, synced command history (Squeezed / Pro), filtered by host, by
+/// whether a command failed and without the trivial ones, as a computer's
+/// page is. Tapping an entry copies it; its menu runs it again, saves it as a
+/// snippet or deletes it. The history can be cleared, and recording can be
 /// switched off per device.
 class CommandHistoryScreen extends ConsumerStatefulWidget {
   const CommandHistoryScreen({super.key, this.embedded = false});
@@ -39,6 +46,19 @@ class CommandHistoryScreen extends ConsumerStatefulWidget {
 class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
   final _searchController = TextEditingController();
   String _query = '';
+
+  /// The host shown ([historyHostKey]); empty for every host.
+  String _host = '';
+
+  /// Off at first: nothing here says what a hidden command was, as a line on
+  /// a computer's page does.
+  bool _hideTrivial = false;
+  bool _failedOnly = false;
+
+  /// The search under way, for [_searchedFor] in [_searchedIn].
+  Stream<List<CommandHistoryEntry>>? _found;
+  String? _searchedFor;
+  CommandHistoryDao? _searchedIn;
 
   @override
   void dispose() {
@@ -155,7 +175,7 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
       preview: ListView.builder(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
         itemCount: demo.length,
-        itemBuilder: (context, i) => _HistoryTile(demo[i], onCopy: () {}, onDelete: () {}),
+        itemBuilder: (context, i) => _HistoryTile(demo[i], onCopy: () {}),
       ),
     );
   }
@@ -211,12 +231,69 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
             ),
           )),
         ),
+        _filters(),
         Expanded(
           child: _query.trim().isEmpty ? _recentList() : _searchList(),
         ),
       ],
     );
   }
+
+  /// A computer's filters: the host, Hide trivial and Failed only. None
+  /// while there is nothing to filter.
+  Widget _filters() {
+    final l10n = AppLocalizations.of(context)!;
+    final entries = ref.watch(recentCommandHistoryProvider).valueOrNull ?? const <CommandHistoryEntry>[];
+    final hosts = historyHostItems(entries);
+    // A host the history no longer names is let go.
+    if (_host.isNotEmpty && !hosts.any((h) => h.key == _host)) _host = '';
+    if (entries.isEmpty) return const SizedBox.shrink();
+    Widget toggle(String key, String label, bool value, ValueChanged<bool> onChanged) => FilterChip(
+          key: ValueKey(key),
+          label: Text(label),
+          selected: value,
+          onSelected: onChanged,
+        );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 170,
+            child: ZestSelect<String>(
+              key: const ValueKey('history-host-filter'),
+              value: _host,
+              items: [
+                ZestSelectItem('', l10n.commonAllHosts),
+                for (final h in hosts) ZestSelectItem(h.key, Redactable.host(h.value).displayIn(ref)),
+              ],
+              onChanged: (v) => setState(() => _host = v),
+            ),
+          ),
+          const SizedBox(width: 8),
+          toggle('history-failed-only', l10n.histPageFailedOnly, _failedOnly, (v) => setState(() => _failedOnly = v)),
+          const SizedBox(width: 8),
+          toggle('history-hide-trivial', l10n.histPageHideTrivial, _hideTrivial, (v) => setState(() => _hideTrivial = v)),
+        ],
+      ),
+    );
+  }
+
+  /// [entries] as the filters leave them.
+  List<CommandHistoryEntry> _filtered(List<CommandHistoryEntry> entries) => [
+        for (final e in entries)
+          if ((_host.isEmpty || historyHostKey(e) == _host) &&
+              (!_failedOnly || (e.exitCode != null && e.exitCode != 0)) &&
+              (!_hideTrivial || !isTrivialCommand(e.command)))
+            e,
+      ];
+
+  /// The history could not be read.
+  Widget _notRead() => Center(
+        child: Text(AppLocalizations.of(context)!.cmdhCouldNotLoad,
+            style: TextStyle(color: AppColors.textSecondary)),
+      );
 
   Widget _banner({
     required IconData icon,
@@ -248,10 +325,7 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
       // A reload (another space) keeps what is shown until its rows come: a spinner here was a flash.
       skipLoadingOnReload: true,
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) => Center(
-        child: Text(l10n.cmdhCouldNotLoad,
-            style: TextStyle(color: AppColors.textSecondary)),
-      ),
+      error: (_, _) => _notRead(),
       data: (entries) {
         if (entries.isEmpty) {
           return ZestEmptyState(
@@ -266,7 +340,6 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
   }
 
   Widget _searchList() {
-    final l10n = AppLocalizations.of(context)!;
     // Under recording mode the DB search would match real commands the
     // screen never shows, so search the stand-in text instead.
     if (ref.watch(recordingModeProvider)) {
@@ -278,42 +351,91 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
               .toLowerCase()
               .contains(q))
           .toList(growable: false);
-      if (entries.isEmpty) {
-        return ZestEmptyState(icon: LucideIcons.searchX, title: l10n.cmdhNoMatches);
-      }
       return _list(entries);
     }
-    return FutureBuilder<List<CommandHistoryEntry>>(
-      future: ref.read(commandHistoryDaoProvider).search(_query),
+    // One search per query, followed: a command deleted (or run) while it is
+    // shown leaves (or joins) the list.
+    final dao = ref.watch(commandHistoryDaoProvider);
+    if (_found == null || _searchedFor != _query || !identical(_searchedIn, dao)) {
+      _found = dao.watchSearch(_query);
+      _searchedFor = _query;
+      _searchedIn = dao;
+    }
+    return StreamBuilder<List<CommandHistoryEntry>>(
+      stream: _found,
       builder: (context, snap) {
-        if (!snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final entries = snap.data!;
-        if (entries.isEmpty) {
-          return ZestEmptyState(
-            icon: LucideIcons.searchX,
-            title: l10n.cmdhNoMatches,
-          );
-        }
-        return _list(entries);
+        if (snap.hasError) return _notRead();
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        return _list(snap.data!);
       },
     );
   }
 
-  Widget _list(List<CommandHistoryEntry> entries) {
+  Widget _list(List<CommandHistoryEntry> all) {
+    final entries = _filtered(all);
+    if (entries.isEmpty) {
+      return ZestEmptyState(icon: LucideIcons.searchX, title: AppLocalizations.of(context)!.cmdhNoMatches);
+    }
     // Copy would carry the REAL command out of a list that only shows
     // stand-ins, so it is off while recording (delete stays).
     final recording = ref.watch(recordingModeProvider);
+    // Kept read while the list is up: a row's menu names the host it ran on.
+    ref.watch(connectionsWithDetailsProvider);
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       itemCount: entries.length,
       itemBuilder: (context, i) => _HistoryTile(
         entries[i],
         onCopy: recording ? null : () => _copy(entries[i].command),
-        onDelete: () =>
-            ref.read(commandHistoryDaoProvider).deleteEntry(entries[i].id),
+        menu: _menu(entries[i], recording: recording),
       ),
+    );
+  }
+
+  /// What else is done with [e]: run again on its host, or on another, saved
+  /// as a snippet, deleted. While recording only Delete, as Copy is off.
+  Widget _menu(CommandHistoryEntry e, {required bool recording}) {
+    final l10n = AppLocalizations.of(context)!;
+    PopupMenuItem<String> item(String value, IconData icon, String label, {bool enabled = true, Color? color}) =>
+        PopupMenuItem(
+          key: ValueKey('history-$value-${e.id}'),
+          value: value,
+          enabled: enabled,
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 10),
+              Flexible(child: Text(label, style: color == null ? null : TextStyle(color: color))),
+            ],
+          ),
+        );
+    return PopupMenuButton<String>(
+      key: ValueKey('history-more-${e.id}'),
+      tooltip: l10n.zestCommonMoreActions,
+      icon: Icon(LucideIcons.moreHorizontal, size: 18, color: AppColors.textSecondary),
+      onSelected: (v) {
+        switch (v) {
+          case 'run-host':
+            runHistoryOnItsHost(context, ref, e);
+          case 'run-on':
+            runHistoryOn(context, ref, e);
+          case 'save':
+            saveHistoryAsSnippet(context, ref, e);
+          case 'delete':
+            ref.read(commandHistoryDaoProvider).deleteEntry(e.id);
+        }
+      },
+      itemBuilder: (_) {
+        final host = historyHostOf(ref, e);
+        return [
+          if (host != null)
+            item('run-host', LucideIcons.play,
+                l10n.histPageRunAgainOn(Redactable.host(host.connection.label).displayIn(ref)), enabled: !recording),
+          item('run-on', LucideIcons.server, l10n.zestSnippetsRunOn, enabled: !recording),
+          item('save', LucideIcons.code, l10n.historySaveAsSnippet, enabled: !recording),
+          item('delete', LucideIcons.trash2, l10n.delete, color: AppColors.error),
+        ];
+      },
     );
   }
 
@@ -344,9 +466,11 @@ class _HistoryTile extends StatelessWidget {
 
   /// Null while recording mode is on: the tile does not copy.
   final VoidCallback? onCopy;
-  final VoidCallback onDelete;
 
-  const _HistoryTile(this.entry, {required this.onCopy, required this.onDelete});
+  /// What else is done with it; none on the made-up ones before Squeezed.
+  final Widget? menu;
+
+  const _HistoryTile(this.entry, {required this.onCopy, this.menu});
 
   @override
   Widget build(BuildContext context) {
@@ -407,13 +531,7 @@ class _HistoryTile extends StatelessWidget {
                 onPressed: onCopy,
                 visualDensity: VisualDensity.compact,
               ),
-              IconButton(
-                icon: Icon(LucideIcons.trash2,
-                    size: 18, color: AppColors.textSecondary),
-                tooltip: l10n.delete,
-                onPressed: onDelete,
-                visualDensity: VisualDensity.compact,
-              ),
+              ?menu,
             ],
           ),
         ),

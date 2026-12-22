@@ -20,8 +20,16 @@ import 'package:zestssh/utils/logger.dart';
 /// one, the app's PIN. False when they did not confirm, or this device has
 /// no way to ask; they are told which. [sending] words it for a secret
 /// about to leave the device (sent to a server, or put in a share) rather
-/// than shown.
-Future<bool> confirmItIsYou(BuildContext context, WidgetRef ref, {bool sending = false, String? destination}) async {
+/// than shown, and [words] for anything else. [noWay] is the answer where the
+/// device has no way to ask: no, unless said, which the person is told.
+Future<bool> confirmItIsYou(
+  BuildContext context,
+  WidgetRef ref, {
+  bool sending = false,
+  String? destination,
+  ({String reason, String pinBody, String confirm, String refused})? words,
+  bool noWay = false,
+}) async {
   final l10n = AppLocalizations.of(context)!;
   final auth = ref.read(localAuthProvider);
   var deviceCheck = false;
@@ -34,18 +42,19 @@ Future<bool> confirmItIsYou(BuildContext context, WidgetRef ref, {bool sending =
     try {
       final ok = await auth
           .authenticate(
-            localizedReason: destination != null
-                ? l10n.orchardSendToReason(destination)
-                : sending
-                    ? l10n.orchardSendReason
-                    : l10n.orchardRevealReason,
+            localizedReason: words?.reason ??
+                (destination != null
+                    ? l10n.orchardSendToReason(destination)
+                    : sending
+                        ? l10n.orchardSendReason
+                        : l10n.orchardRevealReason),
             // The device's PIN counts as well as a fingerprint or face, on
             // every platform (and forcing biometrics hides Windows Hello's
             // own prompt on computers without a sensor).
             options: const AuthenticationOptions(stickyAuth: true, biometricOnly: false),
           )
           .timeout(const Duration(minutes: 2), onTimeout: () => false);
-      if (!ok && context.mounted) showTopSnackBar(context, l10n.orchardRevealNotConfirmed, isWarning: true);
+      if (!ok && context.mounted) showTopSnackBar(context, words?.refused ?? l10n.orchardRevealNotConfirmed, isWarning: true);
       return ok;
     } on PlatformException catch (e) {
       // No screen lock set up after all: the app's PIN, below.
@@ -54,25 +63,27 @@ Future<bool> confirmItIsYou(BuildContext context, WidgetRef ref, {bool sending =
           e.code == auth_error.passcodeNotSet;
       if (!none) {
         AppLogger.warning('Orchards: the device could not confirm it is you (${e.code})');
-        if (context.mounted) showTopSnackBar(context, l10n.orchardRevealNotConfirmed, isWarning: true);
+        if (context.mounted) showTopSnackBar(context, words?.refused ?? l10n.orchardRevealNotConfirmed, isWarning: true);
         return false;
       }
     }
   }
   final lock = ref.read(securityLockServiceProvider);
   if (!await lock.hasPinConfigured()) {
+    if (noWay) return true;
     if (context.mounted) showTopSnackBar(context, l10n.orchardRevealNoWay, isError: true);
     return false;
   }
   if (!context.mounted) return false;
   final pin = await SecurityActions(context, ref).promptForPin(
     title: l10n.orchardRevealTitle,
-    body: destination != null
-        ? l10n.orchardSendToPinBody(destination)
-        : sending
-            ? l10n.orchardSendPinBody
-            : l10n.orchardRevealPinBody,
-    confirmLabel: sending ? l10n.orchardSendContinue : l10n.orchardRevealShow,
+    body: words?.pinBody ??
+        (destination != null
+            ? l10n.orchardSendToPinBody(destination)
+            : sending
+                ? l10n.orchardSendPinBody
+                : l10n.orchardRevealPinBody),
+    confirmLabel: words?.confirm ?? (sending ? l10n.orchardSendContinue : l10n.orchardRevealShow),
   );
   if (pin == null || !context.mounted) return false;
   if (lock.isLockedOut) {
@@ -80,7 +91,7 @@ Future<bool> confirmItIsYou(BuildContext context, WidgetRef ref, {bool sending =
     return false;
   }
   final ok = await lock.verifyPin(pin);
-  if (!ok && context.mounted) showTopSnackBar(context, l10n.orchardRevealNotConfirmed, isError: true);
+  if (!ok && context.mounted) showTopSnackBar(context, words?.refused ?? l10n.orchardRevealNotConfirmed, isError: true);
   return ok;
 }
 

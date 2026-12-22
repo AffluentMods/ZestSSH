@@ -496,6 +496,7 @@ class ReplaceKeyNotifier extends StateNotifier<ReplaceRun?> {
   /// runs.
   Future<void> start(Identity old, List<Connection> hosts, {required KeyType type, required String newLabel}) async {
     if (state?.running ?? false) return;
+    final round = ++_round;
     _old = old;
     state = ReplaceRun(oldId: old.id, oldLabel: old.label, hosts: [for (final h in hosts) ReplaceHost(host: h)], running: true);
     try {
@@ -505,9 +506,12 @@ class ReplaceKeyNotifier extends StateNotifier<ReplaceRun?> {
       if (_oldBlob == null) throw StateError('The old key has no public key');
       final made = await _newKey(old, type: type, label: newLabel);
       if (!mounted) return;
-      state = state?.copyWith(newId: made.id, newLabel: made.label);
+      if (state?.oldId == old.id && state?.newId == null) {
+        state = state?.copyWith(newId: made.id, newLabel: made.label);
+      }
+      if (round != _round || !(state?.running ?? false)) return;
     } catch (e) {
-      if (mounted) state = state?.copyWith(running: false, failure: e);
+      if (mounted && round == _round) state = state?.copyWith(running: false, failure: e);
       return;
     }
     await _go([for (var i = 0; i < hosts.length; i++) i]);

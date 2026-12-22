@@ -135,6 +135,11 @@ class PrometheusConfigSheetState
   late final TextEditingController _customValueCtrl;
   late final TextEditingController _certPasswordCtrl;
 
+  /// The app's providers, for what is still under way once the settings are
+  /// closed (a save, a certificate being read): what was asked for is kept,
+  /// and the connection is made again with it.
+  late final ProviderContainer _container;
+
   late PrometheusAuthType _authType;
   late bool _verifySsl;
 
@@ -164,6 +169,7 @@ class PrometheusConfigSheetState
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
     final settings = ref.read(settingsServiceProvider);
     _urlCtrl = TextEditingController(text: settings.prometheusUrl ?? '');
     _bearerCtrl = TextEditingController();
@@ -249,8 +255,8 @@ class PrometheusConfigSheetState
           : _certPasswordCtrl.text.trim());
 
       // Invalidate providers so they rebuild with new config
-      ref.invalidate(prometheusConfigCacheProvider);
-      ref.invalidate(prometheusServiceProvider);
+      _container.invalidate(prometheusConfigCacheProvider);
+      _container.invalidate(prometheusServiceProvider);
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -265,6 +271,7 @@ class PrometheusConfigSheetState
 
     // Save first so the service uses current values
     await _saveAll();
+    if (!mounted) return;
 
     // Wait for the async cache provider to fully resolve after invalidation
     // (it reads from secure storage which is async)
@@ -273,10 +280,10 @@ class PrometheusConfigSheetState
     } catch (_) {
       // Cache read failed - continue, service will be null
     }
+    if (!mounted) return;
 
     final prometheus = ref.read(prometheusServiceProvider);
     if (prometheus == null) {
-      if (!mounted) return;
       final url = _urlCtrl.text.trim();
       _showTestResult(
           l10n.monitorPrometheusTestFailed(url.isEmpty
@@ -381,48 +388,24 @@ class PrometheusConfigSheetState
       if (result == null || result.files.isEmpty) return;
       final file = File(result.files.first.path!);
       final pem = await file.readAsString();
-      final secure = ref.read(prometheusSecureSettingsProvider);
+      final secure = _container.read(prometheusSecureSettingsProvider);
       await secure.setCaPem(pem);
       if (mounted) setState(() => _hasCaCert = true);
     } else {
-      // Paste dialog
-      final pasteCtrl = TextEditingController();
-      // The shell (the dialog rules of 3.4), with its field of several lines.
       // In the settings' place, which come back as they were (rule 4 of the
       // dialog rules, 3.4: no dialog over a dialog).
       final pem = await showZestInPlace<String>(
         context: context,
         size: ZestModalSize.standard,
-        builder: (ctx) => ZestDialogShell(
-            size: ZestModalSize.standard,
-            tone: ZestDialogTone.neutral,
-            icon: LucideIcons.clipboardPaste,
-            title: l10n.monitorPrometheusCaCertPaste,
-            body: TextField(
-              key: const ValueKey('prometheus-ca-paste'),
-              controller: pasteCtrl,
-              autofocus: true,
-              minLines: 8,
-              maxLines: 8,
-              // The app's own monospace font ('monospace' names no font on
-              // Windows, macOS or iOS: a pasted certificate drew proportional).
-              style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12),
-              decoration: const InputDecoration(
-                hintText: '-----BEGIN CERTIFICATE-----\n...',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            secondaryAction: (label: l10n.cancel, onPressed: () => zestDialogPop(ctx)),
-            primaryAction: (label: l10n.save, icon: null, onPressed: () => zestDialogPop(ctx, pasteCtrl.text)),
-          ),
+        builder: (_) => const _PasteCaDialog(),
       );
       if (pem != null && pem.trim().isNotEmpty) {
-        final secure = ref.read(prometheusSecureSettingsProvider);
+        final secure = _container.read(prometheusSecureSettingsProvider);
         await secure.setCaPem(pem.trim());
         if (mounted) setState(() => _hasCaCert = true);
       }
     }
-    ref.invalidate(prometheusConfigCacheProvider);
+    _container.invalidate(prometheusConfigCacheProvider);
   }
 
   Future<void> _importClientCert() async {
@@ -433,9 +416,9 @@ class PrometheusConfigSheetState
     if (result == null || result.files.isEmpty) return;
     final file = File(result.files.first.path!);
     final bytes = await file.readAsBytes();
-    final secure = ref.read(prometheusSecureSettingsProvider);
+    final secure = _container.read(prometheusSecureSettingsProvider);
     await secure.setClientCertP12Bytes(bytes);
-    ref.invalidate(prometheusConfigCacheProvider);
+    _container.invalidate(prometheusConfigCacheProvider);
     if (mounted) setState(() => _hasClientCert = true);
   }
 
@@ -584,8 +567,7 @@ class PrometheusConfigSheetState
                         final secure = ref
                             .read(prometheusSecureSettingsProvider);
                         await secure.setCaPem(null);
-                        ref
-                            .invalidate(prometheusConfigCacheProvider);
+                        _container.invalidate(prometheusConfigCacheProvider);
                         if (mounted) setState(() => _hasCaCert = false);
                       },
                     ),
@@ -604,8 +586,7 @@ class PrometheusConfigSheetState
                             .read(prometheusSecureSettingsProvider);
                         await secure.setClientCertP12Bytes(null);
                         await secure.setClientCertPassword(null);
-                        ref
-                            .invalidate(prometheusConfigCacheProvider);
+                        _container.invalidate(prometheusConfigCacheProvider);
                         if (mounted) {
                           setState(() => _hasClientCert = false);
                           _certPasswordCtrl.clear();
@@ -884,3 +865,48 @@ class PrometheusConfigSheetState
   }
 }
 
+/// Asks for a certificate's text: the shell (the dialog rules of 3.4), with
+/// its field of several lines.
+class _PasteCaDialog extends StatefulWidget {
+  const _PasteCaDialog();
+
+  @override
+  State<_PasteCaDialog> createState() => _PasteCaDialogState();
+}
+
+class _PasteCaDialogState extends State<_PasteCaDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return ZestDialogShell(
+      size: ZestModalSize.standard,
+      tone: ZestDialogTone.neutral,
+      icon: LucideIcons.clipboardPaste,
+      title: l10n.monitorPrometheusCaCertPaste,
+      body: TextField(
+        key: const ValueKey('prometheus-ca-paste'),
+        controller: _text,
+        autofocus: true,
+        minLines: 8,
+        maxLines: 8,
+        // The app's own monospace font ('monospace' names no font on
+        // Windows, macOS or iOS: a pasted certificate drew proportional).
+        style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12),
+        decoration: const InputDecoration(
+          hintText: '-----BEGIN CERTIFICATE-----\n...',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      secondaryAction: (label: l10n.cancel, onPressed: () => zestDialogPop(context)),
+      primaryAction: (label: l10n.save, icon: null, onPressed: () => zestDialogPop(context, _text.text)),
+    );
+  }
+}

@@ -903,6 +903,13 @@ class _KeyPassphraseDialogState extends ConsumerState<KeyPassphraseDialog> {
       primaryDanger: removing,
       primaryAction: (label: button, icon: removing ? LucideIcons.unlock : LucideIcons.lock, onPressed: _ready ? _save : null),
       secondaryAction: (label: l10n.cancel, onPressed: () => Navigator.of(context).pop()),
+      // Opened to do what the key needs (a phone's sheet, which has no row
+      // of its own for each): a key with a passphrase may also have it off.
+      tertiaryKey: const ValueKey('keys-passphrase-remove-instead'),
+      tertiaryDanger: true,
+      tertiaryAction: widget.mode == KeyPassphraseMode.add && _mode == KeyPassphraseMode.change
+          ? (label: l10n.keysPassRemoveButton, onPressed: () => setState(() => _mode = KeyPassphraseMode.remove))
+          : null,
     );
   }
 }

@@ -10,6 +10,7 @@ import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/services/purchase_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/purchase/desktop_upgrade_view.dart';
 import 'package:zestssh/ui/screens/purchase/restore_purchases.dart';
 import 'package:zestssh/ui/screens/purchase/widgets/plan_comparison_table.dart';
@@ -21,6 +22,7 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/screens/purchase/no_plans_here.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/button_box.dart';
+import 'package:zestssh/ui/widgets/zest_button.dart';
 
 /// Upgrade screen: what it offers depends on what is owned.
 ///
@@ -161,46 +163,13 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // ── Header ──────────────────────────────────────
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        AppColors.brandOrange.withValues(alpha: 0.18),
-                        AppColors.brandOrange.withValues(alpha: 0.03),
-                      ],
-                      stops: const [0.4, 1.0],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.brandOrange.withValues(alpha: 0.15),
-                        blurRadius: 24,
-                        spreadRadius: 4,
-                      ),
-                    ],
-                  ),
-                  child: Icon(LucideIcons.rocket,
-                      size: 40, color: AppColors.accentInk),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  l10n.upgradeUnlockZestSsh,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.onBackground,
-                      ),
-                ),
-                const SizedBox(height: 6),
                 Text(
                   l10n.upgradeOneTimePurchase,
-                  style: TextStyle(
-                      color: AppColors.textSecondary, fontSize: 14),
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 14, height: 1.45),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
 
                 // ── State-dependent content ─────────────────────
                 if (hasBoth)
@@ -252,8 +221,8 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                 const SizedBox(height: 4),
                 Text(
                   l10n.upgradeOneTimeNoSub,
-                  style: TextStyle(
-                      color: AppColors.onSurfaceDim, fontSize: 11),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.onSurfaceDim, fontSize: 12),
                 ),
               ],
             ),
@@ -263,6 +232,26 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     );
   }
 
+  /// What Squeezed adds (snippets and their values are in every plan).
+  List<String> _squeezedFeatures(AppLocalizations l10n) => [
+        l10n.upgradeFeaturePluginsScripts,
+        l10n.deskUpgSqueezedFeatureAutomation,
+        l10n.upgradeFeatureUnlimitedMonitors,
+        l10n.upgradeFeatureJumpServer,
+        l10n.upgradeFeatureAllThemes,
+        l10n.upgradeFeatureSpeechToText,
+      ];
+
+  /// What the two plans of the Bundle cost apart, struck through beside its
+  /// price: only next to a price in dollars, which this one is. (It stood
+  /// beside a price in euros or yen as well.)
+  String? _bothApart(AsyncValue<Offerings> offeringsAsync) {
+    final offerings = offeringsAsync.valueOrNull;
+    final sold = offerings == null ? null : _findPackage(offerings, 'everything')?.storeProduct;
+    if (offerings != null && sold?.currencyCode != 'USD') return null;
+    return '\$34.98';
+  }
+
   // ═══════════════════════════════════════════════════════════════
   //  State 1 - User has NOTHING: Show Squeezed + Juiced
   // ═══════════════════════════════════════════════════════════════
@@ -270,23 +259,15 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   Widget _buildNothingOwnedState(
       AppLocalizations l10n, AsyncValue<Offerings> offeringsAsync) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // ── Squeezed (Pro) card ───────────────────────────
         _ProductCard(
           title: l10n.upgradeSqueezedTitle,
-          subtitle: l10n.upgradeSqueezedSubtitle,
+          subtitle: l10n.deskUpgSqueezedTagline,
           price: _priceForTier('pro', offeringsAsync, '\$9.99'),
           priceSubtitle: l10n.upgradeLifetime,
-          accentColor: AppColors.brandOrange,
-          features: [
-            l10n.upgradeFeatureAllThemes,
-            // (It said unlimited snippets and variable substitution, which
-            // every tier has.)
-            l10n.deskUpgSqueezedFeatureAutomation,
-            l10n.upgradeFeatureUnlimitedMonitors,
-            l10n.upgradeFeatureJumpServer,
-            l10n.upgradeFeatureSpeechToText,
-          ],
+          features: _squeezedFeatures(l10n),
           buttonLabel: l10n.upgradeGetSqueezed,
           isPurchasing: _isPurchasing && _purchasingTier == 'pro',
           onPressed: () => _purchase('pro', offeringsAsync),
@@ -298,10 +279,9 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
         _ProductCard(
           title: l10n.upgradeEverythingTitle,
           subtitle: l10n.upgradeEverythingSubtitle,
-          originalPrice: '\$35',
+          originalPrice: _bothApart(offeringsAsync),
           price: _priceForTier('everything', offeringsAsync, '\$29.99'),
           priceSubtitle: l10n.upgradeLifetime,
-          accentColor: AppColors.brandOrange,
           isHighlighted: true,
           badge: l10n.upgradeBestValue,
           headerNote: l10n.upgradeEverythingInSqueezed,
@@ -328,6 +308,7 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   Widget _buildProOnlyState(
       AppLocalizations l10n, AsyncValue<Offerings> offeringsAsync) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Owned badge
         _OwnedBadge(
@@ -342,7 +323,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           subtitle: l10n.upgradeAlreadyHavePro,
           price: _priceForTier('cloud_sync', offeringsAsync, '\$24.99'),
           priceSubtitle: l10n.upgradeLifetime,
-          accentColor: AppColors.brandOrange,
           isHighlighted: true,
           features: [
             l10n.upgradeFeatureE2ESync,
@@ -367,6 +347,7 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   Widget _buildCloudOnlyState(
       AppLocalizations l10n, AsyncValue<Offerings> offeringsAsync) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Owned badge
         _OwnedBadge(
@@ -378,20 +359,11 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
         // Squeezed (Pro) card
         _ProductCard(
           title: l10n.upgradeSqueezedTitle,
-          subtitle: l10n.upgradeSqueezedSubtitle,
+          subtitle: l10n.deskUpgSqueezedTagline,
           price: _priceForTier('pro', offeringsAsync, '\$9.99'),
           priceSubtitle: l10n.upgradeLifetime,
-          accentColor: AppColors.brandOrange,
           isHighlighted: true,
-          features: [
-            l10n.upgradeFeatureAllThemes,
-            // (It said unlimited snippets and variable substitution, which
-            // every tier has.)
-            l10n.deskUpgSqueezedFeatureAutomation,
-            l10n.upgradeFeatureUnlimitedMonitors,
-            l10n.upgradeFeatureJumpServer,
-            l10n.upgradeFeatureSpeechToText,
-          ],
+          features: _squeezedFeatures(l10n),
           buttonLabel: l10n.upgradeGetSqueezed,
           isPurchasing: _isPurchasing && _purchasingTier == 'pro',
           onPressed: () => _purchase('pro', offeringsAsync),
@@ -682,7 +654,8 @@ class _ProductCard extends StatelessWidget {
   final String price;
   final String? originalPrice;
   final String priceSubtitle;
-  final Color accentColor;
+
+  /// The one of them recommended: framed in the accent, its button filled.
   final bool isHighlighted;
   final String? badge;
   final String? headerNote;
@@ -697,7 +670,6 @@ class _ProductCard extends StatelessWidget {
     required this.price,
     this.originalPrice,
     required this.priceSubtitle,
-    required this.accentColor,
     this.isHighlighted = false,
     this.badge,
     this.headerNote,
@@ -710,208 +682,117 @@ class _ProductCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isHighlighted
-              ? accentColor.withValues(alpha: 0.5)
-              : AppColors.divider,
+          color: isHighlighted ? AppColors.accentInk : AppColors.divider,
           width: isHighlighted ? 1.5 : 1,
         ),
         color: AppColors.surface,
-        boxShadow: isHighlighted
-            ? [
-                BoxShadow(
-                  color: accentColor.withValues(alpha: 0.1),
-                  blurRadius: 20,
-                  spreadRadius: 2,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.2),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── Badge bar ───────────────────────────────────
-          if (badge != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: BoxDecoration(
-                color: accentColor.withValues(alpha: 0.15),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(14)),
-              ),
-              child: Text(
-                badge!.toUpperCase(),
-                semanticsLabel: badge,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: accentColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.5,
+          if (badge != null) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: ZestTokens.brandFill,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badge!,
+                  style: TextStyle(color: AppColors.accentInk, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
             ),
-
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                // ── Title + subtitle ──────────────────────
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    color: accentColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 12),
-
-                // ── Price ─────────────────────────────────
-                _PriceLine(
-                  original: originalPrice == null
-                      ? null
-                      : Text(
-                          originalPrice!,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSecondary.withValues(alpha: 0.7),
-                            decoration: TextDecoration.lineThrough,
-                            decorationColor: AppColors.textSecondary.withValues(alpha: 0.7),
-                            decorationThickness: 2,
-                          ),
-                        ),
-                  price: Text(
-                    price,
+            const SizedBox(height: 10),
+          ],
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+              color: AppColors.onBackground,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          _PriceLine(
+            original: originalPrice == null
+                ? null
+                : Text(
+                    originalPrice!,
                     style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.onBackground,
-                    ),
-                  ),
-                  words: Text(
-                    priceSubtitle,
-                    style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w500,
                       color: AppColors.textSecondary,
+                      decoration: TextDecoration.lineThrough,
+                      decorationColor: AppColors.textSecondary,
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-
-                // ── Header note (e.g. "Everything in Squeezed, plus:") ──
-                if (headerNote != null) ...[
-                  Text(
-                    headerNote!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: accentColor.withValues(alpha: 0.8),
+            price: Text(
+              price,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.5,
+                color: AppColors.onBackground,
+              ),
+            ),
+            words: Text(
+              priceSubtitle,
+              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: AppColors.divider),
+          const SizedBox(height: 14),
+          if (headerNote != null) ...[
+            Text(
+              headerNote!,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.onSurface),
+            ),
+            const SizedBox(height: 10),
+          ],
+          for (final f in features)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1.5),
+                    child: Icon(LucideIcons.check, size: 16, color: AppColors.accentInk),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      f,
+                      style: TextStyle(fontSize: 14, height: 1.4, color: AppColors.onSurface),
                     ),
                   ),
-                  const SizedBox(height: 10),
                 ],
-
-                // ── Features ──────────────────────────────
-                ...features.map((f) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.checkCircle2,
-                            size: 18,
-                            color: accentColor.withValues(alpha: 0.8),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              f,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: AppColors.onSurface,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )),
-
-                const SizedBox(height: 12),
-
-                // ── CTA button ────────────────────────────
-                ButtonBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: isPurchasing
-                      ? const Center(
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            gradient: LinearGradient(
-                              colors: [
-                                accentColor,
-                                AppColors.orangeLight,
-                              ],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: accentColor.withValues(alpha: 0.35),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: FilledButton(
-                            onPressed: onPressed,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              shadowColor: Colors.transparent,
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            child: Text(
-                              buttonLabel,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 15,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-              ],
+              ),
+            ),
+          const SizedBox(height: 9),
+          ButtonBox(
+            width: double.infinity,
+            height: 48,
+            child: ZestButton(
+              label: buttonLabel,
+              variant: isHighlighted ? ZestButtonVariant.primary : ZestButtonVariant.secondary,
+              size: ZestButtonSize.large,
+              isLoading: isPurchasing,
+              onPressed: onPressed,
             ),
           ),
         ],
@@ -1030,7 +911,6 @@ class _PriceLine extends StatelessWidget {
       final line = (original == null ? 0 : width(original!) + 8) + width(price) + 4 + width(words);
       if (line <= box.maxWidth) {
         return Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
@@ -1043,7 +923,6 @@ class _PriceLine extends StatelessWidget {
       }
       return Wrap(
         key: const ValueKey('upgrade-price-wrapped'),
-        alignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.end,
         spacing: 4,
         runSpacing: 2,

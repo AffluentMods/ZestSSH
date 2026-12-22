@@ -56,7 +56,8 @@ import 'package:zestssh/ui/screens/terminal/widgets/terminal_soft_keyboard.dart'
 import 'package:zestssh/services/demo_shell_service.dart';
 import 'package:zestssh/services/local_shell_service.dart';
 import 'package:zestssh/features/serial/local_serial_service.dart';
-import 'package:zestssh/features/serial/serial_config.dart';
+import 'package:zestssh/features/serial/serial_fields.dart' show serialTransportProvider;
+import 'package:zestssh/features/serial/serial_texts.dart';
 import 'package:zestssh/services/eternal_terminal_service.dart';
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart';
 import 'package:zestssh/services/mosh/mosh_bootstrap.dart';
@@ -298,6 +299,13 @@ String jumpHostFailureText(AppLocalizations l10n, JumpHostFailure f) {
   required String keyFailed,
 }) {
   if (cause == hostClosedConnection) return (sentence: l10n.connectionLostByHost(name), tip: null);
+  // A serial port of this computer: there is no host, but an adapter.
+  final serialEnd = serialEndCode(cause);
+  if (serialEnd != null) {
+    return serialEnd == 'unplugged'
+        ? (sentence: l10n.serialUnplugged(name), tip: l10n.serialUnpluggedTip)
+        : (sentence: l10n.serialEnded(name), tip: null);
+  }
   if (cause == hostStoppedAnswering) {
     return (sentence: l10n.connectionLostNoAnswer(name), tip: l10n.connectionLostNoAnswerTip);
   }
@@ -429,6 +437,9 @@ String connectionFailureText(Object e) {
   // A remote screen's (4.0): nothing at its address, forwarding refused, its
   // password, its security or certificate, its socket (ZS-1801 to ZS-1806).
   if (e is ScreenFailure) return translator.saidByApp(screenFailureText(gl10n, e));
+  // A serial port of this computer (6.0): not there, in use, not allowed, or
+  // not opened as it is set (ZS-1033 to ZS-1036).
+  if (e is SerialPortException) return translator.saidByApp(serialFailureText(gl10n, e, port: e.port));
   // A host's proxy (5.0): not reached, no answer, a sign-in, a refusal, or a
   // proxy command that did not start or ended (ZS-1013 to ZS-1020). A
   // command that ends while the SSH connection starts ends its stream with
@@ -2686,7 +2697,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     final appWideStamps = _ref.read(sessionLogTimestampsProvider);
     String? groupSetting;
     final groupId = connection.groupId;
-    if (groupId != null && !connection.id.startsWith('quick_')) {
+    if (groupId != null && !isUnsavedConnection(connection.id)) {
       try {
         groupSetting = (await _sessionDb(connection.id)?.connectionGroupsDao.getById(groupId))?.sessionLog;
       } catch (e) {
@@ -2801,13 +2812,35 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         allowDuplicate: true, asAccount: _accountOf[sessionId], space: _spaces.spaceOf(connection.id));
   }
 
+  /// The hosts opened that are saved nowhere, by id: a Quick connect, this
+  /// device's own terminal, a serial console from its sheet. What Reconnect,
+  /// Duplicate, a split and connecting again by itself open again, as no
+  /// database has them. They hold no secret, and go with the app.
+  final _unsavedHosts = <String, Connection>{};
+
+  /// The host [connectionId] that was opened and never saved, or null for any
+  /// other.
+  Connection? unsavedHost(String? connectionId) => _unsavedHosts[connectionId];
+
+  /// The host [sessionId] is a session of, from its own space whichever is on
+  /// screen, saved or not; null where it is gone.
+  Future<Connection?> hostOfSession(String sessionId) async {
+    final id = state[sessionId]?.connectionId;
+    return id == null ? null : _hostOf(id);
+  }
+
+  /// The host [connectionId] as it is saved in its own space, or as it was
+  /// opened where it was never saved; null where it is gone.
+  Future<Connection?> _hostOf(String connectionId) async =>
+      _unsavedHosts[connectionId] ?? await _sessionDb(connectionId)?.connectionsDao.getById(connectionId);
+
   /// Opens [sessionId]'s host in another session signed in as it is
   /// (Duplicate). The host is read from its own space, whichever is on
   /// screen. Null where the host is gone, or no session may be opened.
   Future<String?> openLike(String sessionId) async {
     final connId = state[sessionId]?.connectionId;
     if (connId == null) return null;
-    final connection = await _sessionDb(connId)?.connectionsDao.getById(connId);
+    final connection = await _hostOf(connId);
     if (connection == null || !mounted) return null;
     return startLike(sessionId, connection);
   }
@@ -2852,13 +2885,16 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     final account = _accountOf[sessionId];
     final xProgram = _xPrograms[sessionId];
     final console = _consoles[sessionId];
+    final files = _filesOnly.contains(sessionId);
     final space = _spaces.spaceOf(connId);
-    final connection = await _sessionDb(connId)?.connectionsDao.getById(connId);
+    final connection = await _hostOf(connId);
     if (connection == null || !mounted) return null;
     unawaited(endSession(sessionId, byThePerson: false));
     // An X program's: the same program again (4.0).
     if (xProgram != null) return _startSession(connection, space: space, xProgram: xProgram);
     if (console != null) return _startSession(connection, space: space, console: console);
+    // One of the host's files alone: its files again, not a terminal.
+    if (files) return startFilesOnly(connection, asAccount: account, space: space);
     return startSession(connection, allowDuplicate: true, asAccount: account, space: space);
   }
 
@@ -2870,7 +2906,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// session may be opened.
   Future<String?> openHostAgain(String connectionId, {String? account}) async {
     final space = _spaces.spaceOf(connectionId);
-    final connection = await _sessionDb(connectionId)?.connectionsDao.getById(connectionId);
+    final connection = await _hostOf(connectionId);
     if (connection == null || !mounted) return null;
     return startSession(connection, allowDuplicate: true, asAccount: account, space: space);
   }
@@ -3319,6 +3355,9 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       }
     }
 
+    if (isUnsavedConnection(connection.id) || connection.id.startsWith(kLocalTerminalPrefix)) {
+      _unsavedHosts[connection.id] = connection;
+    }
     final sessionId = _newSessionId(connection.id);
     if (account != null) _accountOf[sessionId] = account;
     if (unattended) _unattended.add(sessionId);
@@ -4130,6 +4169,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         ),
       };
       AppLogger.info('Session $sessionId connected');
+      if (ownShell is SerialShellService) _sayWhenSerialStalls(sessionId, ownShell, connection);
 
       // Connected: nothing to offer for a certificate it did not get before,
       // nor for a Crate that was closed.
@@ -4762,8 +4802,12 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         if (run.snippet.isNotEmpty) _injectInitialCommand(sessionId, shell, run.snippet);
       }
     } else {
-      // Inject environment variables if configured.
-      _injectEnvVars(sessionId, label, shell, connection.envVars);
+      // Inject environment variables if configured. Never into a serial
+      // port: there is a device at its other end, not a shell that waits
+      // for its environment, and it takes whatever it is sent as typed.
+      if (connection.protocol != ConnectionProtocol.local_serial.name) {
+        _injectEnvVars(sessionId, label, shell, connection.envVars);
+      }
 
       // On-connect commands, once the shell is live (same post-connect
       // channel as env vars). An explicit [initialCommand] - SFTP "Open
@@ -4777,6 +4821,33 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         await _injectConnectCommands(sessionId, shell, connection);
       }
     }
+  }
+
+  /// Says once that what is typed into the serial port of [sessionId] is not
+  /// going out (flow control, a device that is off), and notes in its log
+  /// when it goes again. The session stays, and what waits is not lost.
+  /// Where so much waits that a write was dropped, that is said too, once
+  /// for each time the device falls behind.
+  void _sayWhenSerialStalls(String sessionId, SerialShellService shell, Connection connection) {
+    var said = false;
+    shell.stalled.listen((stalled) {
+      if (!mounted || !identical(state[sessionId]?.session?.shell, shell)) return;
+      _addLog(sessionId, stalled ? 'serial: The device takes nothing: what was sent waits' : 'serial: The device takes what is sent again');
+      if (!stalled || said) return;
+      said = true;
+      _notify().warning(gl10n.serialStalledTitle(connection.host), body: gl10n.serialStalledBody);
+    });
+    DateTime? lastDropped;
+    shell.refused.listen((_) {
+      if (!mounted || !identical(state[sessionId]?.session?.shell, shell)) return;
+      // (A paste comes in many writes, and each of them is dropped.)
+      final now = DateTime.now();
+      final before = lastDropped;
+      lastDropped = now;
+      if (before != null && now.difference(before) < const Duration(seconds: 10)) return;
+      _addLog(sessionId, 'serial: Dropped what was sent: too much waits to go out already');
+      _notify().error(gl10n.serialDroppedTitle(connection.host), body: gl10n.serialDroppedBody);
+    });
   }
 
   /// Record a run command into synced history (Squeezed feature). Reconstructs
@@ -5294,7 +5365,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
           return notTried();
         }
         final dao = db.connectionsDao;
-        final connection = await dao.getById(connectionId);
+        final connection = unsavedHost(connectionId) ?? await dao.getById(connectionId);
         if (connection == null) {
           AppLogger.warning(
             'Auto-reconnect: connection $connectionId no longer exists',
@@ -5354,34 +5425,40 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
         // Attempt the connection (reuses existing _connectAsync)
         await _connectAsync(sessionId, _withAccount(connection, _accountOf[sessionId]));
 
-        // If we get here and session is connected, reconnect succeeded
-        if (mounted) {
-          final postState = state[sessionId];
-          if (postState?.status == SessionStatus.connected) {
-            // Clear reconnect state
-            state = {
-              ...state,
-              sessionId: postState!.copyWith(
-                isReconnecting: false,
-                reconnectAttempt: 0,
-              ),
-            };
-            AppLogger.info('Auto-reconnect $sessionId succeeded on attempt $attempt');
-            return;
-          }
-          // Connection failed (error state): the next try, unless this one
-          // ended in a way no further try changes. Then the session stays
-          // as it is, dropped, with what the host said, which try this was
-          // (the failed try wrote both) and Reconnect.
-          if (_reconnectEnds.remove(sessionId)) {
-            if (postState != null) {
-              state = {...state, sessionId: postState.copyWith(isReconnecting: false)};
-            }
-            AppLogger.info('Auto-reconnect $sessionId stopped at attempt $attempt: trying again cannot help');
-            return;
-          }
-          _scheduleReconnectAttempt(sessionId, connectionId, attempt + 1);
+        // If the user cancelled or disconnected while this attempt was in
+        // flight, do not transition state or schedule another attempt.
+        if (!mounted ||
+            _reconnectCancelled.contains(sessionId) ||
+            _intentionalDisconnects.contains(sessionId)) {
+          return;
         }
+
+        // If we get here and session is connected, reconnect succeeded
+        final postState = state[sessionId];
+        if (postState?.status == SessionStatus.connected) {
+          // Clear reconnect state
+          state = {
+            ...state,
+            sessionId: postState!.copyWith(
+              isReconnecting: false,
+              reconnectAttempt: 0,
+            ),
+          };
+          AppLogger.info('Auto-reconnect $sessionId succeeded on attempt $attempt');
+          return;
+        }
+        // Connection failed (error state): the next try, unless this one
+        // ended in a way no further try changes. Then the session stays
+        // as it is, dropped, with what the host said, which try this was
+        // (the failed try wrote both) and Reconnect.
+        if (_reconnectEnds.remove(sessionId)) {
+          if (postState != null) {
+            state = {...state, sessionId: postState.copyWith(isReconnecting: false)};
+          }
+          AppLogger.info('Auto-reconnect $sessionId stopped at attempt $attempt: trying again cannot help');
+          return;
+        }
+        _scheduleReconnectAttempt(sessionId, connectionId, attempt + 1);
       } catch (e) {
         AppLogger.error('Auto-reconnect attempt $attempt failed', e);
         if (mounted && !_reconnectCancelled.contains(sessionId)) {
@@ -5396,12 +5473,19 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     _reconnectTimers[sessionId]?.cancel();
     _reconnectTimers.remove(sessionId);
     _reconnectCancelled.add(sessionId);
+    // Cancel any in-flight reconnect attempt so it drops cleanly instead of
+    // reporting a new-connection failure dialog or leaving the session
+    // connecting.
+    _connectTries.remove(sessionId);
 
     final current = state[sessionId];
     if (current != null && mounted) {
+      final wasConnecting = current.status == SessionStatus.connecting;
       state = {
         ...state,
         sessionId: current.copyWith(
+          status: wasConnecting ? SessionStatus.disconnected : current.status,
+          dropped: wasConnecting ? true : current.dropped,
           isReconnecting: false,
         ),
       };
@@ -5471,6 +5555,8 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     if (sessionState?.session != null) {
       await sessionState!.session!.shell.disconnect();
     }
+    // (The app closed while the connection was ending.)
+    if (!mounted) return;
     state = {
       ...state,
       sessionId: SessionState.disconnected(connectionId: connId),
@@ -5580,6 +5666,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     if (current.session != null) {
       await current.session!.shell.disconnect();
     }
+    if (!mounted) return;
 
     // Keep the entry - just flip it to disconnected, with when it started.
     state = {
@@ -6355,31 +6442,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
 
     // Local Serial Console (6.0 A10): open local OS serial device directly; NEVER fall through to SSH.
     if (connection.protocol == 'local_serial') {
-      SerialPortConfig? decoded = SerialPortConfig.tryDecode(connection.envVars);
-      if (decoded == null && connection.note != null) {
-        final match = RegExp(r'\((\{[^\n]+\})\)').firstMatch(connection.note!);
-        if (match != null) {
-          decoded = SerialPortConfig.tryDecode(match.group(1));
-        }
-      }
-      final baud = (connection.port >= 300 && connection.port <= 4000000) ? connection.port : 115200;
-      // The port is the one the host's address names (what the person sees
-      // and edits); a stored config gives the line settings only.
-      final address = connection.host.trim();
-      final config = decoded == null
-          ? SerialPortConfig(portName: address, baudRate: baud)
-          : SerialPortConfig(
-              portName: address.isNotEmpty ? address : decoded.portName,
-              baudRate: decoded.baudRate,
-              dataBits: decoded.dataBits,
-              parity: decoded.parity,
-              stopBits: decoded.stopBits,
-              flowControl: decoded.flowControl,
-            );
-      return SerialShellService(
-        config: config,
-        transport: NativeSerialTransport(),
-      );
+      return SerialShellService(config: serialConfigOf(connection), transport: _ref.read(serialTransportProvider));
     }
 
     // SSH (default)
@@ -6572,7 +6635,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     // change the key or the host: then "Save" is not offered at all.
     final keyId = connection.identityId;
     Future<bool> mayKeep() async {
-      if (connection.id.startsWith('quick_')) return false;
+      if (isUnsavedConnection(connection.id)) return false;
       return keyId != null ? mayEditIn(db, 'key', keyId) : mayEditIn(db, 'host', connection.id);
     }
 
@@ -6836,7 +6899,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
   /// be kept, leaving nothing half made (a key made for a host that then
   /// could not be linked to it is taken away again).
   Future<void> _keepScreenPassword(Connection connection, PasswordPromptResult? asked, ConnectionLogCallback? onLog) async {
-    if (asked == null || !asked.saveToIdentity || connection.id.startsWith('quick_')) return;
+    if (asked == null || !asked.saveToIdentity || isUnsavedConnection(connection.id)) return;
     final db = _readDb(connection.id);
     final keyId = connection.identityId;
     if (keyId != null) {
@@ -7445,7 +7508,7 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
       // A host that is not saved (Quick connect) has nowhere to keep the
       // password: it is not offered. (Saving it made a key linked to
       // nothing, a new one each time.)
-      final saved = !connection.id.startsWith('quick_');
+      final saved = !isUnsavedConnection(connection.id);
       final result = await toPerson(() => _promptForPassword(
             connection.host,
             username,

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/database/daos/connection_tags_dao.dart';
 import 'package:zestssh/database/database.dart';
 
@@ -90,7 +91,7 @@ class HostBulkEdit {
 // Which hosts a field is written to: the protocols whose editor has it.
 
 /// A host with an address and a port (not a shell on this device).
-bool bulkTakesPort(String protocol) => protocol != 'localShell' && protocol != 'demo';
+bool bulkTakesPort(String protocol) => !ConnectionProtocol.storedIsLocal(protocol) && protocol != 'demo';
 
 /// A host that signs in with a key: as the host editor shows its Key field.
 bool bulkTakesKey(String protocol) => const {'ssh', 'sftp', 'mosh', 'et', 'serial'}.contains(protocol);

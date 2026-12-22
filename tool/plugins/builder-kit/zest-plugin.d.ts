@@ -4,11 +4,8 @@ export type PluginPermission =
   | 'hosts.read'
   | 'commands.run'
   | 'terminal.read'
-  | 'sftp.write'
-  | 'ports.manage'
   | 'network'
   | 'hosts.write'
-  | 'keys.manage'
 ;
 
 export type PluginBlockType =
@@ -33,7 +30,7 @@ export type PluginBlockType =
   | 'error_state'
 ;
 
-export type PluginEventName = "panel.action" | "plugin.start" | "plugin.stop";
+export interface PluginPanelAction { actionId: string; payload: Record<string, unknown>; }
 
 export interface PluginPanelNode {
   type: PluginBlockType;
@@ -41,16 +38,18 @@ export interface PluginPanelNode {
 }
 
 export interface ZestHost {
-  id: string; name: string; address: string; port: number; protocol: string; user: string | null; group: string | null; tags: string[];
+  id: string; name: string; address: string; port: number; protocol: string; user: string; group: string | null;
 }
 
 export interface HostPatch { name?: string; notes?: string; }
-export interface PortForwardSpec { kind: "local" | "remote" | "dynamic"; bindPort: number; remoteHost?: string; remotePort?: number; }
-export interface KeyManageAction { op: "add" | "remove" | "rotate"; username: string; publicKey: string; fingerprint: string; }
 
 declare const zest: {
+  readonly run: {
+    /** null when the person chose Run; "panel.action" when a button of the panel started this run. */
+    readonly event: "panel.action" | null;
+  };
   readonly panels: {
-    /** Renders a described-screen panel from the 19 allowed building blocks. */
+    /** Shows a panel made of the building blocks. The app shows the panel named "main" when the run ends; render it again to replace it. */
     render(panelId: string, tree: PluginPanelNode): Promise<void>;
   };
   readonly storage: {
@@ -64,43 +63,27 @@ declare const zest: {
     list(): Promise<string[]>;
   };
   readonly events: {
-    /** Subscribes to panel action or lifecycle events (2,000 ms per-event CPU cap). */
-    on(event: PluginEventName, handler: (payload: unknown) => void): void;
-  };
-  readonly commands: {
-    /** Registers a command palette entry declared in manifest.json. */
-    register(id: string, title: string, handler: () => void): void;
-    /** Runs a shell command on a scoped host with per-action confirmation. [Requires permission: commands.run] */
-    run(hostId: string, command: string): Promise<{ output: string; exitCode: number }>;
-  };
-  readonly settings: {
-    /** Reads a plugin-declared setting value. */
-    get(key: string): Promise<unknown>;
+    /** Sets what runs when a button or an item of the panel is used. The file is run again from its top for each one, then the handler is called: see zest.run.event. */
+    on(event: "panel.action", handler: (action: PluginPanelAction) => void | Promise<void>): void;
   };
   readonly hosts: {
-    /** Lists hosts inside this plugin's granted HostScope. [Requires permission: hosts.read] */
+    /** Lists the hosts the person chose for this plugin. Empty until they choose some. [Requires permission: hosts.read] */
     list(query?: string): Promise<ZestHost[]>;
-    /** Edits allowed host metadata (never host key pins or known_hosts). [Requires permission: hosts.write] */
+    /** Changes a host's name or notes, asking the person first. [Requires permission: hosts.write] */
     write(hostId: string, patch: HostPatch): Promise<void>;
   };
+  readonly commands: {
+    /** Runs one command on a host, asking the person first with the command shown. 15 seconds and 1 MiB of output at most. output is what it printed, stderr its errors; exitCode is -1 where there is none. [Requires permission: commands.run] */
+    run(hostId: string, command: string): Promise<{ output: string; stderr: string; exitCode: number }>;
+  };
   readonly terminal: {
-    /** Reads recent plain-text lines from a scoped terminal session. [Requires permission: terminal.read] */
-    read(sessionId: string, lines?: number): Promise<string>;
-  };
-  readonly sftp: {
-    /** Writes a remote file over SFTP on a scoped host with per-action approval. [Requires permission: sftp.write] */
-    write(hostId: string, remotePath: string, content: string): Promise<void>;
-  };
-  readonly ports: {
-    /** Opens or closes a port forward on a scoped host. [Requires permission: ports.manage] */
-    manage(hostId: string, spec: PortForwardSpec): Promise<void>;
+    /** Lists the terminals open now on the hosts the person chose. [Requires permission: terminal.read] */
+    sessions(): Promise<{ id: string; hostId: string; title: string }[]>;
+    /** Reads the last lines of an open terminal, 100 unless said. Passwords and keys it recognises are taken out. [Requires permission: terminal.read] */
+    read(hostId: string, sessionId: string, lines?: number): Promise<string>;
   };
   readonly network: {
-    /** Makes an HTTPS request strictly to an exact declared domain (SSRF/rebind guarded). [Requires permission: network] */
+    /** Makes an HTTPS request to a domain named in the manifest, and no other. A redirect to another server goes without your own headers, such as Authorization, and is refused for a request with a body. 15 seconds and 2 MiB at most. [Requires permission: network] */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string }>;
-  };
-  readonly keys: {
-    /** Installs or removes public keys in authorized_keys with backup and per-key confirmation. [Requires permission: keys.manage] */
-    manage(hostId: string, action: KeyManageAction): Promise<{ backedUpPath?: string; ok: boolean }>;
   };
 };

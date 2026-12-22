@@ -92,6 +92,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HostKeyChangedDialog), findsOneWidget);
     expect(find.text(l10n.ftpsCertificateChangedTitle), findsOneWidget);
+    expect(find.text('localhost:5900 \u00B7 ${l10n.pfPageVia('gateway')}'), findsOneWidget,
+        reason: 'which of the screens at localhost:5900');
     expect(find.textContaining('openssl x509 -noout -fingerprint -sha256'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('host-key-changed-cancel')));
     await tester.pumpAndSettle();

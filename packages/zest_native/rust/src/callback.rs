@@ -1,6 +1,6 @@
 //! Callbacks into Dart, guarded.
 //!
-//! A remote screen session, a Mosh session and a script run each tell Dart what happens through
+//! A remote screen session, a Mosh session, a script run and a serial port each tell Dart what happens through
 //! one C function pointer, a `NativeCallable.listener` that Dart closes once the last event came.
 //! The pointer is only valid while Dart keeps it open: called after Dart closed it, or after the
 //! isolate that made it ended, it jumps into freed memory. A session's thread can outlive what it
@@ -24,6 +24,7 @@ pub enum Family {
     Screen,
     Mosh,
     Script,
+    Serial,
 }
 
 type Slots = HashMap<(Family, u64), Callback>;
