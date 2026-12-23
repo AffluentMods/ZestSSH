@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
 
 // The parts of an import's list of hosts, for a list that says which hosts
 // are new and which are here already: a box that ticks every row that can be
@@ -95,11 +96,14 @@ class ImportSelectAllBar extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(label,
-              key: const ValueKey('import-pick-count'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary)),
+          child: TickWords(
+            onTap: onAll == null || tickable == 0 ? null : () => onAll!(!all),
+            child: Text(label,
+                key: const ValueKey('import-pick-count'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary)),
+          ),
         ),
         for (final (i, chip) in chips.indexed) ...[
           if (i > 0) const SizedBox(width: 8),

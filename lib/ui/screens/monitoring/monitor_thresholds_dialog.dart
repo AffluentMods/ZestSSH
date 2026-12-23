@@ -22,6 +22,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Open the Server-Monitor Thresholds settings (§2): two panes (where its
 /// host picker had been an old dropdown over the whole
@@ -577,13 +578,12 @@ class _CopyFromButton extends ConsumerWidget {
                 final picked = await showMenu<HostThresholdOverride>(
                   context: context,
                   position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx + 1, at.dy + 1),
-                  color: ZestTokens.surfaceRaised,
                   items: [
                     for (final o in from)
                       PopupMenuItem(
                         key: ValueKey('thresholds-copy-${o.connectionId}'),
                         value: o,
-                        height: 38,
+                        height: menuRowHeight(context),
                         child: HostRow(host: hosts[o.connectionId]!.connection, showAddress: false, hovers: false),
                       ),
                   ],
@@ -1041,14 +1041,13 @@ class _LabeledCell extends StatelessWidget {
             Expanded(
               child: PopupMenuButton<int>(
                 tooltip: '',
-                color: AppColors.v3Surface,
                 position: PopupMenuPosition.under,
                 onSelected: onChanged,
                 itemBuilder: (context) => [
                   for (final v in values)
                     PopupMenuItem<int>(
                       value: v,
-                      height: 38,
+                      height: menuRowHeight(context),
                       child: Text(
                         format(v),
                         style: TextStyle(

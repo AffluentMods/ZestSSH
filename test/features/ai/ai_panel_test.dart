@@ -37,7 +37,6 @@ import 'package:zestssh/ui/screens/terminal/terminals_shown.dart';
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 import 'package:zestssh/ui/widgets/dock_panel.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
-import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/theme/zest_surfaces.dart' show contrastOf;
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -110,8 +109,8 @@ void main() {
   }
 
   Future<void> start(WidgetTester tester,
-      {required bool squeezed, List<Object> replies = const [], Widget? home, List<Override> overrides = const []}) async {
-    FlutterSecureStorage.setMockInitialValues({if (squeezed) aiSecretName(AiProviderKind.anthropic): _key});
+      {required bool squeezed, bool? keyed, List<Object> replies = const [], Widget? home, List<Override> overrides = const []}) async {
+    FlutterSecureStorage.setMockInitialValues({if (keyed ?? squeezed) aiSecretName(AiProviderKind.anthropic): _key});
     SharedPreferences.setMockInitialValues({'mcp_host_scopes': '{"ZestSSH AI":{"kind":"all"}}'});
     final prefs = await SharedPreferences.getInstance();
     tree = AppDatabase.forTesting(NativeDatabase.memory());
@@ -172,10 +171,42 @@ void main() {
   }
 
   testWidgets('the free plan (5.2): the AI panel is there, with its box, and no upgrade in front of it', (tester) async {
-    await start(tester, squeezed: false);
+    await start(tester, squeezed: false, keyed: true);
     expect(find.byKey(const ValueKey('ai-locked')), findsNothing);
     expect(find.byKey(const ValueKey('ai-input')), findsOneWidget);
     expect(find.byKey(const ValueKey('ai-room-model')), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('before anything is set up: the two ways to begin, and no box that cannot be typed in', (tester) async {
+    var opened = 0;
+    await start(tester, squeezed: false, overrides: [aiSettingsOpenerProvider.overrideWithValue((_) => opened++)]);
+    expect(find.byKey(const ValueKey('ai-input')), findsNothing);
+    expect(find.byKey(const ValueKey('ai-context')), findsNothing);
+    expect(find.text(_en.aiSetUpChatTitle), findsOneWidget);
+    expect(find.text(_en.aiSetUpMcpTitle), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ai-open-settings')));
+    await tester.pump();
+    expect(opened, 1);
+    await tester.tap(find.byKey(const ValueKey('ai-open-mcp')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('ai-room-apps')), findsOneWidget, reason: 'the MCP server tab');
+    expect(find.byKey(const ValueKey('ai-room-mcp-switch')), findsOneWidget);
+    expect(container.read(mcpEnabledProvider), isFalse, reason: 'shown, not turned on');
+    await finish(tester);
+  });
+
+  testWidgets('no host chosen yet: the empty conversation says so and offers the choice', (tester) async {
+    await start(tester, squeezed: true);
+    expect(find.byKey(const ValueKey('ai-no-hosts')), findsNothing, reason: 'it may use all of them');
+    await tester.runAsync(() => container.read(mcpScopesProvider.notifier).set(kInAppAiName, const HostScope.none()));
+    await settle(tester);
+    expect(find.text(_en.aiNoHostsYet), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ai-choose-hosts')));
+    await settle(tester);
+    expect(find.text(_en.mcpScopeTitle(kInAppAiName)), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await settle(tester);
     await finish(tester);
   });
 
@@ -186,8 +217,9 @@ void main() {
     final newProfile = tester.widget<ZestButton>(find.byKey(const ValueKey('ai-profile-new')));
     expect(newProfile.icon, LucideIcons.lock, reason: 'it leads to the plans');
     expect(newProfile.onPressed, isNotNull);
-    expect(tester.widget<ZestSelect<String>>(find.byKey(const ValueKey('ai-profile'))).onChanged, isNull,
-        reason: 'the profile in use stays');
+    for (final k in ['ai-profile', 'ai-profile-rename', 'ai-profile-remove']) {
+      expect(find.byKey(ValueKey(k)), findsNothing, reason: 'one AI set up: nothing to choose, rename or remove');
+    }
     final notifier = container.read(aiSettingsProvider.notifier);
     expect(await tester.runAsync(() => notifier.create('Second', AiProviderKind.openai)), isNull);
     expect(notifier.profiles, hasLength(1));
@@ -507,13 +539,15 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('the room header (5.2): the provider and model open Settings > AI, the hosts pill opens the hosts choice',
+  testWidgets('under the message box: the model (its provider on hover) opens Settings > AI, the hosts pill opens the hosts choice',
       (tester) async {
     var opened = 0;
     await start(tester, squeezed: true, overrides: [aiSettingsOpenerProvider.overrideWithValue((_) => opened++)]);
     final settings = container.read(aiSettingsProvider);
     final model = find.byKey(const ValueKey('ai-room-model'));
-    expect(find.descendant(of: model, matching: find.text('${settings.providerName} · ${settings.model}')), findsOneWidget);
+    expect(find.descendant(of: model, matching: find.text(settings.model)), findsOneWidget);
+    expect(tester.widget<Tooltip>(find.ancestor(of: find.text(settings.model), matching: find.byType(Tooltip)).first).message,
+        contains(settings.providerName));
     final hosts = find.byKey(const ValueKey('ai-room-hosts'));
     expect(find.descendant(of: hosts, matching: find.text('All your hosts')), findsOneWidget);
 
@@ -540,7 +574,7 @@ void main() {
     final notifier = container.read(aiSettingsProvider.notifier);
     final first = container.read(aiSettingsProvider).profileId;
     ZestButton button(String key) => tester.widget<ZestButton>(find.byKey(ValueKey(key)));
-    expect(button('ai-profile-remove').onPressed, isNull, reason: 'one profile: it stays');
+    expect(find.byKey(const ValueKey('ai-profile-remove')), findsNothing, reason: 'one profile: it stays');
 
     await tester.tap(find.byKey(const ValueKey('ai-profile-new')));
     await settle(tester);
@@ -570,7 +604,7 @@ void main() {
     await settle(tester);
     expect(notifier.profiles, hasLength(1));
     expect(container.read(aiSettingsProvider).profileId, first);
-    expect(button('ai-profile-remove').onPressed, isNull);
+    expect(find.byKey(const ValueKey('ai-profile-remove')), findsNothing, reason: 'the last one stays');
     await finish(tester);
   });
 
@@ -641,7 +675,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('the room\'s tabs (5.2): AI apps puts the conversation and its box away, Chat brings them back with '
+  testWidgets('the room\'s tabs (5.2): MCP server puts the conversation and its box away, Chat brings them back with '
       'what was typed, and the tab is kept when the panel opens again', (tester) async {
     await start(tester, squeezed: true);
     expect(find.byKey(const ValueKey('ai-room-tab-chat')), findsOneWidget);
@@ -650,14 +684,14 @@ void main() {
     await settle(tester);
     expect(find.byKey(const ValueKey('ai-room-apps')), findsOneWidget);
     expect(find.byKey(const ValueKey('ai-input')), findsNothing);
-    expect(find.byKey(const ValueKey('ai-room-model')), findsOneWidget, reason: 'the header stays');
+    expect(find.byKey(const ValueKey('ai-room-model')), findsNothing, reason: 'it is about the chat, not the server');
     await tester.tap(find.byKey(const ValueKey('ai-room-tab-chat')));
     await settle(tester);
     expect(find.text('why is web-01 slow'), findsOneWidget, reason: 'what was typed is still there');
     await tester.tap(find.byKey(const ValueKey('ai-room-tab-apps')));
     await settle(tester);
 
-    // Closed and opened again: still on AI apps.
+    // Closed and opened again: still on MCP server.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
@@ -813,8 +847,13 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('5.5.4: the limits pill says its numbers in plain words', (tester) async {
-    await start(tester, squeezed: true);
+  testWidgets('the limits are said in plain words, once some of the conversation is used', (tester) async {
+    await start(tester, squeezed: true, replies: [textReply('One.')]);
+    expect(find.byKey(const ValueKey('ai-usage')), findsNothing, reason: 'nothing used yet: nothing to say');
+    await tester.enterText(find.byKey(const ValueKey('ai-input')), 'Hello');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ai-send')));
+    await settle(tester);
     final pill = find.descendant(of: find.byKey(const ValueKey('ai-usage')), matching: find.byType(Text));
     expect(tester.widget<Text>(pill).data, '0% context · 0 of 25 steps');
     await finish(tester);
@@ -1012,7 +1051,9 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 800));
     await settle(tester);
     expect(tester.takeException(), isNull, reason: 'nothing overflows');
-    // The profile row (5.2) first: its chooser and buttons wrap within the width.
+    // The profile row first once there are several: its chooser and buttons wrap within the width.
+    await tester.runAsync(() => container.read(aiSettingsProvider.notifier).create('Work laptop', AiProviderKind.anthropic));
+    await settle(tester);
     for (final k in ['ai-profile', 'ai-profile-new', 'ai-profile-rename', 'ai-profile-remove']) {
       expect(tester.getRect(find.byKey(ValueKey(k))).right, lessThanOrEqualTo(360), reason: k);
     }

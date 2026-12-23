@@ -26,6 +26,7 @@ import 'package:zestssh/utils/secret_clipboard.dart';
 import 'package:zestssh/services/away_for_sign_in.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // Two-step sign-in dialogs (3.0; passkeys since 3.3): the
 // second step at sign-in (a passkey, the authenticator's code, a recovery
@@ -50,9 +51,8 @@ String secondStepErrorText(AppLocalizations l10n, SecondStepError error,
             l10n.twoStepErrorUnavailable,
     };
 
-InputDecoration _fieldDecoration({String? label, String? hint}) {
+InputDecoration _fieldDecoration({String? hint}) {
   return InputDecoration(
-    labelText: label,
     hintText: hint,
     filled: true,
     fillColor: AppColors.surfaceContainer,
@@ -417,17 +417,17 @@ class _SecondStepPromptDialogState extends State<SecondStepPromptDialog> {
         style: const TextStyle(fontSize: 13, height: 1.45),
       ),
       const SizedBox(height: 14),
-      TextField(
+      ZestLabelled(label: l10n.twoStepEmailLabel, child: TextField(
         key: const ValueKey('two-step-email'),
         controller: _email,
         keyboardType: TextInputType.emailAddress,
         textInputAction: TextInputAction.next,
         autofillHints: const [AutofillHints.email],
         autocorrect: false,
-        decoration: _fieldDecoration(label: l10n.twoStepEmailLabel),
-      ),
+        decoration: _fieldDecoration(),
+      )),
       const SizedBox(height: 10),
-      TextField(
+      ZestLabelled(label: l10n.twoStepRecoveryCodeLabel, child: TextField(
         key: const ValueKey('two-step-recovery-code'),
         controller: _recoveryCode,
         autofocus: true,
@@ -437,10 +437,9 @@ class _SecondStepPromptDialogState extends State<SecondStepPromptDialog> {
         enableIMEPersonalizedLearning: false,
         inputFormatters: [LengthLimitingTextInputFormatter(24)],
         style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 16),
-        decoration: _fieldDecoration(
-            label: l10n.twoStepRecoveryCodeLabel, hint: 'xxxxx-xxxxx'),
+        decoration: _fieldDecoration(hint: 'xxxxx-xxxxx'),
         onSubmitted: (_) => _send(),
-      ),
+      )),
       if (error != null)
         _errorLine(secondStepErrorText(l10n, error, widget.challenge.cause)),
     ];
@@ -812,7 +811,8 @@ class _TwoStepSetupDialogState extends ConsumerState<TwoStepSetupDialog> {
       tone: ZestDialogTone.neutral,
       icon: LucideIcons.shieldCheck,
       title: l10n.twoStepSetupTitle,
-      onClose: _busy ? () {} : () => Navigator.of(context).pop(),
+      canClose: !_busy,
+      onClose: () => Navigator.of(context).pop(),
       body: body,
       tertiaryKey: const ValueKey('two-step-open-in-app'),
       tertiaryAction: widget.canOpenInApp && setup != null
@@ -988,7 +988,8 @@ class _RecoveryCodesDialogState extends ConsumerState<RecoveryCodesDialog> {
       tone: ZestDialogTone.neutral,
       icon: LucideIcons.keyRound,
       title: l10n.twoStepCodesTitle,
-      onClose: _saved ? () => Navigator.of(context).pop() : () {},
+      canClose: _saved,
+      onClose: () => Navigator.of(context).pop(),
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

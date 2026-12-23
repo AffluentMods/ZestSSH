@@ -106,6 +106,7 @@ import 'package:zestssh/providers/local_data_wipe.dart';
 import 'package:zestssh/ui/screens/profile/widgets/guest_data_question.dart';
 import 'package:zestssh/ui/screens/settings/settings_screen.dart' show nudgeSyncAfterReset, showBackupPlacesDialog;
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Which of the account page's sections a [ProfileScreen] shows (4.0, the
 /// Settings pages): all of them (a phone's and a
@@ -746,7 +747,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: AppColors.v3BorderSubtle),
         ),
-        child: Row(
+        child: LayoutBuilder(builder: (context, box) {
+          // The button beside the words where there is room, else under them,
+          // as in the cards below (beside them on a phone it left the plan's
+          // name two lines of a chip).
+          final under = box.maxWidth < 400;
+          final button = signedIn
+              // A Builder, so a computer's menu opens at the button.
+              ? Builder(
+                  builder: (buttonContext) => _NeutralButton(
+                    key: const ValueKey('account-manage'),
+                    label: l10n.accountManage,
+                    onTap: () => _editProfilePhoto(anchor: buttonContext),
+                  ),
+                )
+              : zestHasCloud
+                  ? _NeutralButton(
+                      label: l10n.profileSignIn,
+                      onTap: _isSigningIn ? null : _startSignIn,
+                    )
+                  // A build with no account service: nobody to sign in to.
+                  : null;
+          return Row(
+          crossAxisAlignment: under ? CrossAxisAlignment.start : CrossAxisAlignment.center,
           children: [
             if (signedIn)
               Builder(
@@ -784,35 +807,34 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  // The plan beside the name where both fit on a line, else
+                  // under it (beside it on a phone, its name was three lines
+                  // in a third of the card).
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Flexible(
-                        child: Text(
-                          signedIn
-                              ? (user.displayName == null
-                                  ? l10n.profileZestSshUser
-                                  : Redactable.account(user.displayName!)
-                                      .displayIn(ref))
-                              : l10n.accountGuestName,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 15,
-                            letterSpacing: -0.2,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+                      Text(
+                        signedIn
+                            ? (user.displayName == null
+                                ? l10n.profileZestSshUser
+                                : Redactable.account(user.displayName!)
+                                    .displayIn(ref))
+                            : l10n.accountGuestName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                          letterSpacing: -0.2,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       // The plan's chip: signed-in + paid only. A guest shows
                       // no chip (a licence attaches to an account, per spec),
                       // and a free signed-in user has no paid plan to show. A
                       // tap says what each plan is (the plan popover, 4.0).
-                      if (signedIn && paid) ...[
-                        const SizedBox(width: 8),
-                        // Flexible, with two shares to the name's one: a
-                        // plan's full name wraps beside a long account name
-                        // instead of running over, its longest word whole.
-                        const Flexible(flex: 2, child: PlanChip(key: ValueKey('account-plan-chip'), fitWords: true)),
-                      ],
+                      if (signedIn && paid) const PlanChip(key: ValueKey('account-plan-chip'), fitWords: true),
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -841,28 +863,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     const SizedBox(height: 5),
                     _AccountIdRow(uid: user.uid),
                   ],
+                  if (under && button != null) ...[
+                    const SizedBox(height: 10),
+                    button,
+                  ],
                 ],
               ),
             ),
-            const SizedBox(width: 10),
-            signedIn
-                // A Builder, so a computer's menu opens at the button.
-                ? Builder(
-                    builder: (buttonContext) => _NeutralButton(
-                      key: const ValueKey('account-manage'),
-                      label: l10n.accountManage,
-                      onTap: () => _editProfilePhoto(anchor: buttonContext),
-                    ),
-                  )
-                : zestHasCloud
-                    ? _NeutralButton(
-                        label: l10n.profileSignIn,
-                        onTap: _isSigningIn ? null : _startSignIn,
-                      )
-                    // A build with no account service: nobody to sign in to.
-                    : const SizedBox.shrink(),
+            if (!under && button != null) ...[
+              const SizedBox(width: 10),
+              button,
+            ],
           ],
-        ),
+          );
+        }),
       ),
     );
   }
@@ -1595,7 +1609,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 150),
+            constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width * 0.35).clamp(150.0, 260.0)),
             child: Text(
               storageChosen ? storageLabel : l10n.accountStorageNotChosen,
               overflow: TextOverflow.ellipsis,
@@ -2209,7 +2223,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         PopupMenuItem<String>(
           key: ValueKey('account-photo-$value'),
           value: value,
-          height: 36,
+          height: menuRowHeight(context),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2222,13 +2236,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return showMenu<String>(
       context: context,
       position: menuPositionAt(anchor, offset: Offset(0, box.size.height + 4)),
-      color: ZestTokens.surfaceRaised,
       items: [
         item('edit-name', LucideIcons.pencil, l10n.accountEditName),
         item('change', LucideIcons.image, l10n.profileAvatarChangePhoto),
         if (hasCustom)
           item('remove', LucideIcons.trash2, l10n.profileAvatarRemovePhoto, color: AppColors.error),
-        const PopupMenuDivider(height: 8),
+        const PopupMenuDivider(height: 9),
         item('sign-out', LucideIcons.logOut, l10n.profileSignOut),
       ],
     );

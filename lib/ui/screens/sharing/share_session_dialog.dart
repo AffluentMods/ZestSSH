@@ -18,6 +18,7 @@ import 'package:zestssh/ui/screens/sharing/share_widgets.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 /// Opens "Share this session" for [sessionId] (3.0): how it is shared, with
 /// whom, whether they may ask for the keyboard, and who of them may end
@@ -548,8 +549,7 @@ class SharePersonTile extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 6),
                     child: Opacity(
                       opacity: live ? 1 : 0.45,
-                      child: Icon(checked ? LucideIcons.checkSquare : LucideIcons.square,
-                          size: 16, color: checked ? ZestTokens.brandInk : ZestTokens.textTertiary),
+                      child: ZestTick(on: checked),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -644,8 +644,7 @@ class _CanEndBox extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(value ? LucideIcons.checkSquare : LucideIcons.square,
-                      size: 16, color: value ? ZestTokens.brandInk : ZestTokens.textTertiary),
+                  ZestTick(on: value),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(label, style: TextStyle(fontSize: 12.5, color: ZestTokens.textSecondary)),

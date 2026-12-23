@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
@@ -23,7 +23,10 @@ import 'package:zestssh/ui/widgets/edit_drafts.dart';
 import 'package:zestssh/ui/widgets/menu_dots_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/ui/widgets/zest_color_picker.dart';
 import 'package:zestssh/ui/widgets/zest_detail_scaffold.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
@@ -85,6 +88,18 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
   /// a moment after it is done, and until then it is no deleted selection.
   String? _justCreated;
   int _token = 0; // bumped to force the editor pane to reset
+
+  /// The editor on screen, asked before another alert takes its place. A new
+  /// one with each [_token].
+  var _pane = GlobalKey<_AlertEditorPaneState>();
+
+  void _resetPane() {
+    _token++;
+    _pane = GlobalKey<_AlertEditorPaneState>();
+  }
+
+  /// Asks about unsaved edits in the editor beside the list: whether to go on.
+  Future<bool> _mayLeave() async => await _pane.currentState?.confirmLeave() ?? true;
   String _query = '';
   _Show _show = _Show.all;
   final _search = TextEditingController();
@@ -129,22 +144,17 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
     super.dispose();
   }
 
-  void _new(bool narrow) {
-    if (narrow) {
-      _pushEditor(null);
-      return;
-    }
-    setState(() {
-      _selectedId = null;
-      _token++;
-    });
+  Future<void> _new(bool narrow) async {
+    if (narrow) return _pushEditor(null);
+    if (!await _mayLeave() || !mounted) return;
+    _close();
+    ZestMasterDetail.focusDetail(context);
   }
 
-  void _select(TerminalTrigger t, bool narrow) {
-    if (narrow) {
-      _pushEditor(t);
-      return;
-    }
+  Future<void> _select(TerminalTrigger t, bool narrow) async {
+    if (narrow) return _pushEditor(t);
+    if (_selectedId == t.id) return;
+    if (!await _mayLeave() || !mounted) return;
     _selectId(t.id);
   }
 
@@ -167,7 +177,7 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
 
   void _selectId(String id) => setState(() {
         _selectedId = id;
-        _token++;
+        _resetPane();
       });
 
   /// A save from the pane beside the list: the pane stays as it is, with what
@@ -182,7 +192,7 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
 
   void _close() => setState(() {
         _selectedId = null;
-        _token++;
+        _resetPane();
       });
 
   @override
@@ -199,7 +209,7 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
     // A deleted selection falls back to the New pane.
     if (_selectedId != null && selected == null && _selectedId != _justCreated) {
       _selectedId = null;
-      _token++;
+      _resetPane();
     }
 
     return ColoredBox(
@@ -213,12 +223,11 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
             initialRatio: 0.64,
             listPane: _listPane(l10n, all, conns, narrow),
             detailPane: _AlertEditorPane(
-              key: ValueKey('alert-pane-$_token'),
+              key: _pane,
               trigger: selected,
               connections: conns,
               onSaved: _saved,
               onDeleted: _close,
-              onClose: _close,
               kept: _keptToken == _token ? _kept : null,
               onGone: _editorGone,
             ),
@@ -302,8 +311,12 @@ class _TriggersViewState extends ConsumerState<TriggersView> with KeepsEditDraft
                     const SizedBox(width: 4),
                     sets,
                     const SizedBox(width: 8),
-                    Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360), child: search)),
-                    const Spacer(),
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360), child: search),
+                      ),
+                    ),
                     const SizedBox(width: 12),
                     filter,
                   ],
@@ -439,13 +452,12 @@ class _AlertRowState extends ConsumerState<_AlertRow> {
     final value = await showMenu<String>(
       context: context,
       position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: ZestTokens.surfaceElevated,
       items: [
-        PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
-        PopupMenuItem(value: 'toggle', child: Text(t.enabled ? l10n.commonDisable : l10n.commonEnable)),
-        const PopupMenuDivider(),
+        PopupMenuItem(height: menuRowHeight(context), value: 'edit', child: Text(l10n.edit)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'toggle', child: Text(t.enabled ? l10n.commonDisable : l10n.commonEnable)),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'delete',
           child: Text(l10n.delete, style: TextStyle(color: ZestTokens.statusCritical)),
         ),
@@ -517,7 +529,7 @@ class _AlertRowState extends ConsumerState<_AlertRow> {
                 // recording-mode scan, as the pattern is.
                 RedactedText(
                   Redactable.freeText(t.name),
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 14,
@@ -526,7 +538,7 @@ class _AlertRowState extends ConsumerState<_AlertRow> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Row(
+                WordsRow(
                   children: [
                     Flexible(
                       child: Text(
@@ -582,7 +594,8 @@ class _AlertRowState extends ConsumerState<_AlertRow> {
                 children: [
                   bell,
                   const SizedBox(width: 14),
-                  SizedBox(width: 180, child: names),
+                  // One width for the whole list, so the patterns line up.
+                  SizedBox(width: (c.maxWidth * 0.3).clamp(180.0, 340.0), child: names),
                   const SizedBox(width: 16),
                   Expanded(child: pattern),
                   const SizedBox(width: 12),
@@ -796,7 +809,7 @@ class _AlertEditorPane extends ConsumerStatefulWidget {
     required this.connections,
     required this.onSaved,
     required this.onDeleted,
-    required this.onClose,
+    this.onClose,
     this.kept,
     this.onGone,
   });
@@ -813,7 +826,10 @@ class _AlertEditorPane extends ConsumerStatefulWidget {
   final List<Connection> connections;
   final ValueChanged<String> onSaved;
   final VoidCallback onDeleted;
-  final VoidCallback onClose;
+
+  /// Leaves the editor where it is a page of its own; null beside the list,
+  /// where there is nothing to go back to (no X).
+  final VoidCallback? onClose;
 
   @override
   ConsumerState<_AlertEditorPane> createState() => _AlertEditorPaneState();
@@ -1056,8 +1072,8 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
   /// Saves the form, and says so: a toast and the dot gone, or what went
   /// wrong above the footer, with its code and Copy details, and the form as
   /// it was typed (a save that failed said nothing at all).
-  Future<void> _save() async {
-    if (_saving) return;
+  Future<bool> _save() async {
+    if (_saving) return false;
     final l10n = AppLocalizations.of(context)!;
     final crud = ref.read(triggerCrudProvider);
     final f = _form;
@@ -1098,7 +1114,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           act: f.act,
         );
       }
-      if (!mounted) return;
+      if (!mounted) return true;
       setState(() {
         _saving = false;
         _createdId = id;
@@ -1106,8 +1122,9 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
       });
       showTopSnackBar(context, l10n.alertsSaved(Redactable.freeText(f.name).displayIn(ref)), isSuccess: true);
       widget.onSaved(id);
+      return true;
     } catch (e, stack) {
-      if (!mounted) return;
+      if (!mounted) return false;
       final message = l10n.alertsSaveFailed(ErrorCodes.localSaveFailed.code);
       setState(() {
         _saving = false;
@@ -1116,7 +1133,38 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           report: ErrorReport.build(what: message, where: 'Saving an alert', error: e, stack: stack),
         );
       });
+      return false;
     }
+  }
+
+  /// The question every page asks before unsaved edits go: true to go on.
+  Future<bool> confirmLeave() async {
+    if (!_hasEdits) return true;
+    return switch (await showZestDiscardDialog(context)) {
+      DiscardChoice.cancel => false,
+      DiscardChoice.discard => true,
+      DiscardChoice.save => _saveToLeave(),
+    };
+  }
+
+  /// Save, chosen as the editor is left: what is not filled in yet is said
+  /// (the footer's Save is off then), and the editor stays.
+  Future<bool> _saveToLeave() async {
+    if (!mounted) return false;
+    if (_canSave) return _save();
+    showTopSnackBar(context, AppLocalizations.of(context)!.syncBackendFillEveryRequiredField, isWarning: true);
+    return false;
+  }
+
+  /// The X or Back of the editor as a page of its own. A save closes the page
+  /// itself ([_AlertEditorPane.onSaved]).
+  Future<void> _onClosePressed() async {
+    if (_hasEdits) {
+      final choice = await showZestDiscardDialog(context);
+      if (choice == DiscardChoice.save) await _saveToLeave();
+      if (choice != DiscardChoice.discard) return;
+    }
+    if (mounted) widget.onClose?.call();
   }
 
   Future<void> _delete() async {
@@ -1145,7 +1193,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return ZestDetailScaffold(
+    final pane = ZestDetailScaffold(
       title: _title(l10n),
       icon: LucideIcons.bell,
       modeToggle: ZestModeToggle(
@@ -1160,7 +1208,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
       isDirty: _dirty,
       onSave: _canSave ? _save : null,
       saveLabel: l10n.alertsSaveAlert,
-      onClose: widget.onClose,
+      onClose: widget.onClose == null ? null : _onClosePressed,
       footerLeading: _isNew
           ? null
           : ZestButton(
@@ -1239,6 +1287,15 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
           ],
         ),
       ),
+    );
+    if (widget.onClose == null) return pane;
+    // A page of its own: Back asks about unsaved edits too.
+    return PopScope<void>(
+      canPop: !_hasEdits,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onClosePressed();
+      },
+      child: pane,
     );
   }
 
@@ -1361,7 +1418,7 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
         decoration: BoxDecoration(
           color: ZestTokens.surfaceSunken,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: ZestTokens.border),
+          border: Border.all(color: ZestTokens.borderControl),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Semantics(label: l10n.trgTestLineHint, child: TextField(
@@ -1443,29 +1500,29 @@ class _AlertEditorPaneState extends ConsumerState<_AlertEditorPane> {
             if (_highlight) ...[
               const SizedBox(height: 8),
               Wrap(
-                spacing: 10,
+                spacing: 2,
                 children: [
                   for (final argb in kTriggerHighlightPresets)
-                    Semantics(
-                      button: true,
+                    // Said by its colour, and reached with Tab.
+                    ZestPressable(
+                      key: ValueKey('alert-colour-${argb.toRadixString(16)}'),
+                      onTap: () => setState(() => _highlightColor = argb),
+                      semanticLabel: colorSpokenName(Color(argb), l10n),
                       selected: _highlightColor == argb,
-                      child: GestureDetector(
-                        key: ValueKey('alert-colour-${argb.toRadixString(16)}'),
-                        onTap: () => setState(() => _highlightColor = argb),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: _highlightColor == argb ? ZestTokens.textPrimary : Colors.transparent,
-                              width: 1.5,
-                            ),
+                      borderRadius: 16,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _highlightColor == argb ? ZestTokens.textPrimary : Colors.transparent,
+                            width: 1.5,
                           ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(color: Color(argb), shape: BoxShape.circle),
-                          ),
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: Color(argb), shape: BoxShape.circle),
                         ),
                       ),
                     ),

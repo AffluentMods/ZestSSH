@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/features/command_window/command_window.dart' show commandWindowHistoryProvider;
+import 'package:zestssh/features/command_window/command_window.dart' show commandWindowDraftsProvider, commandWindowHistoryProvider;
 import 'package:zestssh/features/mcp/mcp_tokens.dart' show mcpTokensProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
@@ -105,6 +105,7 @@ Future<void> confirmClearAllData(BuildContext context, WidgetRef ref) async {
     // What the command window holds in memory of what was sent goes with
     // what was kept of it.
     ref.invalidate(commandWindowHistoryProvider);
+    ref.invalidate(commandWindowDraftsProvider);
     if (context.mounted) {
       showTopSnackBar(
         context,

@@ -1720,7 +1720,8 @@ class _KeySetupDialogState extends State<KeySetupDialog>
       icon: LucideIcons.lock,
       title: l10n.identityKeyPassphrase,
       subtitle: l10n.identityEditKeyEncryptedSubtitle,
-      onClose: _decrypting ? () {} : cancel,
+      canClose: !_decrypting,
+      onClose: cancel,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

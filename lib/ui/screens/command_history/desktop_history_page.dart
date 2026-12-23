@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ import 'package:zestssh/providers/purchase_providers.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/text_width.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
@@ -31,10 +34,10 @@ import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/ui/widgets/locked_feature_view.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
-// The table's columns, left to right after the command (which takes the rest).
-const double _hostW = 150;
-const double _folderW = 180;
+// The table's columns after the command (which takes the rest). Host and Folder
+// are as wide as what they hold ([_Columns]).
 const double _resultW = 92;
 const double _tookW = 68;
 const double _timeW = 52;
@@ -63,7 +66,8 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
 
   /// The host shown ([historyHostKey]); empty for every host.
   String _host = '';
-  bool _hideTrivial = true;
+  late bool _hideTrivial = ref.read(sharedPreferencesProvider).getBool(_hideTrivialKey) ?? true;
+  static const _hideTrivialKey = 'history_hide_trivial';
   bool _failedOnly = false;
 
   /// The days whose trivial commands were shown with Show.
@@ -195,7 +199,10 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
         key: const ValueKey('history-hide-trivial'),
         label: l10n.histPageHideTrivial,
         value: _hideTrivial,
-        onChanged: (v) => setState(() => _hideTrivial = v),
+        onChanged: (v) {
+          setState(() => _hideTrivial = v);
+          ref.read(sharedPreferencesProvider).setBool(_hideTrivialKey, v);
+        },
       ),
       const SizedBox(width: ZestSizing.buttonGap),
       _FilterToggle(
@@ -211,10 +218,16 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
           children: [
             title,
             const SizedBox(width: 16),
-            Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: search)),
-            const SizedBox(width: ZestSizing.buttonGap),
-            ...filters,
-            const Spacer(),
+            // The filter and its choices together, as wide as the row leaves.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: search)),
+                  const SizedBox(width: ZestSizing.buttonGap),
+                  ...filters,
+                ],
+              ),
+            ),
             const SizedBox(width: 12),
             _overflow(l10n),
           ],
@@ -288,6 +301,7 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
       },
       itemBuilder: (_) => [
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'recording',
           child: Text(recording ? l10n.cmdhRecordingOn : l10n.cmdhRecordingOff),
         ),
@@ -295,19 +309,21 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
         // recording, as on a phone.
         if (recording)
           CheckedPopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('history-sensitive'),
             value: 'sensitive',
             checked: ref.read(commandHistoryIncludeSensitiveProvider),
             child: Text(l10n.cmdhSaveSecretCommands),
           ),
         CheckedPopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('history-suggest'),
           value: 'suggest',
           checked: ref.read(historySuggestionsProvider),
           child: Text(l10n.cmdhSuggestAsYouType),
         ),
-        const PopupMenuDivider(),
-        PopupMenuItem(value: 'clear', child: Text(l10n.commonClearAll)),
+        const PopupMenuDivider(height: 9),
+        PopupMenuItem(height: menuRowHeight(context), value: 'clear', child: Text(l10n.commonClearAll)),
       ],
       child: Container(
         width: 34,
@@ -466,10 +482,31 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
       }
     }
     return LayoutBuilder(builder: (context, box) {
-      // A narrow window drops the folder first: the command keeps its room.
-      final wide = box.maxWidth >= 920;
+      // Host is as wide as the longest name here, up to a quarter of the table:
+      // at a fixed 150 every name of three words was cut, on the widest window
+      // too. A narrow window drops the folder first: the command keeps its room.
+      // A column nothing here fills (a host without the shell integration says
+      // no folder and no run time) is not drawn: its room is the command's.
+      final hosts = widestTextWidth(
+        context,
+        [for (final e in entries) if (e.hostLabel case final label?) Redactable.host(label).displayIn(ref)],
+        _hostStyle(context),
+      );
+      final folders = box.maxWidth < 920
+          ? 0.0
+          : widestTextWidth(
+              context,
+              [
+                for (final e in entries)
+                  if (e.cwd case final cwd? when cwd.isNotEmpty)
+                    Redactable.path(shortenHomeFolder(cwd, users[e.connectionId])).displayIn(ref),
+              ],
+              _folderStyle(context),
+            );
       return _Columns(
-        wide: wide,
+        host: (hosts + _hostChipExtra).clamp(90.0, math.max(150.0, box.maxWidth * 0.25)),
+        folder: folders == 0 ? null : folders.clamp(80.0, math.max(180.0, box.maxWidth * 0.2)),
+        took: entries.any((e) => e.durationMs != null),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -610,18 +647,32 @@ class _HistoryViewState extends ConsumerState<HistoryView> {
 
 // ── Columns ──────────────────────────────────────────────────────────────
 
-/// Whether the table has room for the folder column, for every row below.
+/// The widths of the columns that go by what they hold, for the head and every
+/// row below it.
 class _Columns extends InheritedWidget {
-  const _Columns({required this.wide, required super.child});
+  const _Columns({required this.host, required this.folder, required this.took, required super.child});
 
-  final bool wide;
+  final double host;
 
-  static bool wideOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_Columns>()?.wide ?? true;
+  /// Null where the folder is not shown: no room for it, or no row has one.
+  final double? folder;
+
+  /// Whether any row says how long it took.
+  final bool took;
+
+  static _Columns of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Columns>()!;
 
   @override
-  bool updateShouldNotify(_Columns old) => old.wide != wide;
+  bool updateShouldNotify(_Columns old) => old.host != host || old.folder != folder || old.took != took;
 }
+
+/// What the host's chip needs beside its name: its padding, its icon, its edge.
+const double _hostChipExtra = 8 * 2 + 14 + 5 + 2;
+
+TextStyle _hostStyle(BuildContext context) => TextStyle(fontSize: 12, color: ZestTokens.textSecondary);
+
+TextStyle _folderStyle(BuildContext context) =>
+    TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, color: ZestTokens.textTertiary);
 
 class _HeaderRow extends StatelessWidget {
   const _HeaderRow({required this.l10n});
@@ -630,7 +681,7 @@ class _HeaderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = _Columns.wideOf(context);
+    final cols = _Columns.of(context);
     Widget head(String text, {double? width, TextAlign align = TextAlign.left}) {
       final t = Text(
         text.toUpperCase(),
@@ -652,17 +703,19 @@ class _HeaderRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
-          head(l10n.histPageColHost, width: _hostW),
+          head(l10n.histPageColHost, width: cols.host),
           const SizedBox(width: _gap),
           head(l10n.histPageColCommand),
-          if (wide) ...[
+          if (cols.folder case final folder?) ...[
             const SizedBox(width: _gap),
-            head(l10n.histPageColFolder, width: _folderW),
+            head(l10n.histPageColFolder, width: folder),
           ],
           const SizedBox(width: _gap),
           head(l10n.histPageColResult, width: _resultW),
-          const SizedBox(width: _gap),
-          head(l10n.histPageColTook, width: _tookW),
+          if (cols.took) ...[
+            const SizedBox(width: _gap),
+            head(l10n.histPageColTook, width: _tookW),
+          ],
           const SizedBox(width: _gap),
           head(l10n.histPageColTime, width: _timeW),
         ],
@@ -709,7 +762,7 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
     final l10n = AppLocalizations.of(context)!;
     // What the actions may do changes with recording mode.
     ref.watch(recordingModeProvider);
-    final wide = _Columns.wideOf(context);
+    final cols = _Columns.of(context);
     final showActions = (_hover || _menuOpen) && !widget.open;
     final raised = _hover || _menuOpen || widget.open;
     return MouseRegion(
@@ -734,20 +787,22 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
                 height: 40,
                 child: Row(
                   children: [
-                    SizedBox(width: _hostW, child: Align(alignment: Alignment.centerLeft, child: _hostChip())),
+                    SizedBox(width: cols.host, child: Align(alignment: Alignment.centerLeft, child: _hostChip())),
                     const SizedBox(width: _gap),
                     Expanded(child: _command(l10n)),
                     if (showActions)
-                      _hoverActions(l10n, wide)
+                      _hoverActions(l10n)
                     else ...[
-                      if (wide) ...[
+                      if (cols.folder case final folder?) ...[
                         const SizedBox(width: _gap),
-                        SizedBox(width: _folderW, child: _folder()),
+                        SizedBox(width: folder, child: _folder()),
                       ],
                       const SizedBox(width: _gap),
                       SizedBox(width: _resultW, child: _result(l10n)),
-                      const SizedBox(width: _gap),
-                      SizedBox(width: _tookW, child: _took(l10n)),
+                      if (cols.took) ...[
+                        const SizedBox(width: _gap),
+                        SizedBox(width: _tookW, child: _took(l10n)),
+                      ],
                       const SizedBox(width: _gap),
                       SizedBox(width: _timeW, child: _mono(DateFormat.Hm(l10n.localeName).formatPlain(e.createdAt))),
                     ],
@@ -788,7 +843,7 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
               Redactable.host(label),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary),
+              style: _hostStyle(context),
             ),
           ),
         ],
@@ -834,7 +889,7 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
       Redactable.path(shortenHomeFolder(cwd, widget.user)),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, color: ZestTokens.textTertiary),
+      style: _folderStyle(context),
     );
   }
 
@@ -881,7 +936,7 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
 
   /// Under the mouse, in place of the folder, result, run time and time:
   /// Run again (where, from its menu), Copy and Save as snippet.
-  Widget _hoverActions(AppLocalizations l10n, bool wide) {
+  Widget _hoverActions(AppLocalizations l10n) {
     final a = widget.actions;
     final off = a._offWhy(l10n, e);
     final runOff = off;
@@ -971,7 +1026,7 @@ class _HistoryRowState extends ConsumerState<_HistoryRow> {
         );
     final cwd = e.cwd;
     return Padding(
-      padding: const EdgeInsets.only(left: _hostW + _gap, bottom: 10),
+      padding: EdgeInsets.only(left: _Columns.of(context).host + _gap, bottom: 10),
       child: Row(
         children: [
           Expanded(

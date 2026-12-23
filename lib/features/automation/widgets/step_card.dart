@@ -22,6 +22,7 @@ import '../../../ui/widgets/redacted_text.dart';
 import '../../../ui/widgets/zest_dialog.dart';
 import '../state/workflow_edit_controller.dart';
 import 'step_targets_dialog.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// A single inline step card in the 1.7 Automation editor. Collapsed it is a
 /// dense summary row (drag handle, number, type icon, title, command preview,
@@ -118,80 +119,88 @@ class StepCard extends ConsumerWidget {
         onTap: () => controller.toggleExpanded(draft.id),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-          child: Row(
-            children: [
-              ReorderableDragStartListener(
-                index: index,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Icon(
-                    LucideIcons.gripVertical,
-                    size: 15,
-                    color: ZestTokens.textTertiary,
-                  ),
-                ),
+          child: LayoutBuilder(builder: (context, box) {
+            final preview = Text(
+              stepCommandPreview(draft),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'JetBrainsMono',
+                fontSize: 12,
+                color: ZestTokens.textSecondary,
               ),
-              _numberBadge(expanded),
-              const SizedBox(width: 10),
-              Tooltip(
-                message: stepTypeLabel(l10n, draft.type),
-                child: Icon(
-                  stepTypeIcon(draft.type),
-                  size: 15,
-                  color: ZestTokens.textSecondary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Fixed-width title slot so the mono command previews below it
-              // line up down the whole stack regardless of title length. A
-              // message step with no name of its own is titled by its message:
-              // the title has the row, not a cut copy beside the whole one in
-              // mono.
-              if (titledByPreview)
-                Expanded(child: title)
-              else ...[
-                SizedBox(width: 180, child: title),
-                const SizedBox(width: 8),
-                // Command preview - empty string still holds the flex slot so the
-                // target chips stay right-aligned across every row.
-                Expanded(
-                  child: Text(
-                    stepCommandPreview(draft),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      fontSize: 12,
-                      color: ZestTokens.textSecondary,
+            );
+            return Row(
+              children: [
+                ReorderableDragStartListener(
+                  index: index,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Icon(
+                      LucideIcons.gripVertical,
+                      size: 15,
+                      color: ZestTokens.textTertiary,
                     ),
                   ),
                 ),
-              ],
-              if (stepUsesTarget(draft.type)) ...[
-                const SizedBox(width: 8),
-                if (!_hasTarget(draft))
-                  Tooltip(
-                    message: l10n.zestAutoStepSelectHost,
-                    child: const _TargetChip(draft: null),
-                  )
-                else
-                  _TargetChip(draft: draft),
-              ],
-              const SizedBox(width: 8),
-              Tooltip(
-                message: expanded
-                    ? l10n.zestAutoStepCollapse
-                    : l10n.zestAutoStepExpand,
-                child: Icon(
-                  expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
-                  size: 14,
-                  color: ZestTokens.textTertiary,
+                _numberBadge(expanded),
+                const SizedBox(width: 10),
+                Tooltip(
+                  message: stepTypeLabel(l10n, draft.type),
+                  child: Icon(
+                    stepTypeIcon(draft.type),
+                    size: 15,
+                    color: ZestTokens.textSecondary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 2),
-              _KebabMenu(draft: draft, controller: controller),
-            ],
-          ),
+                const SizedBox(width: 8),
+                // A title slot of one width for the whole stack, a share of the
+                // card's, so the mono command previews line up whatever the
+                // titles' length. A message step with no name of its own is
+                // titled by its message, and a step with nothing to preview has
+                // only its title: that has the row. In a narrow card the preview
+                // goes under the title: side by side both were a few letters.
+                if (titledByPreview || stepCommandPreview(draft).isEmpty)
+                  Expanded(child: title)
+                else if (box.maxWidth < 560)
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [title, const SizedBox(height: 3), preview],
+                    ),
+                  )
+                else ...[
+                  SizedBox(width: (box.maxWidth * 0.3).clamp(180.0, 340.0), child: title),
+                  const SizedBox(width: 8),
+                  Expanded(child: preview),
+                ],
+                if (stepUsesTarget(draft.type)) ...[
+                  const SizedBox(width: 8),
+                  if (!_hasTarget(draft))
+                    Tooltip(
+                      message: l10n.zestAutoStepSelectHost,
+                      child: const _TargetChip(draft: null),
+                    )
+                  else
+                    _TargetChip(draft: draft),
+                ],
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: expanded
+                      ? l10n.zestAutoStepCollapse
+                      : l10n.zestAutoStepExpand,
+                  child: Icon(
+                    expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
+                    size: 14,
+                    color: ZestTokens.textTertiary,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                _KebabMenu(draft: draft, controller: controller),
+              ],
+            );
+          }),
         ),
       ),
     );
@@ -561,11 +570,6 @@ class _KebabMenu extends StatelessWidget {
     return PopupMenuButton<String>(
       tooltip: '',
       padding: EdgeInsets.zero,
-      color: ZestTokens.surfaceRaised,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: ZestTokens.border),
-      ),
       onSelected: (value) {
         switch (value) {
           case 'duplicate':
@@ -577,13 +581,15 @@ class _KebabMenu extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
-        _item('duplicate', l10n.zestAutoStepDuplicate, LucideIcons.copy),
+        _item(context, 'duplicate', l10n.zestAutoStepDuplicate, LucideIcons.copy),
         _item(
+          context,
           'disable',
           draft.disabled ? l10n.zestAutoStepEnable : l10n.zestAutoStepDisable,
           draft.disabled ? LucideIcons.eye : LucideIcons.eyeOff,
         ),
         _item(
+          context,
           'delete',
           l10n.zestAutoStepDelete,
           LucideIcons.trash2,
@@ -602,6 +608,7 @@ class _KebabMenu extends StatelessWidget {
   }
 
   PopupMenuItem<String> _item(
+    BuildContext context,
     String value,
     String label,
     IconData icon, {
@@ -610,7 +617,7 @@ class _KebabMenu extends StatelessWidget {
     final color = danger ? ZestTokens.statusCritical : ZestTokens.textPrimary;
     return PopupMenuItem<String>(
       value: value,
-      height: 36,
+      height: menuRowHeight(context),
       child: Row(
         children: [
           Icon(icon, size: 14, color: color),
@@ -736,7 +743,7 @@ class _TargetChip extends ConsumerWidget {
             ),
           const SizedBox(width: 5),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 120),
+            constraints: const BoxConstraints(maxWidth: 180),
             child: Text(
               _targetWords(context, ref, d),
               maxLines: 1,
@@ -859,14 +866,13 @@ class _AltCommands extends StatelessWidget {
             child: PopupMenuButton<WorkflowOsFamily>(
               key: ValueKey('step-alt-add-${draft.id}'),
               tooltip: l10n.wfAltCommandHelp,
-              color: ZestTokens.surfaceRaised,
               position: PopupMenuPosition.under,
               onSelected: (f) => controller.addAltCommand(draft, f),
               itemBuilder: (_) => [
                 for (final f in others)
                   PopupMenuItem(
                     value: f,
-                    height: 36,
+                    height: menuRowHeight(context),
                     child: Text(_name(l10n, f), style: TextStyle(fontSize: 12.5, color: ZestTokens.textPrimary)),
                   ),
               ],
@@ -1126,8 +1132,8 @@ class _VariableField extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        SizedBox(
-          width: 104,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 104, maxWidth: 180),
           child: Text(
             label,
             maxLines: 1,

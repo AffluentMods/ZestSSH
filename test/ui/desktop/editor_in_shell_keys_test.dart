@@ -1,10 +1,12 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm/xterm.dart';
 import 'package:zestssh/providers/desktop_providers.dart' show v3ActiveSessionTabProvider;
+import 'package:zestssh/providers/settings_providers.dart' show terminalFontSizeProvider;
 import 'package:zestssh/providers/terminal_providers.dart' show activeSessionsProvider;
 import 'package:zestssh/providers/work_tabs_provider.dart' show workTabsProvider;
 import 'package:zestssh/ui/screens/desktop/desktop_shell.dart';
@@ -115,6 +117,31 @@ void main() {
     expect(c.read(activeSessionsProvider), contains('s1'));
     expect(c.read(editorWorkspaceProvider).front, isTrue);
     expect(typed, ['a'], reason: 'the clipboard never went to the hidden host');
+    await unpumpQuickWins(tester);
+  });
+
+  testWidgets("Ctrl and the wheel size the terminal's text over a terminal, and not over a page or the editor",
+      (tester) async {
+    final c = await pumpShell(tester);
+    Future<double> wheel() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendEventToBinding(
+          const PointerScrollEvent(position: Offset(800, 500), scrollDelta: Offset(0, -20)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleQuickWins(tester);
+      return c.read(terminalFontSizeProvider);
+    }
+
+    final usual = c.read(terminalFontSizeProvider);
+    final larger = await wheel();
+    expect(larger, usual + 1);
+
+    await openFile(tester, FakeEditorSource('/srv/app.json', text: '{}\n'));
+    expect(await wheel(), larger, reason: 'the editor is in front');
+    c.read(editorWorkspaceProvider).front = false;
+    c.read(workTabsProvider.notifier).clearActiveTab();
+    await settleQuickWins(tester);
+    expect(await wheel(), larger, reason: 'a page is in front');
     await unpumpQuickWins(tester);
   });
 }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/database/database.dart';
@@ -1961,7 +1962,7 @@ class _SwitchRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          ZestSwitch(value: value, onChanged: onChanged),
+          ZestSwitch(value: value, onChanged: onChanged, semanticLabel: title),
         ],
       );
 }
@@ -2186,7 +2187,7 @@ class _MachineRow extends ConsumerWidget {
                       children: [
                         nameText,
                         const SizedBox(height: 2),
-                        Row(children: [
+                        WordsRow(children: [
                           if (address.isNotEmpty) Flexible(child: addressText),
                           if (address.isNotEmpty && where.isNotEmpty) const SizedBox(width: 8),
                           if (where.isNotEmpty) Flexible(child: whereText),

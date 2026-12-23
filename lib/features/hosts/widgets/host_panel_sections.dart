@@ -26,7 +26,9 @@ import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/ui/screens/port_forward/network_bind_confirm.dart';
 import 'package:zestssh/ui/screens/port_forward/port_forward_screen.dart' show showPortForwardEditor;
 import 'package:zestssh/ui/screens/purchase/pricing_modal.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -161,14 +163,18 @@ class _MetricRow extends StatelessWidget {
     if (touchSizedAt(context)) return _touch(over, tone);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
+      child: WordsRow(
+        restAtLeast: 56,
         children: [
-          SizedBox(
-            width: 72,
-            child: Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, color: ZestColors.textSecondary)),
+          // Wider only for a longer word (Latency in Arabic).
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 72, maxWidth: 120),
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: ZestColors.textSecondary)),
+            ),
           ),
           Expanded(
             child: Column(
@@ -229,14 +235,16 @@ extension on _MetricRow {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          WordsRow(
             children: [
-              SizedBox(
-                width: 64,
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14, color: ZestColors.textSecondary)),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 64, maxWidth: 120),
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: ZestColors.textSecondary)),
+                ),
               ),
               if (over) ...[
                 Icon(LucideIcons.alertCircle, size: 14, color: tone, key: ValueKey('host-panel-over-${eval.metric.name}')),
@@ -600,9 +608,10 @@ class _AlertMenuState extends ConsumerState<_AlertMenu> {
                         keyboardType: TextInputType.number,
                         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                         style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: ZestColors.textPrimary),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                          visualDensity: VisualDensity.standard,
+                          contentPadding: centredLinePadding(context, height: 26, fontSize: 11.5, horizontal: 6),
                         ),
                         onSubmitted: (v) {
                           final n = _typed(v);
@@ -977,6 +986,7 @@ class HostPanelPortForwards extends ConsumerWidget {
                 ),
                 ZestSwitch(
                   key: ValueKey('host-panel-forward-switch-${r.id}'),
+                  semanticLabel: (r.label ?? '').trim().isEmpty ? _mapping(ref, r) : r.label!.trim(),
                   value: active.contains(r.id),
                   onChanged: (on) {
                     final sessions = ref.read(activeSessionsProvider.notifier);

@@ -48,7 +48,8 @@ import 'package:zestssh/utils/capped_file.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/utils/kept_from_sync.dart';
-import 'package:zestssh/providers/core_providers.dart' show snippetsDaoProvider;
+import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider, snippetsDaoProvider;
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Snippet management screen - the Snippets tab.
 ///
@@ -176,6 +177,7 @@ Widget _menu(BuildContext context, WidgetRef ref, SnippetsScreenState? Function(
       // An Orchard's snippets leave in an export only an owner makes.
       if (mayExportScreenSpace(ref))
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'export',
           child: ListTile(
             leading: const Icon(LucideIcons.upload, size: 20),
@@ -185,6 +187,7 @@ Widget _menu(BuildContext context, WidgetRef ref, SnippetsScreenState? Function(
           ),
         ),
       PopupMenuItem(
+        height: menuRowHeight(context),
         value: 'import',
         child: ListTile(
           leading: const Icon(LucideIcons.download, size: 20),
@@ -209,7 +212,10 @@ class SnippetsScreenState extends ConsumerState<SnippetsScreen> {
   }
 
   final _searchController = TextEditingController();
-  final _collapsedCategories = <String>{};
+
+  /// The categories folded, kept on this device.
+  late final _collapsedCategories = <String>{...?ref.read(sharedPreferencesProvider).getStringList(_foldedKey)};
+  static const _foldedKey = 'phone_snippets_folded';
 
   @override
   void dispose() {
@@ -401,6 +407,8 @@ class SnippetsScreenState extends ConsumerState<SnippetsScreen> {
                     _collapsedCategories.add(category);
                   }
                 });
+                unawaited(
+                    ref.read(sharedPreferencesProvider).setStringList(_foldedKey, [..._collapsedCategories]));
               },
               // Long-press a real category folder to rename / recolour /
               // delete it - mirrors the host-group long-press menu and the

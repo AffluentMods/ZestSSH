@@ -312,4 +312,31 @@ void main() {
     expect(shell.text, 'docker ps\r');
     await closePage(tester);
   });
+
+  desktopTest("a folder's Edit and Hide take no room until they are wanted: its line runs to the edge", (tester) async {
+    await pumpPage(tester, await seed(tester));
+    final hide = find.byTooltip(l10n.snippetsHideCategory).first;
+    final edit = find.byTooltip(l10n.snippetsEditCategory).first;
+    double widthOf(Finder f) =>
+        tester.getSize(find.ancestor(of: f, matching: find.byType(ClipRect)).first).width;
+    expect(widthOf(hide), 0);
+    expect(widthOf(edit), 0);
+    await TestMouse(tester).moveOver(find.text('DEPLOY').first);
+    await tester.pumpAndSettle();
+    expect(widthOf(hide), greaterThan(20));
+    expect(widthOf(edit), greaterThan(20));
+    await closePage(tester);
+  });
+
+  desktopTest('a narrow list keeps the setup guide as its icon, beside the other choices', (tester) async {
+    await pumpPage(tester, await seed(tester));
+    expect(find.text(l10n.setupGuideTitle), findsOneWidget);
+    tester.view.physicalSize = const Size(1040, 800);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.setupGuideTitle), findsNothing);
+    final guide = find.byTooltip(l10n.setupGuideSnippetsTitle);
+    expect(guide, findsOneWidget);
+    expect(tester.getCenter(guide).dy, closeTo(tester.getCenter(find.byKey(const ValueKey('snippets-view-list'))).dy, 1));
+    await closePage(tester);
+  });
 }

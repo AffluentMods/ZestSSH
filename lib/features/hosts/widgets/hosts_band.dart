@@ -117,8 +117,9 @@ class HostsBand extends StatelessWidget {
 /// row where all fit with the field at least [_RenderToolbar._fieldMin]
 /// wide; else one row with the lead's last button compact; else the toggles
 /// on a second row at its end; else the field after the lead on the first
-/// row and the toggles and the rest on the second (each on a row of its own
-/// where even that is too wide). Of the lead's last button and its compact
+/// row (after its compact form, or on a row of its own, where it would be
+/// narrower than that) and the toggles and the rest on the next (each on a
+/// row of its own where even that is too wide). Of the lead's last button and its compact
 /// form only the one in use is drawn and answers the pointer.
 class _ToolbarLayout extends MultiChildRenderObjectWidget {
   const _ToolbarLayout({
@@ -234,6 +235,16 @@ class _RenderToolbar extends RenderBox
       tail = compact;
       leadW = tailAt + compactS.width;
     }
+    // With the rest on a second row, too: the field beside the lead has its
+    // least width before the last button has its words ("Filter ho..." said
+    // nothing of what it takes).
+    if (!buttonsFit && tail == last && _hasCompact && w - leadW - _fieldApart < _fieldMin) {
+      final withIcon = tailAt + compactS.width;
+      if (w - withIcon - _fieldApart >= _fieldMin) {
+        tail = compact;
+        leadW = withIcon;
+      }
+    }
     final hidden = tail == last ? compact : last;
     if (hidden != _hidden) {
       _hidden = hidden;
@@ -265,7 +276,7 @@ class _RenderToolbar extends RenderBox
       rows.add([(toggles, w - togS.width)]);
     } else {
       final beside = w - leadW - _fieldApart;
-      if (beside >= 160) {
+      if (beside >= _fieldMin) {
         layField(beside);
         rows.add([...leadAt(), (field, leadW + _fieldApart)]);
       } else {
@@ -762,14 +773,19 @@ class BandMenuRow extends StatelessWidget {
         Icon(icon, size: 15, color: ZestTokens.textTertiary),
         const SizedBox(width: 10),
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: TextStyle(color: ZestTokens.textPrimary, fontSize: 12.5)),
-              if (sub != null)
-                Text(sub!, style: TextStyle(color: ZestTokens.textTertiary, fontSize: 11)),
-            ],
+          child: Padding(
+            // Room of its own where its second line wraps to a third, which
+            // is taller than the menu's row (it touched the rows beside it).
+            padding: EdgeInsets.symmetric(vertical: sub == null ? 0 : 7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(color: ZestTokens.textPrimary, fontSize: 12.5)),
+                if (sub != null)
+                  Text(sub!, style: TextStyle(color: ZestTokens.textTertiary, fontSize: 11)),
+              ],
+            ),
           ),
         ),
         if (keys != null)

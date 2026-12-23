@@ -746,14 +746,13 @@ void main() {
       await finish(tester);
     });
 
-    desktopTest('New, Close and Delete ask too; No leaves the run and the workflow as they are', (tester) async {
+    desktopTest('New and Delete ask too; No leaves the run and the workflow as they are', (tester) async {
       await pump(tester, workflows: two());
       await open(tester);
       engine.hold = Completer<void>();
       await tapKey(tester, 'workflow-run');
       final ways = <String, Future<void> Function()>{
         'New': () async => container.read(automationNewWorkflowProvider.notifier).state++,
-        'Close': () => tester.tap(find.byTooltip(en.close).first),
         'Delete': () => tester.tap(find.byKey(const ValueKey('workflow-delete'))),
       };
       for (final MapEntry(key: name, value: way) in ways.entries) {

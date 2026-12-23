@@ -51,6 +51,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_master_detail.dart';
 import 'package:zestssh/utils/kept_from_sync.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Sentinel selection id used while composing a brand-new identity (before it
 /// has a real id).
@@ -613,7 +614,7 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     PopupMenuItem<String> item(String value, IconData icon, String label) => PopupMenuItem<String>(
           key: ValueKey('keys-row-menu-$value'),
           value: value,
-          height: 36,
+          height: menuRowHeight(context),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -626,7 +627,6 @@ class _KeysViewState extends ConsumerState<KeysView> with KeepsEditDrafts<KeysVi
     final picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromRect(position & Size.zero, Offset.zero & overlay.size),
-      color: ZestTokens.surfaceRaised,
       items: [
         if (duplicate) item('duplicate', LucideIcons.copy, l10n.commonDuplicate),
         if (offer.move) item('move_to', LucideIcons.folderInput, l10n.transferMoveTo),

@@ -132,6 +132,8 @@ void main() {
     expect(find.text(en.autoSaveWorkflow), findsNothing);
     expect(find.byKey(const ValueKey('automation-new-workflow')), findsNothing);
     expect(find.byKey(const ValueKey('automation-start-new')), findsOneWidget);
+    expect(tester.getBottomLeft(find.byKey(const ValueKey('automation-start-new'))).dy, lessThan(first.dy),
+        reason: 'before the templates, in sight in a low window');
     expect(find.text(en.autoFromHistory), findsOneWidget);
     await finish(tester, container);
   });

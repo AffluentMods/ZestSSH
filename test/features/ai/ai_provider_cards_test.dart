@@ -234,7 +234,7 @@ void main() {
       tester.view.physicalSize = const Size(1400, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final (width, rows) in [(300.0, 4), (330.0, 2), (520.0, 2), (640.0, 2), (700.0, 2), (712.0, 1), (900.0, 1)]) {
+      for (final (width, rows) in [(300.0, 4), (330.0, 2), (520.0, 2), (640.0, 2), (712.0, 2), (900.0, 2), (944.0, 1), (1100.0, 1)]) {
         await tester.pumpWidget(UncontrolledProviderScope(
           container: container,
           child: MaterialApp(

@@ -116,6 +116,10 @@ class _PointerInputTrackerState extends ConsumerState<PointerInputTracker> {
 /// says ([ZestDensity]); without it, the device's kind.
 bool touchSizedAt(BuildContext context) => Theme.of(context).extension<ZestDensity>()?.touch ?? isTouchLayout;
 
+/// The least height of a row of a menu: one for every menu of the app, a
+/// finger's 48 where [context] is touch sized.
+double menuRowHeight(BuildContext context) => touchSizedAt(context) ? 48 : 34;
+
 /// The theme's density ([touchSizedProvider] when the theme was made).
 @immutable
 class ZestDensity extends ThemeExtension<ZestDensity> {

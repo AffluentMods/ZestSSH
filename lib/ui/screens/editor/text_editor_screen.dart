@@ -37,10 +37,12 @@ import 'package:zestssh/ui/screens/editor/widgets/editor_minimap.dart';
 import 'package:zestssh/ui/screens/editor/widgets/editor_phone.dart';
 import 'package:zestssh/ui/widgets/sudo_password_dialog.dart' show sudoRefusalSaid, sudoWordsShown;
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart' show showZestSheet;
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 export 'package:zestssh/ui/screens/editor/editor_source.dart' show kMaxInlineEditBytes;
 
@@ -82,6 +84,10 @@ class TextEditorScreen extends ConsumerStatefulWidget {
   /// The same for the minimap: what it was handed, and who keeps a change.
   final bool? initialMinimap;
   final void Function(bool on)? onMinimapChanged;
+
+  /// The same for the wrapping of long lines.
+  final bool? initialWrap;
+  final void Function(bool on)? onWrapChanged;
 
   /// The file's modified time when it was opened, with [fetchRemoteModified]
   /// to tell the file changing underneath the editor.
@@ -126,6 +132,8 @@ class TextEditorScreen extends ConsumerStatefulWidget {
     this.onNanoKeysChanged,
     this.initialMinimap,
     this.onMinimapChanged,
+    this.initialWrap,
+    this.onWrapChanged,
     this.encoding,
     this.link,
   })  : tabs = false,
@@ -142,6 +150,8 @@ class TextEditorScreen extends ConsumerStatefulWidget {
     this.onNanoKeysChanged,
     this.initialMinimap,
     this.onMinimapChanged,
+    this.initialWrap,
+    this.onWrapChanged,
     this.hosted = false,
   })  : tabs = true,
         fileName = '',
@@ -591,7 +601,10 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
   /// app's messages stand below it, never over its controls.
   final _phoneTopBar = GlobalKey(debugLabel: 'editor-phone-top');
 
+  /// Long lines go on underneath, or run past the edge; remembered on this
+  /// device.
   bool _wrap = true;
+  static const _wrapPref = 'editor_word_wrap';
 
   /// nano-style keys (Ctrl+A/E line start and end, Ctrl+K cut a line, Ctrl+U
   /// paste it, ...). On by default; the status bar chip turns them off, and
@@ -1027,10 +1040,12 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     if (widget.handedSettings) {
       final on = widget.initialNanoKeys;
       final minimap = widget.initialMinimap;
+      final wrap = widget.initialWrap;
       if (!mounted) return;
       setState(() {
         if (on != null) _nanoKeys = on;
         if (minimap != null) _minimap = minimap;
+        if (wrap != null) _wrap = wrap;
       });
       return;
     }
@@ -1040,10 +1055,12 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       final look = prefs.getBool(_terminalLookPref);
       final size = prefs.getDouble(_textSizePref);
       final minimap = prefs.getBool(_minimapPref);
+      final wrap = prefs.getBool(_wrapPref);
       if (!mounted) return;
       setState(() {
         if (nano != null) _nanoKeys = nano;
         if (minimap != null) _minimap = minimap;
+        if (wrap != null) _wrap = wrap;
         if (look != null) _terminalLook = look;
         if (size != null) _textSize = size.clamp(kTerminalFontSizeMin, kTerminalFontSizeMax).toDouble();
       });
@@ -1060,6 +1077,19 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     }
     try {
       await (await appPreferences()).setBool(_nanoKeysPref, on);
+    } catch (_) {
+      // Not remembered this time; the editor still switches.
+    }
+  }
+
+  Future<void> _setWrap(bool on) async {
+    setState(() => _wrap = on);
+    if (widget.handedSettings) {
+      widget.onWrapChanged?.call(on);
+      return;
+    }
+    try {
+      await (await appPreferences()).setBool(_wrapPref, on);
     } catch (_) {
       // Not remembered this time; the editor still switches.
     }
@@ -1296,18 +1326,20 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       items: [
         if (link != null)
           PopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('editor-tab-move-new'),
             value: 'new',
             child: Text(l10n.editorMoveToNewWindow),
           ),
         for (final t in targets)
           PopupMenuItem(
+            height: menuRowHeight(context),
             key: ValueKey('editor-tab-move-${t.isMain ? 'main' : t.number}'),
             value: 'to:${t.id}',
             child: Text(t.isMain ? l10n.editorMoveToMainWindow : l10n.editorMoveToWindow(t.number)),
           ),
-        if (link != null) const PopupMenuDivider(),
-        PopupMenuItem(key: const ValueKey('editor-tab-menu-close'), value: 'close', child: Text(l10n.editorCloseTab)),
+        if (link != null) const PopupMenuDivider(height: 9),
+        PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('editor-tab-menu-close'), value: 'close', child: Text(l10n.editorCloseTab)),
       ],
     );
     if (picked == null || !mounted || !_ws.docs.contains(doc)) return;
@@ -1820,7 +1852,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
               tooltip: _wrap ? l10n.editorDisableWordWrap : l10n.editorEnableWordWrap,
               showLabel: labels,
               on: _wrap,
-              onPressed: () => setState(() => _wrap = !_wrap),
+              onPressed: () => unawaited(_setWrap(!_wrap)),
             ),
             EditorToolButton(
               key: const ValueKey('editor-tool-language'),
@@ -1916,30 +1948,32 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
       },
       itemBuilder: (_) => [
         if (_canOpenFiles) ...[
-          PopupMenuItem(key: const ValueKey('editor-more-open'), value: 'open', child: Text(l10n.editorOpenFilesMenu)),
-          const PopupMenuDivider(),
+          PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('editor-more-open'), value: 'open', child: Text(l10n.editorOpenFilesMenu)),
+          const PopupMenuDivider(height: 9),
         ],
-        PopupMenuItem(value: 'line', child: Text(l10n.editorGoToLineTitle)),
-        if (doc.source.canReload) PopupMenuItem(value: 'reload', child: Text(l10n.textEditorReload)),
-        const PopupMenuDivider(),
+        PopupMenuItem(height: menuRowHeight(context), value: 'line', child: Text(l10n.editorGoToLineTitle)),
+        if (doc.source.canReload) PopupMenuItem(height: menuRowHeight(context), value: 'reload', child: Text(l10n.textEditorReload)),
+        const PopupMenuDivider(height: 9),
         CheckedPopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('editor-more-look'),
           value: 'look',
           checked: _terminalLook,
           child: Text(l10n.editorTerminalLook),
         ),
-        CheckedPopupMenuItem(value: 'nano', checked: _nanoKeys, child: Text(l10n.editorNanoKeys)),
+        CheckedPopupMenuItem(height: menuRowHeight(context), value: 'nano', checked: _nanoKeys, child: Text(l10n.editorNanoKeys)),
         // Computers only: never on a tablet, whose layout this menu is too.
         if (!isTouchLayout)
           CheckedPopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('editor-more-minimap'),
             value: 'minimap',
             checked: _minimap,
             child: Text(l10n.editorMinimap),
           ),
-        PopupMenuItem(value: 'bigger', child: Text(l10n.editorTextBigger)),
-        PopupMenuItem(value: 'smaller', child: Text(l10n.editorTextSmaller)),
-        PopupMenuItem(value: 'keys', child: Text(l10n.editorKeysTitle)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'bigger', child: Text(l10n.editorTextBigger)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'smaller', child: Text(l10n.editorTextSmaller)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'keys', child: Text(l10n.editorKeysTitle)),
       ],
     );
   }
@@ -2118,45 +2152,60 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
     final selected = sel.isCollapsed ? 0 : c.selectedText.length;
     final changed = doc.modified ? doc.changedLines : 0;
     final source = doc.source;
-    final left = Row(
-      children: [
-        if (source.hostLabel != null) ...[
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: source.isConnected ? AppColors.v3Success : AppColors.v3Error, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
+    // The host and the state have the width of their words, up to a share of
+    // the bar's; the path has the rest. A third each cut a long path beside
+    // a short host's empty room.
+    final left = LayoutBuilder(
+      builder: (context, room) => Row(
+        children: [
+          if (source.hostLabel != null) ...[
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: source.isConnected ? AppColors.v3Success : AppColors.v3Error, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: room.maxWidth * 0.28),
+              child: EditorHostText(source.hostLabel!,
+                  style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: AppColors.v3TextSecondary)),
+            ),
+            const SizedBox(width: 10),
+          ],
           Flexible(
-            child: EditorHostText(source.hostLabel!,
-                style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: AppColors.v3TextSecondary)),
+            child: Text(
+              source.path.isEmpty ? source.fileName : source.path,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: AppColors.v3TextTertiary),
+            ),
           ),
           const SizedBox(width: 10),
+          if (doc.modified || doc.savedAt != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: room.maxWidth * 0.42),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (doc.modified)
+                    EditorStatusItem(
+                      key: const ValueKey('editor-unsaved'),
+                      shrinks: true,
+                      leading: Container(width: 7, height: 7, decoration: BoxDecoration(color: AppColors.v3AccentPrimary, shape: BoxShape.circle)),
+                      label: doc.drafted
+                          ? l10n.editorUnsavedLinesDraft(changed)
+                          : changed > 0
+                              ? l10n.editorUnsavedLines(changed)
+                              : l10n.editorModified,
+                      color: AppColors.v3AccentInk,
+                    )
+                  else
+                    EditorStatusItem(shrinks: true, label: l10n.editorSavedAt(DateFormat.Hm(l10n.localeName).formatPlain(doc.savedAt!))),
+                ],
+              ),
+            ),
         ],
-        Flexible(
-          child: Text(
-            source.path.isEmpty ? source.fileName : source.path,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: AppColors.v3TextTertiary),
-          ),
-        ),
-        const SizedBox(width: 10),
-        if (doc.modified)
-          EditorStatusItem(
-            key: const ValueKey('editor-unsaved'),
-            shrinks: true,
-            leading: Container(width: 7, height: 7, decoration: BoxDecoration(color: AppColors.v3AccentPrimary, shape: BoxShape.circle)),
-            label: doc.drafted
-                ? l10n.editorUnsavedLinesDraft(changed)
-                : changed > 0
-                    ? l10n.editorUnsavedLines(changed)
-                    : l10n.editorModified,
-            color: AppColors.v3AccentInk,
-          )
-        else if (doc.savedAt != null)
-          EditorStatusItem(shrinks: true, label: l10n.editorSavedAt(DateFormat.Hm(l10n.localeName).formatPlain(doc.savedAt!))),
-      ],
+      ),
     );
     final right = Row(
       mainAxisSize: MainAxisSize.min,
@@ -2293,7 +2342,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
-                      Row(
+                      WordsRow(
                         children: [
                           if (source.hostLabel != null) ...[
                             Container(
@@ -2492,7 +2541,7 @@ class _TextEditorScreenState extends ConsumerState<TextEditorScreen> {
                     key: const ValueKey('editor-sheet-wrap'),
                     value: _wrap,
                     onChanged: (v) {
-                      setState(() => _wrap = v);
+                      unawaited(_setWrap(v));
                       setSheet(() {});
                     },
                   ),

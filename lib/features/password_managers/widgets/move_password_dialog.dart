@@ -209,12 +209,12 @@ class _MovePasswordState extends State<_MovePassword> {
             },
           )
         else if (_kind == PasswordManagerKind.keePassXc)
-          TextField(
+          ZestLabelled(label: l10n.pmMoveEntry, child: TextField(
             key: const ValueKey('pm-move-entry'),
             controller: _entry,
-            decoration: InputDecoration(labelText: l10n.pmMoveEntry, isDense: true, border: const OutlineInputBorder()),
+            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
             onChanged: (_) => setState(() {}),
-          ),
+          )),
         if (error != null) ...[
           const SizedBox(height: 10),
           Text(passwordManagerFailureText(l10n, _kind, error.failure),

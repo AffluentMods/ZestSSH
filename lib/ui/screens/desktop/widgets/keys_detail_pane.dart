@@ -783,7 +783,11 @@ class _UnattendedSection extends StatelessWidget {
                 ),
               ),
             ),
-            ZestSwitch(value: on, onChanged: (v) => _onChanged(context, v)),
+            ZestSwitch(
+              value: on,
+              semanticLabel: l10n.zestKeysUnattendedSwitch,
+              onChanged: (v) => _onChanged(context, v),
+            ),
           ],
         ),
         const SizedBox(height: 4),

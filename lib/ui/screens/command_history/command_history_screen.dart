@@ -24,6 +24,7 @@ import 'package:zestssh/ui/widgets/locked_feature_view.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/utils/line_breaks.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Searchable, synced command history (Squeezed / Pro), filtered by host, by
 /// whether a command failed and without the trivial ones, as a computer's
@@ -146,18 +147,20 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
           // The secrets opt-in only appears once recording is on.
           if (recording)
             CheckedPopupMenuItem(
+              height: menuRowHeight(context),
               value: 'sensitive',
               checked: includeSensitive,
               child: Text(l10n.cmdhSaveSecretCommands),
             ),
           // Suggestions as you type draw on what is recorded (3.0).
           CheckedPopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('cmdh-suggest'),
             value: 'suggest',
             checked: ref.read(historySuggestionsProvider),
             child: Text(l10n.cmdhSuggestAsYouType),
           ),
-          PopupMenuItem(value: 'clear', child: Text(l10n.commonClearAll)),
+          PopupMenuItem(height: menuRowHeight(context), value: 'clear', child: Text(l10n.commonClearAll)),
         ],
       ),
     ];
@@ -398,6 +401,7 @@ class _CommandHistoryScreenState extends ConsumerState<CommandHistoryScreen> {
     final l10n = AppLocalizations.of(context)!;
     PopupMenuItem<String> item(String value, IconData icon, String label, {bool enabled = true, Color? color}) =>
         PopupMenuItem(
+          height: menuRowHeight(context),
           key: ValueKey('history-$value-${e.id}'),
           value: value,
           enabled: enabled,

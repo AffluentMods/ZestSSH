@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +16,7 @@ import 'package:zestssh/providers/monitoring_providers.dart';
 import 'package:zestssh/services/settings_service.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/monitor_table_view.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../helpers/desktop_mouse.dart';
 import '../helpers/monitor_table_fixture.dart';
@@ -295,6 +298,41 @@ void main() {
     test('Reset all settings puts the widths back', () {
       expect(SettingsService.resetKeys, contains('monitor_column_widths_v1'));
     });
+  });
+
+  testWidgets("on a tablet a row's two buttons stand inside their column", (tester) async {
+    debugTouchLayout = true;
+    addTearDown(() => debugTouchLayout = null);
+    final t = await pump(tester, size: const Size(1280, 800));
+    expect(tester.takeException(), isNull);
+    final open = tester.getRect(find.byKey(const ValueKey('monitor-open-web1')));
+    final menu = tester.getRect(find.byKey(const ValueKey('monitor-menu-web1')));
+    expect(menu.right - open.left, lessThanOrEqualTo(88));
+    await finish(tester, t.db);
+  });
+
+  desktopTest('the line beside the filters has all the room they leave', (tester) async {
+    final t = await pump(tester);
+    final filters = tester.getRect(find
+        .ancestor(of: find.byKey(const ValueKey('monitor-filter-all')), matching: find.byType(SingleChildScrollView))
+        .first);
+    final line = tester.getRect(find.byKey(const ValueKey('monitor-background-line')));
+    // Its share was a third of the room, whatever the filters left empty.
+    expect(line.left - filters.right, 16);
+    expect(line.width, greaterThan((line.right - filters.left - 16) / 3 + 100));
+    await finish(tester, t.db);
+  });
+
+  desktopTest('a screen reader is told which column the hosts are sorted by', (tester) async {
+    final handle = tester.ensureSemantics();
+    final t = await pump(tester);
+    SemanticsNode head(String label) => tester.getSemantics(find.text(label.toUpperCase()).first);
+    await tester.tap(find.text(en.monitorColHost.toUpperCase()).first);
+    await settle(tester);
+    expect(head(en.monitorColHost).flagsCollection.isSelected, Tristate.isTrue);
+    expect(head(en.monitorColStatus).flagsCollection.isSelected, isNot(Tristate.isTrue));
+    await finish(tester, t.db);
+    handle.dispose();
   });
 
   desktopTest('the warning limits are said once: under the table, and not in the status bar', (tester) async {

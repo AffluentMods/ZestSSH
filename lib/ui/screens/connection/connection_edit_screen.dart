@@ -8277,13 +8277,14 @@ class _MChoicePill extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? ZestTokens.brand : ZestTokens.surfaceRaisedAlt,
+            // As the protocols' tiles: one look for a chosen one in this form.
+            color: selected ? ZestTokens.brandFill : ZestTokens.surfaceSunken,
             borderRadius: BorderRadius.circular(_kChipRadius),
             border: Border.all(
               color: focused
                   ? ZestTokens.brand
-                  : (selected ? Colors.transparent : ZestTokens.borderStrong),
-              width: focused ? 2 : 0.5,
+                  : (selected ? ZestTokens.brandBorder : ZestTokens.border),
+              width: focused ? 2 : 1,
             ),
             boxShadow: focused
                 ? [
@@ -8301,9 +8302,9 @@ class _MChoicePill extends StatelessWidget {
             softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: selected ? ZestTokens.onBrand : ZestTokens.textSecondary,
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? ZestTokens.brandInk : ZestTokens.textSecondary,
             ),
           ),
     );

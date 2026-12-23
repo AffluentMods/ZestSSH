@@ -1187,14 +1187,43 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
   Set<String> _stalePins = {};
 
   /// Rail collapsed to a thin strip; the picker then
-  /// returns to each path bar as a compact pill. Session-scoped.
+  /// returns to each path bar as a compact pill. Kept on this device
+  /// ([_foldRail]).
   bool _railCollapsed = false;
+  static const _railCollapsedKey = 'sftp_rail_collapsed';
 
-  /// Whether the rail's first state was set from the width (folded on a phone).
+  /// The first pane's share of the two, side by side and one above the other.
+  static const _splitKey = 'sftp_panes_split';
+  static const _splitStackedKey = 'sftp_panes_split_stacked';
+
+  void _foldRail(bool folded) {
+    // (Where there is no room beside it, it is folded whatever was chosen, and
+    // opened there for now.)
+    if (_width < _railAndPanesWidth) {
+      setState(() => _railOpenedCramped = !folded);
+      return;
+    }
+    setState(() => _railCollapsed = folded);
+    unawaited(ref.read(sharedPreferencesProvider).setBool(_railCollapsedKey, folded));
+  }
+
+  /// Whether the rail was opened where it is folded for the room.
+  bool _railOpenedCramped = false;
+
+  /// Whether the rail's first state was read from the settings.
   bool _railSet = false;
 
-  /// A phone's width: the panes one above the other, the rail folded at first.
-  bool get _narrow => MediaQuery.sizeOf(context).width < 600;
+  /// The width the rail and the panes have: the window's, or the dock's
+  /// beside a terminal (it took the window's there, so a dock 600 wide had
+  /// the rail and two panes too narrow for a name).
+  double _width = double.infinity;
+
+  /// Less than this and the rail is folded: with it open, neither pane had
+  /// room for a name and its size.
+  static const _railAndPanesWidth = 760.0;
+
+  /// Less than this and the panes stand one above the other.
+  static const _sideBySideWidth = 560.0;
 
   /// The app runs on a phone or a tablet (Android, iOS or iPadOS), whatever the size of its screen
   /// and wherever the files are shown (the SFTP dock of a tablet's large screen too).
@@ -1727,7 +1756,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
             icon: const Icon(LucideIcons.chevronsRight, size: 15),
             color: AppColors.textSecondary,
             visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() => _railCollapsed = false),
+            onPressed: () => _foldRail(false),
           ),
           const SftpEditorButton(compact: true),
           const SizedBox(height: 2),
@@ -4171,7 +4200,7 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
               onClose: widget.onClose,
               onePane: true,
             )
-          : _buildRailAndPanes(leftOtherId: leftOtherId, rightOtherId: rightOtherId);
+          : _buildRailAndPanes(box.maxWidth, leftOtherId: leftOtherId, rightOtherId: rightOtherId);
 
       // The Activity panel spans the FULL width along the bottom - under the rail
       // too, not just under the panes - and is ALWAYS present so it doubles as a
@@ -4222,17 +4251,23 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     );
   }
 
-  /// The two panes side by side, with the rail of places beside them; at a phone's width one above
-  /// the other (side by side, each was too narrow for a name), the rail folded at first.
-  Widget _buildRailAndPanes({String? leftOtherId, String? rightOtherId}) {
-    final narrow = _narrow;
+  /// The two panes side by side, with the rail of places beside them; where there is little width one
+  /// above the other (side by side, each was too narrow for a name), the rail folded at first.
+  Widget _buildRailAndPanes(double width, {String? leftOtherId, String? rightOtherId}) {
+    _width = width;
+    final narrow = width < _sideBySideWidth;
+    final prefs = ref.read(sharedPreferencesProvider);
     if (!_railSet) {
       _railSet = true;
-      if (narrow) _railCollapsed = true;
+      _railCollapsed = prefs.getBool(_railCollapsedKey) ?? false;
     }
+    final folded = width < _railAndPanesWidth ? !_railOpenedCramped : _railCollapsed;
     final panes = SplitPane(
       axis: narrow ? Axis.vertical : Axis.horizontal,
-      initialRatio: 0.5,
+      initialRatio: (narrow ? prefs.getDouble(_splitStackedKey) : prefs.getDouble(_splitKey)) ?? 0.5,
+      // (Both the same size again is kept as that.)
+      onRatio: (r) => unawaited(
+          narrow ? prefs.setDouble(_splitStackedKey, r ?? 0.5) : prefs.setDouble(_splitKey, r ?? 0.5)),
       first: _buildPane(
         side: 0,
         desc: _leftSource,
@@ -4258,12 +4293,12 @@ class _SftpDualPaneScreenState extends ConsumerState<SftpDualPaneScreen>
     // Collapsible to a thin strip.
     return Row(
       children: [
-        if (_railCollapsed)
+        if (folded)
           _buildCollapsedRail()
         else
           SftpLocationsRail(
             groups: _buildRailGroups(),
-            onCollapse: () => setState(() => _railCollapsed = true),
+            onCollapse: () => _foldRail(true),
             // The way back to the editor while files are open in it.
             leading: const SftpEditorButton(),
           ),

@@ -15,6 +15,7 @@ import '../../widgets/copy_details_button.dart';
 import '../../widgets/redacted_text.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/l10n/time_ago.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // NOTE (Slice 2): the overflow "Notification settings" opens the existing prefs
 // sheet; the dedicated settings screen (spec Step 5) and the OS-permission
@@ -81,11 +82,6 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           PopupMenuButton<String>(
             tooltip: l10n.notificationsMore,
             icon: const Icon(LucideIcons.moreVertical),
-            color: ZestColors.chromeElevated,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(color: ZestColors.borderStrong),
-            ),
             onSelected: (v) {
               switch (v) {
                 case 'read':
@@ -98,17 +94,20 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
             },
             itemBuilder: (context) => [
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'read',
                 enabled: state.anyUnseen,
                 child: Text(l10n.notificationsMarkAllRead),
               ),
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'clear',
                 enabled: state.history.isNotEmpty,
                 child: Text(l10n.notificationsClearAll),
               ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'settings',
                 child: Text(l10n.notificationsSettingsTitle),
               ),

@@ -29,6 +29,7 @@ import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart' show ZestFieldLabel;
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // What a person sees of button bars (5.0): the thin bar under a session's
 // header on a computer ([ButtonBarStrip]), the page of the key row on a phone
@@ -104,7 +105,7 @@ Future<void> _buttonMenu(
   final local = overlay.globalToLocal(at);
   PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem<String>(
         value: value,
-        height: 36,
+        height: menuRowHeight(context),
         child: Row(children: [
           Icon(icon, size: 15, color: color ?? ZestColors.textPrimary),
           const SizedBox(width: 10),
@@ -114,15 +115,10 @@ Future<void> _buttonMenu(
   final picked = await showMenu<String>(
     context: context,
     position: RelativeRect.fromLTRB(local.dx, local.dy, overlay.size.width - local.dx, 0),
-    color: ZestColors.chromeElevated,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
-      side: BorderSide(color: ZestColors.borderDefault),
-    ),
     items: [
       item('edit', LucideIcons.pencil, l10n.buttonBarEditButton),
       item('delete', LucideIcons.trash2, l10n.buttonBarDeleteButton, color: ZestColors.statusError),
-      const PopupMenuDivider(height: 1),
+      const PopupMenuDivider(height: 9),
       item('bar', LucideIcons.slidersHorizontal, l10n.buttonBarEditBar),
     ],
   );

@@ -206,6 +206,11 @@ class _RenderNameMoreHelp extends RenderBox
   /// round its word).
   static const _gap = 4.0;
 
+  /// The room round More's word in its chip (its padding and its edge), drawn
+  /// only under a pointer: under the name, More's word starts where the name
+  /// does, and beside it the word is what has to fit.
+  static const _inset = 7.5;
+
   double _hitHeight;
   set hitHeight(double v) {
     if (v == _hitHeight) return;
@@ -268,7 +273,7 @@ class _RenderNameMoreHelp extends RenderBox
     final room = rtl ? nameX + end : width - (nameX + end);
     var nameY = 0.0;
     double moreX, moreY;
-    if (room >= _gap + more.width) {
+    if (room >= _gap + more.width - _inset) {
       moreX = rtl ? nameX + end - _gap - more.width : nameX + end + _gap;
       moreY = (top + bottom) / 2 - more.height / 2;
       if (moreY < 0) {
@@ -278,7 +283,7 @@ class _RenderNameMoreHelp extends RenderBox
         moreY += nameY;
       }
     } else {
-      moreX = rtl ? width - more.width : 0.0;
+      moreX = rtl ? width - more.width + _inset : -_inset;
       moreY = name.height;
     }
     final rows = math.max(nameY + name.height, moreY + more.height);

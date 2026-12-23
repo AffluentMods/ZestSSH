@@ -93,7 +93,9 @@ void main() {
     expect(find.text('localhost:9090 → monitoring:9090'), findsOneWidget);
     expect(find.text(en.pfPageSocksOn('localhost:1080')), findsOneWidget);
     expect(find.text('${en.pfPageVia('monitoring')} · ${en.pfPageStartsOnConnect}'), findsOneWidget);
-    expect(find.text(en.pfPageOpen('localhost:9090')), findsOneWidget, reason: 'a running local forward opens');
+    expect(find.byKey(const ValueKey('pf-open-pf-prom')), findsOneWidget, reason: 'a running local forward opens');
+    expect(find.byTooltip(en.pfPageOpen('http://localhost:9090')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pf-open-pf-socks')), findsNothing);
     expect(find.byKey(const ValueKey('pf-stop-pf-prom')), findsOneWidget);
     expect(find.byKey(const ValueKey('pf-start-pf-socks')), findsOneWidget);
 

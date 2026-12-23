@@ -41,6 +41,35 @@ class ChangelogEntry {
 /// Every release, newest first. The first entry is the current version.
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: "6.1.1",
+    date: "December 23, 2026",
+    tag: "A calmer interface, a simpler AI panel, and choices that are remembered",
+    sections: [
+      ChangelogSection(ChangelogCategory.improvements, [
+        ChangelogNote("ZestSSH AI's panel is simpler. Before it is set up it shows how to begin: chat there with your own AI or, on a computer, connect an AI app you already use. Once it is set up, the hosts it may use, what it may do and the model are under the message box"),
+        ChangelogNote("On a computer, AI apps is now called MCP server, in the AI panel and in Settings > AI, and its switch is in the panel too: turn it on, add Claude Code, Cursor, VS Code or another AI app, and choose the hosts it may use"),
+        ChangelogNote("Settings > AI starts with the provider and the key, and shows the connection and the model once there is a key. On a computer, an AI app's icon and Remove are in its menu"),
+        ChangelogNote("ZestSSH remembers how you left it: the sort of Hosts, Snippets, Files and the Server monitor, the columns, text size and split of Files, snippets as cards or rows, the editor's word wrap, and how often the Server monitor refreshes by itself"),
+        ChangelogNote("On a phone the groups and categories you folded stay folded, and a tablet keeps its split"),
+        ChangelogNote("Port forwarding: each forward has the whole width, with its name, both ends and the host it goes through written out, and Open is a button. Host cards show the whole address"),
+        ChangelogNote("History, Networks, Alerts, Snippets, Automation, the Server monitor and the team pages give names the room they need, and cut words only where there is none"),
+        ChangelogNote("One look for every menu, for the names of fields in dialogs and for tick boxes. Keyboard shortcuts are in a card for each group, and pop-up sheets on a phone are tidier"),
+        ChangelogNote("SFTP beside a terminal folds its places away and puts its two panes one under the other when it is narrow"),
+        ChangelogNote("A session open for more than a day shows days and hours, and the New menu says what Serial (SSH) is for"),
+        ChangelogNote("Screen readers: more switches have names, and the Server monitor says which column it is sorted by"),
+      ]),
+      ChangelogSection(ChangelogCategory.fixes, [
+        ChangelogNote("The red close button beside Port forwarding, Networks, Alerts, Snippets and Automation looked dead, as there was nothing to close. It is gone there, the one in the Hosts drawer works on the Hosts page, and one that cannot be used while a window is busy is dimmed"),
+        ChangelogNote("On a computer, the Closing ZestSSH notice no longer has yellow lines under its text"),
+        ChangelogNote("Alerts asks before you leave changes you did not save, and Save on a snippet without a name or a command says what is missing"),
+        ChangelogNote("Ctrl and the mouse wheel change the terminal's text size only over a terminal, and text in the command window is still there when you open it again, until ZestSSH closes"),
+        ChangelogNote("Choosing another sort for your hosts no longer keeps the reversed order of the last one"),
+        ChangelogNote("Show its hosts, and a team's count of hosts, open the Hosts page from every page and window"),
+        ChangelogNote("On a phone, a page opened from a zestssh:// link has a way back"),
+      ]),
+    ],
+  ),
+  ChangelogEntry(
     version: "6.1.0",
     date: "December 22, 2026",
     tag: "Plugins, SecureCRT migration, serial console, and Wake through",

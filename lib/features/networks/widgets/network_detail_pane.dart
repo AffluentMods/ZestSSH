@@ -28,7 +28,7 @@ class NetworkDetailPane extends ConsumerWidget {
     required this.hasSelection,
     required this.onNew,
     required this.onSave,
-    required this.onClose,
+    this.onClose,
     required this.onDelete,
     required this.onModeChanged,
   });
@@ -45,8 +45,9 @@ class NetworkDetailPane extends ConsumerWidget {
   /// discard dialog's Save.
   final Future<bool> Function() onSave;
 
-  /// Close the editor - the X and the footer Cancel (runs the dirty guard).
-  final VoidCallback onClose;
+  /// Leaves the pane (runs the dirty guard); null where it always stands
+  /// beside its list (no X).
+  final VoidCallback? onClose;
 
   /// Delete the bound network (existing, non-fallback only).
   final VoidCallback onDelete;

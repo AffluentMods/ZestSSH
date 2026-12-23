@@ -855,6 +855,7 @@ class ZestDialogShell extends StatelessWidget {
     this.maxHeight = 720,
     this.size,
     this.onClose,
+    this.canClose = true,
     this.bodyKey,
     this.autofocusPrimary = false,
     this.primaryKey,
@@ -983,6 +984,11 @@ class ZestDialogShell extends StatelessWidget {
   /// Callback for the close (×) button.  Defaults to popping the
   /// route with `null`.
   final VoidCallback? onClose;
+
+  /// Whether the dialog can be closed now: not while it works, nor before what
+  /// it shows once is said to be saved. Its close button is dimmed then, as
+  /// its other buttons are: it looked ready, and a press did nothing.
+  final bool canClose;
 
   /// The key of the body's scroll view (tests find the words by it).
   final Key? bodyKey;
@@ -1127,9 +1133,13 @@ class ZestDialogShell extends StatelessWidget {
                 ) else Padding(
                   // (A [leading] mark lines up with the body's start edge in either
                   // direction: right to left too.)
-                  padding: leading != null
-                      ? const EdgeInsetsDirectional.fromSTEB(22, 20, 14, 4)
-                      : const EdgeInsets.fromLTRB(22, 20, 14, 4),
+                  // Under a sheet's handle, the close button's 48 gives the title
+                  // its room already.
+                  padding: sheet
+                      ? const EdgeInsetsDirectional.fromSTEB(22, 4, 8, 0)
+                      : leading != null
+                          ? const EdgeInsetsDirectional.fromSTEB(22, 20, 14, 4)
+                          : const EdgeInsets.fromLTRB(22, 20, 14, 4),
                   child: Row(
                     // A title alone sits on the icon's middle line.
                     crossAxisAlignment: headerSubtitle == null && (titleNote == null || leading != null)
@@ -1190,7 +1200,7 @@ class ZestDialogShell extends StatelessWidget {
                       ),
                       _CloseButton(
                         // In a follow-up shown in place, back to its dialog.
-                        onPressed: onClose ?? () => zestDialogPop(context),
+                        onPressed: canClose ? onClose ?? () => zestDialogPop(context) : null,
                       ),
                     ],
                   ),
@@ -1204,12 +1214,12 @@ class ZestDialogShell extends StatelessWidget {
                   child: bodyScrolls
                       ? _FadingScroll(
                           scrollKey: bodyKey,
-                          padding: EdgeInsets.fromLTRB(22, 14, 22, hasFooter ? 4 : 20),
+                          padding: EdgeInsets.fromLTRB(22, sheet ? 8 : 14, 22, hasFooter ? 4 : 20),
                           child: bodyWithSubtitle,
                         )
                       : Padding(
                           key: bodyKey,
-                          padding: EdgeInsets.fromLTRB(22, 14, 22, hasFooter ? 4 : 20),
+                          padding: EdgeInsets.fromLTRB(22, sheet ? 8 : 14, 22, hasFooter ? 4 : 20),
                           child: bodyWithSubtitle,
                         ),
                 ),
@@ -1219,11 +1229,10 @@ class ZestDialogShell extends StatelessWidget {
                     // A phone: the buttons across the width, the main
                     // one first.
                     Padding(
-                      // (Beside each other on a sheet that asks for it, the buttons line up with
-                      // the body's edges.)
+                      // The buttons line up with the body's edges.
                       padding: short
-                          ? const EdgeInsets.fromLTRB(16, 8, 16, 8)
-                          : (beside ? const EdgeInsets.fromLTRB(22, 14, 22, 16) : const EdgeInsets.fromLTRB(16, 12, 16, 16)),
+                          ? const EdgeInsets.fromLTRB(22, 8, 22, 8)
+                          : const EdgeInsets.fromLTRB(22, 14, 22, 16),
                       child: Flex(
                         direction: buttonsInRow ? Axis.horizontal : Axis.vertical,
                         mainAxisSize: MainAxisSize.min,
@@ -1643,7 +1652,7 @@ class _ZestInputDialogState extends State<_ZestInputDialog> {
       icon: widget.icon,
       title: widget.title,
       subtitle: widget.subtitle,
-      onClose: _submitting ? () {} : () => zestDialogPop(context),
+      canClose: !_submitting,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -2057,9 +2066,11 @@ class _DialogButtonWithIconState extends State<_DialogButtonWithIcon> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
+        // Turned off, it neither gives under the finger nor offers a tap to a
+        // screen reader.
+        onTapDown: disabled ? null : (_) => setState(() => _pressed = true),
+        onTapUp: disabled ? null : (_) => setState(() => _pressed = false),
+        onTapCancel: disabled ? null : () => setState(() => _pressed = false),
         onTap: widget.onPressed,
         child: AnimatedContainer(
           duration: zestMotion(context, const Duration(milliseconds: 120)),
@@ -2304,7 +2315,9 @@ class _AnimatedScaleState extends State<_AnimatedScale>
 
 class _CloseButton extends StatefulWidget {
   const _CloseButton({required this.onPressed});
-  final VoidCallback onPressed;
+
+  /// Null while the dialog cannot be closed.
+  final VoidCallback? onPressed;
   @override
   State<_CloseButton> createState() => _CloseButtonState();
 }
@@ -2318,12 +2331,15 @@ class _CloseButtonState extends State<_CloseButton> {
     // Where a finger presses it (a phone's sheet, a tablet's dialog) its
     // target is 48 square; the cross still looks 28. With a mouse, 32.
     final target = zestUsesSheets(context) || touchSizedAt(context) ? 48.0 : 32.0;
+    final enabled = widget.onPressed != null;
+    final hover = _hover && enabled;
     // A button by name to a screen reader ("Close, button"), and a stop for
     // the keyboard with the accent ring, where it was a picture of a cross
     // that only a pointer could press (Escape closed it, but nothing said so).
     return Semantics(
       container: true,
       button: true,
+      enabled: enabled,
       label: l10n.close,
       excludeSemantics: true,
       onTap: widget.onPressed,
@@ -2331,7 +2347,8 @@ class _CloseButtonState extends State<_CloseButton> {
         message: l10n.close,
         excludeFromSemantics: true,
         child: ZestHover(onHover: (h) => setState(() => _hover = h), child: FocusableActionDetector(
-          mouseCursor: SystemMouseCursors.click,
+          enabled: enabled,
+          mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
           onShowFocusHighlight: (f) => setState(() => _focusRing = f),
           shortcuts: const {
             SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -2340,7 +2357,7 @@ class _CloseButtonState extends State<_CloseButton> {
           },
           actions: {
             ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
-              widget.onPressed();
+              widget.onPressed?.call();
               return null;
             }),
           },
@@ -2361,13 +2378,15 @@ class _CloseButtonState extends State<_CloseButton> {
                     height: 28,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: _hover ? AppColors.v3TextPrimary.withValues(alpha: 0.07) : Colors.transparent,
+                      color: hover ? AppColors.v3TextPrimary.withValues(alpha: 0.07) : Colors.transparent,
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Icon(
                       LucideIcons.x,
                       size: 14,
-                      color: _hover ? AppColors.v3TextPrimary : AppColors.v3TextSecondary,
+                      color: hover
+                          ? AppColors.v3TextPrimary
+                          : AppColors.v3TextSecondary.withValues(alpha: enabled ? 1 : 0.4),
                     ),
                   ),
                 ),
@@ -2456,9 +2475,9 @@ class _DialogButtonState extends State<_DialogButton> {
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
+          onTapDown: widget.onPressed == null ? null : (_) => setState(() => _pressed = true),
+          onTapUp: widget.onPressed == null ? null : (_) => setState(() => _pressed = false),
+          onTapCancel: widget.onPressed == null ? null : () => setState(() => _pressed = false),
           onTap: widget.onPressed,
           child: AnimatedContainer(
             duration: zestMotion(context, const Duration(milliseconds: 120)),

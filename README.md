@@ -45,6 +45,8 @@ does it.
   on.
 - **Safer device approval and team joining.** A new device takes your sync key only after you confirm the same three
   words on both devices, and a team joined by a code must hold a change signed by the person who made the code.
+- **6.1.1:** a simpler AI panel that says how to begin, the MCP server's switch in that panel, more room for names on
+  every page, and sorts, columns and splits that are remembered.
 - **And since 5.3:** SSH keys that stay in the device's secure hardware, several sign-ins on a host, hosts on chosen
   networks only, and several networks in use at once.
 

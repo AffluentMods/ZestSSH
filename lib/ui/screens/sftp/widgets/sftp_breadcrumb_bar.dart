@@ -2,7 +2,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 
@@ -282,10 +282,10 @@ class _ElisionButton extends StatelessWidget {
     return PopupMenuButton<String>(
       tooltip: AppLocalizations.of(context)!.sftpShowElidedSegments,
       padding: EdgeInsets.zero,
-      color: AppColors.v3Elevated,
       itemBuilder: (_) => [
         for (final s in segments.reversed)
           PopupMenuItem<String>(
+            height: menuRowHeight(context),
             value: s.path,
             // Same rule as the visible segments (spec 4).
             child: RedactedText(Redactable.freeText(s.label)),

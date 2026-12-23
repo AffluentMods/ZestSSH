@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/ui/screens/profile/master_password_dialog.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
@@ -37,7 +38,8 @@ void main() {
     return asked;
   }
 
-  Finder field(String label) => find.widgetWithText(TextField, label);
+  Finder field(String label) => find.descendant(
+      of: find.ancestor(of: find.text(label), matching: find.byType(ZestLabelled)), matching: find.byType(TextField));
 
   Future<void> type(WidgetTester tester, String password, String again) async {
     await tester.enterText(field(en.profileMasterPasswordLabel), password);

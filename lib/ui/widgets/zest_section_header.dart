@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/text_width.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 
@@ -35,6 +38,28 @@ class ZestFieldLabel extends StatelessWidget {
           height: 1.3,
           color: color ?? ZestTokens.textSecondary,
         ),
+      );
+}
+
+/// A field with its name above it, as the app's own dialog field has it: a
+/// Material name floating in the box's edge is small, and cramped in a
+/// computer's low fields. The field is read out by [label].
+class ZestLabelled extends StatelessWidget {
+  const ZestLabelled({super.key, required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Said with the field it names, below, not as words of their own.
+          ExcludeSemantics(child: ZestFieldLabel(label)),
+          const SizedBox(height: 6),
+          Semantics(label: label, child: child),
+        ],
       );
 }
 
@@ -118,8 +143,27 @@ class ZestSectionHeader extends StatelessWidget {
   /// dot slot and a slightly heavier label weight.
   final bool _isCategory;
 
-  /// The mark, the label and its count (and the `?`), in [rowWidth]'s row.
-  List<Widget> _lead(double rowWidth) => [
+  TextStyle get _labelStyle => TextStyle(
+        fontSize: _isCategory ? 11 : 10.5,
+        // Monospace is for values (a phone's and a tablet's rule, the
+        // 3.0 quick wins): a label is in the app's own type there.
+        fontFamily: _isCategory || isTouchLayout ? null : 'JetBrainsMono',
+        fontWeight: FontWeight.w600,
+        color: labelColor ?? (danger ? ZestTokens.statusCritical : ZestTokens.textMuted),
+        letterSpacing: _isCategory ? 0.88 : 1.05, // ~0.1em
+        height: 1.0,
+      );
+
+  /// About how wide [_lead] is with its whole label: the label measured, and
+  /// the most its mark, its count and the `?` come to.
+  double _leadWidth(BuildContext context) =>
+      widestTextWidth(context, [label.toUpperCase()], _labelStyle) +
+      17 +
+      (badge != null ? 90 : count != null ? 9 + 12 + 8.0 * '$count'.length : 0) +
+      (infoTooltip != null ? 26 : 0);
+
+  /// The mark, the label and its count (and the `?`).
+  List<Widget> _lead() => [
         // The Blueprint's section mark: a short brand tick before the label
         // (a category divider carries its own dot instead).
         if (!_isCategory) ...[
@@ -145,38 +189,20 @@ class ZestSectionHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
         ],
-        // Intrinsic-width label so the single Expanded hairline always
-        // terminates at the same x regardless of label length; at most
-        // part of its own row (half where something stands at its end),
-        // cut with an ellipsis past that (at twice the text size on a
-        // phone, a long one ran off the row; in Settings' column at 1.25
-        // times, a label and its control ran over), and never wider than
-        // the room the mark and the count leave it.
+        // As wide as it is, so the rule starts where it ends; cut with an
+        // ellipsis only where the row has no more room for it.
         Flexible(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-                maxWidth: rowWidth * (trailing != null || actionLabel != null ? 0.5 : 0.8)),
-            // A heading to a screen reader, in the label's own case (the
-            // capitals are drawn: a reader spelt some of them out) and with
-            // its count, one thing to hear ("Hosts, 9"), not three.
-            child: Semantics(
-              header: true,
-              child: Text(
+          // A heading to a screen reader, in the label's own case (the
+          // capitals are drawn: a reader spelt some of them out) and with
+          // its count, one thing to hear ("Hosts, 9"), not three.
+          child: Semantics(
+            header: true,
+            child: Text(
               label.toUpperCase(),
               semanticsLabel: count != null && badge == null ? '$label, $count' : label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: _isCategory ? 11 : 10.5,
-                // Monospace is for values (a phone's and a tablet's rule, the
-                // 3.0 quick wins): a label is in the app's own type there.
-                fontFamily: _isCategory || isTouchLayout ? null : 'JetBrainsMono',
-                fontWeight: FontWeight.w600,
-                color: labelColor ?? (danger ? ZestTokens.statusCritical : ZestTokens.textMuted),
-                letterSpacing: _isCategory ? 0.88 : 1.05, // ~0.1em
-                height: 1.0,
-              ),
-            ),
+              style: _labelStyle,
             ),
           ),
         ),
@@ -220,7 +246,7 @@ class ZestSectionHeader extends StatelessWidget {
                 children: [
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: (room.maxWidth - 9).clamp(0.0, double.infinity)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: _lead(box.maxWidth)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: _lead()),
                   ),
                   const SizedBox(width: 9),
                   Expanded(
@@ -235,9 +261,15 @@ class ZestSectionHeader extends StatelessWidget {
           ),
           if (trailing != null) ...[
             const SizedBox(width: 9),
-            // As wide as it is, up to under half the row (a hint in a long
-            // language, cut with its own ellipsis); the rule runs up to it.
-            ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.45), child: trailing!),
+            // As wide as it is, up to what the label leaves, and to under
+            // half the row where both are long (a hint in a long language,
+            // cut with its own ellipsis); the rule runs up to it.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(box.maxWidth * 0.45, box.maxWidth - _leadWidth(context) - 9 * 3),
+              ),
+              child: trailing!,
+            ),
           ],
           if (actionLabel != null) ...[
             const SizedBox(width: 9),

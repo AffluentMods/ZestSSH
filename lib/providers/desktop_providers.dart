@@ -149,10 +149,15 @@ final connectionEditorTargetProvider =
 const double kConnectionEditorMinWidth = 460.0;
 const double kConnectionEditorMaxWidth = 980.0;
 
-/// In-memory (session) width of the docked connection editor - resizable via
-/// the panel's left-edge drag handle. Not persisted (matches the session-only
-/// nature of the editor target).
-final connectionEditorWidthProvider = StateProvider<double>((ref) => 700.0);
+/// Its width until the person drags its edge, and after a double click on it.
+const double kConnectionEditorDefaultWidth = 700.0;
+
+/// Width of the docked connection editor - resizable via the panel's left-edge
+/// drag handle, and kept on this device once the drag ends.
+final connectionEditorWidthProvider = StateProvider<double>((ref) {
+  final v = ref.read(sharedPreferencesProvider).getDouble('desktop_connection_editor_width');
+  return (v ?? kConnectionEditorDefaultWidth).clamp(kConnectionEditorMinWidth, kConnectionEditorMaxWidth);
+});
 
 /// Which sidebar section is selected.
 final sidebarSectionProvider = StateProvider<SidebarSection>((ref) {
@@ -557,6 +562,7 @@ class HostsDrawerOnHostsPage extends Notifier<bool> {
   }
 
   void toggle() => state = !state;
+  void close() => state = false;
 }
 
 /// Whether the session info slide-out panel is visible.
@@ -660,6 +666,12 @@ class DesktopSettingsUpdater {
     final clamped = value.clamp(kHostPanelMinWidth, kHostPanelMaxWidth);
     _ref.read(hostPanelWidthProvider.notifier).state = clamped;
     _ref.read(sharedPreferencesProvider).setDouble('desktop_host_panel_width', clamped);
+  }
+
+  void setConnectionEditorWidth(double value) {
+    final clamped = value.clamp(kConnectionEditorMinWidth, kConnectionEditorMaxWidth);
+    _ref.read(connectionEditorWidthProvider.notifier).state = clamped;
+    _ref.read(sharedPreferencesProvider).setDouble('desktop_connection_editor_width', clamped);
   }
 
   void setHostPanelGroupCollapsed(String groupId, bool collapsed) {

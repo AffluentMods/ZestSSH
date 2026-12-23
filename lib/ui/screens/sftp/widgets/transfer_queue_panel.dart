@@ -7,6 +7,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/services/sftp_error_messages.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/byte_size.dart';
@@ -650,7 +651,7 @@ class _TransferQueuePanelState extends State<TransferQueuePanel> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             // Row 1: chevron + label + status + actions
-            Row(
+            WordsRow(
               children: [
                 Icon(
                   _isExpanded

@@ -874,6 +874,7 @@ class _KeyPassphraseDialogState extends ConsumerState<KeyPassphraseDialog> {
                   Expanded(child: Text(l10n.keysPassKeepWithKey, style: TextStyle(fontSize: 13, color: ZestTokens.textPrimary))),
                   ZestSwitch(
                     key: const ValueKey('keys-passphrase-keep'),
+                    semanticLabel: l10n.keysPassKeepWithKey,
                     value: _keep,
                     onChanged: _busy ? null : (v) => setState(() => _keep = v),
                   ),

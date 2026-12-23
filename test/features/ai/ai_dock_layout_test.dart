@@ -17,6 +17,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/ai/ai_provider.dart' show AiProviderKind;
+import 'package:zestssh/features/ai/ai_settings.dart' show aiSecretName;
 import 'package:zestssh/features/ai/widgets/ai_panel.dart';
 import 'package:zestssh/features/ai/widgets/ai_window.dart' show aiPopOutOfferedProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -64,7 +66,8 @@ void main() {
   Future<void> pumpDock(WidgetTester tester, double window, double wanted, double scale) async {
     await tester.runAsync(_loadFonts);
     debugTouchLayout = false;
-    FlutterSecureStorage.setMockInitialValues({});
+    // (Set up: the box is there once there is an AI to send to.)
+    FlutterSecureStorage.setMockInitialValues({aiSecretName(AiProviderKind.anthropic): 'sk-ant-made-up-0000'});
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final tree = AppDatabase.forTesting(NativeDatabase.memory());

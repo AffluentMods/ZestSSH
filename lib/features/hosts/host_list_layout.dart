@@ -212,14 +212,19 @@ class ActiveFirstToggle extends ConsumerWidget {
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          // To a screen reader, the switch alone, by these words.
+          excludeFromSemantics: true,
           onTap: () => setActiveFirst(ref, place, !on),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(l10n.hostsActiveFirst, style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
+              ExcludeSemantics(
+                child: Text(l10n.hostsActiveFirst, style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
+              ),
               const SizedBox(width: 8),
               ZestSwitch(
                 key: ValueKey('active-first-${place.name}'),
+                semanticLabel: l10n.hostsActiveFirst,
                 value: on,
                 onChanged: (v) => setActiveFirst(ref, place, v),
               ),

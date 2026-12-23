@@ -7,8 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/ai/widgets/ai_panel.dart' show aiPanelOpenProvider;
 import 'package:zestssh/features/mcp/mcp_protocol.dart' show kInAppAiName;
-import 'package:zestssh/theme/ui_density.dart' show mouseExtrasProvider, touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, mouseExtrasProvider, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/features/hosts/widgets/host_card.dart' show TmuxSessionsBadge;
 import 'package:zestssh/features/terminal_windows/move_to_window.dart' show tmuxSessionsOf;
@@ -706,8 +707,6 @@ class _RecordingToggle extends ConsumerWidget {
         Rect.fromLTWH(offset.dx, offset.dy + box.size.height + 4, 320, 0),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      color: AppColors.v3Surface,
       constraints: const BoxConstraints(minWidth: 320, maxWidth: 320),
       items: [
         // One live item: its own controls stay interactive while the popup is
@@ -771,7 +770,11 @@ class _RecordingMenu extends ConsumerWidget {
                 SizedBox(
                   height: 24,
                   child: FittedBox(
-                    child: ZestSwitch(value: on, onChanged: (v) => updater.setRecordingMode(v)),
+                    child: ZestSwitch(
+                      value: on,
+                      semanticLabel: l10n.settingsInlineRecordingMode,
+                      onChanged: (v) => updater.setRecordingMode(v),
+                    ),
                   ),
                 ),
               ],
@@ -1621,17 +1624,15 @@ class _SessionTabStripState extends State<_SessionTabStrip> {
     showMenu<String>(
       context: context,
       position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       constraints: const BoxConstraints(minWidth: 248, maxWidth: 320),
       items: [
         // Target header - dim, non-interactive.
         PopupMenuItem<String>(
           enabled: false,
-          height: 42,
+          height: menuRowHeight(context),
           child: _TabMenuHeader(name: targetName, address: targetAddress),
         ),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
 
         _tabMenuItem(
           value: isPinned ? 'unpin' : 'pin',
@@ -1643,7 +1644,7 @@ class _SessionTabStripState extends State<_SessionTabStrip> {
           icon: LucideIcons.pencil,
           label: l10n.pillRenameTab,
         ),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
 
         _tabMenuItem(
           value: 'reconnect',
@@ -1667,7 +1668,7 @@ class _SessionTabStripState extends State<_SessionTabStrip> {
           label: l10n.pillSplitDown,
           shortcut: shortcutFor(ShortcutAction.splitDown),
         ),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
 
         _tabMenuItem(
           value: 'saveWorkspace',
@@ -1710,7 +1711,7 @@ class _SessionTabStripState extends State<_SessionTabStrip> {
             label: l10n.pillOpenInSftp,
             shortcut: shortcutFor(ShortcutAction.toggleSftpPanel),
           ),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
 
         // One outline × glyph for the whole close family - distinguished by
         // label + count only (no circled-×, no trash can). Close all is
@@ -1963,14 +1964,13 @@ class _OverflowChevronState extends State<_OverflowChevron> {
         Rect.fromLTWH(offset.dx, offset.dy + box.size.height, 260, 0),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       constraints: const BoxConstraints(maxHeight: 480, minWidth: 240),
       items: [
         // Single live-filtering picker: typing narrows the list in place
         // (the old showMenu baked the entries in statically, so the
         // "Filter tabs…" field only did anything on Enter).
         PopupMenuItem<String>(
+          height: menuRowHeight(context),
           enabled: false,
           padding: EdgeInsets.zero,
           child: _OverflowTabPicker(
@@ -2056,8 +2056,8 @@ class _OverflowTabPickerState extends State<_OverflowTabPicker> {
                   prefixIconConstraints:
                       const BoxConstraints(minWidth: 28, minHeight: 0),
                   isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  visualDensity: VisualDensity.standard,
+                  contentPadding: centredLinePadding(context, height: 30, fontSize: 12, horizontal: 8),
                   filled: true,
                   fillColor: AppColors.v3Surface,
                   border: OutlineInputBorder(

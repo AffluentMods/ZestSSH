@@ -332,14 +332,14 @@ class _ScreenPhoneToolbarState extends ConsumerState<ScreenPhoneToolbar> {
                 check(ScreenPhoneMenu.fit, l10n.connectionEditScreenScalingFit, fit == ScreenFit.fit),
                 check(ScreenPhoneMenu.fill, l10n.screenPhoneScalingFill, fit == ScreenFit.fill),
                 check(ScreenPhoneMenu.oneToOne, l10n.connectionEditScreenScalingOneToOne, fit == ScreenFit.oneToOne),
-                const PopupMenuDivider(),
+                const PopupMenuDivider(height: 9),
                 check(ScreenPhoneMenu.viewOnly, l10n.connectionEditScreenViewOnly, viewOnly),
                 plain(ScreenPhoneMenu.ctrlAltDel, l10n.screenPhoneCtrlAltDel, enabled: !viewOnly),
                 // By itself (Start on Windows, the overview on GNOME): the key
                 // bar's Super is held for the next key, and cannot be tapped alone.
                 plain(ScreenPhoneMenu.superKey, l10n.screenSendSuper, enabled: !viewOnly),
                 if (clipboardTogglable) ...[
-                  const PopupMenuDivider(),
+                  const PopupMenuDivider(height: 9),
                   check(ScreenPhoneMenu.clipboard, l10n.connectionEditScreenClipboard, clipboardOn),
                   plain(ScreenPhoneMenu.pasteToRemote, l10n.screenPasteToRemote, enabled: clipboardOn && !viewOnly),
                 ],

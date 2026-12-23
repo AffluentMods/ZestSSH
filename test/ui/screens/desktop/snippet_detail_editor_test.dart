@@ -177,6 +177,22 @@ void main() {
     await tester.pump();
   });
 
+  // Save is lit by any change; without a name or a command it did nothing.
+  testWidgets('Save with the command missing puts the keyboard in it and saves nothing', (tester) async {
+    await tester.pumpWidget(host(null));
+    await tester.pumpAndSettle();
+    await tester.enterText(fieldWithHint('e.g. Restart Docker'), 'Restart web');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.zestCommonSave));
+    await tester.pump(const Duration(milliseconds: 100));
+    final command = tester.widget<TextField>(fieldWithHint(r'e.g. docker restart ${NAME}'));
+    expect(command.focusNode!.hasFocus, isTrue);
+    expect(await db.snippetsDao.getAll(), isEmpty);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets('a per-variable prompt persists into snippet metadata',
       (tester) async {
     await tester.pumpWidget(host(null));

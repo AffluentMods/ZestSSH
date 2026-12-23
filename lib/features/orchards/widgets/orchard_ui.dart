@@ -32,6 +32,7 @@ import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/zest_a11y.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
@@ -954,7 +955,8 @@ class _VaultSettingRowState extends State<VaultSettingRow> {
       return widget.tooltip == null ? w : Tooltip(message: widget.tooltip!, child: w);
     }
 
-    final control = widget.control;
+    // The control is said with the row's name ("Watched, switch, on").
+    final control = widget.control == null ? null : ZestControlLabel(label: widget.label, child: widget.control!);
     return LayoutBuilder(builder: (context, box) {
       if (control == null) return shown(box.maxWidth);
       if (widget.below || (!widget.compact && box.maxWidth < 400)) {
@@ -1151,6 +1153,8 @@ class VaultHeaderLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+        // Of its own: a screen reader read the whole card out as one link.
+        container: true,
         link: true,
         child: InkWell(
           onTap: onTap,

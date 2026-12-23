@@ -70,6 +70,7 @@ class OrchardDomainsView extends ConsumerStatefulWidget {
 
 class _OrchardDomainsViewState extends ConsumerState<OrchardDomainsView> {
   final _field = TextEditingController();
+  final _fieldFocus = FocusNode();
   List<OrchardDomain>? _domains;
   String? _busy;
   String? _error;
@@ -96,6 +97,7 @@ class _OrchardDomainsViewState extends ConsumerState<OrchardDomainsView> {
   @override
   void dispose() {
     _field.dispose();
+    _fieldFocus.dispose();
     super.dispose();
   }
 
@@ -132,7 +134,8 @@ class _OrchardDomainsViewState extends ConsumerState<OrchardDomainsView> {
 
   Future<void> _add() async {
     final domain = _field.text.trim();
-    if (domain.isEmpty) return;
+    // Nothing typed yet: Add puts the keyboard where the domain goes.
+    if (domain.isEmpty) return _fieldFocus.requestFocus();
     await _run('add', () async {
       await _api.claim(widget.orchardId, domain);
       _field.clear();
@@ -201,6 +204,7 @@ class _OrchardDomainsViewState extends ConsumerState<OrchardDomainsView> {
               child: TeamField(
                 fieldKey: const ValueKey('domain-field'),
                 controller: _field,
+                focusNode: _fieldFocus,
                 hint: domains == null || domains.isEmpty ? l10n.orchardDomainsAddHint : l10n.orchardDomainsAddAnother,
                 keyboardType: TextInputType.url,
                 onSubmitted: (_) => _add(),

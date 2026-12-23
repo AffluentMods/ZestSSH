@@ -5,6 +5,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/keyboard_lock_warning.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// A new master password for the sync vault, typed twice: the password and
 /// its confirmation must match, and it must be 12 characters at least, of
@@ -70,16 +71,16 @@ Future<String?> showNewMasterPasswordDialog(BuildContext context, {String? title
             const SizedBox(height: 16),
             if (account != null && account.isNotEmpty) ...[
               // What a password manager saves it under; nothing to type.
-              TextField(
+              ZestLabelled(label: l10n.twoStepEmailLabel, child: TextField(
                 key: const ValueKey('sync-password-account'),
                 controller: TextEditingController(text: account),
                 readOnly: true,
                 autofillHints: const [AutofillHints.username],
-                decoration: InputDecoration(labelText: l10n.twoStepEmailLabel),
-              ),
+                decoration: const InputDecoration(),
+              )),
               const SizedBox(height: 8),
             ],
-            TextField(
+            ZestLabelled(label: l10n.profileMasterPasswordLabel, child: TextField(
               controller: pwCtrl,
               focusNode: pwFocus,
               obscureText: !pwVisible,
@@ -92,8 +93,6 @@ Future<String?> showNewMasterPasswordDialog(BuildContext context, {String? title
               onChanged: (v) =>
                   setLocal(() => strengthScore = masterPasswordStrength(v)),
               decoration: InputDecoration(
-                labelText: l10n.profileMasterPasswordLabel,
-                prefixIcon: const Icon(LucideIcons.lock),
                 suffixIcon: ExcludeFocus(
                   child: IconButton(
                     tooltip: pwVisible ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -105,7 +104,7 @@ Future<String?> showNewMasterPasswordDialog(BuildContext context, {String? title
                   ),
                 ),
               ),
-            ),
+            )),
             const SizedBox(height: 6),
             // Password strength bar
             ClipRRect(
@@ -149,15 +148,13 @@ Future<String?> showNewMasterPasswordDialog(BuildContext context, {String? title
               ),
             ),
             const SizedBox(height: 8),
-            TextField(
+            ZestLabelled(label: l10n.profileConfirmPasswordLabel, child: TextField(
               controller: confirmCtrl,
               focusNode: confirmFocus,
               obscureText: !confirmVisible,
               autofillHints: const [AutofillHints.newPassword],
               onSubmitted: (_) => submit(),
               decoration: InputDecoration(
-                labelText: l10n.profileConfirmPasswordLabel,
-                prefixIcon: const Icon(LucideIcons.lock),
                 suffixIcon: ExcludeFocus(
                   child: IconButton(
                     tooltip: confirmVisible ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -169,7 +166,7 @@ Future<String?> showNewMasterPasswordDialog(BuildContext context, {String? title
                   ),
                 ),
               ),
-            ),
+            )),
             // Caps Lock on while CREATING the vault password is the worst
             // case - you'd set a password you can't reproduce. Warn (desktop).
             const KeyboardLockWarning(),

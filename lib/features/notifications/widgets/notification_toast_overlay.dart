@@ -658,6 +658,7 @@ IconData _iconForSeverity(NotificationSeverity s) {
     case NotificationSeverity.warning:
       return LucideIcons.alertTriangle;
     case NotificationSeverity.error:
-      return LucideIcons.xCircle;
+      // Not a cross in a ring: on a notice it reads as the way to close it.
+      return LucideIcons.alertCircle;
   }
 }

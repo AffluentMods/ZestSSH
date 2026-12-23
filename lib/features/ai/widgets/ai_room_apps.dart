@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart' show McpActivityList, McpAppsList, McpStatusText;
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/features/mcp/mcp_service.dart';
+import 'package:zestssh/features/mcp/widgets/mcp_settings_parts.dart'
+    show McpActivityList, McpAppsList, McpStatusText, mcpActivityProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/settings_jump_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
+import 'package:zestssh/ui/widgets/zest_switch.dart';
 
 /// The AI room's two tabs (5.2, a computer only: other AI apps reach ZestSSH on a computer).
 enum AiRoomTab { chat, apps }
@@ -12,7 +16,7 @@ enum AiRoomTab { chat, apps }
 /// The tab the AI room shows; kept while the app runs, so the room opens again where it was.
 final aiRoomTabProvider = StateProvider<AiRoomTab>((_) => AiRoomTab.chat);
 
-/// Chat and AI apps, under the room's header.
+/// Chat and MCP server, at the top of the room.
 class AiRoomTabs extends ConsumerWidget {
   const AiRoomTabs({super.key});
 
@@ -72,36 +76,83 @@ class _Tab extends StatelessWidget {
       );
 }
 
-/// The AI apps tab: whether the server listens, the person's AI apps (hosts, Read only, Remove, Add)
-/// and what they did, the same parts as Settings > AI apps, which its button opens (the port and the
-/// switch are there).
+/// The MCP server tab: its switch with where it listens (or what turning it on is for), the person's
+/// AI apps (hosts, Read only, Remove, Add) and what they did, once they did something; the same parts
+/// as Settings > AI > MCP server, which its button opens (the port is there).
 class AiRoomApps extends ConsumerWidget {
   const AiRoomApps({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final on = ref.watch(mcpEnabledProvider);
+    final off = ref.watch(mcpServerProvider) is McpOff;
+    final did = ref.watch(mcpActivityProvider).valueOrNull?.isNotEmpty ?? false;
     return ListView(
       key: const ValueKey('ai-room-apps'),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
       children: [
-        Row(
-          children: [
-            const Expanded(child: McpStatusText()),
-            TextButton(
-              key: const ValueKey('ai-room-apps-settings'),
-              onPressed: () => jumpToDesktopSettings(ref, SettingsJumpTarget.aiApps),
-              child: Text(l10n.settingsTitle),
-            ),
-          ],
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 12, 12),
+          decoration: BoxDecoration(
+            color: AppColors.v3Surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppColors.v3BorderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.mcpSwitch,
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ZestSwitch(
+                    key: const ValueKey('ai-room-mcp-switch'),
+                    value: on,
+                    semanticLabel: l10n.mcpSwitch,
+                    onChanged: (v) => ref.read(mcpEnabledProvider.notifier).set(v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              if (off)
+                Text(
+                  l10n.mcpRoomOffNote,
+                  key: const ValueKey('ai-room-mcp-off'),
+                  style: TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.v3TextSecondary),
+                )
+              else
+                const McpStatusText(),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        const McpAppsList(),
         Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 8),
-          child: ZestSectionHeader(label: l10n.mcpActivityLabel),
+          padding: const EdgeInsets.only(top: 16, bottom: 8),
+          child: ZestSectionHeader(label: l10n.mcpAppsLabel),
         ),
-        const McpActivityList(),
+        const McpAppsList(),
+        if (did) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 16, bottom: 8),
+            child: ZestSectionHeader(label: l10n.mcpActivityLabel),
+          ),
+          const McpActivityList(),
+        ],
+        const SizedBox(height: 8),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            key: const ValueKey('ai-room-apps-settings'),
+            onPressed: () => jumpToDesktopSettings(ref, SettingsJumpTarget.aiApps),
+            icon: const Icon(LucideIcons.settings, size: 14),
+            label: Text(l10n.settingsTitle),
+          ),
+        ),
       ],
     );
   }

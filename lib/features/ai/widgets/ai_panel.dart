@@ -22,7 +22,7 @@ import 'package:zestssh/features/ai/widgets/ai_markdown.dart';
 import 'package:zestssh/features/ai/widgets/ai_room_apps.dart';
 import 'package:zestssh/features/ai/widgets/ai_room_waiting.dart';
 import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart'
-    show aiFailureWords, aiProfileShown, aiUseProfile;
+    show aiFailureWords, aiHasAccess, aiProfileShown, aiUseProfile;
 import 'package:zestssh/features/ai/widgets/ai_window.dart'
     show AiInItsOwnWindow, aiPopOutOfferedProvider, aiWindowProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
@@ -41,11 +41,14 @@ import 'package:zestssh/ui/screens/help/support_setup_collect.dart' show session
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/paste_question.dart' show pasteLineBreaks, showPasteQuestion;
 import 'package:zestssh/ui/widgets/terminal_paste.dart' show pasteTextIntoTerminal;
+import 'package:zestssh/ui/widgets/top_snackbar.dart' show showTopSnackBar;
 import 'package:zestssh/ui/widgets/dock_panel.dart';
 import 'package:zestssh/ui/widgets/recording_masked_controller.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // The in-app AI's panel (5.0): beside the terminal on a computer (a dock, as the Help panel), a sheet
 // on a phone. A conversation with what the person attached; each tool call a card that answers the
@@ -226,8 +229,17 @@ class _PopOutButton extends ConsumerWidget {
         key: const ValueKey('ai-pop-out'),
         tooltip: AppLocalizations.of(context)!.aiPopOut,
         icon: Icon(LucideIcons.externalLink, size: 16, color: AppColors.v3TextSecondary),
-        onPressed: () => unawaited(ref.read(aiWindowProvider.notifier).popOut()),
+        onPressed: () => unawaited(_popOut(context, ref)),
       );
+
+  /// A window that could not be opened is said: the panel only stayed where it was.
+  Future<void> _popOut(BuildContext context, WidgetRef ref) async {
+    final window = ref.read(aiWindowProvider.notifier);
+    if (await window.popOut() || !context.mounted) return;
+    final error = window.popOutError;
+    if (error == null) return;
+    showTopSnackBar(context, AppLocalizations.of(context)!.textEditorCouldNotOpenWindow, isError: true, details: '$error');
+  }
 }
 
 /// New conversation, in the panel's header (the dock's, the sheet's, its window's).
@@ -428,8 +440,8 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     ref.maskWhileRecording([_input]);
     final settings = ref.watch(aiSettingsProvider);
     final hints = ref.watch(aiKeyHintsProvider).valueOrNull ?? const {};
-    final setUp = settings.model.isNotEmpty &&
-        (settings.kind.typedAddress ? aiAddressProblem(settings.baseUrl) == null : hints.containsKey(settings.kind));
+    final access = aiHasAccess(settings, hints);
+    final setUp = settings.model.isNotEmpty && access;
     final chat = ref.watch(aiConversationProvider);
     ref.listen(aiConversationProvider.select((c) => c.revision), (_, _) => _toEnd());
     final front = _front();
@@ -442,9 +454,7 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     final tab = isDesktopPlatform ? ref.watch(aiRoomTabProvider) : AiRoomTab.chat;
     return Column(
       children: [
-        // Which AI answers and which hosts it may use, each a press away (5.2).
-        AiRoomHeader(settings: settings),
-        // Chat and AI apps (a computer only: other AI apps reach ZestSSH there).
+        // Chat and MCP server (a computer only: other AI apps reach ZestSSH there).
         if (isDesktopPlatform) const AiRoomTabs(),
         // Another AI app's question waiting for the person (5.2), answered with Review in its dialog.
         const AiRoomWaiting(),
@@ -453,7 +463,12 @@ class _AiPanelState extends ConsumerState<AiPanel> {
         else ...[
           Expanded(
             child: chat.items.isEmpty
-                ? _Empty(setUp: setUp, front: front, onStarter: front == null ? null : (words) => _start(words, front))
+                ? _Empty(
+                    setUp: setUp,
+                    access: access,
+                    front: front,
+                    onStarter: front == null ? null : (words) => _start(words, front),
+                  )
                 : Stack(children: [
                     Positioned.fill(child: NotificationListener<ScrollNotification>(onNotification: (n) {if (n.depth == 0) _onScroll();return false;}, child: ListView.builder(
                     key: const ValueKey('ai-conversation'),
@@ -510,7 +525,19 @@ class _AiPanelState extends ConsumerState<AiPanel> {
                       ),
                   ]),
           ),
-          _composer(context, l10n, chat, setUp, front, selection),
+          // No box to type in before there is an AI to send it to; a conversation already on screen
+          // (its key taken away since) keeps it, turned off.
+          if (setUp || chat.items.isNotEmpty)
+            _composer(context, l10n, chat, settings, setUp, front, selection)
+          // The profile in use has no key yet, and there are others: the way back to them stays.
+          else if (ref.watch(aiProfilesProvider).length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: AiRoomControls(settings: settings),
+              ),
+            ),
         ],
       ],
     );
@@ -528,10 +555,11 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     _focus.requestFocus();
   }
 
-  /// The message box (5.2): one card with what goes with the message, the text, how much of the
-  /// conversation's room is used, and Send or Stop. Enter sends on a computer (Shift+Enter is a new
-  /// line); a phone's Enter is a new line, as its keyboard says.
-  Widget _composer(BuildContext context, AppLocalizations l10n, AiChat chat, bool setUp,
+  /// The message box: one card with what goes with the message, the text and Send or Stop; under it
+  /// the hosts the AI may use, what it may do and which model answers, each a press away, and how
+  /// much of the conversation's room is used once some is. Enter sends on a computer (Shift+Enter is
+  /// a new line); a phone's Enter is a new line, as its keyboard says.
+  Widget _composer(BuildContext context, AppLocalizations l10n, AiChat chat, AiSettings settings, bool setUp,
       ({String id, String label, Redactable host})? front, String? selection) {
     final offered = selection != null && selection.trim().isNotEmpty;
     final canType = setUp && !chat.tokenCapReached;
@@ -556,7 +584,8 @@ class _AiPanelState extends ConsumerState<AiPanel> {
       decoration: InputDecoration(
         isDense: true,
         hintText: l10n.aiPanelInputHint,
-        // No line of its own in any state: the card around it is the box.
+        // No line and no fill of its own in any state: the card around it is the box.
+        filled: false,
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
@@ -569,125 +598,128 @@ class _AiPanelState extends ConsumerState<AiPanel> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
-        child: ListenableBuilder(
-          listenable: _focus,
-          builder: (context, child) => Container(
-            key: const ValueKey('ai-composer'),
-            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-            decoration: BoxDecoration(
-              color: AppColors.v3Surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: _focus.hasFocus ? AppColors.brandOrange.withValues(alpha: 0.7) : AppColors.v3BorderSubtle,
-                width: _focus.hasFocus ? 1.5 : 1,
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListenableBuilder(
+              listenable: _focus,
+              builder: (context, child) => Container(
+                key: const ValueKey('ai-composer'),
+                padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+                decoration: BoxDecoration(
+                  color: AppColors.v3Surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _focus.hasFocus ? AppColors.brandOrange.withValues(alpha: 0.7) : AppColors.v3BorderSubtle,
+                    width: _focus.hasFocus ? 1.5 : 1,
+                  ),
+                ),
+                child: child,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (front != null || offered) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (front != null)
+                          FilterChip(
+                            key: const ValueKey('ai-attach-session'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: Icon(LucideIcons.terminalSquare, size: 14, color: AppColors.v3TextSecondary),
+                            label: Text(l10n.aiPanelAttachSession(front.host.displayIn(ref)), style: const TextStyle(fontSize: 12)),
+                            selected: _sessionAttached(front),
+                            onSelected: (v) => setState(() {
+                              _attachSession = v;
+                              _attachSessionId = v ? front.id : null;
+                            }),
+                          ),
+                        if (offered)
+                          FilterChip(
+                            key: const ValueKey('ai-attach-selection'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: Icon(LucideIcons.textSelect, size: 14, color: AppColors.v3TextSecondary),
+                            label: Text(l10n.aiPanelAttachSelection, style: const TextStyle(fontSize: 12)),
+                            selected: _attachSelection,
+                            onSelected: (v) => setState(() => _attachSelection = v),
+                          ),
+                      ],
+                    ),
+                    if (offered) ...[
+                      const SizedBox(height: 6),
+                      _SelectionPreview(selection),
+                    ],
+                    const SizedBox(height: 4),
+                  ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: touch
+                            ? field
+                            : CallbackShortcuts(
+                                bindings: {
+                                  const SingleActivator(LogicalKeyboardKey.enter): () {
+                                    if (!chat.running && canType) unawaited(_send());
+                                  },
+                                },
+                                child: field,
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      chat.running
+                          ? _RoundButton(
+                              key: const ValueKey('ai-stop'),
+                              icon: LucideIcons.square,
+                              label: l10n.aiPanelStop,
+                              filled: false,
+                              onPressed: () => ref.read(aiConversationProvider.notifier).stop(),
+                            )
+                          // Turned off while there is nothing to send (5.5.4): it follows the box.
+                          : ListenableBuilder(
+                              listenable: _input,
+                              builder: (context, _) => _RoundButton(
+                                key: const ValueKey('ai-send'),
+                                icon: LucideIcons.arrowUp,
+                                label: l10n.aiPanelSend,
+                                filled: true,
+                                onPressed: canType && _hasPrompt(selection) ? _send : null,
+                              ),
+                            ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            child: child,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (front != null || offered) ...[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (front != null)
-                      FilterChip(
-                        key: const ValueKey('ai-attach-session'),
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(LucideIcons.terminalSquare, size: 14, color: AppColors.v3TextSecondary),
-                        label: Text(l10n.aiPanelAttachSession(front.host.displayIn(ref)), style: const TextStyle(fontSize: 12)),
-                        selected: _sessionAttached(front),
-                        onSelected: (v) => setState(() {
-                          _attachSession = v;
-                          _attachSessionId = v ? front.id : null;
-                        }),
-                      ),
-                    if (offered)
-                      FilterChip(
-                        key: const ValueKey('ai-attach-selection'),
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(LucideIcons.textSelect, size: 14, color: AppColors.v3TextSecondary),
-                        label: Text(l10n.aiPanelAttachSelection, style: const TextStyle(fontSize: 12)),
-                        selected: _attachSelection,
-                        onSelected: (v) => setState(() => _attachSelection = v),
-                      ),
-                  ],
-                ),
-                if (offered) ...[
-                  const SizedBox(height: 6),
-                  _SelectionPreview(selection),
-                ],
-                const SizedBox(height: 4),
-              ],
-              if (touch)
-                field
-              else
-                CallbackShortcuts(
-                  bindings: {
-                    const SingleActivator(LogicalKeyboardKey.enter): () {
-                      if (!chat.running && canType) unawaited(_send());
-                    },
-                  },
-                  child: field,
-                ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  // How much of the conversation's room is used, and the tool calls of this message;
-                  // the whole of it in words on hover and for a screen reader.
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Tooltip(
-                    message: usage,
-                    child: Container(
-                      key: const ValueKey('ai-usage'),
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppColors.v3Background,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: AppColors.v3BorderSubtle),
-                      ),
-                      child: Text(
-                        // Plain words, not two bare numbers to guess at (5.5.4).
-                        l10n.aiPanelUsagePill(used, chat.toolCallsThisTurn, kAiMaxToolCallsPerTurn),
-                        semanticsLabel: usage,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: AppColors.v3TextTertiary),
-                      ),
-                    ),
-                  ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  chat.running
-                      ? _RoundButton(
-                          key: const ValueKey('ai-stop'),
-                          icon: LucideIcons.square,
-                          label: l10n.aiPanelStop,
-                          filled: false,
-                          onPressed: () => ref.read(aiConversationProvider.notifier).stop(),
-                        )
-                      // Turned off while there is nothing to send (5.5.4): it follows the box.
-                      : ListenableBuilder(
-                          listenable: _input,
-                          builder: (context, _) => _RoundButton(
-                            key: const ValueKey('ai-send'),
-                            icon: LucideIcons.arrowUp,
-                            label: l10n.aiPanelSend,
-                            filled: true,
-                            onPressed: canType && _hasPrompt(selection) ? _send : null,
-                          ),
+            const SizedBox(height: 4),
+            AiRoomControls(
+              settings: settings,
+              // How much of the conversation's room is used and the tool calls of this message, once
+              // there are any; the whole of it in words on hover and for a screen reader.
+              trailing: chat.usage.total == 0 && chat.toolCallsThisTurn == 0
+                  ? null
+                  : Tooltip(
+                      message: usage,
+                      child: Padding(
+                        key: const ValueKey('ai-usage'),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Text(
+                          // Plain words, not two bare numbers to guess at (5.5.4).
+                          l10n.aiPanelUsagePill(used, chat.toolCallsThisTurn, kAiMaxToolCallsPerTurn),
+                          semanticsLabel: usage,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: AppColors.v3TextTertiary),
                         ),
-                ],
-              ),
-            ],
-          ),
+                      ),
+                    ),
+            ),
+          ],
         ),
       ),
     );
@@ -761,13 +793,15 @@ class _SelectionPreview extends ConsumerWidget {
   }
 }
 
-/// The top of the AI room (5.2): the provider and model that answer (pressed: Settings > AI) and the
-/// hosts the in-app AI may use (pressed: the same choice as on that page). A compatible service is
-/// named by its address, masked in recording mode like a host.
-class AiRoomHeader extends ConsumerWidget {
-  const AiRoomHeader({super.key, required this.settings});
+/// Under the message box: the hosts the in-app AI may use (pressed: the same choice as on Settings >
+/// AI), what it may do without asking, and the model that answers (pressed: Settings > AI, or the
+/// profile menu where there are several); then [trailing]. A compatible service is named by its
+/// address, masked in recording mode like a host.
+class AiRoomControls extends ConsumerWidget {
+  const AiRoomControls({super.key, required this.settings, this.trailing});
 
   final AiSettings settings;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -778,91 +812,51 @@ class AiRoomHeader extends ConsumerWidget {
     final profiles = ref.watch(aiProfilesProvider);
     // (Saved AI profiles are Squeezed's: on the free plan the pill opens Settings > AI.)
     final several = profiles.length > 1 && ref.watch(isProProvider);
-    // A named profile by its name (the provider's is in the menu); else the provider, as before.
-    final shown = settings.profileName.isNotEmpty ? Redactable.freeText(settings.profileName).displayIn(ref) : provider;
+    // A named profile by its name with the model; else the model alone, its provider on hover.
+    final named = settings.profileName.isEmpty ? null : Redactable.freeText(settings.profileName).displayIn(ref);
     final mode = ref.watch(aiPermissionModeProvider);
-    final hosts = _RoomPill(
-      key: const ValueKey('ai-room-hosts'),
-      icon: LucideIcons.network,
-      label: mcpScopeWords(l10n, scope),
-      tooltip: l10n.mcpScopeTitle(kInAppAiName),
-      onTap: () => unawaited(showMcpScopeDialog(context, ref, kInAppAiName, name: kInAppAiName)),
-    );
-    final may = Builder(
-      // (Its own context: the menu opens under the pill.)
-      builder: (pill) => _RoomPill(
-        key: const ValueKey('ai-room-mode'),
-        icon: aiModeIcon(mode),
-        label: aiModeWords(l10n, mode),
-        tooltip: l10n.aiModeTitle(kInAppAiName),
-        // Reading without asking is the one choice that asks less than before: it stands out.
-        tone: mode == AiPermissionMode.readsOnItsOwn ? AppColors.v3Warning : null,
-        onTap: () => unawaited(_modeMenu(pill, ref)),
-      ),
-    );
-    final model = Builder(
-      builder: (pill) => _RoomPill(
-        key: const ValueKey('ai-room-model'),
-        icon: LucideIcons.sparkles,
-        label: settings.model.isEmpty ? shown : '$shown · ${settings.model}',
-        tooltip: several ? l10n.aiProfileSwitchTip : l10n.aiPanelOpenSettings,
-        onTap: several
-            ? () => unawaited(_profileMenu(pill, ref, settings))
-            : () => ref.read(aiSettingsOpenerProvider)(context),
-      ),
-    );
-    // A phone or a tablet: the three as chips on one line, the room kept for the conversation.
-    if (isTouchLayout) {
-      return Container(
-        key: const ValueKey('ai-context'),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.v3BorderSubtle))),
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Wrap(spacing: 6, runSpacing: 6, children: [hosts, may, model]),
-        ),
-      );
-    }
-    // A computer: what the AI may use and do, and who answers, each in words with its label.
-    return Container(
+    return Wrap(
       key: const ValueKey('ai-context'),
-      margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-      padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-      decoration: BoxDecoration(
-        color: AppColors.v3Surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.v3BorderSubtle),
-      ),
-      child: Column(
-        children: [
-          _ContextRow(label: l10n.aiCtxHosts, child: hosts),
-          _ContextRow(label: l10n.aiCtxMay, child: may),
-          _ContextRow(label: l10n.aiModelLabel, child: model),
-        ],
-      ),
+      spacing: 2,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _RoomPill(
+          key: const ValueKey('ai-room-hosts'),
+          icon: LucideIcons.network,
+          label: mcpScopeWords(l10n, scope),
+          tooltip: l10n.mcpScopeTitle(kInAppAiName),
+          // No host yet: it can answer, and do nothing. Said where it is put right.
+          tone: scope.kind == HostScopeKind.none ? AppColors.v3Warning : null,
+          onTap: () => unawaited(showMcpScopeDialog(context, ref, kInAppAiName, name: kInAppAiName)),
+        ),
+        Builder(
+          // (Its own context: the menu opens at the pill.)
+          builder: (pill) => _RoomPill(
+            key: const ValueKey('ai-room-mode'),
+            icon: aiModeIcon(mode),
+            label: aiModeWords(l10n, mode),
+            tooltip: l10n.aiModeTitle(kInAppAiName),
+            // Reading without asking is the one choice that asks less than before: it stands out.
+            tone: mode == AiPermissionMode.readsOnItsOwn ? AppColors.v3Warning : null,
+            onTap: () => unawaited(_modeMenu(pill, ref)),
+          ),
+        ),
+        Builder(
+          builder: (pill) => _RoomPill(
+            key: const ValueKey('ai-room-model'),
+            icon: LucideIcons.sparkles,
+            label: [?named, if (settings.model.isNotEmpty) settings.model else if (named == null) provider].join(' · '),
+            tooltip: '$provider. ${several ? l10n.aiProfileSwitchTip : l10n.aiPanelOpenSettings}',
+            onTap: several
+                ? () => unawaited(_profileMenu(pill, ref, settings))
+                : () => ref.read(aiSettingsOpenerProvider)(context),
+          ),
+        ),
+        ?trailing,
+      ],
     );
   }
-}
-
-/// One row of the context card: its label, then its chip.
-class _ContextRow extends StatelessWidget {
-  const _ContextRow({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(children: [
-          SizedBox(
-            width: 64,
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: AppColors.v3TextTertiary)),
-          ),
-          Flexible(child: Align(alignment: AlignmentDirectional.centerStart, child: child)),
-        ]),
-      );
 }
 
 /// The words of [mode], as its chip and its menu say them.
@@ -897,11 +891,11 @@ Future<void> _modeMenu(BuildContext pill, WidgetRef ref) async {
   final chosen = await showMenu<AiPermissionMode>(
     context: pill,
     position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
-    color: AppColors.v3Surface,
     constraints: const BoxConstraints(maxWidth: 340),
     items: [
       for (final m in AiPermissionMode.values)
         PopupMenuItem<AiPermissionMode>(
+          height: menuRowHeight(pill),
           key: ValueKey('ai-mode-${m.name}'),
           value: m,
           child: Padding(
@@ -943,14 +937,13 @@ Future<void> _profileMenu(BuildContext pill, WidgetRef ref, AiSettings settings)
   final chosen = await showMenu<String>(
     context: pill,
     position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
-    color: AppColors.v3Surface,
     items: [
       for (final p in ref.read(aiProfilesProvider))
         PopupMenuItem<String>(
           key: ValueKey('ai-room-profile-${p.id}'),
           value: p.id,
           enabled: !running,
-          height: 36,
+          height: menuRowHeight(pill),
           child: Row(children: [
             SizedBox(
               width: 22,
@@ -959,11 +952,11 @@ Future<void> _profileMenu(BuildContext pill, WidgetRef ref, AiSettings settings)
             Flexible(child: Text(aiProfileShown(ref, p), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
           ]),
         ),
-      const PopupMenuDivider(height: 8),
+      const PopupMenuDivider(height: 9),
       PopupMenuItem<String>(
         key: const ValueKey('ai-room-profiles-manage'),
         value: manage,
-        height: 36,
+        height: menuRowHeight(pill),
         child: Row(children: [
           SizedBox(width: 22, child: Icon(LucideIcons.settings, size: 14, color: AppColors.v3TextSecondary)),
           Text(l10n.aiProfileManage, style: style),
@@ -987,34 +980,38 @@ class _RoomPill extends StatelessWidget {
   final String tooltip;
   final VoidCallback onTap;
 
-  /// A color it is drawn in, where it says something to notice.
+  /// A color it is drawn in, with [icon] before it, where it says something to notice.
   final Color? tone;
 
   @override
   Widget build(BuildContext context) => Tooltip(
         message: tooltip,
         child: Material(
-          color: tone == null ? AppColors.v3Background : tone!.withValues(alpha: 0.10),
-          shape: StadiumBorder(side: BorderSide(color: tone == null ? AppColors.v3BorderSubtle : tone!.withValues(alpha: 0.35))),
+          color: tone == null ? Colors.transparent : tone!.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(8),
           child: InkWell(
-            customBorder: const StadiumBorder(),
+            borderRadius: BorderRadius.circular(8),
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(9, 4, 10, 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 13, color: tone ?? AppColors.v3TextSecondary),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: tone ?? AppColors.v3TextPrimary),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: isTouchLayout ? 40 : 28),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (tone != null) ...[Icon(icon, size: 13, color: tone), const SizedBox(width: 5)],
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: tone ?? AppColors.v3TextSecondary),
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 3),
+                    Icon(LucideIcons.chevronDown, size: 12, color: tone ?? AppColors.v3TextTertiary),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1023,9 +1020,12 @@ class _RoomPill extends StatelessWidget {
 }
 
 class _Empty extends ConsumerWidget {
-  const _Empty({required this.setUp, this.front, this.onStarter});
+  const _Empty({required this.setUp, required this.access, this.front, this.onStarter});
 
   final bool setUp;
+
+  /// Whether there is a key (or an address) already, so that only the model is still to be chosen.
+  final bool access;
 
   /// The session in front, which the heading names.
   final ({String id, String label, Redactable host})? front;
@@ -1037,27 +1037,47 @@ class _Empty extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     if (!setUp) {
-      return Center(
+      // Before anything is set up: the ways to use AI here, each with the one press that starts it.
+      return Align(
+        alignment: AlignmentDirectional.topStart,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(LucideIcons.sparkles, size: 28, color: AppColors.accentInk),
-              const SizedBox(height: 12),
               Text(
-                l10n.aiPanelSetUp,
-                key: const ValueKey('ai-set-up'),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary),
+                l10n.aiSetUpHeading,
+                style: TextStyle(fontSize: 16, height: 1.3, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary),
               ),
-              const SizedBox(height: 12),
-              ZestButton(
-                key: const ValueKey('ai-open-settings'),
-                label: l10n.aiPanelOpenSettings,
-                icon: LucideIcons.settings,
-                onPressed: () => ref.read(aiSettingsOpenerProvider)(context),
+              const SizedBox(height: 14),
+              _SetUpCard(
+                icon: LucideIcons.messageSquare,
+                title: l10n.aiSetUpChatTitle,
+                body: l10n.aiPanelSetUp,
+                bodyKey: const ValueKey('ai-set-up'),
+                action: ZestButton(
+                  key: const ValueKey('ai-open-settings'),
+                  label: access ? l10n.aiModelPick : l10n.aiPanelOpenSettings,
+                  variant: ZestButtonVariant.primary,
+                  onPressed: () => ref.read(aiSettingsOpenerProvider)(context),
+                ),
               ),
+              // (A computer only: other AI apps reach ZestSSH there.)
+              if (isDesktopPlatform) ...[
+                const SizedBox(height: 10),
+                _SetUpCard(
+                  icon: LucideIcons.plug,
+                  title: l10n.aiSetUpMcpTitle,
+                  body: l10n.aiSetUpMcpBody,
+                  action: ZestButton(
+                    key: const ValueKey('ai-open-mcp'),
+                    label: l10n.aiSetUpMcpButton,
+                    variant: ZestButtonVariant.secondary,
+                    onPressed: () => ref.read(aiRoomTabProvider.notifier).state = AiRoomTab.apps,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1092,6 +1112,21 @@ class _Empty extends ConsumerWidget {
               key: const ValueKey('ai-empty-mode'),
               style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary),
             ),
+            // No host chosen for it yet: it could answer and do nothing.
+            if ((ref.watch(mcpScopesProvider)[kInAppAiName] ?? const HostScope.none()).kind == HostScopeKind.none) ...[
+              const SizedBox(height: 14),
+              _SetUpCard(
+                icon: LucideIcons.network,
+                body: l10n.aiNoHostsYet,
+                bodyKey: const ValueKey('ai-no-hosts'),
+                action: ZestButton(
+                  key: const ValueKey('ai-choose-hosts'),
+                  label: l10n.mcpScopeChoose,
+                  variant: ZestButtonVariant.primary,
+                  onPressed: () => unawaited(showMcpScopeDialog(context, ref, kInAppAiName, name: kInAppAiName)),
+                ),
+              ),
+            ],
             if (onStarter != null) ...[
               const SizedBox(height: 14),
               for (final (i, icon, words) in starters)
@@ -1105,6 +1140,49 @@ class _Empty extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// One way to begin: what it is, in words, and the one button that does it.
+class _SetUpCard extends StatelessWidget {
+  const _SetUpCard({required this.icon, this.title, required this.body, this.bodyKey, required this.action});
+
+  final IconData icon;
+  final String? title;
+  final String body;
+  final Key? bodyKey;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        decoration: BoxDecoration(
+          color: AppColors.v3Surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.v3BorderSubtle),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(padding: const EdgeInsets.only(top: 1), child: Icon(icon, size: 16, color: AppColors.accentInk)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (title case final title?) ...[
+                    Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.v3TextPrimary)),
+                    const SizedBox(height: 4),
+                  ],
+                  Text(body, key: bodyKey, style: TextStyle(fontSize: 13, height: 1.45, color: AppColors.v3TextSecondary)),
+                  const SizedBox(height: 12),
+                  action,
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 /// A starter (5.4): a whole-width button with its icon; pressed, its words go in the box.
@@ -1405,7 +1483,13 @@ class _AnswerState extends ConsumerState<_Answer> {
               key: const ValueKey('ai-answer-copy'),
               tooltip: l10n.copy,
               iconSize: 14,
-              visualDensity: VisualDensity.compact,
+              // Its icon starts where the answer's words do.
+              padding: EdgeInsets.zero,
+              alignment: AlignmentDirectional.centerStart,
+              style: IconButton.styleFrom(
+                minimumSize: Size.square(minTapTarget(context)),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
               color: AppColors.v3TextTertiary,
               onPressed: () => Clipboard.setData(ClipboardData(text: text)),
               icon: const Icon(LucideIcons.copy),

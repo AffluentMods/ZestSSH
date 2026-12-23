@@ -18,6 +18,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/services/away_for_sign_in.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // Recovering an account that lost every second step and every recovery code
 // (3.3; the two-step contract, sections 6.5 and 7.5 to 7.6), from the
@@ -382,7 +383,8 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
         _ => LucideIcons.lifeBuoy,
       },
       title: title,
-      onClose: _busy ? () {} : () => Navigator.of(context).pop(),
+      canClose: !_busy,
+      onClose: () => Navigator.of(context).pop(),
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -426,8 +428,7 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
   static Widget _para(String text, {Key? key}) =>
       Text(text, key: key, style: const TextStyle(fontSize: 13.5, height: 1.5));
 
-  InputDecoration _field(String label, {String? hint}) => InputDecoration(
-        labelText: label,
+  InputDecoration _field({String? hint}) => InputDecoration(
         hintText: hint,
         filled: true,
         fillColor: AppColors.surfaceContainer,
@@ -440,16 +441,16 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
   List<Widget> _askBody(AppLocalizations l10n) => [
         _para(l10n.lockoutIntro),
         const SizedBox(height: 14),
-        TextField(
+        ZestLabelled(label: l10n.twoStepEmailLabel, child: TextField(
           key: const ValueKey('lockout-email'),
           controller: _email,
           enabled: !_busy,
           keyboardType: TextInputType.emailAddress,
           autofillHints: const [AutofillHints.email],
           autocorrect: false,
-          decoration: _field(l10n.twoStepEmailLabel),
+          decoration: _field(),
           onSubmitted: (_) => _ask(),
-        ),
+        )),
       ];
 
   List<Widget> _codeBody(AppLocalizations l10n) => [
@@ -457,7 +458,7 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
             ? l10n.lockoutResetCodeSent(_shown(_email.text.trim()))
             : l10n.lockoutCodeSent(_shown(_email.text.trim()))),
         const SizedBox(height: 14),
-        TextField(
+        ZestLabelled(label: l10n.lockoutCodeLabel, child: TextField(
           key: const ValueKey('lockout-code'),
           controller: _code,
           enabled: !_busy,
@@ -470,9 +471,9 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
           enableIMEPersonalizedLearning: false,
           textAlign: TextAlign.center,
           style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 20, letterSpacing: 4),
-          decoration: _field(l10n.lockoutCodeLabel, hint: '00000000'),
+          decoration: _field(hint: '00000000'),
           onSubmitted: (_) => _confirm(),
-        ),
+        )),
       ];
 
   void _askAgain() => setState(() {
@@ -495,7 +496,7 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
       return [
         _para(l10n.lockoutDueBodyProof(_shown(waiting.email))),
         const SizedBox(height: 14),
-        TextField(
+        ZestLabelled(label: l10n.lockoutSyncPasswordLabel, child: TextField(
           key: const ValueKey('lockout-sync-password'),
           controller: _password,
           enabled: !_busy,
@@ -503,9 +504,9 @@ class _LockoutRecoveryDialogState extends ConsumerState<LockoutRecoveryDialog> {
           autocorrect: false,
           enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
-          decoration: _field(l10n.lockoutSyncPasswordLabel),
+          decoration: _field(),
           onSubmitted: (_) => _keepData(),
-        ),
+        )),
       ];
     }
     final why = waiting.proof == null

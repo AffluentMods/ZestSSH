@@ -15,6 +15,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/l10n/time_text.dart';
 
@@ -83,22 +84,19 @@ class _TeamActivityViewState extends ConsumerState<TeamActivityView> {
       );
     }
     if (!tracking.activity) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(l10n.teamActivityOff,
-              key: const ValueKey('team-activity-off'),
-              style: TextStyle(fontSize: 13, height: 1.5, color: AppColors.v3TextSecondary)),
-          if (widget.onOpenRules != null) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              key: const ValueKey('team-activity-open-rules'),
-              onPressed: widget.onOpenRules,
-              icon: const Icon(LucideIcons.scrollText, size: 15),
-              label: Text(l10n.teamActivityOpenRules),
-            ),
-          ],
-        ],
+      return ZestEmptyState(
+        key: const ValueKey('team-activity-off'),
+        icon: LucideIcons.activity,
+        title: l10n.teamActivityOffTitle,
+        message: l10n.teamActivityOff,
+        action: widget.onOpenRules == null
+            ? null
+            : OutlinedButton.icon(
+                key: const ValueKey('team-activity-open-rules'),
+                onPressed: widget.onOpenRules,
+                icon: const Icon(LucideIcons.scrollText, size: 15),
+                label: Text(l10n.teamActivityOpenRules),
+              ),
       );
     }
     if (!_started) {
@@ -123,8 +121,12 @@ class _TeamActivityViewState extends ConsumerState<TeamActivityView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_entries.isEmpty)
-          Text(l10n.teamActivityEmpty,
-              key: const ValueKey('team-activity-empty'), style: TextStyle(fontSize: 13, color: AppColors.v3TextSecondary)),
+          ZestEmptyState(
+            key: const ValueKey('team-activity-empty'),
+            icon: LucideIcons.activity,
+            title: l10n.teamActivityEmptyTitle,
+            message: l10n.teamActivityEmpty,
+          ),
         for (final e in _entries)
           Container(
             key: ValueKey('team-activity-${e.id}'),

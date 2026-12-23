@@ -105,7 +105,7 @@ class SnippetDetailEditor extends ConsumerStatefulWidget {
     required this.existingCategories,
     required this.resetToken,
     required this.onRequestNew,
-    required this.onClose,
+    this.onClose,
     this.onDirtyChanged,
     this.kept,
   });
@@ -134,7 +134,7 @@ class SnippetDetailEditor extends ConsumerStatefulWidget {
   /// Close the pane - the header "X". In the wide master/detail this resets to
   /// a blank new snippet; in the narrow single-column route it pops back to the
   /// list. The dirty guard runs before either.
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
 
   /// Reports the dirty state up to the shell so it can guard nav-away.
   final ValueChanged<bool>? onDirtyChanged;
@@ -146,6 +146,8 @@ class SnippetDetailEditor extends ConsumerStatefulWidget {
 
 class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
   late TextEditingController _labelCtrl;
+  final _labelFocus = FocusNode();
+  final _commandFocus = FocusNode();
   late TextEditingController _categoryCtrl;
   late TextEditingController _commandCtrl;
   late TextEditingController _descCtrl;
@@ -243,6 +245,8 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
 
   @override
   void dispose() {
+    _labelFocus.dispose();
+    _commandFocus.dispose();
     _disposeControllers();
     super.dispose();
   }
@@ -346,7 +350,14 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
   /// validation blocks it (a label and command are required) or the write
   /// failed, which is said, and the draft stays as it is.
   Future<bool> _save() async {
-    if (!_valid || _saving) return false;
+    if (_saving) return false;
+    if (!_valid) {
+      // Save is lit by any change; pressed without a name or a command it
+      // did nothing at all. Say so, with the keyboard where it is missing.
+      showTopSnackBar(context, AppLocalizations.of(context)!.syncBackendFillEveryRequiredField, isWarning: true);
+      (_labelCtrl.text.trim().isEmpty ? _labelFocus : _commandFocus).requestFocus();
+      return false;
+    }
 
     final vars = _vars;
     // The command IS the source of truth for variable defaults (`${VAR:-x}`), so
@@ -454,7 +465,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
   /// Header "X" - leave the pane (dirty guard first). The host decides where
   /// that goes (reset-to-new when docked, pop when a narrow route).
   Future<void> _onClosePressed() async {
-    if (await confirmLeave()) widget.onClose();
+    if (await confirmLeave()) widget.onClose?.call();
   }
 
   // ── Run ──────────────────────────────────────────────────────────
@@ -551,7 +562,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
       subtitleMono: true,
       isDirty: _dirty,
       onSave: _onSavePressed,
-      onClose: _onClosePressed,
+      onClose: widget.onClose == null ? null : _onClosePressed,
       headerAction: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -566,7 +577,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
               color: ZestTokens.textSecondary,
               hasUnsavedChanges: () => _dirty,
               onMoved: () {
-                if (mounted) widget.onClose();
+                if (mounted) widget.onClose?.call();
               },
             ),
           _RunHeaderButton(
@@ -602,6 +613,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
                   child: ZestField(
                     label: l10n.snippetsLabel,
                     controller: _labelCtrl,
+                    focusNode: _labelFocus,
                     // Hints say they are examples, so an empty field never
                     // reads as one already filled in.
                     placeholder: l10n.snippetsExampleHint(l10n.snippetsLabelHint),
@@ -627,6 +639,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
             ZestField(
               label: l10n.zestSnippetsFieldCommand,
               controller: _commandCtrl,
+              focusNode: _commandFocus,
               isMono: true,
               maxLines: 6,
               labelWidth: _snippetLabelWidth(context, l10n),
@@ -658,9 +671,9 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
                 ],
               )
             else
-              ConstrainedBox(
+              // As wide as the fields over it.
+              KeyedSubtree(
                 key: const ValueKey('snippet-editor-no-usage'),
-                constraints: const BoxConstraints(maxWidth: 420),
                 child: _runOptionsSection(l10n),
               ),
           ],
@@ -703,8 +716,7 @@ class SnippetDetailEditorState extends ConsumerState<SnippetDetailEditor> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(
-              r'No variables. Add ${NAME} or ${NAME:-default} to the command '
-              'to prompt for values at run time.',
+              l10n.snippetsNoVariables(r'${NAME}', r'${NAME:-default}'),
               style: TextStyle(
                 fontSize: 12,
                 height: 1.4,
@@ -1542,6 +1554,8 @@ class _CategoryInputBox extends StatelessWidget {
               decoration: InputDecoration(
                 isCollapsed: true,
                 filled: false,
+                // The box around it has the room: none of the theme's own.
+                contentPadding: EdgeInsets.zero,
                 hintText: placeholder,
                 hintStyle: hintStyle,
                 border: InputBorder.none,

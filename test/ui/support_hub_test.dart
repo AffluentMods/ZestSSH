@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,8 +34,10 @@ import 'package:zestssh/ui/screens/help/support_hub_compose.dart';
 import 'package:zestssh/ui/screens/help/support_hub_page.dart';
 import 'package:zestssh/ui/screens/help/support_hub_screen.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/utils/report_scrub.dart';
+import 'package:zestssh/ui/screens/help/support_hub_parts.dart' show HubKbd;
 
 import '../features/tickets/fake_ticket_server.dart';
 import '../a11y/a11y_checks.dart';
@@ -457,6 +460,40 @@ void main() {
       expect(find.byKey(const ValueKey('hub-compose')), findsOneWidget);
       expect(find.text(l10n.supportHubWhatsWrong), findsOneWidget);
       await finish(tester);
+    });
+
+    testWidgets('the sentence on what goes here is said once: beside the list, or in it where nothing is beside', (tester) async {
+      await pumpHub(tester);
+      expect(find.text(l10n.ticketsEmptyBody), findsOneWidget);
+      await finish(tester);
+      await pumpHub(tester, size: const Size(390, 844));
+      expect(find.text(l10n.ticketsEmptyBody), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('when support answers is said whole, or its dot stands alone; / is offered to a keyboard', (tester) async {
+      for (final width in [1440.0, 1280.0, 1100.0, 1000.0]) {
+        await pumpHub(tester, size: Size(width, 900));
+        final line = find.text(l10n.supportHubRepliesWithinDay);
+        if (line.evaluate().isEmpty) {
+          expect(find.byTooltip(l10n.supportHubRepliesWithinDay), findsOneWidget, reason: '$width: its dot');
+        } else {
+          final drawn = tester.renderObject<RenderParagraph>(find.descendant(of: line, matching: find.byType(RichText)));
+          expect(drawn.didExceedMaxLines, isFalse, reason: '$width: whole');
+        }
+        expect(tester.getSize(find.byKey(const ValueKey('hub-search'))).width, greaterThanOrEqualTo(200), reason: '$width');
+        expect(find.byType(HubKbd), findsOneWidget);
+        await finish(tester);
+      }
+      debugTouchLayout = true;
+      try {
+        await pumpHub(tester, size: const Size(390, 844));
+        expect(find.byKey(const ValueKey('hub-search')), findsOneWidget);
+        expect(find.byType(HubKbd), findsNothing, reason: 'a phone has no / to press');
+        await finish(tester);
+      } finally {
+        debugTouchLayout = null;
+      }
     });
 
     testWidgets('New: Get help, Report a bug or Suggest an idea, each into the form', (tester) async {

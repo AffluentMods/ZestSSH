@@ -318,7 +318,7 @@ class _TriggerEditDialogState extends ConsumerState<_TriggerEditDialog> {
             ],
           ),
         ),
-        ZestSwitch(value: value, onChanged: onChanged),
+        ZestSwitch(value: value, onChanged: onChanged, semanticLabel: title),
       ],
     );
   }

@@ -439,6 +439,11 @@ const Set<String> kSetupNeverKeys = {
   'compact_session_bar', 'desktop_host_panel_visible', 'desktop_host_panel_width', 'desktop_sidebar_collapsed', 'desktop_sidebar_width', 'dim_inactive_panes',
   'sftp_dock_follow_terminal', 'sftp_dock_height', 'sftp_dock_side', 'sftp_dock_two_panes', 'sftp_dock_whole', 'sftp_dock_width', 'ai_dock_width',
   'terminal_window_frames', 'desktop_window_bounds',
+  'desktop_connection_editor_width', 'hosts_sort', 'snippets_sort', 'sftp_sort', 'monitor_table_sort',
+  'sftp_text_size', 'editor_word_wrap', 'snippets_grid', 'monitor_chart_range', 'monitor_auto_refresh_seconds', 'phone_hosts_folded',
+  'phone_snippets_folded', 'history_hide_trivial',
+  'sftp_col_name', 'sftp_col_size', 'sftp_col_modified', 'sftp_panes_split', 'sftp_panes_split_stacked',
+  'sftp_rail_collapsed', 'mobile_split_ratio',
   // Which local programs this device agreed to run (4.2): host ids and fingerprints.
   'local_program_agreed',
   'sftp_rail_split', 'workflow_run_panel_fraction', 'host_card_settings', 'hosts_list_columns', 'hosts_view_list',

@@ -28,6 +28,7 @@ import 'package:zestssh/ui/widgets/zest_sheet.dart';
 import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// The folder the list reads: the app's own folder of transcripts.
 final transcriptsFolderProvider = FutureProvider<Directory>(
@@ -302,6 +303,7 @@ class _TranscriptsScreenState extends ConsumerState<TranscriptsScreen> {
         items: [
           for (final (act, icon, label) in acts)
             PopupMenuItem(
+              height: menuRowHeight(context),
               key: ValueKey('transcript-action-${act.name}'),
               value: act,
               child: Row(

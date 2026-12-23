@@ -1,32 +1,50 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/database/daos/connections_dao.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/utils/saved_sort.dart';
 
 import '../host_health_summary.dart';
 import '../widgets/host_card.dart';
+import 'hosts_page_prefs.dart';
 
 /// The active host sort mode, shared app-wide so the Hosts page and the desktop
 /// host sidebar stay in lockstep: choosing a sort in either place re-sorts both.
-/// In-memory (resets to [HostSortMode.recent] on relaunch), mirroring the
-/// snippet library's `snippetSortModeProvider`.
-final hostSortModeProvider =
-    StateProvider<HostSortMode>((_) => HostSortMode.recent);
+/// Opens as this device last had it; [chooseHostSort] sets and keeps it.
+final hostSortModeProvider = StateProvider<HostSortMode>((ref) {
+  final saved = HostsPagePrefs.sort(ref.read(sharedPreferencesProvider));
+  return HostSortMode.values.asNameMap()[saved?.by] ?? HostSortMode.recent;
+});
 
 /// The sort runs the other way: a second click on the Hosts list's active
 /// column head. Back to false whenever another sort is chosen (the Sort
-/// menu, another column), as [hostSortModeProvider] is held: in memory.
-final hostSortReversedProvider = StateProvider<bool>((_) => false);
+/// menu, another column). Kept with [hostSortModeProvider].
+final hostSortReversedProvider = StateProvider<bool>((ref) {
+  final saved = HostsPagePrefs.sort(ref.read(sharedPreferencesProvider));
+  return saved != null && saved.reversed && HostSortMode.values.asNameMap().containsKey(saved.by);
+});
+
+/// The person chose [mode] for the lists of hosts: shown everywhere at once,
+/// and kept on this device for the next start.
+void chooseHostSort(WidgetRef ref, HostSortMode mode, {bool reversed = false}) {
+  ref.read(hostSortModeProvider.notifier).state = mode;
+  ref.read(hostSortReversedProvider.notifier).state = reversed;
+  unawaited(HostsPagePrefs.setSort(ref.read(sharedPreferencesProvider), SavedSort(mode.name, reversed: reversed)));
+}
 
 /// The active group filter on the Hosts page: a group id, the "ungrouped"
 /// sentinel ([GroupFilterChips.ungroupedFilterId]), or null for "all groups".
 ///
-/// Held app-wide and in-memory, exactly like [hostSortModeProvider] and the
+/// Held app-wide and in-memory, exactly like the
 /// tag filter (`activeTagFiltersProvider`), so opening a host and returning to
 /// the list preserves the chosen group instead of snapping back to "All". It
 /// used to be a local `State` field on the Hosts page, which reset on every
 /// rebuild, so the group had to be re-picked after each visit. Resets to null
-/// on relaunch, matching the sort mode and tag filter.
+/// on relaunch, matching the tag filter: hosts hidden by a filter picked days
+/// ago would look lost.
 final selectedGroupFilterProvider = StateProvider<String?>((_) => null);
 
 /// How the host grid is ordered. Defaults to [recent] - most users

@@ -232,7 +232,7 @@ class _TrackingRow extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         if (onChanged != null)
-          ZestSwitch(value: on, onChanged: onChanged)
+          ZestSwitch(value: on, onChanged: onChanged, semanticLabel: title)
         else
           Padding(
             padding: const EdgeInsets.only(top: 4),

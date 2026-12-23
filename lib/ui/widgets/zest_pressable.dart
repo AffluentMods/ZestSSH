@@ -170,7 +170,7 @@ class _ZestPressableState extends State<ZestPressable> {
     final menu = widget.onContextMenu;
     // Hover from the mouse itself (ZestHover): a FocusableActionDetector does
     // not report it while the app is in touch mode.
-    return ZestHover(
+    final control = ZestHover(
       onHover: widget.onHover,
       child: FocusableActionDetector(
       enabled: _enabled,
@@ -203,6 +203,10 @@ class _ZestPressableState extends State<ZestPressable> {
       child: body,
       ),
     );
+    // A link stands among words, and took all of them for its name ("Screens,
+    // Add a screen, See this desktop"): it is a node of its own, its focus in
+    // it. (A button is not: what is around it can be its target or its name.)
+    return widget.link ? Semantics(container: true, child: control) : control;
   }
 }
 

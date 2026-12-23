@@ -16,6 +16,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/menu_dots_button.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Settings > Data: the cloud accounts kept in sync on this device (3.0
 /// cloud import), each with its last check, Check now and Stop and forget.
@@ -173,6 +174,7 @@ class _CloudAccountsTilesState extends ConsumerState<CloudAccountsTiles> {
                             position: at,
                             items: [
                               PopupMenuItem(
+                                height: menuRowHeight(context),
                                 key: ValueKey('cloud-account-forget-${a.id}'),
                                 value: 'forget',
                                 child: Row(children: [

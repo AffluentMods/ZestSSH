@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart' show kRecoveryWaitStatus;
@@ -288,8 +288,6 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
         Rect.fromLTWH(offset.dx, offset.dy + box.size.height + 4, 280, 0),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       constraints: const BoxConstraints(minWidth: 280),
       items: [
         // Without teams: the Tree's name, with a one-line definition so a new
@@ -325,7 +323,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
             ],
           ),
         ),
-        if (!kOrchardsEnabled) const PopupMenuDivider(),
+        if (!kOrchardsEnabled) const PopupMenuDivider(height: 9),
 
         if (kOrchardsEnabled) ..._spaceItems(l10n) else
         // Personal crate (only one for now) - carries the Crate definition
@@ -372,7 +370,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
             ],
           ),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
 
         // (§7d) The standalone "Workspaces…" browse modal was removed -
         // workspaces now live in the Hosts drawer, the Hosts page, and the
@@ -381,7 +379,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
         // Manage Tree
         PopupMenuItem<String>(
           value: 'manage',
-          height: 36,
+          height: menuRowHeight(context),
           child: _DropdownRow(
             icon: LucideIcons.settings,
             label: l10n.treeSelectorManageTree,
@@ -391,7 +389,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
         // Sign Out
         PopupMenuItem<String>(
           value: 'signout',
-          height: 36,
+          height: menuRowHeight(context),
           child: _DropdownRow(
             icon: LucideIcons.logOut,
             label: l10n.treeSelectorSignOut,
@@ -499,7 +497,7 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
         selected: space is TreeSpace,
       ),
       if (orchards.isNotEmpty) ...[
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         head(l10n.spaceSwitcherTeams),
       ],
       for (final o in orchards)
@@ -510,17 +508,17 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
           subtitle: orchardSubtitle(o, ref, l10n),
           selected: space is OrchardSpace && space.orchardId == o.id,
         ),
-      const PopupMenuDivider(),
+      const PopupMenuDivider(height: 9),
       PopupMenuItem<String>(
         value: 'createorchard',
-        height: 36,
+        height: menuRowHeight(context),
         child: _DropdownRow(icon: LucideIcons.plus, label: l10n.orchardCreateAction),
       ),
       // Always there: opening it asks the server, so someone just invited
       // need not wait for the next sync.
       PopupMenuItem<String>(
         value: 'invitations',
-        height: 36,
+        height: menuRowHeight(context),
         child: _DropdownRow(
           icon: LucideIcons.mail,
           label: invitations.isEmpty
@@ -532,13 +530,13 @@ class _TreeSelectorPillState extends ConsumerState<_TreeSelectorPill> {
       PopupMenuItem<String>(
         key: const ValueKey('space-join-team'),
         value: 'jointeam',
-        height: 36,
+        height: menuRowHeight(context),
         child: _DropdownRow(icon: LucideIcons.qrCode, label: l10n.joinTeamTitle),
       ),
       if (orchards.isNotEmpty)
         PopupMenuItem<String>(
           value: 'syncorchards',
-          height: 36,
+          height: menuRowHeight(context),
           child: _DropdownRow(icon: LucideIcons.refreshCw, label: l10n.orchardSyncNow),
         ),
     ];

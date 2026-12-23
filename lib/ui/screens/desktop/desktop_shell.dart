@@ -86,6 +86,7 @@ import 'package:zestssh/services/multi_window_service.dart';
 import 'package:zestssh/services/window_service.dart';
 import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/utils/ctrl_wheel.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/save_picked_bytes.dart';
@@ -270,6 +271,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// The file editor's tabs, shown in this shell's workspace area (4.0.1):
   /// kept to tell them, as this shell goes, that no shell shows them.
   EditorWorkspace? _editorWorkspace;
+
+  /// The Hosts page itself is on screen, no terminal over it: the Hosts drawer
+  /// there is the page's own ([hostsDrawerOnHostsPageProvider]), not the switch
+  /// for everywhere else, so each control of the drawer asks this first.
+  bool _hostsPageFront = false;
 
   @override
   void initState() {
@@ -600,7 +606,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return true;
     }
     if (bindings.matches(event, ShortcutAction.toggleHostPanel)) {
-      ref.read(desktopSettingsUpdaterProvider).toggleHostPanel();
+      _toggleHostsDrawer();
       return true;
     }
     if (bindings.matches(event, ShortcutAction.toggleSidebar)) {
@@ -1814,6 +1820,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // The Hosts drawer and the icon-only rail answer to this one check, so the
     // rail comes back out whenever the drawer is not actually on screen (the
     // Hosts page hides the drawer: it already shows every host).
+    _hostsPageFront = !(activeSessionId != null && terminalShown) && activeNav == NavSection.hosts;
     final hostsDrawerIsShown = hostsDrawerShown(
       panelOn: ref.watch(hostPanelVisibleProvider),
       terminalShown: activeSessionId != null && terminalShown,
@@ -2197,13 +2204,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   child: HostSlideOutPanel(
                     onConnectTo: _connectTo,
                     onManageHosts: () {
+                      // On the Hosts page already: the drawer gets out of its way.
+                      if (_hostsPageFront) return _closeHostsDrawer();
                       ref.read(activeSidebarNavProvider.notifier).state =
                           NavSection.hosts;
                       ref.read(workTabsProvider.notifier).clearActiveTab();
                     },
-                    onClose: () => ref
-                        .read(desktopSettingsUpdaterProvider)
-                        .setHostPanelVisible(false),
+                    onClose: _closeHostsDrawer,
                   ),
                 ),
 
@@ -2225,8 +2232,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     content: FocusTraversalGroup(
                   child: Listener(
                   onPointerSignal: (event) {
+                    // The terminal's text, so only over a terminal: over a
+                    // page it changed (and kept) a size nobody saw change.
                     if (event is PointerScrollEvent &&
-                        HardwareKeyboard.instance.isControlPressed) {
+                        HardwareKeyboard.instance.isControlPressed &&
+                        activeSessionId != null &&
+                        terminalShown &&
+                        !coverFront &&
+                        !CtrlWheel.taken(event)) {
                       if (event.scrollDelta.dy < 0) {
                         _adjustFontSize(1);
                       } else {
@@ -2966,7 +2979,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       case ShortcutAction.toggleSidebar:
         ref.read(desktopSettingsUpdaterProvider).toggleSidebarCollapsed();
       case ShortcutAction.toggleHostPanel:
-        ref.read(desktopSettingsUpdaterProvider).toggleHostPanel();
+        _toggleHostsDrawer();
       case ShortcutAction.zoomIn:
         _adjustFontSize(1);
       case ShortcutAction.zoomOut:
@@ -4645,6 +4658,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (!await _confirmCloseTabsIfGroups([tab])) return;
     await _closeTabsWithUndo([tab]);
   }
+
+  void _closeHostsDrawer() => _hostsPageFront
+      ? ref.read(hostsDrawerOnHostsPageProvider.notifier).close()
+      : ref.read(desktopSettingsUpdaterProvider).setHostPanelVisible(false);
+
+  void _toggleHostsDrawer() => _hostsPageFront
+      ? ref.read(hostsDrawerOnHostsPageProvider.notifier).toggle()
+      : ref.read(desktopSettingsUpdaterProvider).toggleHostPanel();
 
   /// The next tab ([direction] 1) or the one before it (-1): of the pane in
   /// focus when it holds several, or else of the strip.

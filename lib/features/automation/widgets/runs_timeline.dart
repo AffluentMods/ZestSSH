@@ -13,6 +13,7 @@ import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // ══════════════════════════════════════════════════════════════════
 // Runs timeline - the "Runs" tab.
@@ -331,17 +332,12 @@ class _TimeRangeControl extends StatelessWidget {
     return PopupMenuButton<_RunRange>(
       tooltip: '',
       position: PopupMenuPosition.under,
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: BorderSide(color: AppColors.v3BorderDefault, width: 0.5),
-      ),
       onSelected: onChanged,
       itemBuilder: (context) => [
         for (final r in _RunRange.values)
           PopupMenuItem<_RunRange>(
             value: r,
-            height: 36,
+            height: menuRowHeight(context),
             child: Row(
               children: [
                 Icon(

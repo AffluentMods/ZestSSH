@@ -186,7 +186,7 @@ void main() {
     for (final name in _changes) {
       final r = await tool(name).run(argsOf(name), claude);
       expect((r.isError, r.text.startsWith('read_only: ')), (true, true), reason: name);
-      expect(r.text, contains('Settings > AI > AI apps'), reason: name);
+      expect(r.text, contains('Settings > AI > MCP server'), reason: name);
     }
     expect(asked, isEmpty, reason: 'nothing was asked');
     expect(web.typed, isEmpty);

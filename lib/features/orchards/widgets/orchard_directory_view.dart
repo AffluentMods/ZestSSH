@@ -625,6 +625,7 @@ class _OrchardDirectoryViewState extends ConsumerState<OrchardDirectoryView> {
                 else
                   ZestSwitch(
                     key: const ValueKey('directory-lowers-switch'),
+                    semanticLabel: l10n.directoryLowers,
                     value: directory.lowers,
                     onChanged: idle ? _setLowers : null,
                   ),
@@ -682,6 +683,7 @@ class _OrchardDirectoryViewState extends ConsumerState<OrchardDirectoryView> {
                 else
                   ZestSwitch(
                     key: const ValueKey('directory-auto-roles-switch'),
+                    semanticLabel: l10n.directoryAutoRoles,
                     value: directory.autoRoles,
                     onChanged: idle ? _setAutoRoles : null,
                   ),

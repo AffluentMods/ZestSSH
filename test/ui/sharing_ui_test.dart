@@ -40,6 +40,7 @@ import 'package:zestssh/ui/screens/sharing/share_view_screen.dart';
 import 'package:zestssh/ui/screens/sharing/share_widgets.dart';
 import 'package:zestssh/ui/widgets/zest_modal.dart';
 import 'package:zestssh/utils/redactor.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 import '../visual/shots_util.dart';
 import 'sharing_ui_fakes.dart';
@@ -201,8 +202,8 @@ void main() {
   }
 
   bool picked(WidgetTester tester, String uid) => tester
-      .widgetList<Icon>(find.descendant(of: find.byKey(ValueKey('share-person-$uid')), matching: find.byType(Icon)))
-      .any((i) => i.icon == LucideIcons.checkSquare);
+      .widgetList<ZestTick>(find.descendant(of: find.byKey(ValueKey('share-person-$uid')), matching: find.byType(ZestTick)))
+      .any((t) => t.on);
 
   bool modeOn(WidgetTester tester, String key) => tester
       .widgetList<Icon>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Icon)))
@@ -300,7 +301,7 @@ void main() {
           of: find.byKey(ValueKey('share-person-$uid')), matching: find.byKey(const ValueKey('share-can-end')));
       // On is a ticked box beside its words.
       bool ends(String uid) =>
-          find.descendant(of: endChip(uid), matching: find.byIcon(LucideIcons.checkSquare)).evaluate().isNotEmpty;
+          tester.widget<ZestTick>(find.descendant(of: endChip(uid), matching: find.byType(ZestTick))).on;
       Future<void> tapChip(String uid) async {
         await tester.ensureVisible(endChip(uid));
         await tester.pump();
@@ -387,7 +388,7 @@ void main() {
           of: find.byKey(ValueKey('share-person-$uid')), matching: find.byKey(const ValueKey('share-can-end')));
       // On is a ticked box beside its words.
       bool ends(String uid) =>
-          find.descendant(of: endChip(uid), matching: find.byIcon(LucideIcons.checkSquare)).evaluate().isNotEmpty;
+          tester.widget<ZestTick>(find.descendant(of: endChip(uid), matching: find.byType(ZestTick))).on;
 
       // A shared tmux session would have everyone sign in by themselves,
       // unwatched: not offered, with why.

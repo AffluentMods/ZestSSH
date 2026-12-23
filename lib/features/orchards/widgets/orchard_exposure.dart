@@ -5,6 +5,7 @@ import 'package:zestssh/features/orchards/orchard_service.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/host_address.dart';
 
@@ -200,7 +201,7 @@ class _KeyRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          WordsRow(
             children: [
               Flexible(
                 child: Text('${k.label} (${k.username})',

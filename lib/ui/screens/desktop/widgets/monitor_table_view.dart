@@ -38,6 +38,7 @@ import 'package:zestssh/services/connection_health_service.dart';
 import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/monitor_detail_pane.dart';
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
@@ -59,6 +60,7 @@ import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/shell_questions.dart' show confirmUnencryptedConnection;
 import 'package:zestssh/utils/number_text.dart';
+import 'package:zestssh/utils/saved_sort.dart';
 
 /// Fixed columns that always frame the table: Host + Status lead; the "Last
 /// 24 checks" bars, Seen and the row's buttons trail. The metric columns
@@ -87,6 +89,11 @@ class _Column {
   const _Column.metric(this.metric) : fixed = null;
 
   double get width => fixed != null ? _fixedColWidth(fixed!) : metric!.width;
+
+  /// [width] where the controls are touch sized or not ([touchSizedAt]): the
+  /// row's two buttons are 44 wide each under a finger, and stood out of a
+  /// column of 72.
+  double widthAt({required bool touch}) => touch && fixed == _FixedCol.actions ? 88 : width;
 
   /// Clickable to re-sort. The bars, Seen and the buttons are not sortable,
   /// nor are the composite Network / Disk I/O columns. (Updates is, to find
@@ -310,8 +317,8 @@ double _tableWidth(Map<String, double> widths) =>
 const double kMonitorBarMax = 120;
 
 /// The columns of [monitorColumnWidths], from the table's.
-List<({String key, double width, bool isMetric, bool isHost})> _widthInputs(List<_Column> cols) => [
-      for (final c in cols) (key: c.key, width: c.width, isMetric: c.metric != null, isHost: c.fixed == _FixedCol.host),
+List<({String key, double width, bool isMetric, bool isHost})> _widthInputs(List<_Column> cols, {required bool touch}) => [
+      for (final c in cols) (key: c.key, width: c.widthAt(touch: touch), isMetric: c.metric != null, isHost: c.fixed == _FixedCol.host),
     ];
 
 /// How wide [text] draws in [style], as it is drawn in [context].
@@ -414,7 +421,9 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
   bool _didInitialRefresh = false;
 
   /// The active sort column's identity - a [_FixedCol] (host / status) or a
-  /// metric [MonitorColumn]. Defaults to Status (problems first).
+  /// metric [MonitorColumn]. As this device last had it, else Status (problems
+  /// first).
+  static const _savedSortKey = 'monitor_table_sort';
   Object _sortKey = _FixedCol.status;
   bool _ascending = true;
 
@@ -438,6 +447,16 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
   void initState() {
     super.initState();
     _statsNotifier = ref.read(serverStatsProvider.notifier);
+    final saved = SavedSort.parse(ref.read(sharedPreferencesProvider).getString(_savedSortKey));
+    for (final c in [
+      for (final f in _FixedCol.values) _Column.fixed(f),
+      for (final m in MonitorColumn.values) _Column.metric(m),
+    ]) {
+      if (c.sortable && c.key == saved?.by) {
+        _sortKey = c.identity;
+        _ascending = !saved!.reversed;
+      }
+    }
   }
 
   /// Refresh a single host, as its person asked: one stats collect, and a
@@ -564,6 +583,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
             col.fixed == _FixedCol.host || col.fixed == _FixedCol.status;
       }
     });
+    unawaited(ref.read(sharedPreferencesProvider).setString(_savedSortKey, SavedSort(col.key, reversed: !_ascending).text));
   }
 
   List<ConnectionWithDetails> _sortAndFilter(
@@ -713,7 +733,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
                   // with them: nothing to sort or fit yet.
                   loading: () {
                     final set = ref.watch(monitorColumnWidthsProvider);
-                    final widths = {for (final c in columns) c.key: set[c.key] ?? c.width};
+                    final widths = {for (final c in columns) c.key: set[c.key] ?? c.widthAt(touch: touchSizedAt(context))};
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       physics: const NeverScrollableScrollPhysics(),
@@ -771,7 +791,7 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
 
                     final rows = _sortAndFilter(sshOnly, viewMap, statsMap);
                     final widths = monitorColumnWidths(
-                      columns: _widthInputs(columns),
+                      columns: _widthInputs(columns, touch: touchSizedAt(context)),
                       set: ref.watch(monitorColumnWidthsProvider),
                       hostContent: _hostContentWidth(context, sshOnly),
                     );
@@ -906,21 +926,21 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     final picked = await showMenu<String>(
       context: context,
       position: position,
-      color: ZestTokens.surfaceRaised,
       items: [
-        PopupMenuItem(value: 'choose', child: _MenuRow(icon: LucideIcons.listChecks, label: l10n.monitorTableChooseHosts)),
-        PopupMenuItem(value: 'source', child: _MenuRow(icon: LucideIcons.server, label: l10n.monitorDataSource)),
-        PopupMenuItem(value: 'guide', child: _MenuRow(icon: LucideIcons.bookOpen, label: l10n.setupGuideTitle)),
-        const PopupMenuDivider(),
+        PopupMenuItem(height: menuRowHeight(context), value: 'choose', child: _MenuRow(icon: LucideIcons.listChecks, label: l10n.monitorTableChooseHosts)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'source', child: _MenuRow(icon: LucideIcons.server, label: l10n.monitorDataSource)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'guide', child: _MenuRow(icon: LucideIcons.bookOpen, label: l10n.setupGuideTitle)),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
           enabled: false,
           height: 28,
           child: Text(l10n.monitorTableAutoRefresh,
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: ZestTokens.textTertiary)),
         ),
-        PopupMenuItem(value: 'auto:0', child: _IntervalRow(label: l10n.monitorAutoRefreshOff, selected: !auto)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'auto:0', child: _IntervalRow(label: l10n.monitorAutoRefreshOff, selected: !auto)),
         for (final secs in [10, 15, 30, 60, 120])
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: 'auto:$secs',
             child: _IntervalRow(
               label: l10n.monitorAutoRefreshEvery(secs),
@@ -955,20 +975,20 @@ class _MonitorTableViewState extends ConsumerState<MonitorTableView> {
     final picked = await showMenu<String>(
       context: context,
       position: position,
-      color: ZestTokens.surfaceRaised,
       items: [
-        PopupMenuItem(value: 'open', child: _MenuRow(icon: LucideIcons.terminal, label: l10n.monitorTableOpenSession)),
-        PopupMenuItem(value: 'check', child: _MenuRow(icon: LucideIcons.refreshCw, label: l10n.monitorTableCheckNow)),
-        PopupMenuItem(value: 'details', child: _MenuRow(icon: LucideIcons.panelRight, label: l10n.monitorTableDetails)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'open', child: _MenuRow(icon: LucideIcons.terminal, label: l10n.monitorTableOpenSession)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'check', child: _MenuRow(icon: LucideIcons.refreshCw, label: l10n.monitorTableCheckNow)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'details', child: _MenuRow(icon: LucideIcons.panelRight, label: l10n.monitorTableDetails)),
         PopupMenuItem(
+            height: menuRowHeight(context),
             value: 'thresholds',
             child: _MenuRow(icon: LucideIcons.slidersHorizontal, label: l10n.monitorTableHostThresholds)),
-        PopupMenuItem(value: 'edit', child: _MenuRow(icon: LucideIcons.pencil, label: l10n.monitorTableEditHost)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'edit', child: _MenuRow(icon: LucideIcons.pencil, label: l10n.monitorTableEditHost)),
         if (conn.protocol == 'ssh') ...[
-          const PopupMenuDivider(),
+          const PopupMenuDivider(height: 9),
           conn.monitored
-              ? PopupMenuItem(value: 'unwatch', child: _MenuRow(icon: LucideIcons.eyeOff, label: l10n.monitorTableStopWatching))
-              : PopupMenuItem(value: 'watch', child: _MenuRow(icon: LucideIcons.eye, label: l10n.monitorTableWatch)),
+              ? PopupMenuItem(height: menuRowHeight(context), value: 'unwatch', child: _MenuRow(icon: LucideIcons.eyeOff, label: l10n.monitorTableStopWatching))
+              : PopupMenuItem(height: menuRowHeight(context), value: 'watch', child: _MenuRow(icon: LucideIcons.eye, label: l10n.monitorTableWatch)),
         ],
       ],
     );
@@ -1289,25 +1309,31 @@ class _MonitorHeader extends StatelessWidget {
           const SizedBox(width: 16),
           // The segments take what they need, up to two thirds of the room
           // between the title and the tools (they scroll past that); the
-          // background line takes the rest.
-          Flexible(
-            flex: 2,
-            child: filters == null
-                ? const SizedBox.shrink()
-                : Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: filters),
-                  ),
-          ),
-          const SizedBox(width: 16),
+          // background line takes all the rest. (A share of 2 to 1 kept the
+          // two thirds from the line where the segments left them empty.)
           Expanded(
-            child: Text(
-              background,
-              key: const ValueKey('monitor-background-line'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary),
+            child: LayoutBuilder(
+              builder: (context, room) => Row(
+                children: [
+                  if (filters != null) ...[
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: math.max(0, (room.maxWidth - 16) * 2 / 3)),
+                      child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: filters),
+                    ),
+                    const SizedBox(width: 16),
+                  ],
+                  Expanded(
+                    child: Text(
+                      background,
+                      key: const ValueKey('monitor-background-line'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 10),
@@ -1335,22 +1361,26 @@ class _MonitorHeader extends StatelessWidget {
               label: Text(l10n.zestMonitorThresholdsButton),
             ),
           const SizedBox(width: 8),
-          // Columns chooser (§2): reorder + toggle the metric columns, persisted.
-          const _ColumnsButton(),
-          const SizedBox(width: 8),
-          _ToolIconButton(
-            key: const ValueKey('monitor-refresh'),
-            tooltip: l10n.monitorRefreshAll,
-            onPressed: refreshing ? null : onRefresh,
-            child: refreshing
-                ? SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: ZestTokens.textSecondary),
-                  )
-                : const Icon(LucideIcons.refreshCw, size: 16),
-          ),
-          const SizedBox(width: 8),
+          // Both are of the table: while the checks are off there is none, and
+          // they did nothing one could see.
+          if (backgroundOn) ...[
+            // Columns chooser (§2): reorder + toggle the metric columns, persisted.
+            const _ColumnsButton(),
+            const SizedBox(width: 8),
+            _ToolIconButton(
+              key: const ValueKey('monitor-refresh'),
+              tooltip: l10n.monitorRefreshAll,
+              onPressed: refreshing ? null : onRefresh,
+              child: refreshing
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: ZestTokens.textSecondary),
+                    )
+                  : const Icon(LucideIcons.refreshCw, size: 16),
+            ),
+            const SizedBox(width: 8),
+          ],
           Builder(
             builder: (buttonContext) => _ToolIconButton(
               key: const ValueKey('monitor-page-menu'),
@@ -1856,10 +1886,16 @@ class _HeaderCell extends StatelessWidget {
       ),
     );
     if (!sortable) return Align(alignment: AlignmentDirectional.centerStart, child: padded);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
-      child: Align(alignment: AlignmentDirectional.centerStart, child: padded),
+    // Which column the hosts are sorted by is said, not only drawn.
+    return Semantics(
+      container: true,
+      button: true,
+      selected: active,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Align(alignment: AlignmentDirectional.centerStart, child: padded),
+      ),
     );
   }
 }
@@ -3371,16 +3407,28 @@ class _ColumnChooserRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          // The name turns it too, not only the switch at the far end.
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: on ? ZestTokens.textSecondary : ZestTokens.textTertiary,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                excludeFromSemantics: true,
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onToggle(!on),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: on ? ZestTokens.textSecondary : ZestTokens.textTertiary,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-          ZestSwitch(value: on, onChanged: onToggle),
+          ZestSwitch(value: on, onChanged: onToggle, semanticLabel: label),
         ],
       ),
     );

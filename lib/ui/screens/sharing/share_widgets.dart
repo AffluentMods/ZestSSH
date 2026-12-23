@@ -58,7 +58,7 @@ class ShareSwitchRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          ZestSwitch(value: value, onChanged: onChanged),
+          ZestSwitch(value: value, onChanged: onChanged, semanticLabel: title),
         ],
       );
 }

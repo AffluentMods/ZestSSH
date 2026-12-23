@@ -56,11 +56,20 @@ void main() {
       expect(closed, 1);
     });
 
-    testWidgets('footer renders footerLeading and Save, and no Cancel (the X closes)', (tester) async {
+    testWidgets('with nothing to close there is no X', (tester) async {
       await tester.pumpWidget(_host(const ZestDetailScaffold(
         title: 'Detail',
         body: SizedBox(height: 40),
-        footerLeading: Text('RUN'),
+      )));
+      expect(find.byType(ZestCloseButton), findsNothing);
+    });
+
+    testWidgets('footer renders footerLeading and Save, and no Cancel (the X closes)', (tester) async {
+      await tester.pumpWidget(_host(ZestDetailScaffold(
+        title: 'Detail',
+        onClose: () {},
+        body: const SizedBox(height: 40),
+        footerLeading: const Text('RUN'),
       )));
       expect(find.text('RUN'), findsOneWidget);
       expect(find.text('Cancel'), findsNothing);

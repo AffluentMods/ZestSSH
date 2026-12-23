@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/terminal/terminal_screen.dart';
 import 'package:zestssh/utils/host_address.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Minimum shortest-side (dp) that qualifies a device as a tablet.
 const _kTabletShortestSide = 600.0;
@@ -139,8 +141,10 @@ class _MobileSplitLayout extends ConsumerStatefulWidget {
 
 class _MobileSplitLayoutState extends ConsumerState<_MobileSplitLayout> {
   /// Split ratio: 0.0 = all primary, 1.0 = all secondary.
-  /// Default 0.5 = 50/50 split.
-  double _splitRatio = 0.5;
+  /// Default 0.5 = 50/50 split; kept on this device once dragged.
+  late double _splitRatio =
+      (ref.read(sharedPreferencesProvider).getDouble(_ratioKey) ?? 0.5).clamp(_minRatio, _maxRatio);
+  static const _ratioKey = 'mobile_split_ratio';
 
   /// Clamp split ratio so neither pane gets too small.
   static const _minRatio = 0.2;
@@ -250,9 +254,11 @@ class _MobileSplitLayoutState extends ConsumerState<_MobileSplitLayout> {
                 _splitRatio = (_splitRatio + change).clamp(_minRatio, _maxRatio);
               });
             },
+            onDragEnd: () => ref.read(sharedPreferencesProvider).setDouble(_ratioKey, _splitRatio),
             onDoubleTap: () {
               // Reset to 50/50 on double-tap.
               setState(() => _splitRatio = 0.5);
+              ref.read(sharedPreferencesProvider).remove(_ratioKey);
             },
           ),
 
@@ -299,11 +305,13 @@ class _MobileSplitLayoutState extends ConsumerState<_MobileSplitLayout> {
 class _SplitDivider extends StatelessWidget {
   final bool isHorizontal;
   final ValueChanged<Offset> onDrag;
+  final VoidCallback onDragEnd;
   final VoidCallback onDoubleTap;
 
   const _SplitDivider({
     required this.isHorizontal,
     required this.onDrag,
+    required this.onDragEnd,
     required this.onDoubleTap,
   });
 
@@ -311,6 +319,7 @@ class _SplitDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onPanUpdate: (details) => onDrag(details.delta),
+      onPanEnd: (_) => onDragEnd(),
       onDoubleTap: onDoubleTap,
       child: MouseRegion(
         cursor: isHorizontal
@@ -379,6 +388,7 @@ class _PaneControls extends StatelessWidget {
             itemBuilder: (context) => [
               for (final entry in others)
                 PopupMenuItem<String>(
+                  height: menuRowHeight(context),
                   value: entry.key,
                   child: Text(
                     _paneSessionLabel(entry.value, entry.key),
@@ -519,6 +529,7 @@ class _SessionPickerBar extends StatelessWidget {
                 itemBuilder: (context) => availableSessions.map((entry) {
                   final label = _sessionLabel(entry.value, entry.key);
                   return PopupMenuItem<String>(
+                    height: menuRowHeight(context),
                     value: entry.key,
                     child: Text(
                       label,

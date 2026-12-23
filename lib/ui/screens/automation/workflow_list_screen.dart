@@ -1,3 +1,4 @@
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:flutter/material.dart';
@@ -297,7 +298,7 @@ class _WorkflowCard extends ConsumerWidget {
                   ),
                   SizedBox(
                     height: 32,
-                    child: ZestSwitch(value: workflow.enabled, onChanged: (_) {
+                    child: ZestSwitch(value: workflow.enabled, semanticLabel: workflow.name, onChanged: (_) {
                         ref
                             .read(workflowsProvider.notifier)
                             .toggleEnabled(workflow.id);
@@ -325,7 +326,7 @@ class _WorkflowCard extends ConsumerWidget {
               const SizedBox(height: 10),
 
               // ── Badges row ──
-              Row(
+              WordsRow(
                 children: [
                   // Step count badge
                   _Badge(

@@ -355,6 +355,14 @@ sleep 0.3
     // Plain text, a quote and a semicolon, UTF-8, a backspace (0x7f) taking
     // back a typo, Ctrl+C dropping a half-typed line, then Enter.
     pane.terminal.onOutput!('half typed\x03');
+    // (The new prompt first: bash drops a key that comes while it handles Ctrl+C, typed through tmux
+    // alone too, without the app.)
+    await _until(() {
+      final lines = _text(pane.terminal).split('\n').map((l) => l.trimRight()).toList();
+      // (The half-typed words before it are drawn or not, by how fast the shell was.)
+      final dropped = lines.indexWhere((l) => l.endsWith('^C'));
+      return dropped >= 0 && lines.skip(dropped + 1).any((l) => l == r'$');
+    }, 'the prompt after Ctrl+C');
     pane.terminal.onOutput!("printf '%s\\n' \"K1-héllo-✓;'q'\"X\x7f\r");
     // (Read back through wsl.exe in the system's code page: the ASCII ends
     // of the line there, the whole of it in the pane as the app has it.)

@@ -57,6 +57,7 @@ import 'package:zestssh/ui/screens/purchase/pricing_modal.dart';
 import 'package:zestssh/ui/widgets/haptics.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
@@ -144,7 +145,9 @@ const _ungrouped = '__ungrouped__';
 
 class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
   String _filter = _all;
-  final _folded = <String>{};
+  /// The groups folded, kept on this device.
+  late final _folded = {...?ref.read(sharedPreferencesProvider).getStringList(_foldedKey)};
+  static const _foldedKey = 'phone_hosts_folded';
 
   @override
   void initState() {
@@ -242,8 +245,7 @@ class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
     shown.insert(newIndex, shown.removeAt(oldIndex));
     haptic(ref, Haptic.selection);
     setState(() => _arranged[s.id] = shown);
-    ref.read(hostSortModeProvider.notifier).state = HostSortMode.manual;
-    ref.read(hostSortReversedProvider.notifier).state = false;
+    chooseHostSort(ref, HostSortMode.manual);
 
     final groupId = s.group?.id;
     final every = ref.read(connectionsWithDetailsProvider).valueOrNull ?? widget.hosts;
@@ -274,8 +276,7 @@ class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
     // The hosts are arranged in their own order, which the Manual sort
     // shows (as a computer's Arrange picks it).
     if (on) {
-      ref.read(hostSortModeProvider.notifier).state = HostSortMode.manual;
-      ref.read(hostSortReversedProvider.notifier).state = false;
+      chooseHostSort(ref, HostSortMode.manual);
     }
     setState(() {
       _arranging = on;
@@ -316,7 +317,7 @@ class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
                         inMutuallyExclusiveGroup: true,
                         child: _SheetRow(
                           key: ValueKey('phone-sort-${m.name}'),
-                          icon: m == mode ? LucideIcons.check : LucideIcons.arrowDownUp,
+                          icon: m == mode ? LucideIcons.check : null,
                           iconColor: m == mode ? ZestTokens.brandInk : null,
                           label: m.nameIn(l10n),
                           onTap: () => Navigator.of(sheet).pop('sort:${m.name}'),
@@ -352,8 +353,7 @@ class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
       _setArranging(true);
     } else if (picked.startsWith('sort:')) {
       final name = picked.substring(5);
-      ref.read(hostSortModeProvider.notifier).state = HostSortMode.values.firstWhere((m) => m.name == name);
-      ref.read(hostSortReversedProvider.notifier).state = false;
+      chooseHostSort(ref, HostSortMode.values.firstWhere((m) => m.name == name));
     }
   }
 
@@ -579,9 +579,12 @@ class _PhoneHostsListState extends ConsumerState<PhoneHostsList> {
               key: ValueKey('phone-section-${s.id}'),
               section: s,
               folded: _folded.contains(s.id),
-              onToggle: () => setState(() {
-                if (!_folded.remove(s.id)) _folded.add(s.id);
-              }),
+              onToggle: () {
+                setState(() {
+                  if (!_folded.remove(s.id)) _folded.add(s.id);
+                });
+                unawaited(ref.read(sharedPreferencesProvider).setStringList(_foldedKey, [..._folded]));
+              },
               onLongPress: s.group != null && canEditGroups && !_arranging ? () => _groupActions(s.group!) : null,
               // The list's sort, on the first head (4.0).
               //
@@ -1156,7 +1159,7 @@ class PhoneHostRow extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ExcludeSemantics(child: Row(
+                        ExcludeSemantics(child: WordsRow(
                           children: [
                             Flexible(
                               child: RedactedText(
@@ -1961,7 +1964,7 @@ class _SheetSection extends StatelessWidget {
 class _SheetRow extends StatelessWidget {
   const _SheetRow({
     super.key,
-    required this.icon,
+    this.icon,
     required this.label,
     required this.onTap,
     this.value,
@@ -1972,7 +1975,8 @@ class _SheetRow extends StatelessWidget {
     this.monoValue = false,
   });
 
-  final IconData icon;
+  /// Null leaves its place empty (a choice that is not the one in use).
+  final IconData? icon;
   final String label;
   final VoidCallback onTap;
   final String? value;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,29 +113,48 @@ class HubBarHeader extends StatelessWidget {
         children: [
           Container(width: 2, height: 12, color: ZestTokens.brand),
           const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              label.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'JetBrainsMono',
-                fontSize: 10.5,
-                letterSpacing: 1.4,
-                color: ZestTokens.textMuted,
+          // The label has the room it needs and the line what is left: in
+          // equal shares, a long one was cut beside half a row of line.
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, room) => Row(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: math.max(0, room.maxWidth - 8)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            label.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: 10.5,
+                              letterSpacing: 1.4,
+                              color: ZestTokens.textMuted,
+                            ),
+                          ),
+                        ),
+                        if (count != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration:
+                                BoxDecoration(color: ZestTokens.surfaceChip, borderRadius: BorderRadius.circular(5)),
+                            child: Text('$count', style: TextStyle(fontSize: 10.5, color: ZestTokens.textSecondary)),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Container(height: 1, color: AppColors.v3BorderSubtle)),
+                ],
               ),
             ),
           ),
-          if (count != null) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: BoxDecoration(color: ZestTokens.surfaceChip, borderRadius: BorderRadius.circular(5)),
-              child: Text('$count', style: TextStyle(fontSize: 10.5, color: ZestTokens.textSecondary)),
-            ),
-          ],
-          const SizedBox(width: 8),
-          Expanded(child: Container(height: 1, color: AppColors.v3BorderSubtle)),
           if (action != null) ...[
             const SizedBox(width: 8),
             MouseRegion(
@@ -502,7 +522,7 @@ class _ShippedRow extends StatelessWidget {
           Expanded(
             child: Text(
               report.title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.v3TextPrimary),
             ),

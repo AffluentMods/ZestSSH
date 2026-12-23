@@ -134,6 +134,7 @@ class MoreTab extends ConsumerWidget {
             icon: LucideIcons.fileCode,
             title: Text(l10n.scriptsTitle, style: PhoneListRow.titleStyle),
             subtitle: l10n.scriptsMoreDesc,
+            subtitleMaxLines: 3,
             onTap: () => context.push(Routes.scripts),
           ),
           PhoneListRow(

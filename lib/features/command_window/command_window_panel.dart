@@ -19,10 +19,12 @@ import 'package:zestssh/providers/work_tabs_provider.dart';
 import 'package:zestssh/services/dangerous_command_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Opens the command window on a phone: a sheet over the row of keys, for the
 /// session [sessionId] (the one on the screen). Its target is remembered for
@@ -92,6 +94,10 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
   int? _historyAt;
   String _draft = '';
 
+  /// What was written and not sent, kept as the window closes.
+  late final CommandWindowDrafts _drafts;
+  String get _window => widget.sheet ? widget.scopeId : '';
+
   bool _sending = false;
 
   /// "Send each key at once": what is in the box has gone to the targets
@@ -106,6 +112,12 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
   @override
   void initState() {
     super.initState();
+    _drafts = ref.read(commandWindowDraftsProvider);
+    // (Recording mode shows nothing kept.)
+    if (!ref.read(recordingModeProvider)) {
+      final kept = _drafts.of(_window);
+      _text.value = TextEditingValue(text: kept, selection: TextSelection.collapsed(offset: kept.length));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -113,6 +125,8 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
 
   @override
   void dispose() {
+    // (Typed live, it has gone to the targets already.)
+    _drafts.keep(_window, _live ? '' : _text.text);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -225,6 +239,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
       return;
     }
     setState(() => _sending = true);
+    final window = _window;
     final names = _namesOf(container.read(activeSessionsProvider));
     CommandWindowSendResult result;
     try {
@@ -240,6 +255,8 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
     final stopped = result.stoppedLockedAfter;
     if (result.anySent) {
       container.read(commandWindowHistoryProvider.notifier).add(text, shown: result.shown);
+      // Closed while it was sending: sent, so no draft.
+      if (!mounted && stopped == null && _drafts.of(window) == text) _drafts.keep(window, '');
       // (Stopped by the lock: the text stays, for what was not sent.)
       if (mounted && _text.text == text && stopped == null) {
         _text.clear();
@@ -491,11 +508,6 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
     final targetButton = PopupMenuButton<String>(
       key: const ValueKey('command-window-target'),
       tooltip: l10n.commandWindowSendTo,
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: AppColors.v3BorderSubtle),
-      ),
       onSelected: (v) {
         switch (v) {
           case 'session':
@@ -563,11 +575,6 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
       key: const ValueKey('command-window-menu'),
       tooltip: l10n.commandWindowMenu,
       icon: Icon(LucideIcons.moreHorizontal, size: 16, color: AppColors.v3TextSecondary),
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: AppColors.v3BorderSubtle),
-      ),
       onSelected: (v) {
         switch (v) {
           case 'live':
@@ -584,7 +591,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
       },
       itemBuilder: (_) => [
         _checkItem('live', l10n.commandWindowLive, _live),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem<String>(
           enabled: false,
           height: 28,
@@ -595,7 +602,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
         ),
         for (final ms in kCommandWindowDelays)
           _checkItem('delay-$ms', _delayLabel(l10n, ms), delay == ms),
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
         _item('history', LucideIcons.history, l10n.commandWindowHistory),
         _item('clear', LucideIcons.eraser, l10n.commandWindowClearHistory, color: AppColors.v3Error),
       ],
@@ -608,7 +615,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
         color: widget.sheet ? null : AppColors.v3Surface,
         border: widget.sheet ? null : Border(bottom: BorderSide(color: AppColors.v3BorderSubtle)),
       ),
-      child: Row(
+      child: WordsRow(
         children: [
           Icon(LucideIcons.textCursorInput, size: 14, color: AppColors.v3TextSecondary),
           const SizedBox(width: 8),
@@ -750,7 +757,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
   PopupMenuItem<String> _checkItem(String value, String label, bool on) => PopupMenuItem<String>(
         key: ValueKey('command-window-item-$value'),
         value: value,
-        height: 36,
+        height: menuRowHeight(context),
         child: Row(
           children: [
             SizedBox(
@@ -773,7 +780,7 @@ class _CommandWindowPanelState extends ConsumerState<CommandWindowPanel> {
   PopupMenuItem<String> _item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem<String>(
         key: ValueKey('command-window-item-$value'),
         value: value,
-        height: 36,
+        height: menuRowHeight(context),
         child: Row(
           children: [
             Icon(icon, size: 14, color: color ?? AppColors.v3TextSecondary),

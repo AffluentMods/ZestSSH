@@ -34,6 +34,7 @@ import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/utils/line_breaks.dart';
 import 'package:zestssh/utils/redactor.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// A selected key's details beside the Keys list:
 /// only what is public about it, its private details behind
@@ -260,7 +261,7 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
       if (widget.onCopyTo != null) _menuItem('copy_to', LucideIcons.copyPlus, l10n.transferCopyTo),
       if (widget.onDelete != null) ...[
         if (widget.onReplaceKey != null || widget.onDuplicate != null || widget.onMoveTo != null || widget.onCopyTo != null)
-          const PopupMenuDivider(),
+          const PopupMenuDivider(height: 9),
         _menuItem('delete', LucideIcons.trash2, MaterialLocalizations.of(context).deleteButtonTooltip, danger: true),
       ],
     ];
@@ -331,11 +332,6 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
                     tooltip: l10n.zestCommonMoreActions,
                     icon: Icon(LucideIcons.moreHorizontal, size: 18, color: ZestTokens.textSecondary),
                     position: PopupMenuPosition.under,
-                    color: ZestTokens.surfaceRaised,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: BorderSide(color: ZestTokens.border),
-                    ),
                     onSelected: (v) => switch (v) {
                       'replace' => widget.onReplaceKey?.call(),
                       'duplicate' => widget.onDuplicate?.call(),
@@ -571,7 +567,7 @@ class _KeysInspectorPaneState extends ConsumerState<KeysInspectorPane> {
     return PopupMenuItem<String>(
       key: ValueKey('keys-inspector-$value'),
       value: value,
-      height: 36,
+      height: menuRowHeight(context),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

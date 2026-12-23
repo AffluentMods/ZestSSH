@@ -53,7 +53,7 @@ const kMcpProofLabel = 'zestssh-mcp-proof-1';
 const kMcpNeedsSqueezedMessage =
     'Forbidden: the free ZestSSH plan has one AI app, and this is another one. The token of this app is right: it '
     'works again with ZestSSH Squeezed (in ZestSSH, Settings > Plan), or once the other AI app is removed in '
-    'Settings > AI > AI apps. Nothing was done.';
+    'Settings > AI > MCP server. Nothing was done.';
 
 /// The largest request body read.
 const kMcpMaxBody = 1024 * 1024;
@@ -303,7 +303,7 @@ class McpServer {
 
   static const _refusalMessages = {
     HttpStatus.unauthorized: 'Unauthorized: this app\'s ZestSSH token is missing or wrong, or the app was removed in '
-        'ZestSSH. In ZestSSH, Settings > AI > AI apps, add this AI app and give it the token shown there.',
+        'ZestSSH. In ZestSSH, Settings > AI > MCP server, add this AI app and give it the token shown there.',
     HttpStatus.forbidden: 'Forbidden: ZestSSH answers only apps on this computer that call 127.0.0.1 or localhost, '
         'never a web page.',
     HttpStatus.notFound: 'Not found: the endpoint is $kMcpPath.',

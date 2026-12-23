@@ -141,12 +141,18 @@ void main() {
     return (container, context);
   }
 
+  /// The menu of the first app's card (Change icon, Remove), open.
+  Future<void> openMenu(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('mcp-app-menu-$kTokenA')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
   Future<void> takeDown(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 10));
   }
 
-  Finder inCard(String id, Finder f) => find.descendant(of: find.byKey(ValueKey('mcp-app-card-$id')), matching: f);
   Finder markOf(String id) => find.byKey(ValueKey('mcp-app-mark-$id'));
   Finder inMark(String id, Finder f) => find.descendant(of: markOf(id), matching: f);
 
@@ -209,8 +215,8 @@ void main() {
     var (container, context) = await pump(tester, apps: [appToken(kTokenA, 'zmcp_one', label: 'Deploy helper')]);
     // Before: the initials of its name.
     expect(inMark(kTokenA, find.text('De')), findsOneWidget);
-    expect(inCard(kTokenA, find.text(en.phoneUiFormIconAuto)), findsOneWidget);
 
+    await openMenu(tester);
     await tester.tap(find.byKey(const ValueKey('mcp-app-icon-change-$kTokenA')));
     await settle(tester);
     // Its marks first, the host icons after.
@@ -226,7 +232,6 @@ void main() {
 
     expect((await kept(tester)).single.iconId, 'ai_cursor');
     expect(inMark(kTokenA, find.byKey(const ValueKey('ai-mark-cursor'))), findsOneWidget);
-    expect(inCard(kTokenA, find.text('Cursor')), findsOneWidget);
 
     // A new start of the app, on what the keychain holds.
     final raw = await tester.runAsync(() => keychain.read(key: kMcpTokensKey));
@@ -250,6 +255,7 @@ void main() {
     FilePicker.platform = _Picked(picture);
     var (container, context) = await pump(tester, apps: [appToken(kTokenA, 'zmcp_one', label: 'Home lab helper')]);
 
+    await openMenu(tester);
     await tester.tap(find.byKey(const ValueKey('mcp-app-icon-change-$kTokenA')));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('host-icon-upload')));
@@ -263,7 +269,6 @@ void main() {
     expect(app.customIcon, isNotNull);
     expect(hostIconBytes(app.customIcon), isNotNull, reason: 'a PNG a host could have');
     expect(inMark(kTokenA, find.byKey(const ValueKey('ai-mark-picture'))), findsOneWidget);
-    expect(inCard(kTokenA, find.text(en.hostIconCustomSubtitle)), findsOneWidget);
     // Drawn as it is: no colour put over it.
     final image = tester.widget<Image>(inMark(kTokenA, find.byKey(const ValueKey('ai-mark-picture'))));
     expect((image.color, image.colorBlendMode, image.fit), (null, null, BoxFit.cover));
@@ -285,6 +290,7 @@ void main() {
     debugTopSnackBarOnPhone = true;
     addTearDown(() => debugTopSnackBarOnPhone = null);
     await pump(tester, apps: [appToken(kTokenA, 'zmcp_one', label: 'Claude Code')]);
+    await openMenu(tester);
     await tester.tap(find.byKey(const ValueKey('mcp-app-icon-change-$kTokenA')));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('host-icon-upload')));
@@ -304,6 +310,7 @@ void main() {
     await pump(tester, apps: [appToken(kTokenA, 'zmcp_one', label: 'Claude Code').withIcon(iconId: 'server')]);
     expect(inMark(kTokenA, find.byKey(const ValueKey('ai-mark-icon-server'))), findsOneWidget);
     expect(inMark(kTokenA, find.byKey(const ValueKey('ai-mark-claude'))), findsNothing);
+    await openMenu(tester);
     await tester.tap(find.byKey(const ValueKey('mcp-app-icon-change-$kTokenA')));
     await settle(tester);
     await tester.tap(find.text(en.hostIconResetAuto));

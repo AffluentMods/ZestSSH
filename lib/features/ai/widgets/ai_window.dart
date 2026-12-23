@@ -130,6 +130,9 @@ class AiWindowController extends Notifier<bool> {
   /// Pop out or Dock it back under way: a second press waits for nothing and does nothing.
   bool _busy = false;
 
+  /// Why the last [popOut] opened no window; null where it did, or was one press too many.
+  Object? popOutError;
+
   @override
   bool build() {
     ref.onDispose(() {
@@ -185,6 +188,7 @@ class AiWindowController extends Notifier<bool> {
       return true;
     }
     _busy = true;
+    popOutError = null;
     int? made;
     try {
       final frame = aiWindowFrameOnScreen(_kept(), await w.monitors());
@@ -208,6 +212,7 @@ class AiWindowController extends Notifier<bool> {
       return true;
     } catch (e, stack) {
       AppLogger.error('The AI panel\'s window could not be opened', e, stack);
+      popOutError = e;
       _gone();
       if (made != null) {
         try {

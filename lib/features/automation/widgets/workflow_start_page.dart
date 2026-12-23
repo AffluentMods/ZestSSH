@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
@@ -6,9 +7,9 @@ import '../../../theme/zest_tokens.dart';
 import '../../../ui/widgets/zest_button.dart';
 import '../workflow_templates.dart';
 
-/// The Automation page while there is no workflow yet: what a workflow is,
-/// the templates with the steps each holds and Use this, then New workflow
-/// and Make one from your history. Nothing is open beside it until the person
+/// The Automation page while there is no workflow yet: what a workflow is, New
+/// workflow and Make one from your history, then the templates with the steps
+/// each holds and Use this. Nothing is open beside it until the person
 /// chooses one of those; once they have, it stays as the list beside the
 /// editor, the template open there outlined.
 class WorkflowStartPage extends StatelessWidget {
@@ -35,10 +36,7 @@ class WorkflowStartPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    // Every card keeps room for the most steps any template has, so the cards
-    // beside one another keep one height.
     final lines = {for (final t in WorkflowTemplate.values) t: templateStepLines(t, l10n)};
-    final mostSteps = lines.values.fold<int>(1, (m, l) => l.length > m ? l.length : m);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(40, 28, 40, 28),
       child: Column(
@@ -57,32 +55,8 @@ class WorkflowStartPage extends StatelessWidget {
               style: TextStyle(fontSize: 14, height: 1.5, color: ZestTokens.textTertiary),
             ),
           ),
-          const SizedBox(height: 20),
-          LayoutBuilder(builder: (context, c) {
-            final columns = c.maxWidth >= 1000
-                ? 4
-                : c.maxWidth >= 560
-                    ? 2
-                    : 1;
-            final width = (c.maxWidth - (columns - 1) * 14) / columns;
-            return Wrap(
-              spacing: 14,
-              runSpacing: 14,
-              children: [
-                for (final t in WorkflowTemplate.values)
-                  SizedBox(
-                    width: width,
-                    child: _TemplateCard(
-                      template: t,
-                      steps: lines[t]!,
-                      stepRows: mostSteps,
-                      inUse: templateInUse == t,
-                      onUse: () => onTemplate(t),
-                    ),
-                  ),
-              ],
-            );
-          }),
+          // The page's own action before the templates: under them it was out of
+          // sight in a low window.
           const SizedBox(height: 20),
           Wrap(
             spacing: 12,
@@ -106,6 +80,43 @@ class WorkflowStartPage extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 20),
+          LayoutBuilder(builder: (context, c) {
+            // Four beside one another where a card holds its title and most of
+            // a command; at 1000 each was cut after three words.
+            final columns = c.maxWidth >= 1240
+                ? 4
+                : c.maxWidth >= 560
+                    ? 2
+                    : 1;
+            // The cards beside one another have one height: the tallest's.
+            return Column(
+              children: [
+                for (final (i, row) in WorkflowTemplate.values.slices(columns).indexed)
+                  Padding(
+                    padding: EdgeInsets.only(top: i == 0 ? 0 : 14),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (j, t) in row.indexed) ...[
+                            if (j > 0) const SizedBox(width: 14),
+                            Expanded(
+                              child: _TemplateCard(
+                                template: t,
+                                steps: lines[t]!,
+                                inUse: templateInUse == t,
+                                onUse: () => onTemplate(t),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          }),
         ],
       ),
     );
@@ -118,7 +129,6 @@ class _TemplateCard extends StatelessWidget {
   const _TemplateCard({
     required this.template,
     required this.steps,
-    required this.stepRows,
     required this.inUse,
     required this.onUse,
   });
@@ -126,8 +136,6 @@ class _TemplateCard extends StatelessWidget {
   final WorkflowTemplate template;
   final List<String> steps;
 
-  /// The step lines every card keeps room for.
-  final int stepRows;
   final bool inUse;
   final VoidCallback onUse;
 
@@ -141,7 +149,6 @@ class _TemplateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final scale = MediaQuery.textScalerOf(context);
     final mono = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, height: 1.5, color: ZestTokens.textSecondary);
     return Container(
       key: ValueKey('automation-template-${template.name}'),
@@ -161,7 +168,7 @@ class _TemplateCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   template.title(l10n),
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
                 ),
@@ -171,38 +178,28 @@ class _TemplateCard extends StatelessWidget {
           const SizedBox(height: 12),
           // Its steps, numbered, a line each: what it will run, before it is
           // chosen.
-          // A pixel more than a line's 18 each: at 1.25 times the text size a
-          // line came to a pixel more than the box when the box was its exact
-          // height.
-          SizedBox(
-            height: scale.scale(19) * stepRows,
-            child: Column(
-              key: ValueKey('automation-template-steps-${template.name}'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (i, line) in steps.indexed)
-                  Row(
-                    children: [
-                      SizedBox(width: 18, child: Text('${i + 1}', style: mono.copyWith(color: ZestTokens.textTertiary))),
-                      Expanded(child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono)),
-                    ],
-                  ),
-              ],
-            ),
+          Column(
+            key: ValueKey('automation-template-steps-${template.name}'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, line) in steps.indexed)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 18, child: Text('${i + 1}', style: mono.copyWith(color: ZestTokens.textTertiary))),
+                    Expanded(child: Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: mono)),
+                  ],
+                ),
+            ],
           ),
           const SizedBox(height: 10),
-          // Two lines tall whatever the system's text size, so the cards
-          // beside one another keep one height.
-          SizedBox(
-            height: scale.scale(36),
-            child: Text(
-              template.body(l10n),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textTertiary),
-            ),
+          Text(
+            template.body(l10n),
+            style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textTertiary),
           ),
           const SizedBox(height: 12),
+          // At the foot of the card, level with the ones beside it.
+          const Spacer(),
           if (inUse)
             SizedBox(
               height: 32,

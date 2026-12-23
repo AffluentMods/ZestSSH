@@ -70,7 +70,7 @@ class _ApiKeyOnceDialogState extends State<ApiKeyOnceDialog> {
       title: l10n.triggersViewSaveKeyTitle,
       maxWidth: 520,
       // Closed by Done only.
-      onClose: _confirmedSaved ? () => Navigator.of(context).pop() : () {},
+      canClose: _confirmedSaved,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

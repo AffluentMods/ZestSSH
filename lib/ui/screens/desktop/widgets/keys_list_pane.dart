@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
@@ -27,6 +27,7 @@ import 'package:zestssh/ui/screens/desktop/widgets/cert_import_dialog.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/hardware_token_dialog.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_controller.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/keys_first_steps.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isTouchLayout;
 import 'package:zestssh/ui/screens/identity/device_key_screen.dart';
 import 'package:zestssh/ui/screens/identity/key_generation_screen.dart';
@@ -562,24 +563,19 @@ class _NewIdentityMenu extends ConsumerWidget {
     final onDevice = ref.watch(deviceKeyHardwareProvider).valueOrNull != null &&
         ref.watch(activeSpaceProvider) is! OrchardSpace;
     PopupMenuItem<String> item(String value, IconData icon, String label) =>
-        PopupMenuItem(value: value, height: 36, child: _MenuRow(icon: icon, label: label));
+        PopupMenuItem(value: value, height: menuRowHeight(context), child: _MenuRow(icon: icon, label: label));
     return PopupMenuButton<String>(
       key: const ValueKey('keys-new-identity'),
       tooltip: l10n.keysUiNewIdentity,
       position: PopupMenuPosition.under,
       offset: const Offset(0, 6),
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 300),
-      color: ZestTokens.surfaceRaised,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: ZestTokens.border),
-      ),
       onSelected: (value) => _handle(context, ref, value),
       itemBuilder: (_) => [
         // In-pane forms.
         item('new_password', LucideIcons.lock, l10n.zestKeysNewPassword),
         item('new_key', LucideIcons.keyRound, l10n.zestKeysImportPasteKey),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         // The key generator (its own wizard).
         item('ed25519', LucideIcons.sparkles, l10n.keysListGenerateSshKeyEd25519),
         item('ecdsa', LucideIcons.sparkles, l10n.keysListGenerateSshKeyEcdsa),
@@ -589,7 +585,7 @@ class _NewIdentityMenu extends ConsumerWidget {
         // November 2026); where there is a way to reach one.
         if (onSecurityKey) item('security_key', LucideIcons.nfc, l10n.fidoMakeOption),
         if (onDevice) item('device_key', LucideIcons.fingerprint, l10n.deviceKeyOption),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         if (PasswordManagers.supported) item('pm', LucideIcons.listChecks, l10n.pmAddFrom),
         // A computer's SSH agent: none on a phone or a tablet.
         if (offersSystemAgent) item('agent', LucideIcons.usb, l10n.zestKeysConnectAgent),
@@ -1135,7 +1131,7 @@ class _KeyRowState extends ConsumerState<_KeyRow> {
     // Its name, and its tag (or user), marks after it; the tag at most half
     // the room, cut where the row has no room for it whole (a narrow window
     // in German at 1.3 times the text ran it over).
-    Widget title() => LayoutBuilder(builder: (context, box) => Row(children: [
+    Widget title() => LayoutBuilder(builder: (context, box) => WordsRow(children: [
         Flexible(
           child: RedactedText(
             Redactable.keyName(id.label),
@@ -1412,7 +1408,7 @@ class _CertificateActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return Row(
+    return WordsRow(
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(

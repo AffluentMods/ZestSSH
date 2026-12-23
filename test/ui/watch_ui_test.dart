@@ -39,6 +39,7 @@ import 'package:zestssh/ui/screens/sharing/watch_ui.dart';
 import 'package:zestssh/ui/screens/tmux/tmux_session_view.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/utils/redactor.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 import '../visual/shots_util.dart';
 import 'sharing_ui_fakes.dart';
@@ -195,8 +196,8 @@ void main() {
   }
 
   bool picked(WidgetTester tester, String uid) => tester
-      .widgetList<Icon>(find.descendant(of: find.byKey(ValueKey('watch-person-$uid')), matching: find.byType(Icon)))
-      .any((i) => i.icon == LucideIcons.checkSquare);
+      .widgetList<ZestTick>(find.descendant(of: find.byKey(ValueKey('watch-person-$uid')), matching: find.byType(ZestTick)))
+      .any((t) => t.on);
 
   List<String> rendered(WidgetTester tester) => [
         for (final t in tester.widgetList<Text>(find.byType(Text))) t.data ?? t.textSpan?.toPlainText() ?? '',

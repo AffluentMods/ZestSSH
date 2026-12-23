@@ -293,9 +293,14 @@ void main() {
       for (final k in ['hosts-new-serial', 'hosts-new-import', 'hosts-new-share-link']) {
         expect(key(k), findsOneWidget, reason: k);
       }
-      expect(find.text(l10n.hostsToolbarSerial), findsOneWidget);
+      expect(find.text(l10n.protocolNameSerial), findsOneWidget);
       expect(find.text(l10n.hostsNewMenuImport), findsOneWidget);
       expect(find.text(l10n.shareLinkPasteTitle), findsOneWidget);
+      // A row whose second line wraps keeps room over and under its words
+      // (they touched the rows beside it).
+      final row = tester.getRect(key('hosts-new-serial'));
+      expect(tester.getRect(find.text(l10n.protocolNameSerial)).top - row.top, greaterThanOrEqualTo(6));
+      expect(row.bottom - tester.getRect(find.text(l10n.hostsToolbarSerialTip)).bottom, greaterThanOrEqualTo(6));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(tester);
       await finish(tester);

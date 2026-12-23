@@ -8,7 +8,9 @@ import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/features/screens/view/screen_touch.dart' show ScreenTouchMode;
 import 'package:zestssh/services/mosh/builtin_mosh_service.dart' show moshSystemClientOffered;
 import 'package:zestssh/services/windows_graphics.dart' show SoftwareGraphicsSwitch;
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/crash_reports_view.dart' show KeepDumpsSwitch, openCrashReports;
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_close_button.dart';
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -94,7 +96,7 @@ import 'package:zestssh/ui/widgets/setting_help.dart' show SettingMoreButton;
 import 'package:zestssh/utils/redactor.dart' show RedactLevel;
 import 'package:zestssh/ui/widgets/ink_layer.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
-import 'package:zestssh/features/ai/ai_settings.dart' show aiSettingsProvider;
+import 'package:zestssh/features/ai/ai_settings.dart' show aiKeyHintsProvider, aiProfilesProvider, aiSettingsProvider;
 import 'package:zestssh/features/ai/widgets/ai_settings_parts.dart';
 
 /// Bumped to force the Terminal settings section to rebuild after a custom
@@ -184,7 +186,7 @@ List<({String label, String about})> settingsCatalogueRows() {
 }
 
 String _catalogueLabel(_SettingSearchSpec spec, AppLocalizations en) => spec.section == _SettingsSection.ai
-    // AI apps is the AI page's second tab (5.2).
+    // The MCP server is the AI page's second tab.
     ? '${en.settingsPageAi} > ${en.settingsPageMcp} > ${spec.title(en)}'
     : '${_sectionLabel(en, spec.section)} > ${spec.title(en)}';
 
@@ -192,7 +194,12 @@ String _catalogueLabel(_SettingSearchSpec spec, AppLocalizations en) => spec.sec
 /// any space around the ">"), or null where Settings has none.
 _SettingSearchSpec? _specForLabel(String label) {
   final en = lookupAppLocalizations(const Locale('en'));
-  final want = label.replaceAll(RegExp(r'\s*>\s*'), ' > ').trim().toLowerCase();
+  final want = label
+      .replaceAll(RegExp(r'\s*>\s*'), ' > ')
+      .trim()
+      .toLowerCase()
+      // (The MCP server's page by its name before 6.1.1, as a help answer written for it says it.)
+      .replaceFirst(RegExp(r'^ai > ai apps > '), 'ai > ${en.settingsPageMcp.toLowerCase()} > ');
   for (final spec in _kSettingsSearchIndex) {
     if (_catalogueLabel(spec, en).toLowerCase() == want) return spec;
   }
@@ -968,7 +975,7 @@ class _SettingsNav extends ConsumerWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-            child: _searchField(l10n),
+            child: _searchField(context, l10n),
           ),
           // Every page built, also where the window is low and the list
           // scrolls (a short list: no need to build it lazily).
@@ -983,7 +990,7 @@ class _SettingsNav extends ConsumerWidget {
     );
   }
 
-  Widget _searchField(AppLocalizations l10n) {
+  Widget _searchField(BuildContext context, AppLocalizations l10n) {
     return SizedBox(
       height: 34,
       child: Semantics(label: l10n.settingsSearchLabel, child: TextField(
@@ -994,7 +1001,9 @@ class _SettingsNav extends ConsumerWidget {
         style: TextStyle(color: AppColors.v3TextPrimary, fontSize: 13),
         decoration: InputDecoration(
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          // As tall as its 34: a computer's compact density drew it 28.
+          visualDensity: VisualDensity.standard,
+          contentPadding: centredLinePadding(context, height: 34, fontSize: 13, horizontal: 8),
           hintText: l10n.settingsSearchHint,
           hintStyle: TextStyle(color: ZestTokens.textPlaceholder, fontSize: 13),
           prefixIcon: Icon(LucideIcons.search, size: 16, color: AppColors.v3TextSecondary),
@@ -2152,25 +2161,26 @@ class _ContentArea extends ConsumerWidget {
   }
 
   /// ZestSSH AI (5.0): the provider, a compatible service's address, the key (kept in the keychain,
-  /// shown by its last four characters), the model, a Test, and the hosts it may use. Squeezed's: the
-  /// free plan sees the page with made-up examples and the upgrade.
+  /// shown by its last four characters), the connection and the model once there is a key or an
+  /// address, the hosts it may use, and saved profiles: first once there are several, else last.
   List<Widget> _buildAssistant(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final kind = ref.watch(aiSettingsProvider).kind;
+    final settings = ref.watch(aiSettingsProvider);
+    final access = aiHasAccess(settings, ref.watch(aiKeyHintsProvider).valueOrNull ?? const {});
+    final several = ref.watch(aiProfilesProvider).length > 1;
+    final profile = _SettingRow(
+      label: l10n.aiProfileLabel,
+      subtitle: l10n.aiProfileDesc,
+      alwaysShowSubtitle: true,
+      child: const AiProfileBar(),
+    );
     return [
-      _SettingRow(
-        label: l10n.aiProfileLabel,
-        subtitle: l10n.aiProfileDesc,
-        alwaysShowSubtitle: true,
-        child: const AiProfileBar(),
-      ),
+      if (several) profile,
       _SettingRow(
         label: l10n.aiProviderLabel,
-        subtitle: l10n.aiProviderDesc,
-        alwaysShowSubtitle: true,
         child: const AiProviderChooser(),
       ),
-      if (kind.typedAddress)
+      if (settings.kind.typedAddress)
         _SettingRow(
           label: l10n.aiAddressLabel,
           subtitle: l10n.aiAddressDesc,
@@ -2183,26 +2193,29 @@ class _ContentArea extends ConsumerWidget {
         alwaysShowSubtitle: true,
         child: const AiKeyField(),
       ),
-      _SettingRow(
-        label: l10n.aiModelLabel,
-        subtitle: l10n.aiModelDesc,
-        child: const AiModelChooser(),
-      ),
-      _SettingRow(
-        label: l10n.aiConnectionLabel,
-        subtitle: l10n.aiConnectionDesc,
-        child: const AiConnectionRow(),
-      ),
+      if (access) ...[
+        _SettingRow(
+          label: l10n.aiConnectionLabel,
+          subtitle: l10n.aiConnectionDesc,
+          child: const AiConnectionRow(),
+        ),
+        _SettingRow(
+          label: l10n.aiModelLabel,
+          subtitle: l10n.aiModelDesc,
+          child: const AiModelChooser(),
+        ),
+      ],
       _SettingRow(
         label: l10n.aiHostsLabel,
         subtitle: l10n.aiHostsDesc,
         alwaysShowSubtitle: true,
         child: const AiHostsRow(),
       ),
+      if (!several) profile,
     ];
   }
 
-  /// AI apps (4.1): the MCP server's switch, where it listens, its port and
+  /// MCP server (4.1, AI apps until 6.1.1): its switch, where it listens, its port and
   /// token, the setup to paste into an AI app, and what AI apps did.
   List<Widget> _buildMcp(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
@@ -3423,7 +3436,7 @@ class _ContentArea extends ConsumerWidget {
       _SubSectionLabel(label: l10n.settingsInlineKeyboardShortcutsSection),
       // As many as the table lists (it said 28).
       Padding(
-        padding: const EdgeInsets.only(top: 6, bottom: 4),
+        padding: const EdgeInsets.only(top: 6, bottom: 10),
         child: Text(
           l10n.settingsLinkShortcutsHelp(shortcutActionsOffered(voice: ref.watch(voiceInputSupportedProvider)).length),
           style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12.5),
@@ -3613,21 +3626,6 @@ class _ContentArea extends ConsumerWidget {
               : null,
         ),
       ),
-      // Without full-disk encryption, an attacker who takes the raw drive
-      // can attempt the PIN offline with nothing to throttle them; disk
-      // encryption is the real stolen-device defence on a computer. A
-      // computer's alone, as the phone's screen has it: a tablet's large
-      // screen said "BitLocker" (platform parity audit, November 2026).
-      if (!isTouchLayout)
-      Padding(
-        key: const ValueKey('settings-disk-note'),
-        padding: const EdgeInsets.only(top: 2, bottom: 6),
-        child: Text(
-          l10n.secSetDesktopDiskNote(SecurityActions.diskEncryptionName()),
-          style: TextStyle(
-              color: AppColors.v3TextSecondary, fontSize: 12, height: 1.4),
-        ),
-      ),
       // Hardware-backed encryption: binds the vault key to the TPM, or on a
       // Mac to its Secure Enclave (4.0), so an extracted file is useless off
       // this machine; on a tablet's large screen to its Keystore or Secure
@@ -3660,6 +3658,22 @@ class _ContentArea extends ConsumerWidget {
             );
           },
         )),
+      // Without full-disk encryption, an attacker who takes the raw drive
+      // can attempt the PIN offline with nothing to throttle them; disk
+      // encryption is the real stolen-device defence on a computer. A
+      // computer's alone, as the phone's screen has it: a tablet's large
+      // screen said "BitLocker" (platform parity audit, November 2026).
+      if (!isTouchLayout)
+        Padding(
+          key: const ValueKey('settings-disk-note'),
+          // Under the card, in line with its rows' words: between two rows it
+          // cut the card in two, with no room round it.
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+          child: Text(
+            l10n.secSetDesktopDiskNote(SecurityActions.diskEncryptionName()),
+            style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 12, height: 1.4),
+          ),
+        ),
       const _SettingDivider(),
       _SubSectionLabel(label: l10n.settingsInlineSafetySection),
       _SettingRow(
@@ -4672,6 +4686,7 @@ class _NumberFieldState extends State<_NumberField> {
       decoration: InputDecoration(
         isDense: true,
         constraints: const BoxConstraints(minHeight: 34),
+        visualDensity: VisualDensity.standard,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         suffixText: widget.unit,
         suffixStyle: TextStyle(color: AppColors.v3TextSecondary, fontSize: 11),
@@ -4748,6 +4763,7 @@ class _TextFieldState extends State<_TextField> {
         decoration: const InputDecoration(
           isDense: true,
           constraints: BoxConstraints(minHeight: 34),
+          visualDensity: VisualDensity.standard,
           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         ),
         onSubmitted: (_) => _commit(),
@@ -4943,7 +4959,7 @@ class _AboutRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+      child: WordsRow(
         children: [
           Text(
             label,

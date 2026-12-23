@@ -57,7 +57,9 @@ class AutomationView extends ConsumerStatefulWidget {
 }
 
 class _AutomationViewState extends ConsumerState<AutomationView> {
-  _AutoTab _selectedTab = _AutoTab.workflows;
+  late _AutoTab _selectedTab = _AutoTab.values[ref.read(automationTabProvider).index];
+
+  void _keepTab() => ref.read(automationTabProvider.notifier).state = AutomationTab.values[_selectedTab.index];
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +69,9 @@ class _AutomationViewState extends ConsumerState<AutomationView> {
     if (wanted != null) {
       _selectedTab = _AutoTab.values[wanted.index];
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.read(automationTabWantedProvider.notifier).state = null;
+        if (!mounted) return;
+        ref.read(automationTabWantedProvider.notifier).state = null;
+        _keepTab();
       });
     }
     return Column(
@@ -78,7 +82,10 @@ class _AutomationViewState extends ConsumerState<AutomationView> {
         // the setup guide, on one band.
         _AutomationHeader(
           selectedTab: _selectedTab,
-          onTabChanged: (tab) => setState(() => _selectedTab = tab),
+          onTabChanged: (tab) {
+            setState(() => _selectedTab = tab);
+            _keepTab();
+          },
         ),
 
         // Off-state banner: the master kill switch lives on this screen (the
@@ -222,16 +229,25 @@ class _AutomationHeader extends ConsumerWidget {
                 const SizedBox(width: 16),
               ],
               // The switch of all automation, with what it governs on hover
-              // (without Squeezed it is shown and does nothing).
+              // (without Squeezed a press offers the upgrade: it did nothing).
               Tooltip(
                 message: isPro ? l10n.zestAutoEngineHelpBody : l10n.zestAutoEngineHelpBodyFree,
                 waitDuration: const Duration(milliseconds: 500),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      l10n.autoAutomationsOn,
-                      style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary),
+                    // The words turn it too, as a switch's words do elsewhere.
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        excludeFromSemantics: true,
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setAutomationOn(context, ref, !engineEnabled),
+                        child: Text(
+                          l10n.autoAutomationsOn,
+                          style: TextStyle(fontSize: 13, color: ZestTokens.textSecondary),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 10),
                     // Said by the words beside it (a Semantics around it
@@ -240,7 +256,7 @@ class _AutomationHeader extends ConsumerWidget {
                       key: const ValueKey('automation-engine-toggle'),
                       value: engineEnabled,
                       semanticLabel: l10n.autoAutomationsOn,
-                      onChanged: isPro ? (value) => setAutomationOn(context, ref, value) : null,
+                      onChanged: (value) => setAutomationOn(context, ref, value),
                     ),
                   ],
                 ),
@@ -265,8 +281,10 @@ class _AutomationHeader extends ConsumerWidget {
                 children: [
                   title,
                   const SizedBox(width: 20),
-                  Flexible(child: tabs),
-                  const Spacer(),
+                  // All the room there is: with a Spacer beside them they had
+                  // half of it, and Scripts was cut.
+                  Expanded(child: Align(alignment: Alignment.centerLeft, child: tabs)),
+                  const SizedBox(width: 12),
                   actions,
                 ],
               ),

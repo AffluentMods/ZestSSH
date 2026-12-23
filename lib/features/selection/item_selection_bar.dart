@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/features/hosts/widgets/hosts_band.dart' show BandMenuRow;
 import 'package:zestssh/features/orchards/move/item_transfer.dart' show TransferKinds;
 import 'package:zestssh/features/selection/item_selection.dart';
@@ -14,6 +13,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/selection_bar.dart';
 import 'package:zestssh/ui/widgets/zest_bottom_nav.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // The keys', snippets' and port forwards' select (3.4) on a computer and a
 // phone, drawn with the hosts' pieces (selection_bar.dart) and doing what
@@ -227,23 +227,18 @@ class _ItemSelectionBarState extends ConsumerState<ItemSelectionBar> {
     final shown = ref.read(shownItemIdsProvider(widget.kind));
     final pick = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: selectionMenuAt(box, overlay),
       items: [
         PopupMenuItem(
           key: const ValueKey('bulk-select-all'),
           value: 'all',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.checkSquare, label: l10n.selectAllShownCount(shown.length)),
         ),
         PopupMenuItem(
           key: const ValueKey('bulk-select-none'),
           value: 'none',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.square, label: l10n.hostsSelSelectNone),
         ),
       ],

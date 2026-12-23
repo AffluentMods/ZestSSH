@@ -38,6 +38,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/editor/editor_windows.dart' show EditorWindowBackend, kMainWindowId;
 import 'package:zestssh/ui/widgets/pop_out_window_guard.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/windows/secondary_window_app.dart';
 
 /// What answers the main window's calls in a screen's window
@@ -597,7 +598,7 @@ class _ScreenWindowBar extends StatelessWidget {
       ),
       // The way back gives way in a narrow window (its words end in dots and
       // its tooltip says them whole) before the bar would overflow.
-      child: Row(
+      child: WordsRow(
         children: [
           Flexible(
             child: Tooltip(

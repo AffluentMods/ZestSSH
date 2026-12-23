@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/notifications/notification_center.dart';
 import 'package:zestssh/features/triggers/trigger_runtime.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -171,7 +172,7 @@ void main() {
   });
 
   testWidgets(
-    'a saved alert edited, a terminal, the page again: that alert with the edit, unsaved; Cancel lets it go',
+    'a saved alert edited, a terminal, the page again: that alert with the edit, unsaved; New and Discard let it go',
     (tester) async {
       final (container, pageShown) = await open(tester);
       await tester.tap(find.text('Disk full').first);
@@ -192,8 +193,11 @@ void main() {
         reason: 'the same alert, not a new one',
       );
 
-      // Close: the edit goes (as Cancel did), nothing is kept.
-      scaffold(tester).onClose!();
+      // New asks; Discard lets the edit go, and nothing is kept.
+      expect(scaffold(tester).onClose, isNull, reason: 'nothing to close beside the list');
+      await tester.tap(find.byKey(const ValueKey('alerts-new')));
+      await settle(tester);
+      await tester.tap(find.text(en.zestDiscardDiscard));
       await settle(tester);
       await awayAndBack(tester, pageShown);
       expect(container.read(alertDraftsProvider).isEmpty, isTrue);
@@ -201,6 +205,47 @@ void main() {
       await finish(tester, container);
     },
   );
+
+  // Another alert, or New, took the place of an editor with unsaved edits
+  // without a word, and they were gone.
+  testWidgets('another alert asks about unsaved edits first: Cancel stays, Save saves, unfinished stays', (
+    tester,
+  ) async {
+    final (container, _) = await open(tester);
+    await typeNew(tester);
+
+    await tester.tap(find.text('Disk full').first);
+    await settle(tester);
+    expect(find.text(en.zestDiscardDiscard), findsOneWidget);
+    await tester.tap(find.text(en.cancel).last);
+    await settle(tester);
+    expect(textOf(tester, 'alert-name'), 'Deploy done');
+
+    // Not finished: Save says so and stays.
+    await tester.enterText(field('alert-own-text'), '');
+    await settle(tester);
+    await tester.tap(find.text('Disk full').first);
+    await settle(tester);
+    await tester.tap(find.text(en.save).last);
+    await settle(tester);
+    expect(
+      container.read(notificationCenterProvider).history.map((n) => n.title),
+      contains(en.syncBackendFillEveryRequiredField),
+    );
+    await settle(tester);
+    expect(textOf(tester, 'alert-name'), 'Deploy done');
+
+    await tester.enterText(field('alert-own-text'), 'deploy finished');
+    await settle(tester);
+    await tester.tap(find.text('Disk full').first);
+    await settle(tester);
+    await tester.tap(find.text(en.save).last);
+    await settle(tester);
+    expect(textOf(tester, 'alert-name'), 'Disk full', reason: 'saved, then on to the one chosen');
+    final saved = (await tester.runAsync(() => db.terminalTriggersDao.getAll()))!;
+    expect(saved.where((t) => t.name == 'Deploy done'), hasLength(1));
+    await finish(tester, container);
+  });
 
   testWidgets('a change of profile forgets the edits, kept or on screen', (
     tester,

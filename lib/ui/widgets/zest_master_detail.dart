@@ -62,6 +62,30 @@ class ZestMasterDetail extends StatefulWidget {
     );
   }
 
+  /// Puts the keyboard in the first text field of the detail pane beside the
+  /// list, once it is drawn: what New does. With the blank form open already
+  /// the press changed nothing on screen, and looked broken. [page] is the
+  /// page's own context.
+  static void focusDetail(BuildContext page) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!page.mounted) return;
+      EditableText? first;
+      void visit(Element e, bool inDetail) {
+        if (first != null) return;
+        final w = e.widget;
+        if (inDetail && w is EditableText) {
+          first = w;
+          return;
+        }
+        final here = inDetail || w is _DetailPane;
+        e.visitChildren((c) => visit(c, here));
+      }
+
+      (page as Element).visitChildren((c) => visit(c, false));
+      first?.focusNode.requestFocus();
+    });
+  }
+
   @override
   State<ZestMasterDetail> createState() => _ZestMasterDetailState();
 }
@@ -174,7 +198,7 @@ class _ZestMasterDetailState extends State<ZestMasterDetail> {
             Expanded(
               child: FocusScope(
                 debugLabel: 'ZestMasterDetail detail',
-                child: widget.detailPane,
+                child: _DetailPane(child: widget.detailPane),
               ),
             ),
           ],
@@ -182,6 +206,16 @@ class _ZestMasterDetailState extends State<ZestMasterDetail> {
       },
     );
   }
+}
+
+/// Marks the detail pane beside the list ([ZestMasterDetail.focusDetail]).
+class _DetailPane extends StatelessWidget {
+  const _DetailPane({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 /// The draggable divider: an 8px invisible grab area with a resize cursor and a

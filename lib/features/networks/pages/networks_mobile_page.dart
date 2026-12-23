@@ -37,11 +37,10 @@ class NetworksMobileScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.networksPageTitle),
+        title: GuideTitle(title: Text(l10n.networksPageTitle), feature: 'networks'),
         // Added with a "+" in the bar, as every list page (a floating
         // button before); the empty page keeps its own button.
         actions: [
-          const GuideHelpButton(feature: 'networks', size: 20),
           IconButton(
             key: const ValueKey('networks-add'),
             onPressed: () => _openEditor(context, kNewNetworkRouteId),

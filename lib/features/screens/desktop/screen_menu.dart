@@ -9,12 +9,14 @@ import 'package:zestssh/features/screens/model/screen_action.dart';
 import 'package:zestssh/features/screens/screen_settings.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 export 'package:zestssh/features/screens/model/screen_action.dart';
 
 /// One row of the screen's menus: its icon, its words, and a check where it
 /// is the scaling in use or a switch that is on.
 PopupMenuItem<ScreenAction> screenMenuItem(
+  BuildContext context,
   AppLocalizations l10n,
   ScreenAction a, {
   bool checked = false,
@@ -28,7 +30,7 @@ PopupMenuItem<ScreenAction> screenMenuItem(
     key: keyPrefix == null ? null : ValueKey('$keyPrefix-${a.name}'),
     value: a,
     enabled: enabled,
-    height: 36,
+    height: menuRowHeight(context),
     child: Row(
       children: [
         Icon(a.icon, size: 15, color: danger ? color : ZestColors.textSecondary),

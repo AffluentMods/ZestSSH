@@ -76,11 +76,14 @@ class _OpenInShellState extends ConsumerState<OpenInShell> {
 }
 
 /// Opens the page [route] names, as DeepLinkService.uriToRoute gives it:
-/// a phone goes to it; a computer opens it in its shell, and a route that
-/// is no page there leaves the shell as it is. [onComputer] is for tests.
+/// a phone puts it over Home, so its back arrow or its X leads somewhere (it
+/// stood alone, with no way out of it on an iPhone); a computer opens it in
+/// its shell, and a route that is no page there leaves the shell as it is.
+/// [onComputer] is for tests.
 Future<void> openLinkPage(WidgetRef ref, GoRouter router, String route, {bool? onComputer}) async {
   if (!(onComputer ?? desktopShellInUse)) {
-    router.go(route);
+    router.go(Routes.home);
+    if (route != Routes.home) unawaited(router.push<void>(route));
     return;
   }
   final context = router.routerDelegate.navigatorKey.currentContext;

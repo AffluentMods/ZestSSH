@@ -36,7 +36,9 @@ import 'package:zestssh/ui/widgets/guide_help_button.dart';
 /// How wide a Team page grows.
 const kTeamPageWidth = 860.0;
 
-/// How wide the Roles page grows: its table has a column for each vault.
+/// How wide the pages that are a list or a table grow: at the width of the
+/// pages of settings a name, its marks and its buttons shared three quarters
+/// of an ordinary window.
 const kTeamWidePageWidth = 1060.0;
 
 /// How wide the Overview grows: what needs this account and what runs,
@@ -594,9 +596,14 @@ class _TeamPageBody extends ConsumerWidget {
             (ref.watch(teamMemberPanelProvider(orchard.id)) != null ||
                 ref.watch(teamReviewPanelProvider(orchard.id)) != null)) ||
         (page == TeamPage.crates && ref.watch(teamVaultPanelProvider(orchard.id)) != null);
-    // The Roles table has a column for each vault: it takes more room.
     final width = switch (page) {
-      TeamPage.roles => kTeamWidePageWidth,
+      TeamPage.roles ||
+      TeamPage.members ||
+      TeamPage.crates ||
+      TeamPage.seats ||
+      TeamPage.trust ||
+      TeamPage.activity =>
+        kTeamWidePageWidth,
       TeamPage.overview => kTeamOverviewWidth,
       _ => kTeamPageWidth,
     };

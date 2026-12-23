@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -82,6 +83,11 @@ void main() {
     expect(find.text('${en.netPageWhen(en.netRuleWifi('test'))} · ${en.netPageDirect}'), findsOneWidget);
     expect(find.text(en.netPageAlwaysLast), findsOneWidget);
     expect(find.text(en.netPageNotSaved), findsNothing, reason: 'an empty new network has no card');
+    // The words are whole: the button goes under them where it would leave
+    // them less than two lines' room.
+    final why = tester.renderObject<RenderParagraph>(find.descendant(
+        of: find.byKey(const ValueKey('network-active-why')), matching: find.byType(RichText)));
+    expect(why.didExceedMaxLines, isFalse);
 
     await tester.tap(find.byKey(const ValueKey('network-make-for-here')));
     await settle(tester);

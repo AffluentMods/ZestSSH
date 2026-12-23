@@ -197,6 +197,36 @@ void main() {
     await closePage(tester);
   });
 
+  desktopTest('Hide trivial, switched off, is off when the page opens again', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const ValueKey('history-hide-trivial')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        redactionFleetRegistrar.overrideWith((ref) {}),
+        isProProvider.overrideWith((ref) => _Pro()),
+        recentCommandHistoryProvider.overrideWith((ref) => Stream.value(history())),
+      ],
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: Locale('en'),
+        home: Scaffold(body: HistoryView()),
+      ),
+    ));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(row('t1'), findsOneWidget);
+    await closePage(tester);
+  });
+
   desktopTest('the same command right after itself is one row with its count', (tester) async {
     await pumpPage(tester);
     expect(row('w2'), findsOneWidget);

@@ -151,9 +151,9 @@ class ScreenToolbar extends StatelessWidget {
             icon: fitAction.icon,
             label: fitAction.labelIn(l10n),
             items: [
-              for (final a in ScreenAction.fits) screenMenuItem(l10n, a, checked: a == fitAction),
+              for (final a in ScreenAction.fits) screenMenuItem(context, l10n, a, checked: a == fitAction),
               if (canResizeRemote)
-                screenMenuItem(l10n, ScreenAction.remoteResize, checked: fitAction == ScreenAction.remoteResize),
+                screenMenuItem(context, l10n, ScreenAction.remoteResize, checked: fitAction == ScreenAction.remoteResize),
             ],
             onSelected: onAction,
           ),
@@ -210,7 +210,7 @@ class ScreenToolbar extends StatelessWidget {
             icon: LucideIcons.keyboard,
             enabled: !viewOnly,
             items: [
-              for (final a in ScreenAction.sends) screenMenuItem(l10n, a, keyPrefix: 'screen-keys', menuKey: menuKey),
+              for (final a in ScreenAction.sends) screenMenuItem(context, l10n, a, keyPrefix: 'screen-keys', menuKey: menuKey),
             ],
             onSelected: onAction,
           ),
@@ -463,12 +463,7 @@ class _MenuButton extends StatelessWidget {
         tooltip: tooltip,
         enabled: enabled,
         onSelected: onSelected,
-        color: ZestColors.chromeElevated,
         position: PopupMenuPosition.under,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: ZestColors.borderDefault),
-        ),
         constraints: const BoxConstraints(minWidth: 200, maxWidth: 320),
         itemBuilder: (_) => items,
         child: Container(

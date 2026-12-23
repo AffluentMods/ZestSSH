@@ -122,6 +122,49 @@ void main() {
     expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const ValueKey('editor-more-minimap'))).checked, isTrue);
   });
 
+  testWidgets('the wrapping of long lines outlives the screen too', (tester) async {
+    bool wrapped() => tester.widget<CodeEditor>(find.byType(CodeEditor)).wordWrap!;
+    final prefs = await prefsWith({});
+    await open(tester, prefs);
+    expect(wrapped(), isTrue);
+    await tester.tap(find.byTooltip(en.editorDisableWordWrap));
+    await tester.pumpAndSettle();
+    expect(wrapped(), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await open(tester, prefs, key: UniqueKey());
+    expect(wrapped(), isFalse);
+  });
+
+  testWidgets('a window of its own is handed the wrapping, and hands a change back', (tester) async {
+    final said = <bool>[];
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = await prefsWith({});
+    await tester.pumpWidget(ProviderScope(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: TextEditorScreen(
+          fileName: 'nginx.conf',
+          initialContent: lines(5),
+          popOutEnabled: false,
+          handedSettings: true,
+          initialWrap: false,
+          onWrapChanged: said.add,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CodeEditor>(find.byType(CodeEditor)).wordWrap, isFalse);
+    await tester.tap(find.byTooltip(en.editorEnableWordWrap));
+    await tester.pumpAndSettle();
+    expect(said, [true]);
+    expect(prefs.containsKey('editor_word_wrap'), isFalse);
+  });
+
   testWidgets('a reset of the settings turns it off again', (tester) async {
     expect(SettingsService.resetKeys, contains('editor_minimap'));
     final prefs = await prefsWith({'editor_minimap': true});

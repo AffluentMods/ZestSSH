@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/database/database.dart';
+import 'package:zestssh/features/automation/automation_tab.dart';
 import 'package:zestssh/features/automation/pages/automation_workflows_view.dart';
 import 'package:zestssh/features/automation/state/workflow_edit_controller.dart';
 import 'package:zestssh/features/automation/widgets/workflow_detail_pane.dart';
@@ -198,7 +199,8 @@ void main() {
       expect(c.nameController.text, 'Nightly backup (all hosts)');
       expect(c.isDirty, isTrue);
 
-      pane(tester).onClose();
+      expect(pane(tester).onClose, isNull, reason: 'nothing to close beside the list');
+      container.read(automationNewWorkflowProvider.notifier).state++;
       await settle(tester);
       await tester.tap(find.text(en.zestDiscardDiscard).last);
       await settle(tester);

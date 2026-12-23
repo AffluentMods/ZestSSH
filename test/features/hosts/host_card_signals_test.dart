@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,6 +37,7 @@ void main() {
     HostCardSettings? settings,
     double width = 320,
     double scale = 1,
+    String name = 'web-01',
   }) async {
     await tester.runAsync(loadShotFonts);
     SharedPreferences.setMockInitialValues({
@@ -63,7 +65,7 @@ void main() {
               child: HostCard(
                 data: HostCardData(
                   id: 'h1',
-                  name: 'web-01',
+                  name: name,
                   subtitle: 'root@192.168.10.21',
                   osId: 'ubuntu',
                   status: openSessions > 0 ? HostStatus.online : HostStatus.offline,
@@ -95,7 +97,8 @@ void main() {
     await show(tester);
     expect(find.text('web-01'), findsOneWidget);
     expect(find.text('root@192.168.10.21'), findsOneWidget);
-    expect(find.byKey(const ValueKey('host-card-signals-h1')), findsNothing);
+    expect(open, findsNothing);
+    expect(healthChip, findsNothing);
   });
 
   testWidgets('one session says Open, two say 2 open, in words with a dot, at the right', (tester) async {
@@ -108,13 +111,19 @@ void main() {
     expect(en.hostOpenSessionsCount(2), '2 open');
   });
 
-  testWidgets('one health chip, the worst, whose tooltip says each; under Open where both are', (tester) async {
+  testWidgets('one health chip, the worst, whose tooltip says each; beside Open where the name leaves room, else under it', (tester) async {
     await show(tester, openSessions: 2, health: const [ram, cpu]);
     expect(find.descendant(of: healthChip, matching: find.text('RAM 97%')), findsOneWidget);
     expect(find.text('CPU 88%'), findsNothing, reason: 'one chip only');
     final tip = tester.widget<Tooltip>(find.descendant(of: healthChip, matching: find.byType(Tooltip)).first);
     expect(tip.message, '${ram.tooltip}\n${cpu.tooltip}');
-    expect(tester.getRect(healthChip).top, greaterThan(tester.getRect(open).bottom - 1), reason: 'one above the other');
+    expect((tester.getCenter(healthChip).dy - tester.getCenter(open).dy).abs(), lessThan(1), reason: 'on the name line');
+    expect(tester.getRect(healthChip).right, lessThan(tester.getRect(open).left));
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: find.text('root@192.168.10.21'), matching: find.byType(RichText))).didExceedMaxLines, isFalse,
+        reason: 'the address has the whole line');
+    await show(tester, openSessions: 2, health: const [ram], name: 'a-name-that-takes-most-of-the-line');
+    expect(tester.getRect(healthChip).top, greaterThan(tester.getRect(open).bottom - 3), reason: 'one above the other');
+    expect(tester.getRect(healthChip).right, closeTo(tester.getRect(open).right, 0.5));
     expect(worstHealthChip(const [cpu]), cpu);
   });
 

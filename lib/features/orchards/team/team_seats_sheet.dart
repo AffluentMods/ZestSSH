@@ -398,7 +398,7 @@ class _SeatsSheetState extends ConsumerState<SeatsSheet> {
         title: l10n.seatsSheetTitle,
         subtitle: orchard == null ? null : Redactable.account(orchardDisplayName(orchard.name, l10n)).displayIn(ref),
         body: body,
-        onClose: doing ? () {} : null,
+        canClose: !doing,
         secondaryAction: (label: l10n.close, onPressed: doing ? null : () => Navigator.of(context).pop()),
       ),
     );

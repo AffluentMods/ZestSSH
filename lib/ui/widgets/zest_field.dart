@@ -121,6 +121,11 @@ double zestFieldValueStart(BuildContext context) {
 /// multi-line field) grows the box downward from here.
 const double _kFieldMinHeight = 40;
 
+/// The least height of a field where [context] is: a finger's 48 where the
+/// controls are touch sized, for a text, a choice and a switch alike (a
+/// choice beside a text stood 8 lower).
+double _fieldMinHeight(BuildContext context) => touchSizedAt(context) ? 48 : _kFieldMinHeight;
+
 /// The port segment of an Address+Port [ZestFieldGroup] is a fixed narrow region
 /// so a value like "22" never clips. Exposed so callers laying out an
 /// address/port row use the SAME width the Hosts editor uses.
@@ -276,7 +281,7 @@ class _BesideOrAbove extends StatelessWidget {
           ),
           Container(height: 1, color: ZestTokens.border),
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: _kFieldMinHeight),
+            constraints: BoxConstraints(minHeight: _fieldMinHeight(context)),
             child: value,
           ),
         ],
@@ -343,7 +348,7 @@ class _ZestFieldShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return _FieldFocusRing(tapToFocus: !padValue, builder: (focused) {
     final field = Container(
-      constraints: const BoxConstraints(minHeight: _kFieldMinHeight),
+      constraints: BoxConstraints(minHeight: _fieldMinHeight(context)),
       decoration: BoxDecoration(
         color: _kWell,
         borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
@@ -746,7 +751,7 @@ class _ZestFieldState extends State<ZestField> {
       return _FieldFocusRing(
         tapToFocus: true,
         builder: (focused) => Container(
-          constraints: const BoxConstraints(minHeight: _kFieldMinHeight),
+          constraints: BoxConstraints(minHeight: _fieldMinHeight(context)),
           decoration: BoxDecoration(
             color: _kWell,
             borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
@@ -789,7 +794,7 @@ class _ZestFieldState extends State<ZestField> {
     // finger's 48 where the app is touch sized (its line of 16 was all a
     // press could land on, and all a screen reader's finger found: 4.0
     // accessibility pass). The box grows with it, never the other way.
-    final least = touchSizedAt(context) ? 48.0 : _kFieldMinHeight;
+    final least = _fieldMinHeight(context);
     final oneLine = widget.obscureText || widget.maxLines == 1;
     final field = Semantics(
       // Said by the field's name ("Host, edit box"): the cell beside it is
@@ -807,12 +812,15 @@ class _ZestFieldState extends State<ZestField> {
         cursorWidth: 1.5,
         onChanged: widget.onChanged,
         onSubmitted: widget.onSubmit == null ? null : (_) => widget.onSubmit!(),
-        // One line in the middle of its box; several from its top, 11 in,
-        // as the box padded them before.
+        // One line in the middle of its box; several from its top, the first of
+        // them where one line alone stands.
         textAlignVertical: oneLine ? TextAlignVertical.center : TextAlignVertical.top,
         decoration: zestShellFieldDecoration(hintText: widget.placeholder).copyWith(
           isCollapsed: false,
-          contentPadding: const EdgeInsets.symmetric(vertical: 11),
+          // A computer's compact density takes 4 off the top and the bottom of
+          // what the padding says, and the text stood 4 above the middle.
+          visualDensity: VisualDensity.standard,
+          contentPadding: EdgeInsets.symmetric(vertical: (least - 13 * 1.25) / 2),
           constraints: BoxConstraints(minHeight: least),
         ),
       ),
@@ -963,7 +971,7 @@ class ZestFieldGroup extends StatelessWidget {
     // keyboard in its first input.
     final container = _FieldFocusRing(tapToFocus: true, builder: (focused) => _ZestFieldGroupScope(
       child: Container(
-        constraints: const BoxConstraints(minHeight: _kFieldMinHeight),
+        constraints: BoxConstraints(minHeight: _fieldMinHeight(context)),
         decoration: BoxDecoration(
           color: _kWell,
           borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),

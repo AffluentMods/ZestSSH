@@ -8,6 +8,7 @@ import 'package:zestssh/services/sftp_sync_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/byte_size.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
 
 /// What the user chose in the mirror preview. [run] false means they closed it
 /// (a dry run: they saw the plan and did not sync). [plan] is the plan actually
@@ -373,18 +374,21 @@ class _SftpMirrorPreviewDialogState extends State<SftpMirrorPreviewDialog> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      color: danger ? AppColors.error : AppColors.onSurface)),
-              if (sub.isNotEmpty)
-                Text(sub,
+            child: TickWords(
+              onTap: onChanged == null ? null : () => onChanged(!value),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label,
                     style: TextStyle(
-                        fontSize: 11, color: AppColors.textSecondary),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis),
-            ]),
+                        fontSize: 12.5,
+                        color: danger ? AppColors.error : AppColors.onSurface)),
+                if (sub.isNotEmpty)
+                  Text(sub,
+                      style: TextStyle(
+                          fontSize: 11, color: AppColors.textSecondary),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis),
+              ]),
+            ),
           ),
         ]),
       );

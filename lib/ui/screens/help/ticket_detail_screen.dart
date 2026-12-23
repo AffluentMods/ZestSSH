@@ -30,6 +30,8 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
 import 'package:zestssh/ui/widgets/recording_masked_controller.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// One ticket (tickets handoff, section 3): what was sent, the answers from
 /// support, and a box to write back.
@@ -714,7 +716,12 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen>
               visualDensity: VisualDensity.compact,
             ),
           ),
-          Flexible(child: Text(l10n.supportHubAttachFreshDiagnostics, style: small)),
+          Flexible(
+            child: TickWords(
+              onTap: () => setState(() => _withDiagnostics = !_withDiagnostics),
+              child: Text(l10n.supportHubAttachFreshDiagnostics, style: small),
+            ),
+          ),
         ],
       ),
     ];
@@ -1212,28 +1219,33 @@ class TicketMenuButton extends ConsumerWidget {
       onSelected: (action) => _run(context, ref, t, action),
       itemBuilder: (_) => [
         PopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('ticket-menu-details'),
           value: _TicketAction.details,
           child: Text(l10n.supportHubDetails, style: const TextStyle(fontSize: 13)),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('ticket-menu-copy-details'),
           value: _TicketAction.copyDetails,
           child: Text(l10n.desktopShellCopyDetails, style: const TextStyle(fontSize: 13)),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _TicketAction.copy,
           child: Text(l10n.ticketCopyConversation,
               style: const TextStyle(fontSize: 13)),
         ),
         if (t.isOpen)
           PopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('ticket-menu-close'),
             value: _TicketAction.close,
             child:
                 Text(l10n.ticketClose, style: const TextStyle(fontSize: 13)),
           ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('ticket-menu-remove'),
           value: _TicketAction.remove,
           child:

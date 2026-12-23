@@ -592,6 +592,7 @@ class EditorWindows {
         'shortcuts': prefs.getString('shortcut_overrides'),
         'nanoKeys': prefs.getBool('editor_nano_keys'),
         'minimap': prefs.getBool('editor_minimap'),
+        'wrap': prefs.getBool('editor_word_wrap'),
       };
     } catch (_) {
       return const {};

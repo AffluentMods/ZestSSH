@@ -391,8 +391,10 @@ void main() {
       final sending = sendFromCommandWindow(container.read,
           text: 'one\ntwo\nthree', targets: [a, b], delayMs: 100, wait: (_) => gate.future);
       await until(() => got(b) == 'one\r', what: 'the first line');
+      final name = sessions()[b]!.connectionLabel;
       notifier().endSession(b);
       await until(() => sessions()[b]?.status != SessionStatus.connected, what: 'the session to end');
+      expect((name.isNotEmpty, sessions()[b]?.connectionLabel), (true, name), reason: 'its tab keeps its name while it goes');
       gate.complete();
       final result = await sending;
       await flush();

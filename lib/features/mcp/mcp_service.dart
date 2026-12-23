@@ -573,7 +573,7 @@ class McpTools {
           'say what you would run and why, and let the person run it or change that choice.');
     }
     return McpToolResult.error('read_only: the person made ${caller.shownName ?? 'this AI app'} read only in '
-        'ZestSSH (Settings > AI > AI apps): it may list hosts, sessions and scripts and read what the person allows, '
+        'ZestSSH (Settings > AI > MCP server): it may list hosts, sessions and scripts and read what the person allows, '
         'and never opens a session, types a command, runs a script or leaves a draft. Nothing was asked or done.');
   }
 
@@ -645,7 +645,7 @@ class McpTools {
     _log(action, caller, connectionId: connectionId, command: command, success: false);
     return McpToolResult(
       'out_of_scope: $hostName is not among the hosts the person lets ${caller.shownName ?? 'this app'} use. They '
-      'choose them in ZestSSH, Settings > AI > AI apps. Nothing was asked or done.',
+      'choose them in ZestSSH, Settings > AI > MCP server. Nothing was asked or done.',
       // The in-app AI's card offers to let it use the host, one press of the person's (5.2); for it
       // alone: this never leaves the app (another app widens its hosts in the hosts choice).
       structured: caller.inApp ? {'out_of_scope_host': connectionId, 'out_of_scope_name': hostName} : null,
@@ -731,7 +731,7 @@ class McpTools {
     _log('mcp_list_hosts', caller, success: true);
     final text = scope.kind == HostScopeKind.none
         ? 'The person has not chosen any hosts for ${caller.shownName ?? 'this app'} yet. They choose them in ZestSSH, '
-            'Settings > AI > AI apps.'
+            'Settings > AI > MCP server.'
         : out.isEmpty
         ? 'No hosts${query == null || query.isEmpty ? '' : ' match "$query"'}.'
         : out.map((h) {

@@ -12,8 +12,8 @@ import 'package:zestssh/ui/widgets/zest_pane_footer.dart';
 /// Top → bottom it is:
 ///  1. a HEADER - [title] (with an optional [subtitle]); a brand DIRTY DOT
 ///     right of the title whenever [isDirty]; then, on the right, an optional
-///     [modeToggle], an optional `+ {newLabel}` action, and a close "X" at the
-///     far right. There is deliberately NO back arrow - closing is the X, and
+///     [modeToggle], an optional `+ {newLabel}` action, and, where closing
+///     leads somewhere ([onClose]), a close "X" at the far right. There is deliberately NO back arrow - closing is the X, and
 ///     navigation is the list on the left.
 ///  2. a scrollable BODY.
 ///  3. a STICKY FOOTER pinned to the pane bottom (never floating in flow):
@@ -108,7 +108,9 @@ class ZestDetailScaffold extends StatelessWidget {
   /// Override for the primary footer label (default "Save").
   final String? saveLabel;
 
-  /// Header close ("X") callback: the one way out of the pane.
+  /// Header close ("X") callback: the way out of a pane that covers the list
+  /// or stands over something. Null where the pane always stands beside its
+  /// list, with nothing under it to go back to: there is no X then.
   final VoidCallback? onClose;
 
   /// A leading footer slot (e.g. a Run or Delete button) shown at the far left
@@ -233,13 +235,13 @@ class ZestDetailScaffold extends StatelessWidget {
           ),
           if (modeToggle != null) ...[
             modeToggle!,
-            const SizedBox(width: ZestSizing.buttonGap),
+            if (headerAction != null || onClose != null) const SizedBox(width: ZestSizing.buttonGap),
           ],
           if (headerAction != null) ...[
             headerAction!,
-            const SizedBox(width: ZestSizing.buttonGap),
+            if (onClose != null) const SizedBox(width: ZestSizing.buttonGap),
           ],
-          ZestCloseButton(onPressed: onClose),
+          if (onClose != null) ZestCloseButton(onPressed: onClose),
         ],
       ),
     );

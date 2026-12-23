@@ -26,6 +26,7 @@ import 'package:zestssh/ui/widgets/zest_status.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 /// Whether PuTTY's saved sessions can be imported here, as on Windows. Null
 /// in the app (the system it runs on decides).
@@ -258,7 +259,8 @@ class _PuttyImportDialogState extends ConsumerState<PuttyImportDialog> {
         icon: LucideIcons.download,
         title: l10n.puttyImpTitle,
         subtitle: _loading || _sessions.isEmpty ? null : l10n.puttyImpFound(_sessions.length),
-        onClose: _importing ? () {} : (widget.onDone == null ? null : () => Navigator.of(context).maybePop()),
+        canClose: !_importing,
+        onClose: widget.onDone == null ? null : () => Navigator.of(context).maybePop(),
         body: _body(l10n),
         footerLeading: ready
             ? Text(l10n.puttyImpFooter,
@@ -517,7 +519,7 @@ class _CompatToggle extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(on ? LucideIcons.checkSquare : LucideIcons.square, size: 13, color: color),
+              ZestTick(on: on, size: 14, fill: ZestTokens.statusWarning),
               const SizedBox(width: 4),
               Text(label, style: TextStyle(fontSize: 11.5, color: color)),
             ],

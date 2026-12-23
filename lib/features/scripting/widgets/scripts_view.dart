@@ -790,7 +790,7 @@ class _ScriptRowState extends State<_ScriptRow> {
                             ),
                             const SizedBox(height: 3),
                             Text(w.subtitle,
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: ZestTokens.textSecondary)),
                           ],

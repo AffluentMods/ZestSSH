@@ -9,6 +9,7 @@ import 'package:zestssh/features/terminal/terminal_extras.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/features/terminal/send_to_server.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// A finger's press on a terminal, told from raw pointer events, for a
 /// terminal with no menu of its own for touch (4.2): a pane of the computer
@@ -107,17 +108,19 @@ Future<void> showTerminalTouchMenu(
     position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
     items: [
       if (controller.selection != null) ...[
-        PopupMenuItem(key: const ValueKey('pane-touch-copy'), value: 'copy', child: Text(l10n.copy)),
-        PopupMenuItem(key: const ValueKey('pane-touch-share'), value: 'share', child: Text(l10n.terminalShareSelection)),
+        PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('pane-touch-copy'), value: 'copy', child: Text(l10n.copy)),
+        PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('pane-touch-share'), value: 'share', child: Text(l10n.terminalShareSelection)),
         PopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('pane-touch-snippet'), value: 'snippet', child: Text(l10n.terminalSaveAsSnippet)),
       ],
-      PopupMenuItem(key: const ValueKey('pane-touch-paste'), value: 'paste', child: Text(l10n.terminalPaste)),
+      PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('pane-touch-paste'), value: 'paste', child: Text(l10n.terminalPaste)),
       PopupMenuItem(
+          height: menuRowHeight(context),
           key: const ValueKey('pane-touch-history'), value: 'history', child: Text(l10n.terminalClipboardHistory)),
       // A file or a photo to the server, its path typed (4.3).
       if (sendTo != null)
-        PopupMenuItem(key: const ValueKey('pane-touch-send-file'), value: 'send', child: Text(l10n.terminalSendFile)),
+        PopupMenuItem(height: menuRowHeight(context), key: const ValueKey('pane-touch-send-file'), value: 'send', child: Text(l10n.terminalSendFile)),
     ],
   );
   if (!context.mounted) return;

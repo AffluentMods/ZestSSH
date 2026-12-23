@@ -508,24 +508,22 @@ class PrometheusConfigSheetState
                 // ── URL ─────────────────────────────────────────
                 // The endpoint host and the DNS server are identifiers:
                 // while recording they render masked and read-only.
-                RecordingMaskedFormField(
+                ZestLabelled(label: l10n.monitorPrometheusUrl, child: RecordingMaskedFormField(
                   controller: _urlCtrl,
                   mask: maskEndpointUrl,
                   decoration: InputDecoration(
-                    labelText: l10n.monitorPrometheusUrl,
                     hintText: l10n.monitorPrometheusUrlHint,
                     prefixIcon: const Icon(LucideIcons.link),
                   ),
                   child: TextField(
                     controller: _urlCtrl,
                     decoration: InputDecoration(
-                      labelText: l10n.monitorPrometheusUrl,
                       hintText: l10n.monitorPrometheusUrlHint,
                       prefixIcon: const Icon(LucideIcons.link),
                     ),
                     keyboardType: TextInputType.url,
                   ),
-                ),
+                )),
                 const SizedBox(height: 20),
 
                 // ── TLS Settings (expandable) ───────────────────
@@ -597,11 +595,9 @@ class PrometheusConfigSheetState
                     // Client cert password (shown only if cert loaded)
                     if (_hasClientCert) ...[
                       const SizedBox(height: 12),
-                      TextField(
+                      ZestLabelled(label: l10n.monitorPrometheusClientCertPassword, child: TextField(
                         controller: _certPasswordCtrl,
                         decoration: InputDecoration(
-                          labelText:
-                              l10n.monitorPrometheusClientCertPassword,
                           prefixIcon: const Icon(LucideIcons.keyRound),
                           suffixIcon: IconButton(
                             tooltip: _showCertPassword ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -613,7 +609,7 @@ class PrometheusConfigSheetState
                           ),
                         ),
                         obscureText: !_showCertPassword,
-                      ),
+                      )),
                     ],
                     const SizedBox(height: 16),
 
@@ -677,26 +673,23 @@ class PrometheusConfigSheetState
 
                     // Conditional auth fields
                     if (_authType == PrometheusAuthType.basicAuth) ...[
-                      RecordingMaskedFormField(
+                      ZestLabelled(label: l10n.monitorPrometheusBasicUser, child: RecordingMaskedFormField(
                         controller: _basicUserCtrl,
                         mask: (v) => Redactable.username(v).display,
                         decoration: InputDecoration(
-                          labelText: l10n.monitorPrometheusBasicUser,
                           prefixIcon: const Icon(LucideIcons.user),
                         ),
                         child: TextField(
                           controller: _basicUserCtrl,
                           decoration: InputDecoration(
-                            labelText: l10n.monitorPrometheusBasicUser,
                             prefixIcon: const Icon(LucideIcons.user),
                           ),
                         ),
-                      ),
+                      )),
                       const SizedBox(height: 12),
-                      TextField(
+                      ZestLabelled(label: l10n.monitorPrometheusBasicPassword, child: TextField(
                         controller: _basicPassCtrl,
                         decoration: InputDecoration(
-                          labelText: l10n.monitorPrometheusBasicPassword,
                           prefixIcon: const Icon(LucideIcons.asterisk),
                           suffixIcon: IconButton(
                             tooltip: _showBasicPassword ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -708,14 +701,13 @@ class PrometheusConfigSheetState
                           ),
                         ),
                         obscureText: !_showBasicPassword,
-                      ),
+                      )),
                     ],
 
                     if (_authType == PrometheusAuthType.bearerToken)
-                      TextField(
+                      ZestLabelled(label: l10n.monitorPrometheusBearerToken, child: TextField(
                         controller: _bearerCtrl,
                         decoration: InputDecoration(
-                          labelText: l10n.monitorPrometheusBearerToken,
                           prefixIcon: const Icon(LucideIcons.keyRound),
                           suffixIcon: IconButton(
                             tooltip: _showBearerToken ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -727,24 +719,21 @@ class PrometheusConfigSheetState
                           ),
                         ),
                         obscureText: !_showBearerToken,
-                      ),
+                      )),
 
                     if (_authType == PrometheusAuthType.customHeader) ...[
-                      TextField(
+                      ZestLabelled(label: l10n.monitorPrometheusCustomHeaderKey, child: TextField(
                         controller: _customKeyCtrl,
                         decoration: InputDecoration(
-                          labelText: l10n.monitorPrometheusCustomHeaderKey,
                           hintText:
                               l10n.monitorPrometheusCustomHeaderKeyHint,
                           prefixIcon: const Icon(LucideIcons.code),
                         ),
-                      ),
+                      )),
                       const SizedBox(height: 12),
-                      TextField(
+                      ZestLabelled(label: l10n.monitorPrometheusCustomHeaderValue, child: TextField(
                         controller: _customValueCtrl,
                         decoration: InputDecoration(
-                          labelText:
-                              l10n.monitorPrometheusCustomHeaderValue,
                           prefixIcon: const Icon(LucideIcons.type),
                           suffixIcon: IconButton(
                             tooltip: _showCustomValue ? AppLocalizations.of(context)!.zestDialogHide : AppLocalizations.of(context)!.zestDialogShow,
@@ -756,7 +745,7 @@ class PrometheusConfigSheetState
                           ),
                         ),
                         obscureText: !_showCustomValue,
-                      ),
+                      )),
                     ],
                   ],
                 ),

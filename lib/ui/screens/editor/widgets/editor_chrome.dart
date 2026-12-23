@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/hit_area.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
@@ -596,6 +597,7 @@ class EditorFindBar extends StatelessWidget {
               color: on ? AppColors.v3AccentInk : AppColors.v3TextSecondary,
             );
         final findField = _field(
+          context,
           key: const ValueKey('editor-find-field'),
           controller: find.findInputController,
           focusNode: find.findInputFocusNode,
@@ -658,6 +660,7 @@ class EditorFindBar extends StatelessWidget {
           ],
         );
         final replaceField = _field(
+          context,
           key: const ValueKey('editor-replace-field'),
           controller: find.replaceInputController,
           focusNode: find.replaceInputFocusNode,
@@ -734,7 +737,8 @@ class EditorFindBar extends StatelessWidget {
     );
   }
 
-  Widget _field({
+  Widget _field(
+    BuildContext context, {
     required Key key,
     required TextEditingController controller,
     required FocusNode focusNode,
@@ -767,7 +771,8 @@ class EditorFindBar extends StatelessWidget {
           prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
           suffixIcon: suffix,
           suffixIconConstraints: const BoxConstraints(minHeight: 26),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          visualDensity: VisualDensity.standard,
+          contentPadding: centredLinePadding(context, height: 32, fontSize: 12.5, horizontal: 10),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.v3BorderDefault)),
           enabledBorder:
               OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: AppColors.v3BorderDefault)),

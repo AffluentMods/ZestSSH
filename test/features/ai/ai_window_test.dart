@@ -21,6 +21,7 @@ import 'package:zestssh/features/mcp/mcp_requests.dart';
 import 'package:zestssh/features/mcp/mcp_service.dart';
 import 'package:zestssh/features/mcp/widgets/mcp_dialogs.dart';
 import 'package:zestssh/features/screens/window/view_windows.dart';
+import 'package:zestssh/features/notifications/notification_center.dart' show notificationCenterProvider;
 import 'package:zestssh/features/scripting/script_runs.dart' show scriptConnectorProvider;
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
@@ -119,6 +120,7 @@ void main() {
   late List<String> terminalKeys;
   List<Object?>? monitorsAnswer;
   Map<String, Object?>? frameAnswer;
+  var openFails = false;
   final navigatorKey = GlobalKey<NavigatorState>();
 
   /// Every count of panels shown, and whether a question of the in-app AI was open at the time.
@@ -137,7 +139,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       return switch (call.method) {
-        'open' => {'id': 1000, 'viewId': 7},
+        'open' => openFails ? throw PlatformException(code: 'no-window') : {'id': 1000, 'viewId': 7},
         'monitors' => monitorsAnswer,
         'frame' => frameAnswer,
         _ => null,
@@ -149,6 +151,7 @@ void main() {
     debugTouchLayout = null;
     monitorsAnswer = null;
     frameAnswer = null;
+    openFails = false;
   });
 
   Future<void> start(WidgetTester tester,
@@ -390,6 +393,19 @@ void main() {
     expect(shell.typed, ['uptime\r']);
     expect(answer('Up 3 days.'), findsOneWidget);
     answeredOnCardsOnly();
+    await finish(tester);
+  });
+
+  testWidgets('a window that could not be opened is said, and the panel stays in the dock', (tester) async {
+    openFails = true;
+    await start(tester);
+    await tester.tap(find.byKey(const ValueKey('ai-pop-out')));
+    await settle(tester);
+    expect(inDock(find.byKey(const ValueKey('ai-input'))), findsOneWidget);
+    expect(windows.windows.value, isEmpty);
+    expect(container.read(notificationCenterProvider).history.map((n) => n.title).join(' ') +
+        [for (final t in tester.widgetList<Text>(find.byType(Text))) t.data ?? ''].join(' '),
+        contains('Could not open a new window'));
     await finish(tester);
   });
 

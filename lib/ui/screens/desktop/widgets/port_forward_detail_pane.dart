@@ -26,6 +26,7 @@ import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Below this inner width the tunnel diagram goes under the fields, full
 /// width, instead of beside them: beside them each of its three nodes was
@@ -57,7 +58,7 @@ class PortForwardDetailPane extends ConsumerWidget {
     required this.hasSelection,
     required this.onSave,
     this.onSaveAndStart,
-    required this.onClose,
+    this.onClose,
     required this.onDelete,
     required this.onModeChanged,
     this.saveIn,
@@ -78,7 +79,9 @@ class PortForwardDetailPane extends ConsumerWidget {
   /// Saves the rule and starts it (the footer's Save and start); none where
   /// the pane offers only Save.
   final Future<void> Function()? onSaveAndStart;
-  final VoidCallback onClose;
+
+  /// Leaves the pane; null where it always stands beside its list (no X).
+  final VoidCallback? onClose;
   final VoidCallback onDelete;
   final ValueChanged<PfEditorMode> onModeChanged;
 
@@ -921,7 +924,8 @@ class _CombinedFieldRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZestTokens.surfaceSunken,
         borderRadius: BorderRadius.circular(ZestSizing.fieldRadius),
-        border: Border.all(color: ZestTokens.border),
+        // The text fields' own edge: a control's, not a card's.
+        border: Border.all(color: ZestTokens.borderControl),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -930,14 +934,15 @@ class _CombinedFieldRow extends StatelessWidget {
             width: labelWidth ?? _pfLabelWidth(context, AppLocalizations.of(context)!),
             color: ZestTokens.surfaceRaised,
             alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.only(left: 12, right: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
               label,
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.clip,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 12,
+                height: 1.2,
                 color: ZestTokens.textTertiary,
               ),
             ),
@@ -948,7 +953,7 @@ class _CombinedFieldRow extends StatelessWidget {
           ),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.only(left: 10, right: 11),
               child: Align(alignment: Alignment.centerLeft, child: child),
             ),
           ),
@@ -1049,8 +1054,6 @@ class _TypeFieldRow extends StatelessWidget {
         ancestor: overlay);
     final picked = await showMenu<PfForwardType>(
       context: context,
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       position: RelativeRect.fromLTRB(
         topLeft.dx,
         bottomRight.dy,
@@ -1061,7 +1064,7 @@ class _TypeFieldRow extends StatelessWidget {
         for (final t in PfForwardType.values)
           PopupMenuItem<PfForwardType>(
             value: t,
-            height: 38,
+            height: menuRowHeight(context),
             child: Text(
               labelFor(t, l10n),
               style: TextStyle(

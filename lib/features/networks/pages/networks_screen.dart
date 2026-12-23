@@ -106,7 +106,9 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
     if (!proceed || !mounted) return;
     _controller.bind(null, overrideRows: const [], mode: EditorMode.simple);
     setState(() => _selectedId = _kNewSelection);
-    if (narrow && mounted) await _pushDetailRoute();
+    if (!mounted) return;
+    if (narrow) return _pushDetailRoute();
+    ZestMasterDetail.focusDetail(context);
   }
 
   /// Load a network (+ its overrides + remembered mode) into the controller.
@@ -127,15 +129,6 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
     if (!mounted) return false;
     _controller.bind(net, overrideRows: overrides, mode: mode);
     return true;
-  }
-
-  Future<void> _close() async {
-    final proceed =
-        await _controller.confirmDiscardIfDirty(context, onSave: _save);
-    if (!proceed || !mounted) return;
-    // Reset to a blank new network rather than an empty pane.
-    _controller.bind(null, overrideRows: const [], mode: EditorMode.simple);
-    setState(() => _selectedId = _kNewSelection);
   }
 
   // ── Persistence ────────────────────────────────────────────────────
@@ -331,7 +324,6 @@ class _NetworksScreenState extends ConsumerState<NetworksScreen>
               hasSelection: _hasSelection,
               onNew: () => _createNew(narrow: narrow),
               onSave: _save,
-              onClose: _close,
               onDelete: _delete,
               onModeChanged: _onModeChanged,
             ),

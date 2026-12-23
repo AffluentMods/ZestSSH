@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zestssh/features/orchards/team/team_view.dart' show kTeamWidePageWidth;
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/features/orchards/members/member_directory.dart';
 import 'package:zestssh/features/orchards/members/vault_access.dart';
@@ -41,6 +42,7 @@ import 'package:zestssh/ui/widgets/zest_mode_toggle.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// An Orchard's members (3.0): each one's role and standing
 /// from the Orchard's record, how far this device trusts their keys, and
@@ -718,7 +720,7 @@ class _OrchardMembersViewState extends ConsumerState<OrchardMembersView> {
         padding: const EdgeInsets.fromLTRB(28, 4, 28, 28),
         child: Align(
           alignment: Alignment.topLeft,
-          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 860), child: problem),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: kTeamWidePageWidth), child: problem),
         ),
       );
     }
@@ -949,7 +951,7 @@ class _OrchardMembersViewState extends ConsumerState<OrchardMembersView> {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
+          constraints: const BoxConstraints(maxWidth: kTeamWidePageWidth),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -969,18 +971,20 @@ class _OrchardMembersViewState extends ConsumerState<OrchardMembersView> {
               ],
               Row(
                 children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 360),
-                      child: ZestListSearchField(
-                        key: const ValueKey('members-filter'),
-                        controller: _filter,
-                        hintText: l10n.teamFilterPeople,
-                        onChanged: (_) => setState(() {}),
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: ZestListSearchField(
+                          key: const ValueKey('members-filter'),
+                          controller: _filter,
+                          hintText: l10n.teamFilterPeople,
+                          onChanged: (_) => setState(() {}),
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
                   if (canInvite) ...[
                     const SizedBox(width: 12),
                     ZestModeToggle(
@@ -1427,7 +1431,7 @@ class _MemberRow extends StatelessWidget {
                     for (final a in actions)
                       PopupMenuItem<Object>(
                         value: a.act,
-                        height: 36,
+                        height: menuRowHeight(context),
                         child: Row(
                           children: [
                             Icon(a.icon, size: 14, color: ZestTokens.textSecondary),

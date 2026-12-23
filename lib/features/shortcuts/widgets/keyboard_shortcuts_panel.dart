@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:zestssh/features/shortcuts/shortcut_words.dart';
 import 'package:zestssh/features/button_bar/key_mappings.dart' show keyMappingsProvider;
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/features/shortcuts/default_bindings.dart';
@@ -15,6 +16,8 @@ import 'package:zestssh/features/terminal/terminal_dictation.dart' show voiceInp
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/shortcut_overrides_provider.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/ink_layer.dart';
 
 /// The "Keyboard Shortcuts" panel inside Settings → Keyboard.
 ///
@@ -107,9 +110,8 @@ class _KeyboardShortcutsPanelState
     }
     final searching = _search.text.trim().isNotEmpty;
 
-    // Flat list, no nested card: the section already carries its "Keyboard
-    // Shortcuts" header, so this sits directly on the settings surface with
-    // the search box and a single Reset all action above category groups.
+    // The search box and a single Reset all action, then a card for each
+    // category, as every other group of settings has.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -161,19 +163,21 @@ class _KeyboardShortcutsPanelState
         for (final category in ShortcutCategory.values)
           if (byCategory[category] != null) ...[
             _CategoryHeader(label: shortcutCategoryName(l10n, category)),
-            for (final action in byCategory[category]!)
-              _ShortcutRow(
-                key: _rowKeys[action],
-                action: action,
-                binding: bindings.bindingFor(action),
-                isCustomised: bindings.isCustomised(action),
-                highlighted: _matches.contains(action),
-                dimmed: searching && !_matches.contains(action),
-                onRebind: () =>
-                    _captureNewBinding(context, ref, action, bindings),
-                onReset: () => notifier.resetBinding(action),
-                onUnbind: () => notifier.unbind(action),
-              ),
+            _RowsCard(rows: [
+              for (final action in byCategory[category]!)
+                _ShortcutRow(
+                  key: _rowKeys[action],
+                  action: action,
+                  binding: bindings.bindingFor(action),
+                  isCustomised: bindings.isCustomised(action),
+                  highlighted: _matches.contains(action),
+                  dimmed: searching && !_matches.contains(action),
+                  onRebind: () =>
+                      _captureNewBinding(context, ref, action, bindings),
+                  onReset: () => notifier.resetBinding(action),
+                  onUnbind: () => notifier.unbind(action),
+                ),
+            ]),
           ],
         // Keys that are not rebindable (ranges the registry cannot express)
         // are documented here, since the read-only cheat-sheet is gone and
@@ -183,15 +187,17 @@ class _KeyboardShortcutsPanelState
           l10n.helpFixedKeysDesc,
           style: TextStyle(color: AppColors.v3TextSecondary, fontSize: 11),
         ),
-        const SizedBox(height: 4),
-        _FixedKeyRow(
-          combo: formatComboString('Ctrl+1-9'),
-          label: l10n.helpFixedJumpToTab,
-        ),
-        _FixedKeyRow(
-          combo: formatComboString('Alt+←↑→↓'),
-          label: l10n.helpFixedNavigatePanes,
-        ),
+        const SizedBox(height: 8),
+        _RowsCard(rows: [
+          _FixedKeyRow(
+            combo: formatComboString('Ctrl+1-9'),
+            label: l10n.helpFixedJumpToTab,
+          ),
+          _FixedKeyRow(
+            combo: formatComboString('Alt+←↑→↓'),
+            label: l10n.helpFixedNavigatePanes,
+          ),
+        ]),
         const SizedBox(height: 8),
       ],
     );
@@ -285,6 +291,36 @@ class _KeyboardShortcutsPanelState
 
 // ── Internal widgets ───────────────────────────────────────────────
 
+/// Rows in one card, a hairline between two, as the settings beside them.
+class _RowsCard extends StatelessWidget {
+  const _RowsCard({required this.rows});
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: AppColors.v3Surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: ZestTokens.border),
+        ),
+        child: InkLayer(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < rows.length; i++)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: i == rows.length - 1 ? null : Border(bottom: BorderSide(color: ZestTokens.borderSubtle)),
+                  ),
+                  child: rows[i],
+                ),
+            ],
+          ),
+        ),
+      );
+}
+
 /// A read-only row for a key that is not rebindable: the chord is documented
 /// here because the palette lists only rebindable actions.
 class _FixedKeyRow extends StatelessWidget {
@@ -295,7 +331,7 @@ class _FixedKeyRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       child: Row(
         children: [
           Expanded(
@@ -368,26 +404,14 @@ class _ShortcutRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final isUnbound = binding == null;
 
-    // Whole-row tap removed: the chip is the record trigger (click-chip-to-
-    // record) and inline glyphs replace the old 3-dot menu. No horizontal
-    // padding: the panel is now flat (no card), so rows align with the
-    // section's _SettingRows instead of being inset like card content.
+    // The chip is the record trigger (click-chip-to-record), the glyphs beside
+    // it undo and unbind.
     return AnimatedContainer(
       duration: const Duration(milliseconds: 160),
-      margin: const EdgeInsets.symmetric(vertical: 2),
-      padding:
-          EdgeInsets.symmetric(vertical: 6, horizontal: highlighted ? 10 : 0),
-      decoration: BoxDecoration(
-        color: highlighted
-            ? AppColors.v3AccentPrimary.withValues(alpha: 0.10)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: highlighted
-              ? AppColors.v3AccentPrimary.withValues(alpha: 0.35)
-              : Colors.transparent,
-        ),
-      ),
+      padding: const EdgeInsets.fromLTRB(20, 9, 12, 9),
+      color: highlighted
+          ? AppColors.v3AccentPrimary.withValues(alpha: 0.10)
+          : Colors.transparent,
       child: Opacity(
         opacity: dimmed ? 0.45 : 1,
         child: Row(
@@ -507,6 +531,7 @@ class _SearchField extends StatelessWidget {
           cursorColor: AppColors.v3AccentPrimary,
           decoration: InputDecoration(
             isDense: true,
+            visualDensity: VisualDensity.standard,
             hintText: hint,
             hintStyle:
                 TextStyle(fontSize: 12.5, color: AppColors.v3TextTertiary),
@@ -525,8 +550,7 @@ class _SearchField extends StatelessWidget {
                     constraints:
                         const BoxConstraints(minWidth: 30, minHeight: 30),
                   ),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            contentPadding: centredLinePadding(context, height: 32, fontSize: 12.5, horizontal: 10),
             filled: true,
             fillColor: AppColors.v3Elevated,
             enabledBorder: OutlineInputBorder(

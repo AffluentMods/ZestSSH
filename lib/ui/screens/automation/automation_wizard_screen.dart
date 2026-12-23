@@ -25,6 +25,8 @@ import 'package:zestssh/utils/secret_clipboard.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 /// The four automation action types a user can build.
 enum _ActionType {
@@ -1079,13 +1081,7 @@ class _ConnectionTile extends StatelessWidget {
               ),
             ),
             if (isBatch)
-              Icon(
-                isSelected
-                    ? LucideIcons.checkSquare
-                    : LucideIcons.square,
-                size: 22,
-                color: isSelected ? AppColors.accentInk : AppColors.onSurfaceDim,
-              )
+              ZestTick(on: isSelected, size: 20)
             else
               Icon(
                 isSelected
@@ -1511,7 +1507,7 @@ class _ConfigureStep extends ConsumerWidget {
           ...variableControllers.entries.map((entry) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: TextField(
+              child: ZestLabelled(label: entry.key, child: TextField(
                 controller: entry.value,
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
@@ -1519,11 +1515,6 @@ class _ConfigureStep extends ConsumerWidget {
                   color: AppColors.onSurface,
                 ),
                 decoration: InputDecoration(
-                  labelText: entry.key,
-                  labelStyle: TextStyle(
-                    color: AppColors.accentInk,
-                    fontSize: 13,
-                  ),
                   filled: true,
                   fillColor: AppColors.surfaceDark,
                   border: OutlineInputBorder(
@@ -1543,7 +1534,7 @@ class _ConfigureStep extends ConsumerWidget {
                     vertical: 12,
                   ),
                 ),
-              ),
+              )),
             );
           }),
         ],

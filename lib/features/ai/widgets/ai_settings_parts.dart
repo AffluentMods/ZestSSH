@@ -39,6 +39,11 @@ String aiProfileShown(WidgetRef ref, AiProfile profile) {
   return profile.kind.typedAddress ? Redactable.host(settings.providerName).displayIn(ref) : settings.providerName;
 }
 
+/// Whether [settings] can be asked at all: its provider's key is kept ([hints]), or a compatible
+/// service has an address ZestSSH sends to.
+bool aiHasAccess(AiSettings settings, Map<AiProviderKind, String> hints) =>
+    settings.kind.typedAddress ? aiAddressProblem(settings.baseUrl) == null : hints.containsKey(settings.kind);
+
 /// Puts the profile [id] in use (5.2). Not while an answer is being written. A conversation is one
 /// provider's: where one is open and [id] is another provider's, the person is asked first, and it
 /// starts a new one.
@@ -80,12 +85,14 @@ class AiProfileBar extends ConsumerWidget {
     final full = profiles.length >= kAiMaxProfiles;
     final current = profiles.where((p) => p.id == settings.profileId).firstOrNull ?? profiles.first;
     Widget tip(String? message, Widget child) => message == null ? child : Tooltip(message: message, child: child);
+    // One AI set up and never named: there is nothing to choose, rename or remove yet.
+    final some = profiles.length > 1 || current.name.isNotEmpty;
     return Wrap(
       spacing: 8,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        tip(
+        if (some) tip(
           running ? l10n.aiProfileWhileRunning : (squeezed ? null : l10n.aiProfilesSqueezed),
           ZestSelect<String>(
             key: const ValueKey('ai-profile'),
@@ -112,19 +119,19 @@ class AiProfileBar extends ConsumerWidget {
                         : () => unawaited(_create(context, ref)),
           ),
         ),
-        ZestButton(
+        if (some) ZestButton(
           key: const ValueKey('ai-profile-rename'),
           label: l10n.aiProfileRename,
           icon: LucideIcons.pencil,
           variant: ZestButtonVariant.ghost,
           onPressed: () => unawaited(_rename(context, ref, current)),
         ),
-        ZestButton(
+        if (profiles.length > 1) ZestButton(
           key: const ValueKey('ai-profile-remove'),
           label: l10n.aiProfileRemove,
           icon: LucideIcons.trash2,
           variant: ZestButtonVariant.ghost,
-          onPressed: profiles.length <= 1 || running ? null : () => unawaited(_remove(context, ref, current)),
+          onPressed: running ? null : () => unawaited(_remove(context, ref, current)),
         ),
       ],
     );
@@ -180,7 +187,7 @@ class AiProfileBar extends ConsumerWidget {
 }
 
 /// The narrowest a provider card is when the four share one row.
-const double kAiProviderCardMin = 170;
+const double kAiProviderCardMin = 230;
 
 /// The provider (5.2): four cards, all four in a row where each gets [kAiProviderCardMin] (a wide
 /// settings window), else two to a row, else one (a narrow phone); never three and one alone.
@@ -520,7 +527,7 @@ class _AiKeyFieldState extends ConsumerState<AiKeyField> {
 }
 
 /// The model, from the provider's own list: the one the last connection to this provider and address
-/// gave (5.2: Save key, a local server chosen or Check again).
+/// gave (5.2: Save key, a local server chosen, or the Connection row's Check again).
 class AiModelChooser extends ConsumerWidget {
   const AiModelChooser({super.key});
 
@@ -530,49 +537,34 @@ class AiModelChooser extends ConsumerWidget {
     final settings = ref.watch(aiSettingsProvider);
     final key = aiConnectionKeyOf(settings);
     final models = ref.watch(aiConnectionsProvider)[key]?.models;
-    final loading = ref.watch(aiConnectingProvider).contains(key);
     final current = settings.model;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (models != null && models.isNotEmpty)
-          ZestSelect<String>(
-            key: const ValueKey('ai-model'),
-            value: models.any((m) => m.id == current) ? current : null,
-            hint: current.isEmpty ? l10n.aiModelPick : current,
-            width: 260,
-            searchHint: l10n.aiModelPick,
-            items: [for (final m in models) ZestSelectItem(m.id, m.shownName, searchable: true)],
-            onChanged: (id) => unawaited(ref.read(aiSettingsProvider.notifier).setModel(id)),
-          )
-        else if (settings.kind.typedAddress)
-          // A compatible service may list no models: its model's name is typed.
-          SizedBox(
-            width: 220,
-            child: Semantics(label: l10n.aiModelLabel, child: TextFormField(
-              key: ValueKey('ai-model-typed-${settings.profileId}-${settings.kind.key}'),
-              initialValue: current,
-              autocorrect: false,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(isDense: true, hintText: l10n.aiModelPick, border: const OutlineInputBorder()),
-              onChanged: (v) => unawaited(ref.read(aiSettingsProvider.notifier).setModel(v.trim())),
-            )),
-          )
-        else
-          Text(current.isEmpty ? l10n.aiModelPick : current,
-              key: const ValueKey('ai-model-current'), style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary)),
-        ZestButton(
-          key: const ValueKey('ai-model-load'),
-          label: l10n.aiModelLoad,
-          icon: LucideIcons.refreshCw,
-          variant: ZestButtonVariant.ghost,
-          isLoading: loading,
-          onPressed: loading ? null : () => unawaited(ref.read(aiConnectionsProvider.notifier).connect()),
-        ),
-      ],
-    );
+    if (models != null && models.isNotEmpty) {
+      return ZestSelect<String>(
+        key: const ValueKey('ai-model'),
+        value: models.any((m) => m.id == current) ? current : null,
+        hint: current.isEmpty ? l10n.aiModelPick : current,
+        width: 260,
+        searchHint: l10n.aiModelPick,
+        items: [for (final m in models) ZestSelectItem(m.id, m.shownName, searchable: true)],
+        onChanged: (id) => unawaited(ref.read(aiSettingsProvider.notifier).setModel(id)),
+      );
+    }
+    if (settings.kind.typedAddress) {
+      // A compatible service may list no models: its model's name is typed.
+      return SizedBox(
+        width: 260,
+        child: Semantics(label: l10n.aiModelLabel, child: TextFormField(
+          key: ValueKey('ai-model-typed-${settings.profileId}-${settings.kind.key}'),
+          initialValue: current,
+          autocorrect: false,
+          style: const TextStyle(fontSize: 13),
+          decoration: InputDecoration(isDense: true, hintText: l10n.aiModelPick, border: const OutlineInputBorder()),
+          onChanged: (v) => unawaited(ref.read(aiSettingsProvider.notifier).setModel(v.trim())),
+        )),
+      );
+    }
+    return Text(current.isEmpty ? l10n.aiModelPick : current,
+        key: const ValueKey('ai-model-current'), style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary));
   }
 }
 
@@ -682,7 +674,10 @@ class AiSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final kind = ref.watch(aiSettingsProvider).kind;
+    final settings = ref.watch(aiSettingsProvider);
+    final access = aiHasAccess(settings, ref.watch(aiKeyHintsProvider).valueOrNull ?? const {});
+    final several = ref.watch(aiProfilesProvider).length > 1;
+    final profile = (l10n.aiProfileLabel, l10n.aiProfileDesc, const AiProfileBar());
     Widget row(String label, String? help, Widget child) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -702,13 +697,18 @@ class AiSettingsScreen extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         children: [
           Text(l10n.settingsPageAiDesc, style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.v3TextSecondary)),
-          row(l10n.aiProfileLabel, l10n.aiProfileDesc, const AiProfileBar()),
-          row(l10n.aiProviderLabel, l10n.aiProviderDesc, const AiProviderChooser()),
-          if (kind.typedAddress) row(l10n.aiAddressLabel, l10n.aiAddressDesc, const AiAddressField()),
+          // Which one is in use goes first once there are several; the way to a second one goes last.
+          if (several) row(profile.$1, profile.$2, profile.$3),
+          row(l10n.aiProviderLabel, null, const AiProviderChooser()),
+          if (settings.kind.typedAddress) row(l10n.aiAddressLabel, l10n.aiAddressDesc, const AiAddressField()),
           row(l10n.aiKeyLabel, l10n.aiKeyDesc, const AiKeyField()),
-          row(l10n.aiModelLabel, l10n.aiModelDesc, const AiModelChooser()),
-          row(l10n.aiConnectionLabel, l10n.aiConnectionDesc, const AiConnectionRow()),
+          // (Nothing to check or choose from before there is a key or an address.)
+          if (access) ...[
+            row(l10n.aiConnectionLabel, l10n.aiConnectionDesc, const AiConnectionRow()),
+            row(l10n.aiModelLabel, l10n.aiModelDesc, const AiModelChooser()),
+          ],
           row(l10n.aiHostsLabel, l10n.aiHostsDesc, const AiHostsRow()),
+          if (!several) row(profile.$1, profile.$2, profile.$3),
         ],
       ),
     );

@@ -398,6 +398,9 @@ class ServerStatsNotifier extends StateNotifier<Map<String, ServerStats>> {
   ServerStatsNotifier(this._ref) : super({}) {
     // Load cached stats on creation.
     _loadCachedStats();
+    // Refreshing by itself goes on as it was chosen, after a restart too.
+    final kept = _ref.read(sharedPreferencesProvider).getInt(_autoRefreshKey);
+    if (kept != null && kept >= 5 && kept <= 3600) _runEvery(kept);
   }
 
   /// Load previously cached stats from SharedPreferences.
@@ -857,19 +860,28 @@ class ServerStatsNotifier extends StateNotifier<Map<String, ServerStats>> {
   int _refreshIntervalSeconds = 30;
   int get refreshIntervalSeconds => _refreshIntervalSeconds;
 
-  /// Start periodic auto-refresh.
+  /// How often this device refreshes by itself; nothing kept is off.
+  static const _autoRefreshKey = 'monitor_auto_refresh_seconds';
+
+  /// Start periodic auto-refresh, now and at every start from here on.
   void startAutoRefresh(int intervalSeconds) {
-    stopAutoRefresh();
-    _refreshIntervalSeconds = intervalSeconds;
+    unawaited(_ref.read(sharedPreferencesProvider).setInt(_autoRefreshKey, intervalSeconds));
+    _runEvery(intervalSeconds);
     refreshAll();
+  }
+
+  void _runEvery(int intervalSeconds) {
+    _refreshTimer?.cancel();
+    _refreshIntervalSeconds = intervalSeconds;
     _refreshTimer = Timer.periodic(
       Duration(seconds: intervalSeconds),
       (_) => refreshAll(),
     );
   }
 
-  /// Stop periodic auto-refresh.
+  /// Stop periodic auto-refresh, and leave it off at the next start.
   void stopAutoRefresh() {
+    unawaited(_ref.read(sharedPreferencesProvider).remove(_autoRefreshKey));
     _refreshTimer?.cancel();
     _refreshTimer = null;
   }

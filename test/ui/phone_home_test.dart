@@ -28,6 +28,7 @@ import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/providers/sync_health_provider.dart';
 import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/router/routes.dart';
+import 'package:zestssh/router/show_hosts_page.dart';
 import 'package:zestssh/services/cloud/cloud_reach.dart';
 import 'package:zestssh/services/wol_service.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/cert_generate_dialog.dart';
@@ -182,6 +183,12 @@ void main() {
         expect(find.byKey(const ValueKey('phone-keys')), findsOneWidget, reason: 'Keys first');
         expect(find.byKey(const ValueKey('phone-keys-add')), findsOneWidget);
         expect(find.byKey(const ValueKey('phone-new-host')), findsNothing);
+        expect(find.byTooltip(l10n.homeSearchConnections), findsNothing, reason: 'there are no hosts here to search');
+        await tester.tap(find.byTooltip(l10n.keysUiFilterHint));
+        await settle(tester);
+        expect(find.text(l10n.keysUiFilterHint), findsOneWidget, reason: 'the search says what it looks through');
+        await tester.tap(find.byTooltip(l10n.homeCloseSearch));
+        await settle(tester);
 
         await tester.tap(tab(3));
         await settle(tester);
@@ -332,8 +339,10 @@ void main() {
     await tester.tap(tab(4));
     await settle(tester);
     expect(container.read(connectionSearchQueryProvider), '');
-    await tester.tap(tab(0));
+    // A page over Home asks for the hosts ("Show its hosts"): that tab.
+    hostsTabWanted.value = true;
     await settle(tester);
+    expect(hostsTabWanted.value, isFalse, reason: 'read once');
     expect(find.text('log-store'), findsOneWidget);
     expect(find.text('web-01'), findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty, reason: 'the field empties with it');

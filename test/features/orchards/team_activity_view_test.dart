@@ -153,6 +153,7 @@ void main() {
     await build(tester);
     var opened = 0;
     await pump(tester, owner, onOpenRules: () => opened++);
+    expect(find.text(l10n.teamActivityOffTitle), findsOneWidget);
     expect(find.text(l10n.teamActivityOff), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('team-activity-open-rules')));
     expect(opened, 1);
@@ -184,6 +185,7 @@ void main() {
   testWidgets('on, with nothing yet: it says members send it when they next sync', (tester) async {
     await build(tester, tracking: const RecordTracking(activity: true));
     await pump(tester, owner);
+    expect(find.text(l10n.teamActivityEmptyTitle), findsOneWidget);
     expect(find.text(l10n.teamActivityEmpty), findsOneWidget);
   });
 }

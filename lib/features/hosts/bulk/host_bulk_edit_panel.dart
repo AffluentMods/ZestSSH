@@ -505,6 +505,7 @@ class HostBulkEditPanelState extends ConsumerState<HostBulkEditPanel> {
           ),
           ZestSwitch(
             key: const ValueKey('bulk-compat-switch'),
+            semanticLabel: l10n.bulkCompatAll(takes.length),
             value: _compat == BulkCompat.onAll,
             onChanged: takes.isEmpty
                 ? null

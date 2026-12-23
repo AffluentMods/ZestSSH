@@ -8,10 +8,11 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zest_ssh_core/dartssh2.dart' show SftpStatusCode, SftpStatusError;
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/sftp_delete_hold_provider.dart';
 import 'package:zestssh/providers/sftp_pins_provider.dart';
 import 'package:zestssh/providers/sftp_sessions_provider.dart';
@@ -20,6 +21,8 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/services/sftp_error_messages.dart';
 import 'package:zestssh/services/sudo_file_ops.dart';
 import 'package:zestssh/ui/screens/sftp/sudo_retry.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/services/sftp_transfer_safety.dart' show safeChildName;
@@ -44,6 +47,8 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/settings_providers.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/utils/byte_size.dart';
+import 'package:zestssh/utils/ctrl_wheel.dart';
+import 'package:zestssh/utils/saved_sort.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
 import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 
@@ -300,7 +305,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   Offset? _rubberBandCurrent; // content-space cursor
   Set<String> _rubberBandBaseSelection = const {}; // for shift-additive
 
-  // Sort state.
+  // Sort state: opens as a pane on this device was last sorted.
+  static const _sortKey = 'sftp_sort';
   _SortColumn _sortBy = _SortColumn.name;
   bool _sortAsc = true;
 
@@ -372,7 +378,8 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   // Name is null, and fills the pane at every width, until the user drags its
   // divider; then they own it. Metadata uses the mono face so the digits align.
   double? _wName;
-  double _wSize = 78; // right-aligned
+  static const double _wSizeUsual = 78;
+  double _wSize = _wSizeUsual; // right-aligned
   // Null until the person drags the Modified divider; until then the width
   // follows the time format (a 12-hour time is wider).
   double? _wModifiedSet;
@@ -383,6 +390,12 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   static const double _wNameMin = 120, _wNameMax = 1000;
   static const double _wSizeMin = 52, _wSizeMax = 260;
   static const double _wModifiedMin = 92, _wModifiedMax = 320;
+  // The widths dragged, kept on this device (a double click on the divider
+  // forgets one), and the list's text size.
+  static const _wNameKey = 'sftp_col_name';
+  static const _wSizeKey = 'sftp_col_size';
+  static const _wModifiedKey = 'sftp_col_modified';
+  static const _fontSizeKey = 'sftp_text_size';
   // The Name width used for the current frame: either _wName once the user has
   // dragged it, or the computed pane-filling default. Set in build() so the
   // header and the row builder share one value and stay aligned.
@@ -438,6 +451,16 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   @override
   void initState() {
     super.initState();
+    final prefs = ref.read(sharedPreferencesProvider);
+    _wName = prefs.getDouble(_wNameKey)?.clamp(_wNameMin, _wNameMax);
+    _wSize = (prefs.getDouble(_wSizeKey) ?? _wSizeUsual).clamp(_wSizeMin, _wSizeMax);
+    _wModifiedSet = prefs.getDouble(_wModifiedKey)?.clamp(_wModifiedMin, _wModifiedMax);
+    _fontSize = (prefs.getDouble(_fontSizeKey) ?? _fontSize).clamp(_minFont, _maxFont);
+    final sort = SavedSort.parse(prefs.getString(_sortKey));
+    if (_SortColumn.values.asNameMap()[sort?.by] case final by?) {
+      _sortBy = by;
+      _sortAsc = !sort!.reversed;
+    }
     _path = widget.initialPath ?? '';
     _bootstrap();
   }
@@ -1052,6 +1075,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       }
       _entries.sort(_compareEntries);
     });
+    unawaited(ref.read(sharedPreferencesProvider).setString(_sortKey, SavedSort(_sortBy.name, reversed: !_sortAsc).text));
   }
 
   void _onFileTap(
@@ -1507,7 +1531,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         final showSeveral = severalText != null && fits(10 + 16 + widthOf(severalText, severalStyle) + 12);
         final showHidden = hiddenText != null && fits(widthOf(',  ') + widthOf(hiddenText));
         final showFree = freeText != null && fits(12 + widthOf(freeText));
-        return Row(
+        return WordsRow(
         children: [
           Flexible(
             child: Text(
@@ -1736,10 +1760,10 @@ class SftpPaneState extends ConsumerState<SftpPane> {
               if (widget.onTransferSelection != null)
                 _actionMenuItem('transfer', LucideIcons.download, l10n.sftpDownload,
                     _selected.isNotEmpty ? _transferSelection : null),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
               if (widget.onTwoPanes != null) ...[
                 _twoPanesMenuItem(),
-                const PopupMenuDivider(),
+                const PopupMenuDivider(height: 9),
               ],
               ..._viewMenuItems(),
             ],
@@ -2103,12 +2127,12 @@ class SftpPaneState extends ConsumerState<SftpPane> {
               if (transfer)
                 _actionMenuItem('transfer', transferIcon, transferLabel,
                     _selected.isNotEmpty ? _transferSelection : null),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
             ],
             // The SFTP dock's two panes: one again from here.
             if (widget.onTwoPanes != null) ...[
               _twoPanesMenuItem(),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
             ],
             ..._viewMenuItems(),
           ],
@@ -2164,7 +2188,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       // it (name/size/modified/permissions), so it was the same control
       // twice; removed.
       _zoomControlsItem(),
-      const PopupMenuDivider(),
+      const PopupMenuDivider(height: 9),
       // Hidden files - a shortcut to the SAME 3-level setting as Settings
       // Radio-marked. Not a second setting.
       _hiddenLevelMenuItem(
@@ -2303,6 +2327,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
     setState(() {
       _fontSize = (_fontSize + steps).clamp(_minFont, _maxFont);
     });
+    unawaited(ref.read(sharedPreferencesProvider).setDouble(_fontSizeKey, _fontSize));
   }
 
   Widget _buildPathEditor() {
@@ -2491,12 +2516,26 @@ class SftpPaneState extends ConsumerState<SftpPane> {
   /// A subtle draggable divider that resizes the metadata column to its right;
   /// the flexible Name column absorbs the delta, so nothing clips and the pane
   /// scrolls horizontally only once the columns genuinely overflow.
-  Widget _colResizeHandle(void Function(double dx) apply) {
+  /// The divider that sizes the column kept as [key]: [apply] while it is
+  /// dragged, its [width] kept once let go, and [reset] on a double click.
+  Widget _colResizeHandle(
+    String key,
+    void Function(double dx) apply, {
+    required double? Function() width,
+    required VoidCallback reset,
+  }) {
     return _ColumnResizeHandle(
       width: _colGutter,
       onStart: () => setState(() => _resizingColumn = true),
       onDelta: (dx) => setState(() => apply(dx)),
-      onEnd: () => setState(() => _resizingColumn = false),
+      onEnd: () {
+        setState(() => _resizingColumn = false);
+        if (width() case final w?) unawaited(ref.read(sharedPreferencesProvider).setDouble(key, w));
+      },
+      onReset: () {
+        setState(reset);
+        unawaited(ref.read(sharedPreferencesProvider).remove(key));
+      },
     );
   }
 
@@ -2576,22 +2615,31 @@ class SftpPaneState extends ConsumerState<SftpPane> {
           // trailing spacer fills any slack.
           cell(l10n.sftpColumnName, _SortColumn.name, width: _effNameW),
           _colResizeHandle(
+            _wNameKey,
             (dx) => _wName = ((_wName ?? _effNameW) + dx)
                 .clamp(_wNameMin, _wNameMax)
                 .toDouble(),
+            width: () => _wName,
+            reset: () => _wName = null,
           ),
           cell(l10n.sftpColumnSize, _SortColumn.size,
               width: _wSize, rightAlign: true),
           _colResizeHandle(
+            _wSizeKey,
             (dx) =>
                 _wSize = (_wSize + dx).clamp(_wSizeMin, _wSizeMax).toDouble(),
+            width: () => _wSize,
+            reset: () => _wSize = _wSizeUsual,
           ),
           cell(l10n.sftpColumnModified, _SortColumn.modified,
               width: _wModified),
           _colResizeHandle(
+            _wModifiedKey,
             (dx) => _wModifiedSet = (_wModified + dx)
                 .clamp(_wModifiedMin, _wModifiedMax)
                 .toDouble(),
+            width: () => _wModifiedSet,
+            reset: () => _wModifiedSet = null,
           ),
           // Perms is the last column, so it has no right-edge divider (nothing
           // is to its right to push); it stays a fixed width. On Windows it
@@ -2846,13 +2894,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
             onPointerSignal: (event) {
               if (event is PointerScrollEvent &&
                   HardwareKeyboard.instance.isControlPressed) {
-                final delta = event.scrollDelta.dy;
-                setState(() {
-                  _fontSize = (_fontSize + (delta < 0 ? 1 : -1)).clamp(
-                    _minFont,
-                    _maxFont,
-                  );
-                });
+                // (Not the terminal's text too, for a pane docked beside one.)
+                CtrlWheel.take(event);
+                _adjustFont(event.scrollDelta.dy < 0 ? 1 : -1);
               }
             },
             child: Stack(
@@ -3162,7 +3206,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
                     : shownName,
                 waitDuration: const Duration(milliseconds: 500),
                 child: entry.isSymlink
-                  ? Row(
+                  ? WordsRow(
                       children: [
                         Flexible(
                           child: Text(
@@ -3369,7 +3413,6 @@ class SftpPaneState extends ConsumerState<SftpPane> {
 
     final selected = await showMenu<_PaneMenuAction>(
       context: context,
-      color: AppColors.v3Elevated,
       position: RelativeRect.fromRect(
         position & const Size(40, 40),
         Offset.zero & overlay.size,
@@ -3377,12 +3420,14 @@ class SftpPaneState extends ConsumerState<SftpPane> {
       items: [
         if (several != null)
           PopupMenuItem(
+            height: menuRowHeight(context),
             key: const ValueKey('sftp-menu-open-several'),
             value: _PaneMenuAction.openSeveral,
             child: _MenuRow(icon: LucideIcons.files, label: several),
           ),
         if (selectionTargets.length == 1)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.openInEditor,
             child: _MenuRow(
               icon: entry.isSymlink
@@ -3404,6 +3449,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
             !entry.isDirectory &&
             !entry.isSymlink)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.tailFile,
             child: _MenuRow(
               icon: LucideIcons.scrollText,
@@ -3415,6 +3461,7 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // folder. Remote directories only.
         if (entry.isDirectory && widget.onOpenTerminalHere != null)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.openTerminalHere,
             child: _MenuRow(
               icon: LucideIcons.terminal,
@@ -3422,11 +3469,13 @@ class SftpPaneState extends ConsumerState<SftpPane> {
             ),
           ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.rename,
           child: _MenuRow(
               icon: LucideIcons.pencil, label: l10n.sftpRenameEllipsis),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.mkdir,
           child: _MenuRow(
               icon: LucideIcons.folderPlus, label: l10n.sftpNewFolderEllipsis),
@@ -3434,18 +3483,21 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // Windows has no Unix permissions: the dialog could change nothing.
         if (!_windowsLocal)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.chmod,
             child: _MenuRow(
                 icon: LucideIcons.shield, label: l10n.sftpPermissionsEllipsis),
           ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.copyPath,
           child: _MenuRow(
               icon: LucideIcons.copy, label: l10n.sftpCopyPathAction),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.delete,
           child: _MenuRow(
             icon: LucideIcons.trash2,
@@ -3824,29 +3876,32 @@ class SftpPaneState extends ConsumerState<SftpPane> {
 
     final selected = await showMenu<_PaneMenuAction>(
       context: context,
-      color: AppColors.v3Elevated,
       position: RelativeRect.fromRect(
         globalPosition & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
       items: [
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.mkdir,
           child: _MenuRow(
               icon: LucideIcons.folderPlus, label: l10n.sftpNewFolderEllipsis),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.newFile,
           child: _MenuRow(
               icon: LucideIcons.filePlus, label: l10n.sftpNewFileEllipsis),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.refresh,
           child: _MenuRow(icon: LucideIcons.refreshCw, label: l10n.refresh),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: _PaneMenuAction.pastePath,
           child: _MenuRow(
             icon: LucideIcons.clipboardCopy,
@@ -3856,8 +3911,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // The one thing no standalone SFTP client can do: a shell in this
         // directory, one click away. Remote panes only.
         if (widget.onOpenTerminalHere != null) ...[
-          const PopupMenuDivider(),
+          const PopupMenuDivider(height: 9),
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.openTerminalHere,
             child: _MenuRow(
               icon: LucideIcons.terminal,
@@ -3868,8 +3924,9 @@ class SftpPaneState extends ConsumerState<SftpPane> {
         // One-way mirror of this local folder up to the remote pane, with a
         // preview of exactly what will be created/replaced before it runs.
         if (widget.onMirrorFolder != null) ...[
-          const PopupMenuDivider(),
+          const PopupMenuDivider(height: 9),
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: _PaneMenuAction.mirrorFolder,
             child: _MenuRow(
               icon: LucideIcons.folderSync,
@@ -4461,12 +4518,18 @@ class _ColumnResizeHandle extends StatefulWidget {
     required this.onStart,
     required this.onDelta,
     required this.onEnd,
+    required this.onReset,
   });
 
   final double width;
   final VoidCallback onStart;
   final void Function(double dx) onDelta;
+
+  /// The drag ended (not after a click alone, which sizes nothing).
   final VoidCallback onEnd;
+
+  /// A double click: the column's usual width.
+  final VoidCallback onReset;
 
   @override
   State<_ColumnResizeHandle> createState() => _ColumnResizeHandleState();
@@ -4475,6 +4538,11 @@ class _ColumnResizeHandle extends StatefulWidget {
 class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
   bool _hover = false;
   bool _dragging = false;
+
+  /// When the divider was last clicked without being dragged, for a double
+  /// click (told here and not by a recognizer, for the reason below).
+  Duration? _clickedAt;
+  double _dragged = 0;
 
   void _endDrag() {
     if (_dragging) {
@@ -4501,13 +4569,28 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (_) {
+          _dragged = 0;
           setState(() => _dragging = true);
           widget.onStart();
         },
         onPointerMove: (e) {
-          if (_dragging) widget.onDelta(e.delta.dx);
+          if (!_dragging) return;
+          _dragged += e.delta.dx.abs();
+          widget.onDelta(e.delta.dx);
         },
-        onPointerUp: (_) => _endDrag(),
+        onPointerUp: (e) {
+          _endDrag();
+          if (_dragged > 2) {
+            _clickedAt = null;
+            return;
+          }
+          final before = _clickedAt;
+          _clickedAt = e.timeStamp;
+          if (before != null && e.timeStamp - before <= kDoubleTapTimeout) {
+            _clickedAt = null;
+            widget.onReset();
+          }
+        },
         onPointerCancel: (_) => _endDrag(),
         child: SizedBox(
           width: widget.width,

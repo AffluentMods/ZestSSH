@@ -1,14 +1,17 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/orchard_service.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart';
 import 'package:zestssh/features/orchards/team/team_overview.dart';
+import 'package:zestssh/features/orchards/team/team_phone.dart';
 import 'package:zestssh/features/orchards/team/team_providers.dart';
 import 'package:zestssh/features/orchards/team/team_view.dart';
 import 'package:zestssh/features/orchards/widgets/team_admin_ui.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
+import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider;
 import 'package:zestssh/providers/desktop_providers.dart';
 
 import 'roles_vaults_fixture.dart';
@@ -71,7 +74,10 @@ void main() {
         await team.service.setRules(team.orchardId, const RecordRules(require2fa: true, requireAppLock: true));
         await team.service.refresh();
       });
-      final shown = await pumpRolesVaults(tester, team, page: TeamPage.overview);
+      SharedPreferences.setMockInitialValues(const {});
+      final prefs = await SharedPreferences.getInstance();
+      final shown = await pumpRolesVaults(tester, team,
+          page: TeamPage.overview, extra: [sharedPreferencesProvider.overrideWithValue(prefs)]);
       // Alex and Jordan; Sam (his code used) and Priya (invited) waiting.
       expect(inKey('team-stat-members', find.text('2')), findsOneWidget);
       expect(inKey('team-stat-members', find.text(l10n.teamStatJoining(2))), findsOneWidget);
@@ -145,6 +151,21 @@ void main() {
       expect(shown.container.read(teamPageProvider), TeamPage.members);
       expect(key('review-panel-${team.samInvite}'), findsOneWidget);
       expect(key('review-keys-checked'), findsOneWidget, reason: 'his code checked his keys');
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('on a phone the words of a used code have the row, and its buttons stand under them', (tester) async {
+      final team = await buildRolesVaultsTeam(tester, samByCode: true);
+      await pumpRolesVaults(tester, team,
+          page: TeamPage.overview,
+          size: const Size(390, 1600),
+          body: const TeamPhonePageScreen(page: TeamPage.overview));
+      final away = tester.getRect(key('attn-turn-away-${team.samInvite}'));
+      final said = tester.getRect(find.descendant(
+          of: key('team-attn-code-${team.samInvite}'), matching: find.textContaining('sam@example.com')).first);
+      expect(said.width, greaterThan(180), reason: 'they were a few letters a line beside the buttons');
+      expect(away.top, greaterThanOrEqualTo(said.bottom));
+      expect(key('attn-review-${team.samInvite}'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
 

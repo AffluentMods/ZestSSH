@@ -15,6 +15,7 @@ import '../../../ui/widgets/redacted_text.dart';
 import '../../../ui/widgets/zest_field.dart';
 import '../../../ui/widgets/zest_section_header.dart';
 import '../state/network_controller.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // Column geometry shared by the header row and each override row so they line
 // up. Host + Jump host are fixed; Address flexes; the remove (x) sits last.
@@ -166,12 +167,12 @@ class _AddOverrideButton extends StatelessWidget {
     return PopupMenuButton<String>(
       enabled: enabled,
       tooltip: l10n.hostNetworksOverride,
-      color: ZestTokens.surfaceRaised,
       position: PopupMenuPosition.under,
       onSelected: onSelected,
       itemBuilder: (context) => [
         for (final c in candidates)
           PopupMenuItem<String>(
+            height: menuRowHeight(context),
             value: c.id,
             child: Text(
               c.label,
@@ -736,12 +737,12 @@ class _AddHopButton extends StatelessWidget {
     return PopupMenuButton<String>(
       enabled: enabled,
       tooltip: l10n.hostNetworksJumpAddAnother,
-      color: ZestTokens.surfaceRaised,
       position: PopupMenuPosition.under,
       onSelected: onSelected,
       itemBuilder: (context) => [
         for (final c in candidates)
           PopupMenuItem<String>(
+            height: menuRowHeight(context),
             value: c.id,
             child: Text(
               c.label,

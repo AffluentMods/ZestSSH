@@ -181,6 +181,11 @@ void main() {
 
     await tester.tap(inRule('rule-two-step', find.byType(ZestSwitch)));
     await tester.pump();
+    // Add with nothing typed puts the keyboard in its field (it did nothing).
+    await tester.tap(find.byKey(const ValueKey('rule-domain-add')));
+    await tester.pump();
+    final typed = find.descendant(of: find.byKey(const ValueKey('rule-domain-field')), matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(typed).focusNode.hasFocus, isTrue);
     await addDomain(tester, 'nope');
     expect(find.text(l10n.orchardRulesDomainInvalid), findsOneWidget);
     await addDomain(tester, ' Example.COM ');

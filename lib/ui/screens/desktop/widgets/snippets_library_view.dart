@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/orchards/move/item_transfer.dart' show TransferKinds, TransferMode;
 import 'package:zestssh/features/orchards/move/move_copy_dialog.dart' show showMoveCopyDialog, transferOffer;
@@ -26,10 +26,12 @@ import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/features/snippets/run_snippet.dart' show currentSessionOf, defaultHostOf, runCommandOnPicked;
 import 'package:zestssh/features/snippets/save_snippet.dart';
 import 'package:zestssh/providers/connection_providers.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippet_detail_editor.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippet_detail_view.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/snippets_start_page.dart';
 import 'package:zestssh/ui/screens/help/setup_guide_screen.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/connection_picker_dialog.dart';
 import 'package:zestssh/ui/widgets/edit_drafts.dart';
@@ -202,8 +204,10 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
   /// The folder its chip narrows the list to, or null for every folder.
   String? _folder;
 
-  /// The list as cards (the earlier look) rather than rows.
-  bool _grid = false;
+  /// The list as cards (the earlier look) rather than rows: kept on this
+  /// device.
+  late bool _grid = ref.read(sharedPreferencesProvider).getBool(_gridKey) ?? false;
+  static const _gridKey = 'snippets_grid';
 
   /// The selected snippet is open in the editor; otherwise its details show.
   bool _editing = false;
@@ -369,7 +373,6 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
                       _editing = true;
                       _editorToken++;
                     }),
-                    onClose: _resetToNew,
                   )
                 : SnippetDetailEditor(
                     // Stable key: the same State is reused across snippets so
@@ -382,13 +385,16 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
                     existingCategories: _getExistingCategories(),
                     onRequestNew: _resetToNew,
                     // Closing the editor of a snippet goes back to its details;
-                    // of a new one, with no snippet yet, to the start page alone.
+                    // of a new one, with no snippet yet, to the start page alone;
+                    // of a new one beside the list, nowhere: it has no X.
                     onClose: selected != null
                         ? () => setState(() => _editing = false)
-                        : () {
-                            _composing = false;
-                            _resetToNew();
-                          },
+                        : loadedEmpty
+                            ? () {
+                                _composing = false;
+                                _resetToNew();
+                              }
+                            : null,
                   ),
           );
         },
@@ -455,10 +461,13 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
               ),
               onNew: () => _newSnippet(narrow: narrow),
               sortMode: sortMode,
-              onSortChanged: (m) => ref.read(snippetSortModeProvider.notifier).state = m,
+              onSortChanged: (m) => chooseSnippetSort(ref, m),
               onArrange: () => _showArrangePanel(context),
               grid: _grid,
-              onGrid: (g) => setState(() => _grid = g),
+              onGrid: (g) {
+                setState(() => _grid = g);
+                unawaited(ref.read(sharedPreferencesProvider).setBool(_gridKey, g));
+              },
               showSelect: !loadedEmpty,
             ),
             if (!loadedEmpty)
@@ -693,6 +702,7 @@ class _SnippetsLibraryViewState extends ConsumerState<SnippetsLibraryView>
     }
     _composing = true;
     _resetToNew();
+    ZestMasterDetail.focusDetail(context);
   }
 
   /// Reset the docked editor to a blank new snippet WITHOUT a guard (the caller
@@ -992,16 +1002,11 @@ class _Toolbar extends StatelessWidget {
           onArrange();
         }
       },
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: AppColors.v3BorderDefault, width: 0.5),
-      ),
       itemBuilder: (context) => [
         for (final mode in SnippetSortMode.values)
           PopupMenuItem<Object>(
             value: mode,
-            height: 36,
+            height: menuRowHeight(context),
             child: Row(
               children: [
                 Icon(
@@ -1022,10 +1027,10 @@ class _Toolbar extends StatelessWidget {
               ],
             ),
           ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem<Object>(
           value: _kArrangeMenuValue,
-          height: 36,
+          height: menuRowHeight(context),
           child: Row(
             children: [
               Icon(
@@ -1337,6 +1342,9 @@ class _CategoryHeader extends StatefulWidget {
 class _CategoryHeaderState extends State<_CategoryHeader> {
   bool _hovering = false;
 
+  /// One of its buttons has the keyboard.
+  bool _focused = false;
+
   /// Right-click menu for a group header: Edit (rename/color) and Delete only
   /// for custom groups; Hide/Show for every group. Mirrors the hover icons but
   /// adds Delete, which has no hover affordance.
@@ -1355,11 +1363,10 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
         position.dx + 1,
         position.dy + 1,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       items: [
         if (canEdit)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: 'edit',
             child: _ContextMenuItem(
               icon: LucideIcons.pencil,
@@ -1367,6 +1374,7 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
             ),
           ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'hide',
           child: _ContextMenuItem(
             icon: hidden ? LucideIcons.eye : LucideIcons.eyeOff,
@@ -1376,8 +1384,9 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
           ),
         ),
         if (canDelete) ...[
-          const PopupMenuDivider(),
+          const PopupMenuDivider(height: 9),
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: 'delete',
             child: _ContextMenuItem(
               icon: LucideIcons.trash2,
@@ -1406,6 +1415,8 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
     final section = widget.section;
     final color = categoryAccent(section.name, section.meta);
     final hidden = section.hidden;
+    // Shown at all times under a finger, which cannot hover.
+    final buttons = _hovering || _focused || touchSizedAt(context);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),
@@ -1420,31 +1431,36 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
           label: section.name,
           dot: color,
           count: section.snippets.length,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (hidden) ...[
-                _HiddenBadge(label: l10n.snippetsCategoryHidden),
-                const SizedBox(width: 8),
-              ],
-              // Edit (rename + color) - not for the synthetic Uncategorized.
-              if (!section.isUncategorized)
+          trailing: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onFocusChange: (f) => setState(() => _focused = f),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hidden) ...[
+                  _HiddenBadge(label: l10n.snippetsCategoryHidden),
+                  const SizedBox(width: 8),
+                ],
+                // Edit (rename + color) - not for the synthetic Uncategorized.
+                if (!section.isUncategorized)
+                  _HeaderIconButton(
+                    icon: LucideIcons.pencil,
+                    tooltip: l10n.snippetsEditCategory,
+                    visible: buttons,
+                    onTap: widget.onEdit,
+                  ),
+                // Eye (hide/show) - always available, incl. Uncategorized.
                 _HeaderIconButton(
-                  icon: LucideIcons.pencil,
-                  tooltip: l10n.snippetsEditCategory,
-                  visible: _hovering,
-                  onTap: widget.onEdit,
+                  icon: hidden ? LucideIcons.eyeOff : LucideIcons.eye,
+                  tooltip: hidden
+                      ? l10n.snippetsShowCategory
+                      : l10n.snippetsHideCategory,
+                  visible: buttons || hidden,
+                  onTap: widget.onToggleHidden,
                 ),
-              // Eye (hide/show) - always available, incl. Uncategorized.
-              _HeaderIconButton(
-                icon: hidden ? LucideIcons.eyeOff : LucideIcons.eye,
-                tooltip: hidden
-                    ? l10n.snippetsShowCategory
-                    : l10n.snippetsHideCategory,
-                visible: _hovering || hidden,
-                onTap: widget.onToggleHidden,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1473,6 +1489,7 @@ class _SnippetOptionsButton extends ConsumerWidget {
       },
       itemBuilder: (ctx) => [
         CheckedPopupMenuItem<String>(
+          height: menuRowHeight(context),
           value: 'autoexec',
           checked: autoExec,
           child: Text(l10n.snippetsAutoExecute),
@@ -1482,6 +1499,8 @@ class _SnippetOptionsButton extends ConsumerWidget {
   }
 }
 
+/// A category header's button. Out of sight it takes no room (the header's
+/// line runs on to the edge) and Tab still reaches it, which shows it.
 class _HeaderIconButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -1497,18 +1516,17 @@ class _HeaderIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 120),
-      opacity: visible ? 1 : 0,
-      child: IgnorePointer(
-        ignoring: !visible,
+    return ClipRect(
+      child: Align(
+        widthFactor: visible ? 1 : 0,
+        heightFactor: 1,
         child: Tooltip(
           message: tooltip,
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.all(4),
+              padding: EdgeInsets.all(touchSizedAt(context) ? 13 : 4),
               child: Icon(icon, size: 14, color: AppColors.v3TextSecondary),
             ),
           ),
@@ -1931,7 +1949,8 @@ class _SnippetCardState extends ConsumerState<_SnippetCard> {
                   // ── Row 3: category chip, variable + confirm pills, usage ──
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Row(
+                    child: WordsRow(
+                      restAtLeast: 60,
                       children: [
                         if (showCategory) ...[
                           Flexible(
@@ -1999,11 +2018,10 @@ class _SnippetCardState extends ConsumerState<_SnippetCard> {
     final value = await showMenu<String>(
       context: context,
       position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       // Its default host, while it still exists, is where Run goes, and the
       // item says so; without one, Run on… asks.
       items: _snippetCardMenuItems(
+        context,
         l10n,
         transfer: transferOffer(ref, TransferKinds.snippet, [widget.snippet.id]),
         defaultHost: () {
@@ -2042,9 +2060,10 @@ class _SnippetCardState extends ConsumerState<_SnippetCard> {
 
 /// The single menu shown by BOTH a snippet card's right-click context menu and
 /// its 3-dot overflow button, opened by the card either way.
-List<PopupMenuEntry<String>> _snippetCardMenuItems(AppLocalizations l10n,
+List<PopupMenuEntry<String>> _snippetCardMenuItems(BuildContext context, AppLocalizations l10n,
         {String? defaultHost, ({bool move, bool copy}) transfer = (move: false, copy: false)}) => [
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'edit',
     child: _ContextMenuItem(
       icon: LucideIcons.pencil,
@@ -2052,6 +2071,7 @@ List<PopupMenuEntry<String>> _snippetCardMenuItems(AppLocalizations l10n,
     ),
   ),
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'copy',
     child: _ContextMenuItem(
       icon: LucideIcons.clipboard,
@@ -2059,6 +2079,7 @@ List<PopupMenuEntry<String>> _snippetCardMenuItems(AppLocalizations l10n,
     ),
   ),
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'duplicate',
     child: _ContextMenuItem(
       icon: LucideIcons.copy,
@@ -2068,15 +2089,18 @@ List<PopupMenuEntry<String>> _snippetCardMenuItems(AppLocalizations l10n,
   // Move to... and Copy to...: Personal, or a team's vault (3.4).
   if (transfer.move)
     PopupMenuItem(
+      height: menuRowHeight(context),
       value: 'move_to',
       child: _ContextMenuItem(icon: LucideIcons.folderInput, label: l10n.transferMoveTo),
     ),
   if (transfer.copy)
     PopupMenuItem(
+      height: menuRowHeight(context),
       value: 'copy_to',
       child: _ContextMenuItem(icon: LucideIcons.copyPlus, label: l10n.transferCopyTo),
     ),
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'run',
     child: _ContextMenuItem(
       icon: LucideIcons.play,
@@ -2085,14 +2109,16 @@ List<PopupMenuEntry<String>> _snippetCardMenuItems(AppLocalizations l10n,
   ),
   // On many hosts at once, each with its result (3.0, Run on hosts).
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'run-hosts',
     child: _ContextMenuItem(
       icon: LucideIcons.listChecks,
       label: l10n.runOnHostsMenu,
     ),
   ),
-  const PopupMenuDivider(),
+  const PopupMenuDivider(height: 9),
   PopupMenuItem(
+    height: menuRowHeight(context),
     value: 'delete',
     child: _ContextMenuItem(
       icon: LucideIcons.trash2,
@@ -2815,14 +2841,10 @@ class _ArrangeColorDot extends StatelessWidget {
     return PopupMenuButton<int>(
       tooltip: l10n.snippetsCategoryColorLabel,
       offset: const Offset(0, 24),
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: AppColors.v3BorderDefault, width: 0.5),
-      ),
       onSelected: (v) => onSelected(v == _kDefaultColorValue ? null : v),
       itemBuilder: (context) => [
         PopupMenuItem<int>(
+          height: menuRowHeight(context),
           value: _kDefaultColorValue,
           child: Row(
             children: [
@@ -2850,6 +2872,7 @@ class _ArrangeColorDot extends StatelessWidget {
         ),
         for (var i = 0; i < AppColors.labelPalette.length; i++)
           PopupMenuItem<int>(
+            height: menuRowHeight(context),
             value: i,
             child: Row(
               children: [
@@ -2936,7 +2959,7 @@ class _PageHeaderRow extends StatelessWidget {
     // A Wrap, so that where the page is narrow (the list beside a snippet,
     // 370 wide at 1280 by 800) the setup guide and the sort go under one
     // another and do not run off the pane's edge; in the wide row it is one run.
-    final controls = Wrap(
+    Widget controls({required bool narrow}) => Wrap(
       spacing: 8,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -2950,7 +2973,7 @@ class _PageHeaderRow extends StatelessWidget {
             const _SnippetOptionsButton(),
           ],
         ),
-        const SetupGuideButton(SetupTopic.snippets),
+        SetupGuideButton(SetupTopic.snippets, compact: narrow),
       ],
     );
     return Padding(
@@ -2976,7 +2999,7 @@ class _PageHeaderRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              controls,
+              controls(narrow: false),
             ],
           );
         }
@@ -2991,7 +3014,7 @@ class _PageHeaderRow extends StatelessWidget {
                 title,
                 newButton,
                 if (showSelect) const ItemSelectToggle(kind: TransferKinds.snippet),
-                controls,
+                controls(narrow: true),
               ],
             ),
             const SizedBox(height: 10),
@@ -3147,14 +3170,12 @@ class _FolderChipsRow extends StatelessWidget {
                 PopupMenuButton<String>(
                   key: const ValueKey('snippets-chip-more'),
                   tooltip: '',
-                  color: AppColors.v3Surface,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   onSelected: onFolder,
                   itemBuilder: (_) => [
                     for (final f in hidden)
                       PopupMenuItem(
                         value: f.name,
-                        height: 34,
+                        height: menuRowHeight(context),
                         child: Row(
                           children: [
                             Container(
@@ -3322,9 +3343,8 @@ class _SnippetRowState extends ConsumerState<_SnippetRow> {
     final value = await showMenu<String>(
       context: context,
       position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       items: _snippetCardMenuItems(
+        context,
         l10n,
         transfer: transferOffer(ref, TransferKinds.snippet, [widget.snippet.id]),
         defaultHost: () {
@@ -3368,15 +3388,15 @@ class _SnippetRowState extends ConsumerState<_SnippetRow> {
     final value = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx + 1, at.dy + 1),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       items: [
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'here',
           enabled: hasSession,
           child: _ContextMenuItem(icon: LucideIcons.terminal, label: l10n.snippetPageRunHere),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'on',
           child: _ContextMenuItem(icon: LucideIcons.server, label: l10n.zestSnippetsRunOn),
         ),
@@ -3453,9 +3473,9 @@ class _SnippetRowState extends ConsumerState<_SnippetRow> {
         child: AnimatedContainer(
           key: ValueKey('snippet-row-${s.id}'),
           duration: const Duration(milliseconds: 120),
-          height: 44,
+          constraints: const BoxConstraints(minHeight: 44),
           margin: const EdgeInsets.only(bottom: 3),
-          padding: const EdgeInsets.only(left: 12, right: 8),
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
           decoration: BoxDecoration(
             color: selected
                 ? ZestTokens.brand.withValues(alpha: 0.06)
@@ -3472,47 +3492,58 @@ class _SnippetRowState extends ConsumerState<_SnippetRow> {
             ),
           ),
           child: LayoutBuilder(builder: (context, constraints) {
-            // Room for every column from 700 up; narrower, when it last ran
-            // and the variables go first, then the name narrows.
+            // Room for every column from 760 up. Narrower, the command goes
+            // under the name, each with the whole row: side by side both were
+            // cut, beside the room kept for a Run that shows under the mouse.
             final w = constraints.maxWidth;
-            final showMeta = w >= 560;
-            final showLast = w >= 700;
+            final stacked = w < 760;
+            final showMeta = w >= 480;
+            final showLast = w >= 620;
+            final name = RedactedText(
+              Redactable.freeText(s.label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
+            );
+            final runs = Tooltip(
+              message: command,
+              waitDuration: const Duration(milliseconds: 600),
+              child: Text.rich(
+                TextSpan(
+                  children: lines.length > 1
+                      ? [
+                          ...snippetCommandChipSpans(lines.first.trim(), mono),
+                          TextSpan(text: '  ·  ${l10n.snippetPageScript}', style: mono),
+                        ]
+                      : snippetCommandChipSpans(lines.isEmpty ? '' : lines.first, mono),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            );
             return Row(
             children: [
               if (widget.selecting) ...[
                 SelectBox(key: ValueKey('snippet-row-box-${s.id}'), checked: selected, size: 16),
                 const SizedBox(width: 10),
               ],
-              SizedBox(
-                width: (w * 0.3).clamp(110.0, 240.0),
-                child: RedactedText(
-                  Redactable.freeText(s.label),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Tooltip(
-                  message: command,
-                  waitDuration: const Duration(milliseconds: 600),
-                  child: Text.rich(
-                    TextSpan(
-                      children: lines.length > 1
-                          ? [
-                              ...snippetCommandChipSpans(lines.first.trim(), mono),
-                              TextSpan(text: '  ·  ${l10n.snippetPageScript}', style: mono),
-                            ]
-                          : snippetCommandChipSpans(lines.isEmpty ? '' : lines.first, mono),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              if (stacked)
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [name, const SizedBox(height: 3), runs],
                   ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              if (showMeta) SizedBox(width: 130, child: Align(alignment: Alignment.centerLeft, child: meta)),
+                )
+              else ...[
+                SizedBox(width: (w * 0.3).clamp(110.0, 320.0), child: name),
+                const SizedBox(width: 16),
+                Expanded(child: runs),
+              ],
+              if (showMeta) ...[
+                const SizedBox(width: 16),
+                SizedBox(width: stacked ? 100 : 130, child: Align(alignment: Alignment.centerLeft, child: meta)),
+              ],
               if (showLast)
                 SizedBox(
                   width: 72,
@@ -3522,13 +3553,15 @@ class _SnippetRowState extends ConsumerState<_SnippetRow> {
                     style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary),
                   ),
                 ),
-              const SizedBox(width: 10),
-              SizedBox(
-                width: 84,
-                child: showRun
-                    ? _RunSplitButton(onRun: _run, onChoices: _openRunChoices)
-                    : const SizedBox.shrink(),
-              ),
+              if (showRun || !stacked) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 84,
+                  child: showRun
+                      ? _RunSplitButton(onRun: _run, onChoices: _openRunChoices)
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
           );
           }),

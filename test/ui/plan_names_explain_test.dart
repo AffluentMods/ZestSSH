@@ -74,14 +74,14 @@ void main() {
 
   /// Settings, Account as a computer embeds it (a phone shows the same
   /// panel), signed in, on [plan].
-  Future<void> pumpAccount(WidgetTester tester, AccountPlan plan) async {
+  Future<void> pumpAccount(WidgetTester tester, AccountPlan plan, {double width = 1000}) async {
     await fonts(tester);
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    tester.view.physicalSize = const Size(1000, 3000);
+    tester.view.physicalSize = Size(width, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -135,6 +135,18 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(popover, findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('the Account page: Manage beside the words, under them on a phone, where the plan has their width',
+      (tester) async {
+    final manage = find.byKey(const ValueKey('account-manage'));
+    await pumpAccount(tester, AccountPlan.juiced);
+    expect(tester.getRect(manage).left, greaterThan(tester.getRect(chip).right));
+    await close(tester);
+    await pumpAccount(tester, AccountPlan.juiced, width: 390);
+    expect(tester.getRect(manage).top, greaterThan(tester.getRect(chip).bottom));
+    expect(tester.getRect(manage).left, tester.getRect(find.text('Alex Rivera')).left);
     await close(tester);
   });
 

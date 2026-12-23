@@ -185,12 +185,22 @@ void main() {
     expect(app, contains('await openLinkPage(ref, ref.read(routerProvider), route);'));
   });
 
-  testWidgets("a phone goes to a link's page", (tester) async {
+  testWidgets("a phone goes to a link's page, over Home: its way back leads there", (tester) async {
     final (c, router, ref) = await app(tester, width: 400);
     await openLinkPage(ref, router, Routes.settings, onComputer: false);
     await tester.pumpAndSettle();
     expect(find.text('route /settings'), findsOneWidget);
     expect(c.read(settingsPopupOpenProvider), isFalse);
+
+    // Another link while it is open: that page alone over Home.
+    await openLinkPage(ref, router, Routes.upgrade, onComputer: false);
+    await tester.pumpAndSettle();
+    expect(find.text('route /upgrade'), findsOneWidget);
+    expect(router.canPop(), isTrue, reason: 'or its X has nowhere to go');
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('the shell'), findsOneWidget);
+    expect(router.canPop(), isFalse);
   });
 
   /// A phone's home screen over one saved host.

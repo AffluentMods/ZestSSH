@@ -35,6 +35,7 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/services/sync_data_service.dart' show isLoopbackBind;
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // A host shared as a `.zest` file (3.0; found while comparing
 // the five versions). A phone's Share wrote one, and nothing in the app read
@@ -299,7 +300,7 @@ class _ShareOptionsDialogState extends State<ShareOptionsDialog> {
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
               ),
               const SizedBox(height: 8),
-              TextFormField(
+              ZestLabelled(label: l10n.homeShareEncryptionPassword, child: TextFormField(
                 key: const ValueKey('share-encryption-password'),
                 controller: _encPasswordController,
                 obscureText: true,
@@ -307,13 +308,12 @@ class _ShareOptionsDialogState extends State<ShareOptionsDialog> {
                   if (_passwordError != null) setState(() => _passwordError = null);
                 },
                 decoration: InputDecoration(
-                  labelText: l10n.homeShareEncryptionPassword,
                   hintText: l10n.homeShareEncryptionPasswordHint,
                   errorText: _passwordError,
                 ),
-              ),
+              )),
               const SizedBox(height: 8),
-              TextFormField(
+              ZestLabelled(label: l10n.backupPasswordConfirmHint, child: TextFormField(
                 key: const ValueKey('share-encryption-password-again'),
                 controller: _encPasswordAgainController,
                 obscureText: true,
@@ -321,10 +321,9 @@ class _ShareOptionsDialogState extends State<ShareOptionsDialog> {
                   if (_passwordsDiffer) setState(() => _passwordsDiffer = false);
                 },
                 decoration: InputDecoration(
-                  labelText: l10n.backupPasswordConfirmHint,
                   errorText: _passwordsDiffer ? l10n.backupPasswordMismatch : null,
                 ),
-              ),
+              )),
             ],
           ],
         ),

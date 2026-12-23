@@ -98,6 +98,14 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('a session open for days says days and hours, not 2143:13:29', (tester) async {
+    await pump(tester);
+    // (The fake sessions began on 1 October 2026.)
+    expect(find.textContaining(RegExp(r'^\d+d \d+h$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d{3,}:\d\d:\d\d$')), findsNothing);
+    await finish(tester);
+  });
+
   Color? boxColorAround(WidgetTester tester, Finder child) {
     final box = tester.widget<Container>(find.ancestor(of: child, matching: find.byType(Container)).first);
     return (box.decoration as BoxDecoration?)?.color;

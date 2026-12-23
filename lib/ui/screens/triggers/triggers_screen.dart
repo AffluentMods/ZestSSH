@@ -18,6 +18,7 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_empty_state.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Open the create/edit dialog for a trigger rule and persist the result.
 Future<void> openTriggerEditor(
@@ -149,9 +150,8 @@ class TriggersScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.trgTitle),
+        title: GuideTitle(title: Text(l10n.trgTitle), feature: 'alerts'),
         actions: [
-          const GuideHelpButton(feature: 'alerts', size: 20),
           // Named highlight sets for some hosts or groups (5.0).
           IconButton(
             tooltip: l10n.hlSetsTitle,
@@ -367,7 +367,7 @@ class _TriggerTile extends ConsumerWidget {
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    ZestSwitch(value: trigger.enabled, onChanged: (v) => ref
+                    ZestSwitch(value: trigger.enabled, semanticLabel: trigger.name, onChanged: (v) => ref
                           .read(triggerCrudProvider)
                           .setEnabled(trigger.id, v)),
                     _menu(context, ref),
@@ -399,8 +399,9 @@ class _TriggerTile extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'edit', child: Text(l10n.edit)),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'delete',
           child: Text(l10n.delete,
               style: TextStyle(color: AppColors.error)),

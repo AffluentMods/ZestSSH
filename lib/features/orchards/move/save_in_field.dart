@@ -9,6 +9,7 @@ import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // "Save in" (3.4): at the top of a new host's, key's, snippet's or port
 // forward's editor, where it is saved: the place new items of the space on
@@ -113,18 +114,13 @@ class SaveInField extends ConsumerWidget {
     final picked = await showMenu<SavePlace>(
       context: anchor,
       position: RelativeRect.fromRect(at, Offset.zero & overlay.size),
-      color: AppColors.v3Elevated,
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 360),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: AppColors.v3BorderSubtle),
-      ),
       items: [
         for (final p in places)
           PopupMenuItem<SavePlace>(
             key: ValueKey('save-in-${p.place.orchardId ?? 'personal'}-${p.place.crateId ?? ''}'),
             value: p.place,
-            height: 38,
+            height: menuRowHeight(anchor),
             child: Row(
               children: [
                 Icon(

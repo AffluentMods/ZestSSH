@@ -10,6 +10,7 @@ import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 
 /// Shows [crate]'s hosts on the Hosts page (null: every vault's), and makes
@@ -164,7 +165,8 @@ class _VaultListState extends ConsumerState<_VaultList> {
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
                     filled: true,
                     fillColor: ZestTokens.surfaceSunken,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    visualDensity: VisualDensity.standard,
+                    contentPadding: centredLinePadding(context, height: 32, fontSize: 12.5),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(7),
                       borderSide: BorderSide(color: ZestTokens.border),

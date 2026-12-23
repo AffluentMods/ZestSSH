@@ -148,7 +148,10 @@ class _QuickConnectBarState extends ConsumerState<QuickConnectBar> {
                 IconButton(
                   key: const ValueKey('quick-connect-go'),
                   tooltip: l10n.commonConnect,
-                  onPressed: _isConnecting ? null : _quickConnect,
+                  // Nothing typed yet: Connect asks for it, the keyboard in the field.
+                  onPressed: _isConnecting
+                      ? null
+                      : () => _controller.text.trim().isEmpty ? _focus.requestFocus() : unawaited(_quickConnect()),
                   constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                   icon: _spinner
                       ? const SizedBox(width: 16, height: 16, child: ButtonSpinner())

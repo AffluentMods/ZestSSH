@@ -38,11 +38,14 @@ import 'package:zestssh/ui/widgets/load_error_state.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
+import 'package:zestssh/ui/widgets/zest_refresh_button.dart';
 import 'package:zestssh/ui/widgets/zest_scroll_fade.dart';
 import 'package:zestssh/ui/widgets/zest_skeleton.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/utils/number_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
+import 'package:zestssh/ui/widgets/zest_tick.dart';
 
 /// Whether a host needs its person (a phone's and a tablet's Monitor leads
 /// with these, since 3.0): over a limit, or a check that cannot be made
@@ -528,6 +531,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
               ),
               for (final mode in _SortMode.values)
                 PopupMenuItem(
+                  height: menuRowHeight(context),
                   value: mode.name,
                   child: Row(
                     children: [
@@ -553,21 +557,14 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                     ],
                   ),
                 ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
               // Filter option
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'filter_toggle',
                 child: Row(
                   children: [
-                    Icon(
-                      _hideUnmonitored
-                          ? LucideIcons.checkSquare
-                          : LucideIcons.square,
-                      size: 16,
-                      color: _hideUnmonitored
-                          ? AppColors.accentInk
-                          : AppColors.textSecondary,
-                    ),
+                    ZestTick(on: _hideUnmonitored),
                     const SizedBox(width: 8),
                     Text(l10n.monitorHideUnmonitored),
                   ],
@@ -603,6 +600,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
             },
             itemBuilder: (context) => [
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'manage',
                 child: Row(children: [
                   Icon(LucideIcons.listChecks,
@@ -612,6 +610,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                 ]),
               ),
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'thresholds',
                 child: Row(children: [
                   Icon(LucideIcons.slidersHorizontal,
@@ -621,6 +620,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                 ]),
               ),
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'datasource',
                 child: Row(children: [
                   Icon(LucideIcons.server,
@@ -629,7 +629,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                   Text(l10n.monitorDataSource),
                 ]),
               ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 9),
               PopupMenuItem(
                 enabled: false,
                 height: 28,
@@ -645,6 +645,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
                 ),
               ),
               PopupMenuItem(
+                height: menuRowHeight(context),
                 value: 'auto_off',
                 child: Row(children: [
                   Icon(
@@ -662,6 +663,7 @@ class _ServerMonitorScreenState extends ConsumerState<ServerMonitorScreen> {
               ),
               for (final secs in [10, 15, 30, 60, 120])
                 PopupMenuItem(
+                  height: menuRowHeight(context),
                   value: 'auto_$secs',
                   child: Row(children: [
                     Icon(
@@ -1217,7 +1219,7 @@ class _ServerCard extends ConsumerWidget {
   final MonitorHostView view;
   final bool hasActiveSession;
   final VoidCallback onTap;
-  final VoidCallback onRefresh;
+  final Future<void> Function() onRefresh;
 
   /// Whether the card says where its readings came from ("via SSH"). On a
   /// phone and a tablet only where the cards' sources differ: every card
@@ -1305,6 +1307,32 @@ class _ServerCard extends ConsumerWidget {
       lastUpdated = health!.checkedAt;
     }
 
+    // Status pill (four-bucket) with a keyboard-reachable, cause-naming
+    // tooltip (§1.2). Every host is bucketed, so the pill is always shown; the
+    // fuller Can't-check reason + action link render in the banner below.
+    final statusWords = Semantics(
+      label: pillTooltip,
+      container: true,
+      child: Tooltip(
+        message: pillTooltip,
+        waitDuration: const Duration(milliseconds: 300),
+        // A phone and a tablet: a chip only where the host needs
+        // someone; Healthy, or a reading under way, is plain text
+        // (3.0).
+        child: isTouchLayout && !monitorNeedsAttention(view)
+            ? Text(
+                bucket.label(l10n),
+                key: ValueKey('monitor-status-text-${conn.id}'),
+                style: TextStyle(fontSize: _cardSize(12), color: AppColors.textSecondary),
+              )
+            : ZestStatusPill(
+                kind: bucket.kind,
+                label: bucket.label(l10n),
+                icon: bucket.icon,
+              ),
+      ),
+    );
+
     return Card(
       color: AppColors.surface,
       margin: const EdgeInsets.only(bottom: 12),
@@ -1338,41 +1366,13 @@ class _ServerCard extends ConsumerWidget {
                 Container(
                   key: ValueKey('monitor-stripe-${conn.id}'),
                   width: 4,
-                  height: 36,
+                  height: 52,
                   decoration: BoxDecoration(
                     color: bucket.color,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
                 const SizedBox(width: 12),
-
-                // Status pill (four-bucket) with a keyboard-reachable,
-                // cause-naming tooltip (§1.2). Every host is bucketed, so the
-                // pill is always shown; the fuller Can't-check reason + action
-                // link render in the banner below.
-                Semantics(
-                  label: pillTooltip,
-                  container: true,
-                  child: Tooltip(
-                    message: pillTooltip,
-                    waitDuration: const Duration(milliseconds: 300),
-                    // A phone and a tablet: a chip only where the host needs
-                    // someone; Healthy, or a reading under way, is plain text
-                    // (3.0).
-                    child: isTouchLayout && !monitorNeedsAttention(view)
-                        ? Text(
-                            bucket.label(l10n),
-                            key: ValueKey('monitor-status-text-${conn.id}'),
-                            style: TextStyle(fontSize: _cardSize(12), color: AppColors.textSecondary),
-                          )
-                        : ZestStatusPill(
-                            kind: bucket.kind,
-                            label: bucket.label(l10n),
-                            icon: bucket.icon,
-                          ),
-                  ),
-                ),
-                const SizedBox(width: 10),
 
                 // The host's own icon.
                 HostGlyph(host: conn, size: 26),
@@ -1395,48 +1395,38 @@ class _ServerCard extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         maxLines: 1,
                       ),
-                      // The address, then where the readings came from and
-                      // when (5.5.4: a "via SSH" chip and a full-width "Last
+                      RedactedText(
+                        Redactable.address(hostWithPort(conn.host, conn.port)),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontFamily: 'JetBrainsMono',
+                          color: AppColors.textSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                      const SizedBox(height: 4),
+                      // Its state, then where the readings came from and when
+                      // (5.5.4: a "via SSH" chip and a full-width "Last
                       // collected" bar of their own took about 52 of every
-                      // card's height). Readings gone stale keep their banner.
-                      // (A Wrap: where the line has no room, where and when go
-                      // under the address, which stays whole.)
+                      // card's height). Readings gone stale keep their
+                      // banner. Under the name: before it, the pill left the
+                      // name and the address half of a phone's card.
                       Wrap(
                         key: ValueKey('monitor-address-line-${conn.id}'),
                         crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
                         children: [
-                          RedactedText(
-                            Redactable.address(hostWithPort(conn.host, conn.port)),
-                            // 12 still: monospace at 13 cut a status pill's
-                            // host's port off on a phone.
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: 'JetBrainsMono',
-                              color: AppColors.textSecondary,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                          ),
-                          // A phone's card is narrow: where and when go on a
-                          // line of their own under the address.
-                          if (isTouchLayout && (sourceLabel != null || collectedWhen != null))
-                            const SizedBox(width: double.infinity),
+                          statusWords,
                           if (sourceLabel != null)
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              if (!isTouchLayout) Text(' · ', style: metaStyle),
-                              Text(sourceLabel, key: ValueKey('monitor-source-text-${conn.id}'), style: metaStyle),
-                            ]),
+                            Text(sourceLabel, key: ValueKey('monitor-source-text-${conn.id}'), style: metaStyle),
                           if (collectedWhen != null)
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              if (!isTouchLayout || sourceLabel != null) Text(' · ', style: metaStyle),
-                              Flexible(
-                                child: Text(collectedWhen,
-                                    key: ValueKey('monitor-collected-${conn.id}'),
-                                    style: metaStyle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis),
-                              ),
-                            ]),
+                            Text(collectedWhen,
+                                key: ValueKey('monitor-collected-${conn.id}'),
+                                style: metaStyle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
                         ],
                       ),
                     ],
@@ -1502,9 +1492,9 @@ class _ServerCard extends ConsumerWidget {
                   ),
 
                 // Refresh button - always enabled (pings health if no session)
-                IconButton(
-                  icon: const Icon(LucideIcons.refreshCw, size: 18),
-                  onPressed: onRefresh,
+                ZestRefreshButton(
+                  size: 18,
+                  onRefresh: onRefresh,
                   tooltip: hasActiveSession
                       ? l10n.monitorRefreshStats
                       : l10n.monitorConnectForStats,
@@ -2290,7 +2280,7 @@ class _AgentlessMonitorBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          ZestSwitch(value: enabled, onChanged: onToggle),
+          ZestSwitch(value: enabled, onChanged: onToggle, semanticLabel: l10n.monitorAgentlessEnable),
         ],
       ),
     );

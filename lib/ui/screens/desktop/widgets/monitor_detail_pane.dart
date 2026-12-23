@@ -15,6 +15,7 @@ import 'package:zestssh/features/monitoring/monitor_thresholds.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/models/os_kind.dart';
 import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/providers/core_providers.dart';
 import 'package:zestssh/providers/monitoring_providers.dart';
 import 'package:zestssh/providers/os_detection_providers.dart';
 import 'package:zestssh/services/server_stats_service.dart';
@@ -189,7 +190,18 @@ class MonitorDetailPane extends ConsumerStatefulWidget {
 }
 
 class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
-  MonitorHistoryRange _range = MonitorHistoryRange.twentyFourHours;
+  /// How far back the charts go: one choice for every host, kept on this
+  /// device.
+  late MonitorHistoryRange _range =
+      MonitorHistoryRange.values.asNameMap()[ref.read(sharedPreferencesProvider).getString(_rangeKey)] ??
+          MonitorHistoryRange.twentyFourHours;
+  static const _rangeKey = 'monitor_chart_range';
+
+  void _setRange(MonitorHistoryRange range) {
+    setState(() => _range = range);
+    ref.read(sharedPreferencesProvider).setString(_rangeKey, range.name);
+  }
+
   late Set<_Series> _visible;
   bool _refreshing = false;
 
@@ -212,7 +224,6 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
     // Selecting a different host re-seeds the persisted legend for that host.
     if (old.details.connection.id != _connectionId) {
       _visible = _loadVisible();
-      _range = MonitorHistoryRange.twentyFourHours;
     }
   }
 
@@ -401,7 +412,7 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
           label: l10n.zestMonHistory,
           trailing: _RangeTabs(
             range: _range,
-            onChanged: (r) => setState(() => _range = r),
+            onChanged: _setRange,
           ),
         ),
         const SizedBox(height: 10),
@@ -956,7 +967,7 @@ class _MonitorDetailPaneState extends ConsumerState<MonitorDetailPane> {
       children: [
         ZestSectionHeader(
           label: title,
-          trailing: _RangeChips(range: _range, onChanged: (r) => setState(() => _range = r)),
+          trailing: _RangeChips(range: _range, onChanged: _setRange),
         ),
         const SizedBox(height: 10),
         _chart(context, l10n, samples, height: 150),
@@ -1743,50 +1754,50 @@ class _FilesystemRow extends StatelessWidget {
         color: AppColors.v3Surface,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Row(
+      // Where it is mounted has the row but for its size, and its bar the
+      // whole of a line under them: beside the bar, at 82 wide, a path was cut
+      // after a word.
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            width: 82,
-            child: Text(
-              row.mount,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontFamily: 'JetBrainsMono',
-                color: AppColors.v3TextSecondary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: SizedBox(
-              height: 3,
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _TrackPainter(
-                  value: row.percent,
-                  color: _severityColor(sev),
-                  crit: crit,
-                  trackColor: AppColors.v3BorderSubtle,
-                  tickColor: AppColors.v3TextTertiary,
-                  tickHitColor: AppColors.v3TextPrimary,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  row.mount,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'JetBrainsMono',
+                    color: AppColors.v3TextPrimary,
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Text(
+                row.sizeText,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontFamily: 'JetBrainsMono',
+                  color: AppColors.v3TextSecondary,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 10),
+          const SizedBox(height: 7),
           SizedBox(
-            width: 92,
-            child: Text(
-              row.sizeText,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontFamily: 'JetBrainsMono',
-                color: AppColors.v3TextSecondary,
+            height: 3,
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _TrackPainter(
+                value: row.percent,
+                color: _severityColor(sev),
+                crit: crit,
+                trackColor: AppColors.v3BorderSubtle,
+                tickColor: AppColors.v3TextTertiary,
+                tickHitColor: AppColors.v3TextPrimary,
               ),
             ),
           ),

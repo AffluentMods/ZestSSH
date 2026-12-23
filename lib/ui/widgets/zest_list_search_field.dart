@@ -87,6 +87,7 @@ class _ZestListSearchFieldState extends State<ZestListSearchField> {
           onChanged: widget.onChanged,
           onSubmitted: widget.onSubmitted,
           onEditingComplete: widget.onSubmitted == null ? null : () {},
+          textAlignVertical: TextAlignVertical.center,
           style: TextStyle(fontSize: 13, color: AppColors.v3TextPrimary),
           decoration: InputDecoration(
             filled: false,
@@ -120,7 +121,8 @@ class _ZestListSearchFieldState extends State<ZestListSearchField> {
             disabledBorder: InputBorder.none,
             errorBorder: InputBorder.none,
             focusedErrorBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            visualDensity: VisualDensity.standard,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
             isDense: true,
           ),
         )),

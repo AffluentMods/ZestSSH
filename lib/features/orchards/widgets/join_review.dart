@@ -788,8 +788,13 @@ class CodeUsedAttentionRow extends ConsumerWidget {
     final when = invite.code?.usedAt == null ? '' : timeAgoWords(l10n, invite.code!.usedAt!.toLocal(), now: DateTime.now());
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Row(
-        children: [
+      // The buttons under the words where they would not leave them room (a
+      // phone's: three letters a line).
+      child: BesideOrUnder(
+        minWordsWidth: 260,
+        underGap: 10,
+        words: Row(
+          children: [
           _Initials(email: invite.email),
           const SizedBox(width: 12),
           Expanded(
@@ -804,22 +809,27 @@ class CodeUsedAttentionRow extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          // Quiet beside Review, as the 4.0 design draws it
-          // (it was red words): someone turned away can be invited again.
-          teamButton(
-            key: ValueKey('attn-turn-away-${invite.id}'),
-            label: l10n.reviewTurnAway,
-            kind: TeamButtonKind.ghost,
-            onPressed: () => turnAwayInvited(context, ref, orchard, invite),
-          ),
-          const SizedBox(width: 4),
-          teamButton(
-            key: ValueKey('attn-review-${invite.id}'),
-            label: l10n.teamReview,
-            onPressed: onReview ?? () => showJoinReview(context, ref, orchard, view),
-          ),
-        ],
+          ],
+        ),
+        control: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            // Quiet beside Review, as the 4.0 design draws it
+            // (it was red words): someone turned away can be invited again.
+            teamButton(
+              key: ValueKey('attn-turn-away-${invite.id}'),
+              label: l10n.reviewTurnAway,
+              kind: TeamButtonKind.ghost,
+              onPressed: () => turnAwayInvited(context, ref, orchard, invite),
+            ),
+            teamButton(
+              key: ValueKey('attn-review-${invite.id}'),
+              label: l10n.teamReview,
+              onPressed: onReview ?? () => showJoinReview(context, ref, orchard, view),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -137,6 +137,13 @@ void main() {
     return container;
   }
 
+  /// The menu of the first app's card (Change icon, Remove), open.
+  Future<void> openMenu(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('mcp-app-menu-$kTokenA')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
   Future<void> takeDown(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 10));
@@ -199,9 +206,11 @@ void main() {
 
   test("the settings catalogue names AI apps' rows by the AI page and its tab", () {
     final labels = settingsCatalogueRows().map((r) => r.label).toList();
-    expect(labels, contains('AI > AI apps > ${en.mcpPortLabel}'));
+    expect(labels, contains('AI > MCP server > ${en.mcpPortLabel}'));
     expect(labels.where((l) => l.startsWith('AI apps >')), isEmpty);
-    expect(settingRowNameFor('AI > AI apps > ${en.mcpPortLabel}', en), en.mcpPortLabel);
+    expect(settingRowNameFor('AI > MCP server > ${en.mcpPortLabel}', en), en.mcpPortLabel);
+    expect(settingRowNameFor('AI > AI apps > ${en.mcpPortLabel}', en), en.mcpPortLabel,
+        reason: 'the page by its name before 6.1.1, as an older help answer says it');
   });
 
   testWidgets('a keychain that refuses the AI apps\' tokens: the list says so with its kind and Retry reads them '
@@ -279,12 +288,13 @@ void main() {
     for (final id in const [kTokenB, 'cccccccccccccccc']) {
       expect(tester.widget<Text>(needs(id)).data, en.mcpAppNeedsSqueezed, reason: id);
       expect(chipIn(id), findsOneWidget, reason: id);
-      expect(find.byKey(ValueKey('mcp-app-remove-$id')), findsOneWidget, reason: id);
+      expect(find.byKey(ValueKey('mcp-app-menu-$id')), findsOneWidget, reason: id);
     }
     expect(tester.widget<ZestButton>(find.byKey(const ValueKey('mcp-app-add'))).icon, LucideIcons.lock);
     if (shotsEnabled) await saveShot(tester, shot, 'mcp_apps_free_plan');
 
     // The first removed (asked first, as ever): the next oldest is the free plan's.
+    await openMenu(tester);
     await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
     for (var i = 0; i < 10; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
@@ -448,7 +458,7 @@ void main() {
         'chosen', (tester) async {
       final container = await pump(tester, const SettingsInlineView(), keychain: const {});
       expect(find.text(en.mcpAppsNone), findsOneWidget);
-      expect(find.text(en.mcpAppsNote), findsOneWidget);
+      expect(find.text(en.mcpAppsNote), findsNothing, reason: 'about tokens: said once there is one');
 
       await tester.tap(find.byKey(const ValueKey('mcp-app-add')));
       await settle(tester);
@@ -511,6 +521,7 @@ void main() {
       if (shotsEnabled) await saveShot(tester, shot, 'mcp_apps');
 
       // Cancel keeps it.
+      await openMenu(tester);
       await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
       await settle(tester);
       expect(find.text(en.mcpAppRemoveTitle('Claude Code')), findsOneWidget);
@@ -519,6 +530,7 @@ void main() {
       await settle(tester);
       expect(container.read(mcpTokensProvider).value, hasLength(2));
 
+      await openMenu(tester);
       await tester.tap(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
       await settle(tester);
       await tester.tap(find.text(en.mcpAppRemove).last);
@@ -547,7 +559,7 @@ void main() {
           findsOneWidget);
       expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-scope-choose-$kTokenA'))),
           findsOneWidget);
-      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-remove-$kTokenA'))),
+      expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-menu-$kTokenA'))),
           findsOneWidget);
       expect(find.descendant(of: cardA, matching: find.byKey(const ValueKey('mcp-app-$kTokenB'))), findsNothing);
       expect(find.descendant(of: cardB, matching: find.byKey(const ValueKey('mcp-app-$kTokenB'))), findsOneWidget);
@@ -565,8 +577,8 @@ void main() {
       await takeDown(tester);
     });
 
-    testWidgets('the AI room\'s AI apps tab (5.2): the same cards in a 340 wide dock, the hosts and buttons under the '
-        'name, nothing cut; its Settings button opens Settings > AI apps', (tester) async {
+    testWidgets('the AI room\'s MCP server tab: its own switch, the same cards in a 340 wide dock, the hosts under the '
+        'name, nothing cut; its Settings button opens Settings > AI > MCP server', (tester) async {
       final container = await pump(
           tester,
           const Scaffold(
@@ -581,12 +593,21 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'no overflow at the dock\'s narrowest');
       final name = tester.getRect(find.byKey(const ValueKey('mcp-app-$kTokenA')));
       final choose = tester.getRect(find.byKey(const ValueKey('mcp-scope-choose-$kTokenA')));
-      final remove = tester.getRect(find.byKey(const ValueKey('mcp-app-remove-$kTokenA')));
+      final menu = tester.getRect(find.byKey(const ValueKey('mcp-app-menu-$kTokenA')));
       expect(choose.top, greaterThan(name.bottom), reason: 'under the name where the card is narrow');
       expect(tester.getRect(find.byKey(const ValueKey('mcp-scope-words-$kTokenA'))).left, closeTo(name.left, 1),
           reason: 'the hosts start the line under the name');
-      expect(remove.right, lessThanOrEqualTo(340));
+      expect(menu.right, lessThanOrEqualTo(340));
       expect(find.byKey(const ValueKey('mcp-activity')), findsOneWidget);
+
+      // Off: what turning it on is for. On, by its switch here: where it listens.
+      expect(find.text(en.mcpRoomOffNote), findsOneWidget);
+      expect(find.byKey(const ValueKey('mcp-status')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ai-room-mcp-switch')));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(container.read(mcpEnabledProvider), isTrue);
+      expect(find.text(en.mcpRoomOffNote), findsNothing);
+      expect(find.text(en.mcpStatusListening('http://127.0.0.1:47390/mcp')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('ai-room-apps-settings')));
       await tester.pump();

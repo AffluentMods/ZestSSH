@@ -18,6 +18,7 @@ import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show minTapTarget;
 import 'package:zestssh/ui/widgets/zest_switch.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// The line above a computer's scheduled tasks: when they run.
 class SchedulesBanner extends StatelessWidget {
@@ -425,10 +426,9 @@ class _ScheduleRow extends ConsumerWidget {
     final picked = await showMenu<String>(
       context: context,
       position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: ZestTokens.surfaceElevated,
       items: [
         PopupMenuItem(
+          height: menuRowHeight(context),
           key: ValueKey('sched-delete-${task.id}'),
           value: 'delete',
           child: Text(l10n.schedTaskDeleteNamed(task.name), style: TextStyle(color: ZestTokens.statusCritical)),

@@ -18,6 +18,7 @@ import 'trigger_summary.dart';
 import 'package:zestssh/ui/widgets/zest_list_search_field.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/ui/widgets/zest_refresh_button.dart';
 
 /// The left-hand side of the computer's Networks page:
 /// the page's header (title, New network, the
@@ -278,7 +279,8 @@ class _Header extends StatelessWidget {
               )
             : Row(
                 children: [
-                  Flexible(child: title),
+                  // As wide as it is: a share of the row beside the filter's cut it.
+                  ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.4), child: title),
                   const SizedBox(width: 18),
                   newNetwork,
                   const SizedBox(width: 12),
@@ -400,7 +402,11 @@ class _ActiveNow extends ConsumerWidget {
           // The icon and its gap, the gaps either side of the button, and the redetect button.
           final words = constraints.maxWidth - 36 - 14 - 12 - button - 6 - 48;
           final eyebrow = widthOf(l10n.zestNetworkActiveEyebrow.toUpperCase(), eyebrowStyle);
-          buttonUnder = words < eyebrow;
+          // Beside the words only where they are whole in two lines there (a
+          // line breaks at a word, so a little more than half of them).
+          final said = widthOf(
+              [why, ?where].join(' '), DefaultTextStyle.of(context).style.merge(const TextStyle(fontSize: 12.5)));
+          buttonUnder = words < eyebrow || words < said * 0.6;
         }
         return Row(
           children: [
@@ -448,7 +454,7 @@ class _ActiveNow extends ConsumerWidget {
                   Text(
                     [why, ?where].join(' '),
                     key: const ValueKey('network-active-why'),
-                    maxLines: active.length > 1 ? 3 : 2,
+                    maxLines: 4,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12.5, height: 1.4, color: ZestTokens.textSecondary),
                   ),
@@ -464,24 +470,39 @@ class _ActiveNow extends ConsumerWidget {
               makeButton,
             ],
             const SizedBox(width: 6),
-            IconButton(
-              key: const ValueKey('network-redetect'),
-              icon: const Icon(LucideIcons.refreshCw, size: 15),
-              color: ZestTokens.textSecondary,
-              splashRadius: 16,
-              tooltip: l10n.zestNetworkRedetect,
-              onPressed: () {
-                ref.invalidate(detectedNetworkProvider);
-                ref.invalidate(detectedNetworkMatchProvider);
-                ref.invalidate(activeNetworkMatchesProvider);
-                ref.invalidate(currentNetworkStateProvider);
-              },
-            ),
+            const _RedetectButton(),
           ],
         );
       }),
     );
   }
+}
+
+/// Looks again at which network this device is on.
+class _RedetectButton extends ConsumerWidget {
+  const _RedetectButton();
+
+  Future<void> _look(WidgetRef ref) async {
+    ref.invalidate(detectedNetworkProvider);
+    ref.invalidate(detectedNetworkMatchProvider);
+    ref.invalidate(activeNetworkMatchesProvider);
+    ref.invalidate(currentNetworkStateProvider);
+    try {
+      await ref.read(currentNetworkStateProvider.future).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // The card says what is known; the button only stops turning.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ZestRefreshButton(
+        key: const ValueKey('network-redetect'),
+        size: 15,
+        color: ZestTokens.textSecondary,
+        splashRadius: 16,
+        tooltip: AppLocalizations.of(context)!.zestNetworkRedetect,
+        onRefresh: () => _look(ref),
+      );
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -595,7 +616,7 @@ class _NetworkCardState extends ConsumerState<_NetworkCard> {
                       const SizedBox(height: 3),
                       Text(
                         subtitle,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: ZestTokens.textSecondary),
                       ),

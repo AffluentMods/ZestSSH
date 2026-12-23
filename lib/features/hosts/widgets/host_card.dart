@@ -22,6 +22,7 @@ import 'package:zestssh/features/cloud_import/ui/host_cloud_mark.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/selection_bar.dart' show SelectBox;
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/models/enums.dart' show ConnectionProtocol;
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
 import 'package:zestssh/features/hosts/host_screens.dart';
@@ -649,14 +650,18 @@ class _HostCardState extends ConsumerState<HostCard> {
                         const SizedBox(width: 11),
                       ],
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        child: CustomMultiChildLayout(
+                          delegate: _CardLinesDelegate(Directionality.of(context)),
                           children: [
-                            ExcludeSemantics(child: _nameRow(settings, tags: tags)),
-                            if (showSubtitle) ...[
-                              const SizedBox(height: 3),
-                              Row(
+                            LayoutId(id: _CardPart.name, child: ExcludeSemantics(child: _nameRow(settings, tags: tags))),
+                            if (signals.open case final open?)
+                              LayoutId(id: _CardPart.open, child: ExcludeSemantics(child: open)),
+                            if (signals.warning case final warning?)
+                              LayoutId(id: _CardPart.warning, child: ExcludeSemantics(child: warning)),
+                            if (showSubtitle)
+                              LayoutId(
+                                id: _CardPart.address,
+                                child: Row(
                                 children: [
                                   Flexible(
                                     child: Text(
@@ -701,14 +706,10 @@ class _HostCardState extends ConsumerState<HostCard> {
                                   HostCrateClosedNote(connectionId: widget.data.id, compact: true),
                                 ],
                               ),
-                            ],
+                              ),
                           ],
                         ),
                       ),
-                      if (signals != null) ...[
-                        const SizedBox(width: 10),
-                        ExcludeSemantics(child: signals),
-                      ],
                       // Its own screen, one press away (4.0).
                       if (widget.onOpenScreen != null && !widget.isSelectionMode)
                         Padding(
@@ -751,13 +752,13 @@ class _HostCardState extends ConsumerState<HostCard> {
     );
   }
 
-  /// What stands at the card's right (4.0): at
-  /// most two quiet signals, one above the other. "Open" or "2 open" while it
-  /// has sessions (where Settings has the card say it), and one health chip
-  /// only where one of its limits is crossed: its worst, whose tooltip says
-  /// each. A changed host key takes the chip's place: it outranks any
-  /// reading. Null where there is nothing to say.
-  Widget? _signals(HostCardSettings settings) {
+  /// What stands at the end of the card's lines (4.0): at most two quiet
+  /// signals. "Open" or "2 open" while it has sessions (where Settings has
+  /// the card say it), and one health chip only where one of its limits is
+  /// crossed: its worst, whose tooltip says each. A changed host key takes
+  /// the chip's place: it outranks any reading. Null where there is nothing
+  /// to say.
+  ({Widget? open, Widget? warning}) _signals(HostCardSettings settings) {
     final d = widget.data;
     final open = settings.showStatusPill ? d.openCount : 0;
     final Widget? warning = d.hasChangedHostKey
@@ -765,25 +766,9 @@ class _HostCardState extends ConsumerState<HostCard> {
         : d.healthChips.isEmpty
             ? null
             : HostHealthChipView(key: ValueKey('host-card-health-${d.id}'), chip: worstHealthChip(d.healthChips));
-    if (open == 0 && warning == null) return null;
-    // Never taller than the card's lines (a large text size scales them
-    // down), never wider than a narrow card can give.
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.centerEnd,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 132),
-        child: Column(
-          key: ValueKey('host-card-signals-${d.id}'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (open > 0) HostOpenSignal(key: ValueKey('host-card-open-${d.id}'), count: open),
-            if (open > 0 && warning != null) const SizedBox(height: 5),
-            ?warning,
-          ],
-        ),
-      ),
+    return (
+      open: open > 0 ? HostOpenSignal(key: ValueKey('host-card-open-${d.id}'), count: open) : null,
+      warning: warning,
     );
   }
 
@@ -813,12 +798,12 @@ class _HostCardState extends ConsumerState<HostCard> {
 
   /// Name + pinned pin + group chip, and its tags where they are shown.
   ///
-  /// The name shrinks (flex 3) before the group chip (flex 2) so both stay
-  /// ellipsis-safe on a narrow card - neither can overflow the row. The chip is
-  /// the GROUP channel; it is distinct from the signals at the right
-  /// (connection state, health) and the resolved colour-label rail.
+  /// Name and group chip each take what they need, and the wider one gives
+  /// way first on a narrow card, so neither can overflow the row. The chip is
+  /// the GROUP channel; it is distinct from the signals at the end of the
+  /// lines (connection state, health) and the resolved colour-label rail.
   Widget _nameRow(HostCardSettings settings, {bool tags = false}) {
-    // Whether it is open is said at the card's right (see [_signals]).
+    // Whether it is open is said at the end of the line (see [_signals]).
     final name = RedactedText(
       Redactable.host(widget.data.name),
       style: TextStyle(
@@ -837,7 +822,7 @@ class _HostCardState extends ConsumerState<HostCard> {
       // colour label). Suppressed in grouped views via [showGroupChip].
       if (group != null) ...[
         const SizedBox(width: 8),
-        tags ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 110), child: group) : Flexible(flex: 2, child: group),
+        tags ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 110), child: group) : Flexible(child: group),
       ],
       if (widget.data.pinned) ...[
         const SizedBox(width: 6),
@@ -852,7 +837,7 @@ class _HostCardState extends ConsumerState<HostCard> {
         HostCloudMark(link: cloud),
       ],
     ];
-    if (!tags) return Row(children: [Flexible(flex: 3, child: name), ...marks]);
+    if (!tags) return WordsRow(mainAxisSize: MainAxisSize.min, children: [Flexible(child: name), ...marks]);
     // Its tags on the name's line: as many as fit whole, never a second line
     // (the address keeps its own line whole). The name takes what it needs,
     // up to most of the line, and the tags the rest.
@@ -885,6 +870,58 @@ enum _NameLinePart { name, marks, chips }
 /// Opens a card's right click menu from the keyboard.
 class _HostMenuIntent extends Intent {
   const _HostMenuIntent();
+}
+
+enum _CardPart { name, open, warning, address }
+
+/// A card's two lines, each with the whole of the card's width: its name,
+/// and its address under it. Whether it is open stands at the end of the
+/// name's line, and its warning beside that, or at the end of the address's
+/// line where the name leaves no room for it. (Both signals stood in a column
+/// of their own, which cut the address of every host with one.)
+class _CardLinesDelegate extends MultiChildLayoutDelegate {
+  _CardLinesDelegate(this.direction);
+
+  final TextDirection direction;
+
+  static const _gap = 10.0;
+  static const _between = 3.0;
+  static const _signalAtMost = 132.0;
+
+  @override
+  void performLayout(Size size) {
+    Size lay(_CardPart part, double width) => hasChild(part)
+        ? layoutChild(part, BoxConstraints(maxWidth: math.max(0, width), maxHeight: size.height))
+        : Size.zero;
+    double beside(Size part) => part.width == 0 ? 0 : part.width + _gap;
+
+    final open = lay(_CardPart.open, math.min(_signalAtMost, size.width / 2));
+    final warning = lay(_CardPart.warning, math.min(_signalAtMost, size.width * 0.6));
+    final twoLines = hasChild(_CardPart.address);
+    final name = lay(_CardPart.name, size.width - beside(open) - (twoLines ? 0 : beside(warning)));
+    final warningFirst = !twoLines || name.width + beside(open) + beside(warning) <= size.width;
+    final address = lay(_CardPart.address, size.width - (warningFirst ? 0 : beside(warning)));
+
+    final top = (size.height - name.height - (twoLines ? _between + address.height : 0)) / 2;
+    final second = top + name.height + _between;
+    void place(_CardPart part, Size its, double start, double line, double lineHeight) {
+      if (!hasChild(part)) return;
+      final left = direction == TextDirection.ltr ? start : size.width - start - its.width;
+      positionChild(part, Offset(left, line + (lineHeight - its.height) / 2));
+    }
+
+    place(_CardPart.name, name, 0, top, name.height);
+    place(_CardPart.address, address, 0, second, address.height);
+    place(_CardPart.open, open, size.width - open.width, top, name.height);
+    if (warningFirst) {
+      place(_CardPart.warning, warning, size.width - beside(open) - warning.width, top, name.height);
+    } else {
+      place(_CardPart.warning, warning, size.width - warning.width, second, address.height);
+    }
+  }
+
+  @override
+  bool shouldRelayout(_CardLinesDelegate oldDelegate) => oldDelegate.direction != direction;
 }
 
 /// A card's name line with its tags: its marks (group, pin, cloud) at

@@ -61,6 +61,7 @@ Widget editorWindowApp({
         firstEditKey: payload['editKey'] as String? ?? '',
         nanoKeys: payload['nanoKeys'] as bool?,
         minimap: payload['minimap'] as bool?,
+        wrap: payload['wrap'] as bool?,
       ),
     ),
   );
@@ -162,12 +163,14 @@ class EditorWindowHome extends ConsumerStatefulWidget {
     required this.firstEditKey,
     this.nanoKeys,
     this.minimap,
+    this.wrap,
   });
 
   final PopOutEditorLink link;
   final String firstEditKey;
   final bool? nanoKeys;
   final bool? minimap;
+  final bool? wrap;
 
   @override
   ConsumerState<EditorWindowHome> createState() => _EditorWindowHomeState();
@@ -295,6 +298,9 @@ class _EditorWindowHomeState extends ConsumerState<EditorWindowHome> {
       initialMinimap: widget.minimap,
       onMinimapChanged: (on) =>
           unawaited(_backend.invoke(kMainWindowId, 'editorMinimap', on ? '1' : '0').catchError((Object _) => null)),
+      initialWrap: widget.wrap,
+      onWrapChanged: (on) =>
+          unawaited(_backend.invoke(kMainWindowId, 'editorWrap', on ? '1' : '0').catchError((Object _) => null)),
     );
   }
 }

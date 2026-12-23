@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/features/serial/serial_texts.dart' show isUnsavedConnection, unsavedSerialConfig;
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/latency_format.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/ui/widgets/hit_area.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart' show ZestPressable;
 import 'package:zestssh/ui/widgets/session_status_mark.dart';
 import 'package:zestssh/features/broadcast/broadcast_controls.dart';
@@ -196,7 +197,7 @@ class SessionHeaderBar extends ConsumerWidget {
         return Row(
           children: [
             Expanded(
-              child: Row(
+              child: WordsRow(
                 children: [
                   Flexible(
                     child: RedactedText(
@@ -636,29 +637,25 @@ Future<void> _showSessionMenu(
       overlay.size.width - origin.dx - box.size.width,
       0,
     ),
-    color: ZestColors.chromeElevated,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
-      side: BorderSide(color: ZestColors.borderDefault),
-    ),
     // Room for longer languages; a row that still does not fit ellipsizes.
     constraints: const BoxConstraints(minWidth: 220, maxWidth: 360),
     items: [
-      _menuItem('reconnect', LucideIcons.refreshCw, l10n.sessionInfoReconnect),
-      const PopupMenuDivider(height: 1),
-      _menuItem('copy_label', LucideIcons.copy, l10n.sessionInfoCopyLabel),
-      _menuItem('copy_ip', LucideIcons.copy, l10n.sessionInfoCopyIp),
-      _menuItem('copy_ip_port', LucideIcons.copy, l10n.sessionInfoCopyIpPort),
+      _menuItem(context, 'reconnect', LucideIcons.refreshCw, l10n.sessionInfoReconnect),
+      const PopupMenuDivider(height: 9),
+      _menuItem(context, 'copy_label', LucideIcons.copy, l10n.sessionInfoCopyLabel),
+      _menuItem(context, 'copy_ip', LucideIcons.copy, l10n.sessionInfoCopyIp),
+      _menuItem(context, 'copy_ip_port', LucideIcons.copy, l10n.sessionInfoCopyIpPort),
       if (!filesOnly) ...[
-        const PopupMenuDivider(height: 1),
+        const PopupMenuDivider(height: 9),
         // A command, or several lines, written under the terminal and sent
         // (5.0).
-        _menuItem('command_window', LucideIcons.textCursorInput, l10n.commandWindowTitle),
+        _menuItem(context, 'command_window', LucideIcons.textCursorInput, l10n.commandWindowTitle),
         // The button bar (5.0): shown or not, as it is now.
-        _menuItem('button_bar', LucideIcons.layoutGrid, barShown ? l10n.buttonBarHide : l10n.buttonBarShow),
-        _menuItem('edit_button_bar', LucideIcons.slidersHorizontal, l10n.buttonBarEditBar),
+        _menuItem(context, 'button_bar', LucideIcons.layoutGrid, barShown ? l10n.buttonBarHide : l10n.buttonBarShow),
+        _menuItem(context, 'edit_button_bar', LucideIcons.slidersHorizontal, l10n.buttonBarEditBar),
         if (!isTouchLayout)
           _menuItem(
+            context,
             'focus_mode',
             LucideIcons.maximize2,
             ref.read(focusModeProvider) ? l10n.focusModeExit : l10n.focusModeEnter,
@@ -666,16 +663,17 @@ Future<void> _showSessionMenu(
         // A password saved in Keys typed at a sudo, enable or su prompt, never
         // shown (5.0). Where it may not be typed (Telnet, a local shell,
         // recording mode), choosing it says why.
-        _menuItem('type_password', LucideIcons.keyRound, l10n.typePasswordTitle),
+        _menuItem(context, 'type_password', LucideIcons.keyRound, l10n.typePasswordTitle),
         // What is typed here, with the prompt each line was typed at, as a
         // draft script (5.0); Stop recording while it records.
-        _menuItem('record_script', LucideIcons.circleDot, scriptRecordingMenuLabel(l10n, ref, sessionId)),
+        _menuItem(context, 'record_script', LucideIcons.circleDot, scriptRecordingMenuLabel(l10n, ref, sessionId)),
         // What is marked live in its output (5.0): pinned from Find or here.
-        _menuItem('highlights', LucideIcons.highlighter, l10n.pinnedHighlightsTitle),
-        _menuItem('read_screen', LucideIcons.scrollText, l10n.terminalReadScreen),
-        _menuItem('save_transcript', LucideIcons.save,
+        _menuItem(context, 'highlights', LucideIcons.highlighter, l10n.pinnedHighlightsTitle),
+        _menuItem(context, 'read_screen', LucideIcons.scrollText, l10n.terminalReadScreen),
+        _menuItem(context, 'save_transcript', LucideIcons.save,
             l10n.sessionInfoSaveTranscriptSoFar),
         _menuItem(
+          context,
           recording ? 'stop_recording' : 'start_recording',
           recording ? LucideIcons.square : LucideIcons.circle,
           recording
@@ -684,24 +682,24 @@ Future<void> _showSessionMenu(
           color: recording ? ZestColors.statusError : null,
         ),
         if (logLabel != null)
-          _menuItem('session_log', SessionLogService.isPaused(sessionId) ? LucideIcons.play : LucideIcons.pause,
+          _menuItem(context, 'session_log', SessionLogService.isPaused(sessionId) ? LucideIcons.play : LucideIcons.pause,
               logLabel),
       ],
       if (canShare) ...[
-        const PopupMenuDivider(height: 1),
-        _menuItem('share', LucideIcons.users, shared ? l10n.shareMenuManage : l10n.shareMenuItem),
+        const PopupMenuDivider(height: 9),
+        _menuItem(context, 'share', LucideIcons.users, shared ? l10n.shareMenuManage : l10n.shareMenuItem),
       ],
       if (canEdit) ...[
-        const PopupMenuDivider(height: 1),
-        _menuItem('edit_connection', LucideIcons.bookmarkPlus,
+        const PopupMenuDivider(height: 9),
+        _menuItem(context, 'edit_connection', LucideIcons.bookmarkPlus,
             l10n.sessionInfoSaveConnection),
       ],
       if (canDetach) ...[
-        const PopupMenuDivider(height: 1),
-        _menuItem('detach', LucideIcons.externalLink, l10n.pillDetachToNewWindow),
+        const PopupMenuDivider(height: 9),
+        _menuItem(context, 'detach', LucideIcons.externalLink, l10n.pillDetachToNewWindow),
       ],
-      const PopupMenuDivider(height: 1),
-      _menuItem('disconnect', LucideIcons.powerOff, l10n.sessionInfoDisconnect,
+      const PopupMenuDivider(height: 9),
+      _menuItem(context, 'disconnect', LucideIcons.powerOff, l10n.sessionInfoDisconnect,
           color: ZestColors.statusError),
     ],
   );
@@ -779,12 +777,12 @@ Future<void> _showSessionMenu(
   }
 }
 
-PopupMenuItem<String> _menuItem(String value, IconData icon, String label,
+PopupMenuItem<String> _menuItem(BuildContext context, String value, IconData icon, String label,
     {Color? color}) {
   final c = color ?? ZestColors.textPrimary;
   return PopupMenuItem<String>(
     value: value,
-    height: 36,
+    height: menuRowHeight(context),
     child: Row(
       children: [
         Icon(icon, size: 15, color: c),
@@ -1071,11 +1069,6 @@ class SessionTmuxButton extends ConsumerWidget {
         origin.dy + box.size.height + 4,
         overlay.size.width - origin.dx - box.size.width,
         0,
-      ),
-      color: ZestColors.chromeElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderDefault),
       ),
       items: tmuxSessionsMenuItems(l10n, ref, c),
     );

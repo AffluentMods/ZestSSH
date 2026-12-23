@@ -81,6 +81,23 @@ void main() {
     expect(find.text(l10n.desktopClosingSaving), findsNothing);
   });
 
+  testWidgets('over the app with no page around it, as the shell shows it: its text is styled, never underlined',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: Stack(children: [
+        Positioned.fill(child: ClosingPanel(step: ValueNotifier<String?>(l10n.desktopClosingSessions))),
+      ]),
+    ));
+    await tester.pump();
+    for (final words in [l10n.desktopClosingTitle, l10n.desktopClosingSessions]) {
+      final text = tester.widget<RichText>(find.descendant(of: find.text(words), matching: find.byType(RichText)));
+      expect(text.text.style!.decoration, isNot(TextDecoration.underline), reason: words);
+    }
+  });
+
   test('its words in every language: the app closing by its name, and each step', () {
     for (final locale in AppLocalizations.supportedLocales) {
       final words = lookupAppLocalizations(locale);

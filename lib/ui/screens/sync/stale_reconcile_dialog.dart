@@ -146,7 +146,8 @@ class _StaleReconcileDialogState extends ConsumerState<_StaleReconcileDialog> {
       title: l10n.staleReconcileExportBackupTitle,
       subtitle: l10n.staleReconcileExportBackupSubtitle,
       // The cross goes back to the question, as Cancel does.
-      onClose: _exporting ? () {} : () => _askPassword(false),
+      canClose: !_exporting,
+      onClose: () => _askPassword(false),
       body: Form(
         key: _form,
         child: Column(

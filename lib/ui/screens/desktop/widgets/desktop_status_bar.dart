@@ -40,6 +40,7 @@ import 'package:zestssh/services/background_update.dart' show BackgroundReady, s
 import 'package:zestssh/l10n/list_names.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/utils/number_in_phrase.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Bottom status bar.
 ///
@@ -630,6 +631,8 @@ class _DesktopStatusBarState extends ConsumerState<DesktopStatusBar> {
   }
 
   String _formatDuration(Duration d) {
+    // Past a day, in days: "2143:13:29" was nothing to read.
+    if (d.inDays >= 1) return durationWords(AppLocalizations.of(context)!, d);
     final hours = d.inHours.toString().padLeft(2, '0');
     final minutes = (d.inMinutes % 60).toString().padLeft(2, '0');
     final seconds = (d.inSeconds % 60).toString().padLeft(2, '0');
@@ -1118,7 +1121,7 @@ class _FontStatusButton extends StatelessWidget {
             // Font size section
             PopupMenuItem<void>(
               enabled: false,
-              height: 36,
+              height: menuRowHeight(context),
               child: Text(
                 // Capitals from the look; the words said as they are (5.5.4).
                 l10n.desktopStatusFontSize.toUpperCase(),
@@ -1178,11 +1181,11 @@ class _FontStatusButton extends StatelessWidget {
                 },
               ),
             ),
-            const PopupMenuDivider(),
+            const PopupMenuDivider(height: 9),
             // Font family section
             PopupMenuItem<void>(
               enabled: false,
-              height: 36,
+              height: menuRowHeight(context),
               child: Text(
                 l10n.desktopStatusFontFamily.toUpperCase(),
                 semanticsLabel: l10n.desktopStatusFontFamily,
@@ -1196,7 +1199,7 @@ class _FontStatusButton extends StatelessWidget {
             ),
             for (final family in TerminalFontFamily.values)
               PopupMenuItem<void>(
-                height: 36,
+                height: menuRowHeight(context),
                 onTap: () {
                   ref.read(terminalFontFamilyProvider.notifier).state = family;
                   ref.read(settingsServiceProvider).setTerminalFontFamily(family);

@@ -460,4 +460,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('command-window-sheet')), findsNothing);
   });
+
+  testWidgets('what was written and not sent is there when the window opens again, and only in memory',
+      (tester) async {
+    final (container, tab) = await pump(tester);
+    Widget window(bool open) => UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: open
+                  ? CommandWindowPanel(sessionId: 's1', scopeId: tab, tabId: tab, onClose: () {})
+                  : const SizedBox(),
+            ),
+          ),
+        );
+    String text() => tester.widget<TextField>(field).controller!.text;
+
+    await tester.enterText(field, 'export TOKEN=made-up');
+    await tester.pumpWidget(window(false));
+    expect([for (final k in prefs.getKeys()) '${prefs.get(k)}'].where((v) => v.contains('made-up')), isEmpty);
+    await tester.pumpWidget(window(true));
+    await tester.pump();
+    expect(text(), 'export TOKEN=made-up');
+
+    // Sent, it is a draft no more.
+    await tapSend(tester);
+    expect(got('s1'), contains('made-up'));
+    await tester.pumpWidget(window(false));
+    await tester.pumpWidget(window(true));
+    await tester.pump();
+    expect(text(), isEmpty);
+
+    // On a screen others see, nothing kept is shown.
+    await tester.enterText(field, 'whoami');
+    await tester.pumpWidget(window(false));
+    container.read(recordingModeProvider.notifier).state = true;
+    await tester.pumpWidget(window(true));
+    await tester.pump();
+    expect(text(), isEmpty);
+    container.read(recordingModeProvider.notifier).state = false;
+  });
 }

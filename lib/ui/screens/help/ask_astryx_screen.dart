@@ -656,7 +656,17 @@ class _AskAstryxScreenState extends ConsumerState<AskAstryxScreen> {
       inputFormatters: [LengthLimitingTextInputFormatter(AssistantService.questionMax)],
       textInputAction: touch ? TextInputAction.newline : TextInputAction.send,
       style: const TextStyle(fontSize: 14, height: 1.4),
-      decoration: InputDecoration.collapsed(
+      decoration: InputDecoration(
+        // The box about it is the field's: the theme's own fill and
+        // outline drew a second one inside.
+        isCollapsed: true,
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
         hintText: followUp ? l10n.astryxFollowUpHint : l10n.astryxQuestionHint,
         hintStyle: TextStyle(fontSize: 14, color: AppColors.v3TextTertiary),
       ),
@@ -1235,7 +1245,17 @@ class _AstryxAskCardState extends ConsumerState<AstryxAskCard> {
                     onSubmitted: (_) => _go(),
                     inputFormatters: [LengthLimitingTextInputFormatter(AssistantService.questionMax)],
                     style: const TextStyle(fontSize: 13.5),
-                    decoration: InputDecoration.collapsed(
+                    decoration: InputDecoration(
+                      // The box about it is the field's: the theme's own fill and
+                      // outline drew a second one inside.
+                      isCollapsed: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
                       hintText: l10n.astryxHomeHint,
                       hintStyle: TextStyle(fontSize: 13.5, color: AppColors.v3TextTertiary),
                     ),

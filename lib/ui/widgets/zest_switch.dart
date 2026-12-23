@@ -148,6 +148,7 @@ class _ZestSwitchState extends State<ZestSwitch> {
         actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => toggle())},
         child: GestureDetector(
           onTap: toggle,
+          excludeFromSemantics: !enabled,
           behavior: HitTestBehavior.opaque,
           child: Padding(
             // A larger target than the drawing, as a thumb needs: 48 square

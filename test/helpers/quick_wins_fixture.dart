@@ -14,6 +14,8 @@ import 'package:zestssh/database/database.dart';
 import 'package:zestssh/features/networks/data/network_repository.dart';
 import 'package:zestssh/features/networks/models/network.dart';
 import 'package:zestssh/features/networks/models/network_trigger.dart';
+import 'package:zestssh/features/password_managers/password_manager_providers.dart';
+import 'package:zestssh/features/password_managers/password_managers.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/auth_providers.dart';
 import 'package:zestssh/providers/core_providers.dart';
@@ -265,6 +267,10 @@ Future<({GlobalKey key, ProviderContainer container, AppDatabase db})> pumpQuick
     authStateProvider.overrideWith((_) => const Stream.empty()),
     appThemeIdProvider.overrideWith((ref) => themeId),
     recordingModeProvider.overrideWith((ref) => false),
+    // No password manager is installed here: a press on its button would run
+    // the real one of the computer the tests run on.
+    passwordManagersProvider.overrideWith((ref) => PasswordManagers(
+        settings: () => ref.read(passwordManagerSettingsProvider), environment: const {}, exists: (_) => false)),
     syncHealthClockProvider.overrideWith((ref) => Stream.value(DateTime(2026, 9, 24, 21))),
     ...extra,
   ]);

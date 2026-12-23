@@ -22,6 +22,7 @@ import 'package:zestssh/providers/purchase_providers.dart' show AccountPlan, isP
 import 'package:zestssh/router/routes.dart';
 import 'package:zestssh/ui/screens/connection/widgets/host_icon_picker.dart' show HostIconChoice, showHostIconPicker;
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight;
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/purchase/plan_popover.dart' show PlanChip;
 import 'package:zestssh/ui/screens/purchase/pricing_modal.dart' show PricingModal;
@@ -199,25 +200,32 @@ class McpAppsList extends ConsumerWidget {
                     // The app's mark: the icon the person chose for it, else its name's.
                     final mark = ExcludeSemantics(
                         child: McpAppMark.forToken(app, key: ValueKey('mcp-app-mark-${app.id}'), size: 36));
-                    final actions = [
-                      Text(mcpScopeWords(l10n, scopes[mcpTokenScopeKey(app.id)] ?? const HostScope.none()),
-                          key: ValueKey('mcp-scope-words-${app.id}'), style: quiet),
+                    final scope = scopes[mcpTokenScopeKey(app.id)] ?? const HostScope.none();
+                    final hosts = [
+                      // (None yet: it can connect and reach nothing, so it stands out.)
+                      Text(mcpScopeWords(l10n, scope),
+                          key: ValueKey('mcp-scope-words-${app.id}'),
+                          style: scope.kind == HostScopeKind.none ? quiet.copyWith(color: AppColors.v3Warning) : quiet),
                       TextButton(
                         key: ValueKey('mcp-scope-choose-${app.id}'),
                         onPressed: () =>
                             showMcpScopeDialog(context, ref, mcpTokenScopeKey(app.id), name: mcpAppName(l10n, app)),
                         child: Text(l10n.mcpScopeChoose),
                       ),
-                      TextButton(
-                        key: ValueKey('mcp-app-remove-${app.id}'),
-                        onPressed: () => _removeApp(context, ref, app),
-                        child: Text(l10n.mcpAppRemove),
-                      ),
                     ];
+                    // Its icon (5.5, the same picker as a host's) and Remove: seldom wanted, so a press away.
+                    final menu = Builder(
+                      builder: (button) => IconButton(
+                        key: ValueKey('mcp-app-menu-${app.id}'),
+                        tooltip: l10n.zestCommonMoreActions,
+                        icon: Icon(LucideIcons.moreHorizontal, size: 16, color: AppColors.v3TextSecondary),
+                        onPressed: () => _appMenu(button, context, ref, app),
+                      ),
+                    );
                     if (narrow) {
                       return Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                        // The mark beside the name; the hosts and the buttons start under the name.
+                        padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 6, 6),
+                        // The mark beside the name; the hosts start under the name.
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -229,63 +237,40 @@ class McpAppsList extends ConsumerWidget {
                                 children: [
                                   name,
                                   const SizedBox(height: 4),
-                                  Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+                                  Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: hosts),
                                 ],
                               ),
                             ),
+                            menu,
                           ],
                         ),
                       );
                     }
                     return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 12),
                       child: Row(
                         children: [
                           mark,
                           const SizedBox(width: 12),
                           Expanded(child: name),
                           const SizedBox(width: 12),
-                          actions[0],
+                          hosts[0],
                           const SizedBox(width: 8),
-                          actions[1],
-                          actions[2],
+                          hosts[1],
+                          menu,
                         ],
                       ),
                     );
                   }),
-                  // Its icon (5.5), chosen as a host's is: the same picker, the same words.
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(top: BorderSide(color: ZestTokens.borderSubtle)),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                      child: McpAppIconField(
-                        key: ValueKey('mcp-app-icon-${app.id}'),
-                        changeKey: ValueKey('mcp-app-icon-change-${app.id}'),
-                        iconId: app.iconId,
-                        customIcon: app.customIcon,
-                        onChange: () => _changeIcon(context, ref, app),
-                      ),
-                    ),
-                  ),
                   // Read only (5.1.0): offered only the tools that change nothing; the others refused.
                   DecoratedBox(
                     decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: ZestTokens.borderSubtle)),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 14, 10),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          ZestSwitch(
-                            key: ValueKey('mcp-app-read-only-${app.id}'),
-                            value: app.readOnly,
-                            semanticLabel: l10n.mcpAppReadOnly,
-                            onChanged: (on) => _setReadOnly(context, ref, app, on),
-                          ),
-                          const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -297,6 +282,13 @@ class McpAppsList extends ConsumerWidget {
                                     key: ValueKey('mcp-app-read-only-note-${app.id}'), style: quiet),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 12),
+                          ZestSwitch(
+                            key: ValueKey('mcp-app-read-only-${app.id}'),
+                            value: app.readOnly,
+                            semanticLabel: l10n.mcpAppReadOnly,
+                            onChanged: (on) => _setReadOnly(context, ref, app, on),
                           ),
                         ],
                       ),
@@ -342,7 +334,8 @@ class McpAppsList extends ConsumerWidget {
             padding: const EdgeInsets.only(top: 6),
             child: Text(l10n.mcpAppsSqueezed, key: const ValueKey('mcp-apps-squeezed'), style: quiet),
           ),
-        Padding(
+        // (What a token is for: once there is one.)
+        if (apps != null && apps.isNotEmpty) Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(l10n.mcpAppsNote, key: const ValueKey('mcp-apps-note'), style: quiet),
         ),
@@ -353,6 +346,37 @@ class McpAppsList extends ConsumerWidget {
 
 /// What the person called [app] (a label read back empty: an AI app).
 String mcpAppName(AppLocalizations l10n, McpAppToken app) => app.label.isEmpty ? l10n.mcpUnknownApp : app.label;
+
+/// An app's menu, under its [button]: Change icon and Remove. ([context]: the list's own, which is
+/// still there once the menu is gone.)
+Future<void> _appMenu(BuildContext button, BuildContext context, WidgetRef ref, McpAppToken app) async {
+  final l10n = AppLocalizations.of(context)!;
+  final box = button.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(button).context.findRenderObject() as RenderBox?;
+  if (box == null || overlay == null) return;
+  final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay) & Size(box.size.width, 0);
+  final style = TextStyle(fontSize: 13, color: AppColors.v3TextPrimary);
+  PopupMenuItem<bool> item(String key, bool value, IconData icon, String words) => PopupMenuItem<bool>(
+        key: ValueKey(key),
+        value: value,
+        height: menuRowHeight(button),
+        child: Row(children: [
+          Icon(icon, size: 14, color: AppColors.v3TextSecondary),
+          const SizedBox(width: 10),
+          Flexible(child: Text(words, style: style)),
+        ]),
+      );
+  final remove = await showMenu<bool>(
+    context: button,
+    position: RelativeRect.fromRect(at, Offset.zero & overlay.size),
+    items: [
+      item('mcp-app-icon-change-${app.id}', false, LucideIcons.image, l10n.mcpAppChangeIcon),
+      item('mcp-app-remove-${app.id}', true, LucideIcons.trash2, l10n.mcpAppRemove),
+    ],
+  );
+  if (remove == null || !context.mounted) return;
+  await (remove ? _removeApp(context, ref, app) : _changeIcon(context, ref, app));
+}
 
 Future<void> _removeApp(BuildContext context, WidgetRef ref, McpAppToken app) async {
   final l10n = AppLocalizations.of(context)!;

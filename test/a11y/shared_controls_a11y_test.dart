@@ -113,6 +113,33 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('its close is dimmed, and says so, while the dialog cannot be closed', (tester) async {
+      final handle = tester.ensureSemantics();
+      late StateSetter set;
+      var busy = true;
+      await tester.pumpWidget(app(StatefulBuilder(builder: (context, setState) {
+        set = setState;
+        return ZestDialogShell(
+          tone: ZestDialogTone.info,
+          title: 'Import hosts',
+          canClose: !busy,
+          onClose: () => set(() => busy = true),
+          body: const SizedBox(height: 40),
+        );
+      })));
+      await tester.pumpAndSettle();
+      final close = find.byKey(const ValueKey('zest-dialog-close'));
+      expect(tester.getSemantics(close), isSemantics(label: en.close, isButton: true, isEnabled: false, hasTapAction: false));
+      final dim = tester.widget<Icon>(find.descendant(of: close, matching: find.byType(Icon))).color!;
+      set(() => busy = false);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(close), isSemantics(label: en.close, isButton: true, isEnabled: true, hasTapAction: true));
+      expect(tester.widget<Icon>(find.descendant(of: close, matching: find.byType(Icon))).color!.a, greaterThan(dim.a));
+      await tester.tap(close);
+      expect(busy, isTrue, reason: 'pressed once it can be');
+      handle.dispose();
+    });
+
     testWidgets('Tab stays in it, round and round; Escape closes it and the keyboard goes back to the opener',
         (tester) async {
       await openDialog(tester);

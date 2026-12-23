@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 
 import 'package:zestssh/core/theme/group_color.dart';
@@ -41,6 +41,7 @@ import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_split_handle.dart';
 import 'package:zestssh/ui/widgets/zest_skeleton.dart';
+import 'package:zestssh/ui/widgets/menu_choice_row.dart';
 
 /// Stable per-group colour: a user-picked accent when set, otherwise a hash
 /// of the group name into the shared [GroupColor] palette. Resolved through
@@ -291,44 +292,17 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
             padding: EdgeInsets.zero,
             iconSize: 15,
             splashRadius: 16,
-            color: AppColors.v3Surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8)),
             icon: Icon(LucideIcons.arrowDownUp,
                 size: 15, color: AppColors.v3TextSecondary),
-            onSelected: (m) =>
-                ref.read(hostSortModeProvider.notifier).state = m,
+            onSelected: (m) => chooseHostSort(ref, m),
             itemBuilder: (context) {
               final current = ref.read(hostSortModeProvider);
               return [
                 for (final m in HostSortMode.values)
                   PopupMenuItem<HostSortMode>(
                     value: m,
-                    height: 38,
-                    child: Row(
-                      children: [
-                        Icon(
-                          m == current
-                              ? LucideIcons.check
-                              : LucideIcons.arrowDownUp,
-                          size: 14,
-                          color: m == current
-                              ? AppColors.v3AccentInk
-                              : AppColors.v3TextTertiary,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          m.nameIn(l10n),
-                          style: TextStyle(
-                            color: AppColors.v3TextPrimary,
-                            fontSize: 13,
-                            fontWeight: m == current
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
+                    height: menuRowHeight(context),
+                    child: MenuChoiceRow(label: m.nameIn(l10n), chosen: m == current),
                   ),
               ];
             },
@@ -698,17 +672,17 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
         pos & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
-      color: AppColors.v3Elevated,
       items: [
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'connect',
           child: Text(
               hasSession ? l10n.hostMenuSwitchToSession : l10n.hostMenuConnect),
         ),
         // Wake-on-LAN, for a host with an address to wake saved.
         if (canWake(entry.connection))
-          PopupMenuItem(value: 'wake', child: Text(l10n.connectionCardWakeWol)),
-        PopupMenuItem(value: 'edit', child: Text(l10n.hostMenuEdit)),
+          PopupMenuItem(height: menuRowHeight(context), value: 'wake', child: Text(l10n.connectionCardWakeWol)),
+        PopupMenuItem(height: menuRowHeight(context), value: 'edit', child: Text(l10n.hostMenuEdit)),
       ],
     );
     if (!mounted) return;
@@ -742,37 +716,16 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
         pos & const Size(40, 40),
         Offset.zero & overlay.size,
       ),
-      color: AppColors.v3Elevated,
       items: [
         if (group != null) ...[
-          PopupMenuItem(value: 'edit', child: Text(l10n.zestGroupEdit)),
-          const PopupMenuDivider(),
+          PopupMenuItem(height: menuRowHeight(context), value: 'edit', child: Text(l10n.zestGroupEdit)),
+          const PopupMenuDivider(height: 9),
         ],
         for (final m in HostSortMode.values)
           PopupMenuItem<String>(
             value: 'sort:${m.name}',
-            height: 38,
-            child: Row(
-              children: [
-                Icon(
-                  m == current ? LucideIcons.check : LucideIcons.arrowDownUp,
-                  size: 14,
-                  color: m == current
-                      ? AppColors.v3AccentInk
-                      : AppColors.v3TextTertiary,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  m.nameIn(l10n),
-                  style: TextStyle(
-                    color: AppColors.v3TextPrimary,
-                    fontSize: 13,
-                    fontWeight:
-                        m == current ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
+            height: menuRowHeight(context),
+            child: MenuChoiceRow(label: m.nameIn(l10n), chosen: m == current),
           ),
       ],
     );
@@ -783,8 +736,7 @@ class _HostSlideOutPanelState extends ConsumerState<HostSlideOutPanel> {
       }
     } else if (selected.startsWith('sort:')) {
       final name = selected.substring(5);
-      ref.read(hostSortModeProvider.notifier).state =
-          HostSortMode.values.firstWhere((m) => m.name == name);
+      chooseHostSort(ref, HostSortMode.values.firstWhere((m) => m.name == name));
     }
   }
 }

@@ -248,7 +248,8 @@ void main() {
       expect(c.nameController.text, 'Office (2nd floor)');
       expect(c.isDirty, isTrue);
 
-      pane(tester).onClose();
+      expect(pane(tester).onClose, isNull, reason: 'nothing to close beside the list');
+      await tester.tap(find.text(en.zestNetworkNewLabel).first);
       await settle(tester);
       await tester.tap(find.text(en.zestDiscardDiscard).last);
       await settle(tester);

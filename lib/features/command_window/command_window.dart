@@ -72,6 +72,21 @@ class CommandWindowTarget {
 /// Kept while the app runs: a tab's choice is the tab's.
 final commandWindowTargetsProvider = StateProvider<Map<String, CommandWindowTarget>>((ref) => const {});
 
+/// What was being written in the window when it closed, by what it is for (a
+/// phone's session; the one window of a computer, ''), for when it opens again.
+/// In memory only, never written down: a command can hold a secret.
+class CommandWindowDrafts {
+  final _byWindow = <String, String>{};
+
+  String of(String window) => _byWindow[window] ?? '';
+
+  void keep(String window, String text) =>
+      text.trim().isEmpty ? _byWindow.remove(window) : _byWindow[window] = text;
+}
+
+/// (A change of profile builds it again, empty.)
+final commandWindowDraftsProvider = Provider<CommandWindowDrafts>((ref) => CommandWindowDrafts());
+
 /// Whether the command window is open under a computer's terminals.
 final commandWindowOpenProvider = StateProvider<bool>((ref) => false);
 

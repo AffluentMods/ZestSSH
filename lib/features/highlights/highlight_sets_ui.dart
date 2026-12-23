@@ -18,6 +18,7 @@ import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // Named highlight sets (5.0): the list of a person's sets, opened from the
 // Alerts page on a computer and on a phone, and the editor of one set (its
@@ -339,25 +340,28 @@ class _HighlightSetEditorState extends ConsumerState<_HighlightSetEditor> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: TextField(
+                child: ZestLabelled(label: l10n.hlSetPattern, child: TextField(
                   key: ValueKey('highlight-set-pattern-$i'),
                   controller: r.pattern,
                   style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13),
                   decoration: _decoration(r'e.g. \b(down|err-disabled)\b').copyWith(
-                    labelText: l10n.hlSetPattern,
                     errorText: _patternError(l10n, r),
                   ),
-                ),
+                )),
               ),
-              IconButton(
-                key: ValueKey('highlight-set-remove-rule-$i'),
-                tooltip: l10n.commonRemove,
-                icon: Icon(LucideIcons.trash2, size: 16, color: AppColors.textSecondary),
-                onPressed: _rules.length <= 1
-                    ? null
-                    : () => setState(() {
-                          _rules.removeAt(i).pattern.dispose();
-                        }),
+              Padding(
+                // Beside the field, not beside its name above it.
+                padding: const EdgeInsets.only(top: 20),
+                child: IconButton(
+                  key: ValueKey('highlight-set-remove-rule-$i'),
+                  tooltip: l10n.commonRemove,
+                  icon: Icon(LucideIcons.trash2, size: 16, color: AppColors.textSecondary),
+                  onPressed: _rules.length <= 1
+                      ? null
+                      : () => setState(() {
+                            _rules.removeAt(i).pattern.dispose();
+                          }),
+                ),
               ),
             ],
           ),

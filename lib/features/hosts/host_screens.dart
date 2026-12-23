@@ -30,6 +30,7 @@ import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestChoice, showZestChoice;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// The screens of every host in [all], by the host's id: the screen hosts
 /// (VNC, RDP) whose carrier is that host, where that host can carry one
@@ -103,18 +104,13 @@ Future<void> pickHostScreen(
   if (at != null && overlay is RenderBox) {
     id = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
         for (final s in screens)
           PopupMenuItem(
             key: ValueKey('host-screen-pick-${s.connection.id}'),
             value: s.connection.id,
-            height: 36,
+            height: menuRowHeight(context),
             child: Row(
               children: [
                 Icon(LucideIcons.monitor, size: 15, color: ZestColors.textSecondary),

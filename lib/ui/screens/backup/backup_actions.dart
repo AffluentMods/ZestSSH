@@ -30,6 +30,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/recording_reveal_gate.dart';
 import 'package:zestssh/utils/error_kind.dart' show errorKind;
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// Full-backup export / import, extracted from the Profile screen so BOTH the
 /// Profile panel and Settings > Data > Export/Import can drive the SAME flow.
@@ -242,7 +243,7 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextFormField(
+        ZestLabelled(label: w.label, child: TextFormField(
           key: ValueKey(w.keys),
           controller: widget.password,
           obscureText: _obscured,
@@ -250,7 +251,6 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
           textInputAction: TextInputAction.next,
           onFieldSubmitted: (_) => _againFocus.requestFocus(),
           decoration: InputDecoration(
-            labelText: w.label,
             hintText: w.hint,
             suffixIcon: IconButton(
               icon: Icon(_obscured ? LucideIcons.eye : LucideIcons.eyeOff),
@@ -261,17 +261,17 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
           validator: (v) => (v ?? '').length < BackupService.minBackupPasswordLength
               ? w.tooShort(BackupService.minBackupPasswordLength)
               : null,
-        ),
+        )),
         const SizedBox(height: 10),
-        TextFormField(
+        ZestLabelled(label: w.againLabel, child: TextFormField(
           key: ValueKey('${w.keys}-again'),
           controller: widget.again,
           focusNode: _againFocus,
           obscureText: _obscured,
-          decoration: InputDecoration(labelText: w.againLabel),
+          decoration: const InputDecoration(),
           validator: (v) => v != widget.password.text ? w.mismatch : null,
           onFieldSubmitted: (_) => widget.onSubmit(),
-        ),
+        )),
       ],
     );
   }
@@ -529,7 +529,8 @@ class _ExportBackupDialogState extends State<_ExportBackupDialog> {
       icon: LucideIcons.download,
       title: l10n.backupExportTitle,
       subtitle: l10n.backupExportSubtitle,
-      onClose: busy ? () {} : _close,
+      canClose: !busy,
+      onClose: _close,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -890,7 +891,8 @@ class _MissingSecretsDialogState extends State<_MissingSecretsDialog> {
       tone: ZestDialogTone.warning,
       icon: LucideIcons.keyRound,
       title: l10n.backupPartialTitle,
-      onClose: busy ? () {} : () => _close(false),
+      canClose: !busy,
+      onClose: () => _close(false),
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

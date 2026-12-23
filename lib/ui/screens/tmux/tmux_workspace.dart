@@ -26,6 +26,7 @@ import 'package:zestssh/utils/command_text.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/screens/terminal/hardware_keyboard_use.dart';
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// The self-contained tmux workspace: a window strip styled like the app's
 /// session tabs, cell-exact pane placement, the session switcher and the
@@ -109,7 +110,7 @@ List<PopupMenuEntry<String>> tmuxSessionsMenuItems(
     for (final s in c.sessions)
       PopupMenuItem(
         value: s.id,
-        height: 40,
+        height: menuRowHeight(ref.context),
         child: Row(
           children: [
             Icon(
@@ -137,15 +138,15 @@ List<PopupMenuEntry<String>> tmuxSessionsMenuItems(
           ],
         ),
       ),
-    const PopupMenuDivider(height: 1),
+    const PopupMenuDivider(height: 9),
     PopupMenuItem(
       value: ':new',
-      height: 40,
+      height: menuRowHeight(ref.context),
       child: _MenuRow(LucideIcons.plus, l10n.tmuxNewSessionAction),
     ),
     PopupMenuItem(
       value: ':resync',
-      height: 40,
+      height: menuRowHeight(ref.context),
       child: _MenuRow(LucideIcons.refreshCw, l10n.tmuxResync),
     ),
     PopupMenuItem(
@@ -154,7 +155,7 @@ List<PopupMenuEntry<String>> tmuxSessionsMenuItems(
       child: _MenuRow(LucideIcons.unplug, l10n.tmuxDetach,
           subtitle: l10n.tmuxDetachHelp),
     ),
-    const PopupMenuDivider(height: 1),
+    const PopupMenuDivider(height: 9),
     // Destructive, in its own section: ends this session for good (the
     // picker's trash icon does the same for sessions not attached here).
     PopupMenuItem(
@@ -479,8 +480,6 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
         at & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       items: [
         PopupMenuItem(
           enabled: false,
@@ -489,12 +488,12 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
         ),
         PopupMenuItem(
           value: 'rename',
-          height: 38,
+          height: menuRowHeight(context),
           child: _MenuRow(LucideIcons.pencil, l10n.tmuxRenameWindow),
         ),
         PopupMenuItem(
           value: 'close',
-          height: 38,
+          height: menuRowHeight(context),
           child: _MenuRow(
             LucideIcons.trash2,
             l10n.tmuxCloseWindow,
@@ -665,8 +664,6 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
     return PopupMenuButton<String>(
       tooltip: l10n.tmuxSessionsMenu,
       enabled: !c.exited,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       onSelected: (v) => handleTmuxSessionsMenu(context, ref, c, v,
           onDetach: widget.onDetach),
       itemBuilder: (context) => tmuxSessionsMenuItems(l10n, ref, c),
@@ -706,17 +703,17 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       ),
       PopupMenuItem(
         value: 'split-right',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(LucideIcons.panelRight, l10n.tmuxSplitPaneRight),
       ),
       PopupMenuItem(
         value: 'split-down',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(LucideIcons.panelBottom, l10n.tmuxSplitPaneDown),
       ),
       PopupMenuItem(
         value: 'zoom',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(
           w.zoomed ? LucideIcons.minimize2 : LucideIcons.maximize2,
           w.zoomed ? l10n.tmuxUnzoomPane : l10n.tmuxZoomPane,
@@ -724,10 +721,10 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       ),
       PopupMenuItem(
         value: 'close-pane',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(LucideIcons.x, l10n.tmuxClosePane, destructive: true),
       ),
-      const PopupMenuDivider(height: 1),
+      const PopupMenuDivider(height: 9),
       PopupMenuItem(
         enabled: false,
         height: 26,
@@ -735,12 +732,12 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
       ),
       PopupMenuItem(
         value: 'rename',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(LucideIcons.pencil, l10n.tmuxRenameWindow),
       ),
       PopupMenuItem(
         value: 'close-window',
-        height: 38,
+        height: menuRowHeight(context),
         child: _MenuRow(
           LucideIcons.trash2,
           l10n.tmuxCloseWindow,
@@ -772,8 +769,6 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
   Widget _paneMenuButton(AppLocalizations l10n, TmuxWindow w) {
     return PopupMenuButton<String>(
       tooltip: l10n.tmuxWindowActions,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       onSelected: (v) => _onPaneMenu(w, v),
       itemBuilder: (context) => _paneMenuItems(l10n, w),
       child: const _StripIconButton(icon: LucideIcons.moreVertical),
@@ -789,8 +784,6 @@ class _TmuxWorkspaceState extends ConsumerState<TmuxWorkspace> {
         at & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      color: AppColors.v3Surface,
       items: _paneMenuItems(l10n, w),
     );
     if (!mounted || v == null) return;

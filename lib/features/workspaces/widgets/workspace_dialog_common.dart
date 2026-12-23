@@ -8,6 +8,7 @@ import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 
 /// Shared pieces for the workspace save + edit dialogs so both render the
 /// preview identically: the layout thumbnail, the `n tabs · n panes` count, a
@@ -161,7 +162,7 @@ class WorkspacePaneRow extends StatelessWidget {
             : null,
       ),
       child: IntrinsicHeight(
-        child: Row(
+        child: WordsRow(
           children: [
             // Identity colour = left rule. Never status.
             Container(width: 2, color: host.resolvedColor),
@@ -170,7 +171,7 @@ class WorkspacePaneRow extends StatelessWidget {
               leading!,
               const SizedBox(width: 8),
             ],
-            Expanded(
+            Flexible(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: RedactedText(
@@ -188,6 +189,7 @@ class WorkspacePaneRow extends StatelessWidget {
                 ),
               ),
             ),
+            const Spacer(),
             // A host deleted since: said, so the row's remove control reads
             // as the way to tidy it (it opens as an empty pane meanwhile).
             if (workspaceMemberDeleted(host)) ...[

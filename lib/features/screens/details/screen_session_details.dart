@@ -15,6 +15,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/core/theme/zest_colors.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart' show ZestDialogShell, ZestDialogTone;
 import 'package:zestssh/ui/widgets/zest_modal.dart' show ZestModalSize, showZestModal, zestDialogPop;
 import 'package:zestssh/utils/byte_size.dart';
@@ -172,13 +173,14 @@ class ScreenSessionDetailsBody extends StatelessWidget {
                 key: ValueKey('screen-details-$id'),
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: MergeSemantics(
-                  child: Row(
+                  child: WordsRow(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
+                      Flexible(
                         child: Text(name, style: TextStyle(color: ZestColors.textMuted, fontSize: 12)),
                       ),
                       const SizedBox(width: 12),
+                      const Spacer(),
                       Flexible(
                         child: Text(
                           value,
@@ -216,7 +218,7 @@ class _RateGraph extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           MergeSemantics(
-            child: Row(
+            child: WordsRow(
               children: [
                 Container(
                   width: 8,
@@ -224,7 +226,9 @@ class _RateGraph extends StatelessWidget {
                   decoration: BoxDecoration(color: color, shape: BoxShape.circle),
                 ),
                 const SizedBox(width: 6),
-                Expanded(child: Text(label, style: TextStyle(color: ZestColors.textMuted, fontSize: 12))),
+                Flexible(child: Text(label, style: TextStyle(color: ZestColors.textMuted, fontSize: 12))),
+                const SizedBox(width: 8),
+                const Spacer(),
                 if (value != null)
                   Flexible(
                     child: Text(

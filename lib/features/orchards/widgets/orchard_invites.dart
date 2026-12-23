@@ -31,6 +31,8 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/error_kind.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/l10n/time_text.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // Invitations (3.0). A member whose role lets them invite offers an
 // address a role below their own, and Crates on top of it; the person accepts
@@ -249,6 +251,13 @@ class _OrchardInvitesSectionState extends ConsumerState<OrchardInvitesSection> {
     widget.onMembersChanged();
     _load();
   }
+
+  /// Ticks every one, or none where they all are.
+  void _pickAll(List<InviteView> invited) => setState(() {
+        final all = invited.every((v) => _picked.contains(v.invite.id));
+        _picked.clear();
+        if (!all) _picked.addAll(invited.map((v) => v.invite.id));
+      });
 
   Future<void> _withdraw(OrchardInvite invite) async {
     final l10n = AppLocalizations.of(context)!;
@@ -485,18 +494,15 @@ class _OrchardInvitesSectionState extends ConsumerState<OrchardInvitesSection> {
                         : invited.every((v) => _picked.contains(v.invite.id))
                             ? true
                             : null,
-                    onChanged: _busyId != null
-                        ? null
-                        : (_) => setState(() {
-                              final all = invited.every((v) => _picked.contains(v.invite.id));
-                              _picked.clear();
-                              if (!all) _picked.addAll(invited.map((v) => v.invite.id));
-                            }),
+                    onChanged: _busyId != null ? null : (_) => _pickAll(invited),
                   ),
                   Expanded(
-                    child: Text(
-                      _picked.isEmpty ? l10n.invitesSelectAll : l10n.invitesSelected(_picked.length),
-                      style: TextStyle(fontSize: 12.5, color: ZestTokens.textSecondary),
+                    child: TickWords(
+                      onTap: _busyId != null ? null : () => _pickAll(invited),
+                      child: Text(
+                        _picked.isEmpty ? l10n.invitesSelectAll : l10n.invitesSelected(_picked.length),
+                        style: TextStyle(fontSize: 12.5, color: ZestTokens.textSecondary),
+                      ),
                     ),
                   ),
                   if (_picked.isNotEmpty)
@@ -646,6 +652,8 @@ class _PageInviteRow extends ConsumerWidget {
                 child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.6)),
               )
             : Wrap(
+                spacing: 6,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (onResend != null)
@@ -655,16 +663,13 @@ class _PageInviteRow extends ConsumerWidget {
                       label: l10n.inviteResend,
                       onPressed: onResend,
                     ),
-                  if (onCodeInstead != null) ...[
-                    const SizedBox(width: 6),
+                  if (onCodeInstead != null)
                     teamButton(
                       key: ValueKey('invite-code-instead-${invite.id}'),
                       icon: LucideIcons.qrCode,
                       label: l10n.inviteSendCodeInstead,
                       onPressed: onCodeInstead,
                     ),
-                  ],
-                  const SizedBox(width: 4),
                   PopupMenuButton<int>(
                     key: ValueKey('invite-more-${invite.id}'),
                     enabled: onWithdraw != null,
@@ -675,7 +680,7 @@ class _PageInviteRow extends ConsumerWidget {
                       PopupMenuItem<int>(
                         key: ValueKey('invite-withdraw-${invite.id}'),
                         value: 0,
-                        height: 36,
+                        height: menuRowHeight(context),
                         child: Row(
                           children: [
                             Icon(LucideIcons.x, size: 14, color: ZestTokens.statusCritical),
@@ -733,15 +738,21 @@ class _InviteRow extends ConsumerWidget {
                 AppColors.v3TextSecondary,
               )
             : (l10n.orchardInviteStatusSent, AppColors.v3TextSecondary);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+    // A card, as the rows of who waits over it.
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: ZestTokens.border),
+      ),
       // Its buttons beside the address where it keeps its room, under it
       // where it would not (on a phone the address broke mid-word, or was
       // cut, beside "Send a code instead").
       child: BesideOrUnder(
         minWordsWidth: 200,
         gap: 8,
-        underGap: 6,
+        underGap: 10,
         words: Row(
           children: [
             Icon(invite.byCode ? LucideIcons.qrCode : LucideIcons.mail, size: 16, color: AppColors.v3TextSecondary),
@@ -775,6 +786,8 @@ class _InviteRow extends ConsumerWidget {
         control: busy
             ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
             : Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (onResend != null)
@@ -785,11 +798,11 @@ class _InviteRow extends ConsumerWidget {
                       onPressed: onResend,
                     ),
                   if (onCodeInstead != null)
-                    OutlinedButton.icon(
+                    teamButton(
                       key: ValueKey('invite-code-instead-${invite.id}'),
+                      icon: LucideIcons.qrCode,
+                      label: l10n.inviteSendCodeInstead,
                       onPressed: onCodeInstead,
-                      icon: const Icon(LucideIcons.qrCode, size: 14),
-                      label: Text(l10n.inviteSendCodeInstead),
                     ),
                   IconButton(
                     key: ValueKey('invite-withdraw-${invite.id}'),

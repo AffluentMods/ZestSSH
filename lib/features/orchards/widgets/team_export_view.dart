@@ -577,7 +577,7 @@ class _ExportSetupFormState extends ConsumerState<ExportSetupForm> {
         icon: LucideIcons.send,
         title: l10n.exportConfirmTitle(name),
         subtitle: name,
-        onClose: _busy ? () {} : null,
+        canClose: !_busy,
         body: Text(l10n.exportConfirmBody,
             key: const ValueKey('export-confirm'),
             style: TextStyle(fontSize: 13, height: 1.5, color: ZestTokens.textSecondary)),
@@ -595,7 +595,7 @@ class _ExportSetupFormState extends ConsumerState<ExportSetupForm> {
       // The title says what, the line under it whose (as every team dialog).
       title: widget.change == null ? l10n.exportTitle : l10n.exportChangeTitle,
       subtitle: name,
-      onClose: _busy ? () {} : null,
+      canClose: !_busy,
       body: doneKey != null ? _done(l10n, doneKey) : _form(l10n),
       primaryKey: ValueKey(doneKey != null ? 'export-done-close' : 'export-save'),
       primaryAction: doneKey != null

@@ -1,3 +1,4 @@
+import 'package:zestssh/router/show_hosts_page.dart';
 import 'package:zestssh/services/connection_share_service.dart';
 import 'dart:async' show unawaited;
 
@@ -13,6 +14,7 @@ import 'package:zestssh/features/keys/delete_key.dart';
 import 'package:zestssh/features/keys/key_action_dialogs.dart';
 import 'package:zestssh/features/keys/key_agent.dart' show canAddToSystemAgent;
 import 'package:zestssh/features/keys/replace_key_view.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/foundation.dart' show listEquals;
@@ -200,6 +202,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // The quick connect field asked for by a keyboard's key (here, or from a
     // terminal): it is on the list of hosts, which is shown.
     quickConnectFocusWanted.addListener(_showHostsForQuickConnect);
+    hostsTabWanted.addListener(_showHostsTab);
     _showHostsForQuickConnect();
     // Keys or Port forwarding asked for (their routes, links): the Manage
     // tab on that part, on a phone.
@@ -215,6 +218,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _showHostsForLink() {
     if (!mounted || quickConnectLinkText.value == null || _picked == _Tab.hosts) return;
     _onTabSelected(_Tab.hosts);
+  }
+
+  /// The list of hosts asked for by a page over Home ([showHostsPage]).
+  void _showHostsTab() {
+    if (!mounted || !hostsTabWanted.value) return;
+    hostsTabWanted.value = false;
+    if (_picked != _Tab.hosts) _onTabSelected(_Tab.hosts);
   }
 
   void _showHostsForQuickConnect() {
@@ -291,6 +301,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ShortcutService.pendingConnection.removeListener(_shortcutSoon);
     quickConnectLinkText.removeListener(_showHostsForLink);
     quickConnectFocusWanted.removeListener(_showHostsForQuickConnect);
+    hostsTabWanted.removeListener(_showHostsTab);
     manageSectionWanted.removeListener(_showManageSection);
     _manageSection.removeListener(_manageSectionChanged);
     _manageSection.dispose();
@@ -1340,7 +1351,7 @@ class _SessionCard extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            WordsRow(
                               crossAxisAlignment: CrossAxisAlignment.baseline,
                               textBaseline: TextBaseline.alphabetic,
                               children: [
@@ -2781,6 +2792,7 @@ class _SearchScreen extends ConsumerStatefulWidget {
     super.key,
     required this.title,
     required this.searchQuery,
+    required this.searchHint,
     required this.body,
     this.add,
     this.guide,
@@ -2793,6 +2805,9 @@ class _SearchScreen extends ConsumerStatefulWidget {
 
   final String title;
   final StateProvider<String> searchQuery;
+
+  /// What the search looks through, as the computer's page says it.
+  final String searchHint;
   final Widget body;
 
   /// The kind of items its list selects (3.4): while it does, the bar says
@@ -2877,13 +2892,13 @@ class _SearchScreenState extends ConsumerState<_SearchScreen> {
           : null,
       appBar: selecting ? PhoneItemSelectionAppBar(kind: kind) : AppBar(
         title: _searching
-            ? Semantics(label: l10n.homeSearchHint, child: TextField(
+            ? Semantics(label: widget.searchHint, child: TextField(
                 controller: _controller,
                 autofocus: true,
                 // Plain text in the bar: no well and no box in any state (the
                 // theme's outlines drew one around it).
                 decoration: InputDecoration(
-                  hintText: l10n.homeSearchHint,
+                  hintText: widget.searchHint,
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
@@ -2902,7 +2917,7 @@ class _SearchScreenState extends ConsumerState<_SearchScreen> {
         actions: [
           IconButton(
             icon: Icon(_searching ? LucideIcons.x : LucideIcons.search),
-            tooltip: _searching ? l10n.homeCloseSearch : l10n.homeSearchConnections,
+            tooltip: _searching ? l10n.homeCloseSearch : widget.searchHint,
             onPressed: () => setState(() {
               _searching = !_searching;
               if (!_searching) {
@@ -2982,6 +2997,7 @@ class ManageTab extends ConsumerWidget {
               title: l10n.narrowSidebarGroupManage,
               guide: 'keys',
               searchQuery: identitySearchQueryProvider,
+              searchHint: l10n.keysUiFilterHint,
               selectionKind: TransferKinds.key,
               actions: actions,
               underBar: underBar,
@@ -2999,6 +3015,7 @@ class ManageTab extends ConsumerWidget {
               title: l10n.narrowSidebarGroupManage,
               guide: 'port_forwards',
               searchQuery: portForwardSearchQueryProvider,
+              searchHint: l10n.pfPageFilterHint,
               selectionKind: TransferKinds.forward,
               actions: actions,
               underBar: underBar,
@@ -3054,7 +3071,9 @@ class _HelpButton extends ConsumerWidget {
         isLabelVisible: ref.watch(ticketUnreadCountProvider) > 0,
         backgroundColor: AppColors.brandOrange,
         smallSize: 8,
-        child: const Icon(LucideIcons.helpCircle),
+        // Not the guides' "?", which stands beside a page's name: two of the
+        // same mark in one bar read as one button twice.
+        child: const Icon(LucideIcons.lifeBuoy),
       ),
       tooltip: AppLocalizations.of(context)!.helpSupport,
       onPressed: () => context.push(Routes.help),
@@ -3074,6 +3093,7 @@ class KeysPhoneScreen extends ConsumerWidget {
       title: l10n.narrowSidebarKeys,
       guide: 'keys',
       searchQuery: identitySearchQueryProvider,
+      searchHint: l10n.keysUiFilterHint,
       selectionKind: TransferKinds.key,
       ownSelectionBar: true,
       onItemActions: (id) => openPhoneKeySheet(context, ref, id),
@@ -3101,6 +3121,7 @@ class PortForwardsPhoneScreen extends ConsumerWidget {
       title: l10n.narrowSidebarPortForwarding,
       guide: 'port_forwards',
       searchQuery: portForwardSearchQueryProvider,
+      searchHint: l10n.pfPageFilterHint,
       selectionKind: TransferKinds.forward,
       ownSelectionBar: true,
       body: _PortForwardsList(onAdd: () => _addPortForward(context, ref)),

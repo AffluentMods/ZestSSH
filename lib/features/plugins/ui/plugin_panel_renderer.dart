@@ -8,6 +8,7 @@ import 'package:zestssh/features/plugins/ui/plugin_words.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// Callback fired when a user clicks an action or submits a form inside a plugin panel.
 typedef PluginPanelActionCallback = void Function(String actionId, Map<String, Object?> payload);
@@ -607,10 +608,10 @@ class _PluginFormBlockState extends State<_PluginFormBlock> {
             if (f is Map)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: TextField(
+                child: ZestLabelled(label: '${f['label'] ?? f['name'] ?? ''}', child: TextField(
                   controller: _controllers['${f['name'] ?? ''}'],
-                  decoration: InputDecoration(labelText: '${f['label'] ?? f['name'] ?? ''}'),
-                ),
+                  decoration: const InputDecoration(),
+                )),
               ),
           Align(
             alignment: Alignment.centerRight,

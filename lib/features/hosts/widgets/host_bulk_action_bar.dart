@@ -32,6 +32,7 @@ import 'hosts_band.dart' show BandMenuRow;
 import 'package:zestssh/features/orchards/team_write.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/features/orchards/guardrails.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Floating bar shown at the bottom of [HostsHomePage] while the user is
 /// in multi-select mode. Modeled on macOS Finder / file-manager bulk-edit
@@ -136,12 +137,7 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     // Above the bar: it sits at the foot of the page.
     final how = await showMenu<OpenSelectedAs>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
       constraints: const BoxConstraints(minWidth: 260, maxWidth: 320),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: selectionMenuAt(box, overlay),
       items: [
         PopupMenuItem(
@@ -538,23 +534,18 @@ class HostBulkActionBarState extends ConsumerState<HostBulkActionBar> {
     if (box is! RenderBox || overlay is! RenderBox) return;
     final pick = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: selectionMenuAt(box, overlay),
       items: [
         PopupMenuItem(
           key: const ValueKey('bulk-select-all'),
           value: 'all',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.checkSquare, label: l10n.hostsSelSelectAll(widget.shownOrder.length)),
         ),
         PopupMenuItem(
           key: const ValueKey('bulk-select-none'),
           value: 'none',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.square, label: l10n.hostsSelSelectNone),
         ),
       ],

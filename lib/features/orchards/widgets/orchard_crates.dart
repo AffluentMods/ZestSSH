@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:zestssh/features/orchards/certs/crate_authorities.dart' show CrateAuthorityView, crateAuthoritiesProvider;
+import 'package:zestssh/features/orchards/team/team_view.dart' show kTeamWidePageWidth;
 import 'package:zestssh/features/orchards/widgets/vault_picker.dart';
-import 'package:zestssh/providers/desktop_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/features/orchards/orchard_providers.dart';
@@ -16,6 +16,7 @@ import 'package:zestssh/features/orchards/widgets/crate_records_view.dart';
 import 'package:zestssh/features/orchards/team/team_providers.dart'
     show
         TeamPage,
+        openTeamPage,
         teamPageProvider,
         teamPeopleProvider,
         teamSessionLogCratesProvider,
@@ -31,8 +32,11 @@ import 'package:zestssh/features/orchards/widgets/orchard_step_up.dart';
 import 'package:zestssh/features/orchards/widgets/orchard_ui.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/cloud_reach_provider.dart' show cloudReachStateProvider;
+import 'package:zestssh/router/show_hosts_page.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/zest_a11y.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
@@ -88,8 +92,7 @@ Future<void> showOrchardCrates(BuildContext context, WidgetRef ref, String orcha
               : (crateId) {
                   Navigator.of(context).pop();
                   ref.read(teamVaultToOpenProvider.notifier).state = crateId;
-                  ref.read(teamPageProvider.notifier).state = TeamPage.crates;
-                  ref.read(activeSidebarNavProvider.notifier).state = NavSection.team;
+                  openTeamPage(ref, TeamPage.crates);
                 },
         ),
       ),
@@ -286,7 +289,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
       onTab: (t) => setState(() => _tab = t),
       onShowHosts: () {
         showVaultHosts(ref, crate);
-        ref.read(activeSidebarNavProvider.notifier).state = NavSection.hosts;
+        showHostsPage(context);
       },
       closedText: closedText,
       certsOn: !crate.closedOffline && (authorities?[crate.id]?.on ?? false),
@@ -396,7 +399,8 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
                     hintText: l10n.vaultPickerSearch,
                     prefixIcon: const Icon(LucideIcons.search, size: 14),
                     prefixIconConstraints: const BoxConstraints(minWidth: 34),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    visualDensity: VisualDensity.standard,
+                    contentPadding: centredLinePadding(context, height: 34, fontSize: 13),
                   ),
                 )),
               ),
@@ -506,7 +510,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
+          constraints: const BoxConstraints(maxWidth: kTeamWidePageWidth),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -522,7 +526,8 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
                       hintText: l10n.vaultPickerSearch,
                       prefixIcon: const Icon(LucideIcons.search, size: 14),
                       prefixIconConstraints: const BoxConstraints(minWidth: 34),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                      visualDensity: VisualDensity.standard,
+                      contentPadding: centredLinePadding(context, height: 34, fontSize: 13),
                     ),
                   )),
                 ),
@@ -572,7 +577,7 @@ class _OrchardCratesViewState extends ConsumerState<OrchardCratesView> {
           onClose: () => select(null),
           onShowHosts: () {
             showVaultHosts(ref, crate);
-            ref.read(activeSidebarNavProvider.notifier).state = NavSection.hosts;
+            showHostsPage(context);
           },
           actions: VaultPaneActions(
             onRename: manage ? () => _rename(crate) : null,
@@ -956,6 +961,9 @@ class _VaultDetail extends StatelessWidget {
         Padding(
           padding: phone ? const EdgeInsets.only(top: 16) : const EdgeInsets.fromLTRB(22, 18, 22, 20),
           child: VaultSettingsLayout(
+            // A phone says each setting's help whole: one line of it, cut, said
+            // too little there.
+            oneLine: !phone,
             // The tab says what its groups are.
             hiddenTitles: {
               l10n.vaultUiGroupOffline,
@@ -1179,7 +1187,7 @@ class _SwitchRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            control,
+            ZestControlLabel(label: label, child: control),
           ],
         ),
       ),

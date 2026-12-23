@@ -589,7 +589,8 @@ class ScheduledTaskCard extends ConsumerWidget {
     final running = ref.watch(scheduledTasksRunningProvider).contains(task.id);
     final actionStyle = TextButton.styleFrom(
       foregroundColor: AppColors.accentInk,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      // Its words start where the card's do.
+      padding: EdgeInsets.zero,
       minimumSize: Size(0, minTapTarget(context)),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       textStyle: const TextStyle(fontFamily: 'GeistSans', fontSize: 12, fontWeight: FontWeight.w600),

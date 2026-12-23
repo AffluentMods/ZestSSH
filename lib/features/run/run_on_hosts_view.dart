@@ -26,6 +26,7 @@ import 'package:zestssh/utils/error_translator.dart';
 import 'package:zestssh/utils/host_address.dart';
 import 'package:zestssh/utils/hidden_characters.dart';
 import 'package:zestssh/utils/number_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Opens "Run on hosts" (3.0): its setup, hosts and a command (or
 /// [snippet]'s), then each host's result as it comes. Opened with no
@@ -163,6 +164,7 @@ class _RunOnHostsDialogState extends ConsumerState<RunOnHostsDialog> {
                   itemBuilder: (_) => [
                     for (final s in snippets)
                       PopupMenuItem<Snippet>(
+                        height: menuRowHeight(context),
                         value: s,
                         child: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),

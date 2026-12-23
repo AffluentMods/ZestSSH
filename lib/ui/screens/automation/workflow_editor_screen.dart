@@ -295,12 +295,10 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     final l10n = AppLocalizations.of(context)!;
     return [
             // ── Name field ──
-            TextField(
+            ZestLabelled(label: l10n.wfEditNameLabel, child: TextField(
               controller: _nameController,
               style: TextStyle(color: AppColors.onSurface),
               decoration: InputDecoration(
-                labelText: l10n.wfEditNameLabel,
-                labelStyle: TextStyle(color: AppColors.onSurfaceDim),
                 enabledBorder: OutlineInputBorder(
                   borderSide: BorderSide(color: AppColors.divider),
                 ),
@@ -308,17 +306,15 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
                   borderSide: BorderSide(color: AppColors.orange),
                 ),
               ),
-            ),
+            )),
             const SizedBox(height: 12),
 
             // ── Description field ──
-            TextField(
+            ZestLabelled(label: l10n.wfEditDescriptionLabel, child: TextField(
               controller: _descriptionController,
               style: TextStyle(color: AppColors.onSurface),
               maxLines: 2,
               decoration: InputDecoration(
-                labelText: l10n.wfEditDescriptionLabel,
-                labelStyle: TextStyle(color: AppColors.onSurfaceDim),
                 enabledBorder: OutlineInputBorder(
                   borderSide: BorderSide(color: AppColors.divider),
                 ),
@@ -326,7 +322,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
                   borderSide: BorderSide(color: AppColors.orange),
                 ),
               ),
-            ),
+            )),
             const SizedBox(height: 24),
 
             // ── Steps header ──
@@ -1091,7 +1087,7 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
             ),
             const SizedBox(height: 12),
             // Command field
-            TextField(
+            ZestLabelled(label: l10n.wfEditCommandLabel, child: TextField(
               controller: _commandController,
               style: TextStyle(
                 color: AppColors.onSurface,
@@ -1100,8 +1096,6 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
               ),
               maxLines: 3,
               decoration: InputDecoration(
-                labelText: l10n.wfEditCommandLabel,
-                labelStyle: TextStyle(color: AppColors.onSurfaceDim),
                 hintText: l10n.wfEditCommandHint,
                 hintStyle: TextStyle(color: AppColors.onSurfaceDim),
                 enabledBorder: OutlineInputBorder(
@@ -1111,7 +1105,7 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
                   borderSide: BorderSide(color: AppColors.orange),
                 ),
               ),
-            ),
+            )),
             const SizedBox(height: 12),
             // Timeout slider
             _TimeoutSlider(
@@ -1165,7 +1159,7 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
           ],
 
           if (_type == WorkflowStepType.notify) ...[
-            TextField(
+            ZestLabelled(label: l10n.wfEditNotificationMessageLabel, child: TextField(
               controller: _messageController,
               style: TextStyle(
                 color: AppColors.onSurface,
@@ -1173,8 +1167,6 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
               ),
               maxLines: 3,
               decoration: InputDecoration(
-                labelText: l10n.wfEditNotificationMessageLabel,
-                labelStyle: TextStyle(color: AppColors.onSurfaceDim),
                 hintText: l10n.wfEditNotificationHint('{{output}}'),
                 hintStyle: TextStyle(
                   color: AppColors.onSurfaceDim,
@@ -1187,7 +1179,7 @@ class _StepEditorDialogState extends ConsumerState<_StepEditorDialog> {
                   borderSide: BorderSide(color: AppColors.orange),
                 ),
               ),
-            ),
+            )),
           ],
 
           const SizedBox(height: 16),

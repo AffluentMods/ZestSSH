@@ -5559,7 +5559,13 @@ class ActiveSessionsNotifier extends StateNotifier<Map<String, SessionState>> {
     if (!mounted) return;
     state = {
       ...state,
-      sessionId: SessionState.disconnected(connectionId: connId),
+      // Still by its name while it goes: its tab showed the session's id.
+      sessionId: SessionState.disconnected(
+        connectionId: connId,
+        connectionLabel: sessionState?.connectionLabel ?? '',
+        host: sessionState?.host,
+        port: sessionState?.port,
+      ),
     };
 
     // Update foreground service (may stop if no sessions left)

@@ -103,11 +103,11 @@ Written from the app by test/features/assistant/astryx_settings_catalogue_test.d
 - AI > Model: The model that answers, from the provider's own list. Claude Opus 5.5 unless you pick another.
 - AI > Connection: Saving a key or choosing a local server checks it and lists the models. Only the model list is asked for: nothing of yours is sent.
 - AI > Hosts the AI may use: The hosts ZestSSH AI may use. None at first: choose them here or with "Let the AI use this host" on a host's menu. Team hosts are never offered.
-- AI > AI apps > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
-- AI > AI apps > Status: a row of Settings.
-- AI > AI apps > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
-- AI > AI apps > Your AI apps: Each AI app has a token of its own and reaches only the hosts you choose for it. A new one reaches none until you do.
-- AI > AI apps > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
+- AI > MCP server > Let AI apps use ZestSSH: Preview. An AI app on this computer (Claude Code, Cursor, VS Code and others that speak MCP) can list your own hosts and open sessions; it reads a session only once you allow it, and every command waits for you to allow it here. Team hosts are not offered. Nothing listens on your network.
+- AI > MCP server > Status: a row of Settings.
+- AI > MCP server > Port: The port on 127.0.0.1 AI apps reach ZestSSH on. Change it only if another program uses it, then set your AI apps up again.
+- AI > MCP server > Your AI apps: Each AI app has a token of its own and reaches only the hosts you choose for it. A new one reaches none until you do.
+- AI > MCP server > What AI apps did: The last 20, newest first. What the hosts printed is not kept.
 - Security and privacy > App lock: a row of Settings.
 - Security and privacy > Change PIN: Requires your current PIN
 - Security and privacy > Auto-lock: Re-lock the app after this long away from it.

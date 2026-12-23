@@ -10,6 +10,7 @@ import 'package:zestssh/providers/terminal_providers.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/models/redactable.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Toolbar at the top of the terminal screen.
 ///
@@ -531,6 +532,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Split-view - only show if splitButton was provided (device supports it)
     if (widget.onSplit != null && widget.splitButton != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'split',
         child: Row(
           children: [
@@ -545,6 +547,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Broadcast
     if (widget.onBroadcastConfig != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'broadcast',
         child: Row(
           children: [
@@ -565,6 +568,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Search
     if (widget.onSearch != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'search',
         child: Row(
           children: [
@@ -579,6 +583,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Pinned highlights (5.0)
     if (widget.onHighlights != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         key: const ValueKey('toolbar-highlights'),
         value: 'highlights',
         child: Row(
@@ -594,6 +599,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // The command window (5.0)
     if (widget.onCommandWindow != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         key: const ValueKey('toolbar-command-window'),
         value: 'commandWindow',
         child: Row(
@@ -609,6 +615,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // The button bar's editor (5.0)
     if (widget.onButtonBar != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         key: const ValueKey('toolbar-button-bar'),
         value: 'buttonBar',
         child: Row(
@@ -624,6 +631,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Type a saved password (5.0)
     if (widget.onTypePassword != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         key: const ValueKey('toolbar-type-password'),
         value: 'typePassword',
         child: Row(
@@ -640,6 +648,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Record as script (5.0)
     if (widget.onRecordScript != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         key: const ValueKey('toolbar-record-script'),
         value: 'recordScript',
         child: Row(
@@ -658,6 +667,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // SFTP
     if (widget.onSftp != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'sftp',
         child: Row(
           children: [
@@ -672,6 +682,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Port Forward
     if (widget.onPortForward != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'portForward',
         child: Row(
           children: [
@@ -686,6 +697,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // tmux (native control mode inside this tab)
     if (widget.onTmux != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'tmux',
         child: Row(
           children: [
@@ -700,6 +712,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // Snippets
     if (widget.onSnippets != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'snippets',
         child: Row(
           children: [
@@ -718,6 +731,7 @@ class _TerminalToolbarState extends State<TerminalToolbar>
     // connection without leaving the session.
     if (widget.onEditConnection != null) {
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'editConnection',
         child: Row(
           children: [
@@ -731,8 +745,9 @@ class _TerminalToolbarState extends State<TerminalToolbar>
 
     // Session Info
     if (widget.onSessionInfo != null) {
-      items.add(const PopupMenuDivider());
+      items.add(const PopupMenuDivider(height: 9));
       items.add(PopupMenuItem<String>(
+        height: menuRowHeight(context),
         value: 'sessionInfo',
         child: Row(
           children: [
@@ -880,6 +895,8 @@ class _ConnectionDurationChipState extends State<_ConnectionDurationChip> {
 
   String get _durationText {
     final elapsed = DateTime.now().difference(widget.connectedAt);
+    // Past a day, in days: "2143:13:29" was nothing to read.
+    if (elapsed.inDays >= 1) return durationWords(AppLocalizations.of(context)!, elapsed);
     final h = elapsed.inHours;
     final m = elapsed.inMinutes.remainder(60);
     final s = elapsed.inSeconds.remainder(60);

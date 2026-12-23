@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,9 +27,12 @@ import 'package:zestssh/ui/screens/help/support_hub_reports.dart';
 import 'package:zestssh/ui/screens/help/ticket_detail_screen.dart';
 import 'package:zestssh/ui/screens/help/ticket_widgets.dart';
 import 'package:zestssh/ui/screens/help/tickets_screen.dart' show checkTickets;
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Under this width the hub is the list, then a conversation, as on a phone.
 const double kHubStackBelow = 800;
@@ -279,6 +283,13 @@ class _SupportHubPageState extends ConsumerState<SupportHubPage> {
       selected: kind == null ? selected?.nonce : null,
       stale: _stale ? ticketsStaleText(l10n, _stopped) : null,
       allClosed: _allClosed,
+      // With no ticket yet, what goes here is said once: in the list where it
+      // stands alone, else beside it (a form there leaves the title here).
+      whenEmpty: stacked
+          ? l10n.ticketsEmptyBody
+          : kind != null
+              ? l10n.ticketsEmptyTitle
+              : null,
       onAllClosed: () => setState(() => _allClosed = true),
       onSelect: _select,
       onCompose: _compose,
@@ -307,6 +318,8 @@ class _SupportHubPageState extends ConsumerState<SupportHubPage> {
         onNewTicket: () => _compose(TicketType.support),
       );
     }
+    // No ticket yet: the page says so across its width, not beside an empty list.
+    if (entries.isEmpty && !stacked && kind == null && !_stale) return center;
     if (stacked) {
       if (kind == null && selected == null) return list;
       return Column(
@@ -411,7 +424,7 @@ class _TopBar extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
+            WordsRow(
               children: [
                 title,
                 const SizedBox(width: 10),
@@ -435,22 +448,35 @@ class _TopBar extends ConsumerWidget {
       height: 58,
       decoration: border,
       padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Row(
-        children: [
-          title,
-          const SizedBox(width: 30),
-          for (final t in tabs) ...[t, const SizedBox(width: 22)],
-          const Spacer(),
-          const Flexible(flex: 2, child: _Health(compact: false)),
-          const SizedBox(width: 14),
-          Flexible(flex: 3, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 350), child: search)),
-          const SizedBox(width: 14),
-          _NewButton(onNew: onNew),
-          const SizedBox(width: 10),
-          Container(width: 1, height: 22, color: AppColors.v3BorderSubtle),
-          const SizedBox(width: 6),
-          close,
-        ],
+      child: LayoutBuilder(
+        builder: (context, bar) => WordsRow(
+          restAtLeast: 90,
+          children: [
+            title,
+            const SizedBox(width: 30),
+            for (final t in tabs) ...[t, const SizedBox(width: 22)],
+            // The search has up to 350 of what the tabs leave, and the health
+            // line the rest: whole, or its dot alone. (In equal shares the line was
+            // cut beside room the search did not use.)
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, rest) => Row(
+                  children: [
+                    const Expanded(child: Align(alignment: AlignmentDirectional.centerEnd, child: _Health(compact: false))),
+                    const SizedBox(width: 14),
+                    SizedBox(width: math.min(math.max(0, rest.maxWidth - 40), (rest.maxWidth * 0.5).clamp(200.0, 350.0)), child: search),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            _NewButton(onNew: onNew),
+            const SizedBox(width: 10),
+            Container(width: 1, height: 22, color: AppColors.v3BorderSubtle),
+            const SizedBox(width: 6),
+            close,
+          ],
+        ),
       ),
     );
   }
@@ -536,6 +562,7 @@ class _NewButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     PopupMenuItem<TicketType> item(TicketType t, IconData icon, String label) => PopupMenuItem(
+          height: menuRowHeight(context),
           key: ValueKey('hub-new-${t.wire}'),
           value: t,
           child: Row(
@@ -610,12 +637,16 @@ class _SearchField extends StatelessWidget {
           hintStyle: TextStyle(fontSize: 13, color: AppColors.v3TextTertiary),
           prefixIcon: Icon(LucideIcons.search, size: 15, color: AppColors.v3TextTertiary),
           prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-          suffixIcon: const Padding(
-            padding: EdgeInsetsDirectional.only(end: 8),
-            child: Align(widthFactor: 1, child: HubKbd('/')),
-          ),
+          // The key that gets here, where there is a keyboard to press it on.
+          suffixIcon: touchSizedAt(context)
+              ? null
+              : const Padding(
+                  padding: EdgeInsetsDirectional.only(end: 8),
+                  child: Align(widthFactor: 1, child: HubKbd('/')),
+                ),
           suffixIconConstraints: const BoxConstraints(minHeight: 34),
-          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          visualDensity: VisualDensity.standard,
+          contentPadding: centredLinePadding(context, height: 36, fontSize: 13),
           border: border(AppColors.v3BorderDefault),
           enabledBorder: border(AppColors.v3BorderDefault),
           focusedBorder: border(AppColors.brandOrange),
@@ -638,14 +669,17 @@ class _Health extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final String line;
     final Color dot;
+    var fine = true;
     switch (ref.watch(cloudStatusProvider).valueOrNull) {
       case CloudStatus.ok:
         line = l10n.supportHubRepliesWithinDay;
         dot = AppColors.v3Success;
       case CloudStatus.degraded:
+        fine = false;
         line = l10n.supportHubHealthDown(l10n.helpStatusDegraded);
         dot = AppColors.v3Warning;
       case CloudStatus.unreachable:
+        fine = false;
         final failure = cloudNoAnswerNow();
         line = l10n.supportHubHealthDown(failure.label(l10n));
         dot = failure.onThisSide ? AppColors.v3Warning : AppColors.v3Error;
@@ -658,27 +692,35 @@ class _Health extends ConsumerWidget {
       height: 7,
       decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
     );
-    if (compact) {
-      return Tooltip(
-        message: line,
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: mark),
-      );
-    }
-    return Row(
-      key: const ValueKey('hub-health'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        mark,
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            line,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: AppColors.v3TextSecondary),
-          ),
-        ),
-      ],
+    final dotOnly = Tooltip(
+      message: line,
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: mark),
+    );
+    if (compact) return dotOnly;
+    final style = TextStyle(fontSize: 12.5, color: AppColors.v3TextSecondary);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final painter = TextPainter(
+          text: TextSpan(text: line, style: DefaultTextStyle.of(context).style.merge(style)),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final whole = painter.width + 16 <= box.maxWidth;
+        painter.dispose();
+        // Trouble is said, cut at its end if it must be; that all is well
+        // needs no words where they do not fit.
+        if (!whole && fine) return dotOnly;
+        return Row(
+          key: const ValueKey('hub-health'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            mark,
+            const SizedBox(width: 8),
+            Flexible(child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          ],
+        );
+      },
     );
   }
 }
@@ -691,6 +733,7 @@ class _ListColumn extends ConsumerWidget {
     required this.selected,
     required this.stale,
     required this.allClosed,
+    required this.whenEmpty,
     required this.onAllClosed,
     required this.onSelect,
     required this.onCompose,
@@ -703,6 +746,10 @@ class _ListColumn extends ConsumerWidget {
   /// Why what shows is what was read last, or null.
   final String? stale;
   final bool allClosed;
+
+  /// What it says while there is no ticket at all; null where the pane beside
+  /// it says it.
+  final String? whenEmpty;
   final VoidCallback onAllClosed;
   final ValueChanged<String?> onSelect;
   final ValueChanged<TicketType> onCompose;
@@ -759,14 +806,15 @@ class _ListColumn extends ConsumerWidget {
       }
       children.add(const SizedBox(height: 8));
     }
-    if (shown.isEmpty) {
+    final nothing = entries.isEmpty ? whenEmpty : l10n.supportHubNoMatches;
+    if (shown.isEmpty && nothing != null) {
       children.add(Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              entries.isEmpty ? l10n.ticketsEmptyBody : l10n.supportHubNoMatches,
+              nothing,
               key: const ValueKey('hub-list-empty'),
               style: TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.v3TextSecondary),
             ),
@@ -924,11 +972,12 @@ class _RowState extends ConsumerState<_Row> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Text(
                               title,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.v3TextPrimary),
                             ),

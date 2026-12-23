@@ -135,7 +135,7 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('a save that a missing name blocks says nothing and stores nothing', (tester) async {
+    testWidgets('a save that a missing name blocks says what is missing and stores nothing', (tester) async {
       final c = await open(tester, null);
       await tester.enterText(field(r'e.g. docker restart ${NAME}'), 'uptime');
       await tester.pumpAndSettle();
@@ -144,7 +144,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(await db.snippetsDao.getAll(), isEmpty);
-      expect(c.read(notificationCenterProvider).history, isEmpty);
+      expect([for (final n in c.read(notificationCenterProvider).history) n.title],
+          [en.syncBackendFillEveryRequiredField]);
       await finish(tester);
     });
   });

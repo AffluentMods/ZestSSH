@@ -5059,7 +5059,7 @@
   "@monitorRefreshStats": {
     "description": "Tooltip on the Server monitor page."
   },
-  "monitorConnectForStats": "Connect to collect stats",
+  "monitorConnectForStats": "Check again",
   "@monitorConnectForStats": {
     "description": "Tooltip on the Server monitor page."
   },
@@ -10356,6 +10356,11 @@
   "zestSnippetsVariablesDetected": "Detected from the command",
   "@zestSnippetsVariablesDetected": {
     "description": "Text in a snippet's editor (Snippets) (variables section)."
+  },
+  "snippetsNoVariables": "No variables. Add {plain} or {withDefault} to the command to be asked for a value at each run.",
+  "@snippetsNoVariables": {
+    "description": "Shown under Variables in the snippet editor while the command has none. {plain} and {withDefault} are the two ways to write one, as typed in a command.",
+    "placeholders": { "plain": { "type": "String" }, "withDefault": { "type": "String" } }
   },
   "zestSnippetsRunOptions": "Run options",
   "@zestSnippetsRunOptions": {
@@ -19479,9 +19484,14 @@
   "@setupSnippets1": {
     "description": "Text in the setup guide."
   },
-  "setupSnippets2": "Give it a name and paste the command or commands. Add a placeholder in double curly braces to fill in a value at run time.",
+  "setupSnippets2": "Give it a name and paste the command or commands. Write {token} where a value is to be filled in when it runs.",
   "@setupSnippets2": {
-    "description": "Text in the setup guide."
+    "description": "Text in the setup guide. {token} is a snippet's variable as it is written in a command, in curly braces after a dollar sign; it stays as it is.",
+    "placeholders": {
+      "token": {
+        "type": "String"
+      }
+    }
   },
   "setupSnippets3": "Run it from Snippets, or attach it to a host in the host editor to run automatically on connect.",
   "@setupSnippets3": {
@@ -29571,7 +29581,11 @@
   "@teamActivitySubtitle": {
     "description": "Second line or description on the Team page."
   },
-  "teamActivityOff": "Activity is off. An owner turns it on under Rules, in What this team records, and everyone in the team is told.",
+  "teamActivityOffTitle": "Activity is off",
+  "@teamActivityOffTitle": {
+    "description": "Title of a team's Activity page with nothing in it, over the sentence of teamActivityOff."
+  },
+  "teamActivityOff": "An owner turns it on under Rules, in What this team records, and everyone in the team is told.",
   "@teamActivityOff": {
     "description": "Text on a team's Activity page."
   },
@@ -29579,7 +29593,11 @@
   "@teamActivityOpenRules": {
     "description": "Button label on a team's Activity page."
   },
-  "teamActivityEmpty": "Nothing yet. Members' devices send what they do the next time they sync.",
+  "teamActivityEmptyTitle": "Nothing yet",
+  "@teamActivityEmptyTitle": {
+    "description": "Title of a team's Activity page with nothing in it, over the sentence of teamActivityEmpty."
+  },
+  "teamActivityEmpty": "Members' devices send what they do the next time they sync.",
   "@teamActivityEmpty": {
     "description": "Text on a team's Activity page."
   },
@@ -41156,11 +41174,7 @@
   "@hostsToolbarTerminalTip": {
     "description": "Tooltip on the Hosts page."
   },
-  "hostsToolbarSerial": "Serial",
-  "@hostsToolbarSerial": {
-    "description": "Menu item on the Hosts page."
-  },
-  "hostsToolbarSerialTip": "A new host on a serial line",
+  "hostsToolbarSerialTip": "A device behind a console server",
   "@hostsToolbarSerialTip": {
     "description": "Second line or description on the Hosts page."
   },
@@ -58419,11 +58433,11 @@
   "@inspectorSpeechPrivacy": {
     "description": "Inspector, Tools tab, Speech to text: privacy line. Speech is recognised on the computer itself, never by an online speech service."
   },
-  "settingsPageMcp": "AI apps",
+  "settingsPageMcp": "MCP server",
   "@settingsPageMcp": {
     "description": "Settings page (4.1): letting the person's own AI app (Claude Code, Cursor...) use ZestSSH through MCP."
   },
-  "settingsPageMcpDesc": "Let your own AI app use ZestSSH on this computer",
+  "settingsPageMcpDesc": "Connect Claude Code, Cursor, VS Code or another AI app on this computer to your hosts",
   "@settingsPageMcpDesc": {
     "description": "Under settingsPageMcp."
   },
@@ -58550,7 +58564,7 @@
   "@mcpAppsDesc": {
     "description": "Under mcpAppsLabel."
   },
-  "mcpAppsNone": "No AI app yet. Add one to get its token.",
+  "mcpAppsNone": "No AI app yet. Add one, paste its setup into the app, then choose the hosts it may use.",
   "@mcpAppsNone": {
     "description": "Settings > AI apps: shown in place of the list while no AI app was added."
   },
@@ -58599,6 +58613,10 @@
   "mcpAppRemove": "Remove",
   "@mcpAppRemove": {
     "description": "Settings > AI apps: the button that removes an AI app (its token stops working), and the confirm button of its dialog."
+  },
+  "mcpAppChangeIcon": "Change icon",
+  "@mcpAppChangeIcon": {
+    "description": "An AI app's menu: opens the icon picker"
   },
   "mcpAppReadOnly": "Read only",
   "@mcpAppReadOnly": {
@@ -60151,10 +60169,6 @@
   "@aiModelDesc": {
     "description": "Help under the model row."
   },
-  "aiModelLoad": "Load models",
-  "@aiModelLoad": {
-    "description": "Button: load the provider's model list."
-  },
   "aiModelPick": "Pick a model",
   "@aiModelPick": {
     "description": "Shown where no model is picked yet."
@@ -60225,7 +60239,7 @@
   "@aiPanelThinking": {
     "description": "Shown while the model thinks."
   },
-  "aiPanelSetUp": "Set up ZestSSH AI first: pick a provider and paste your key in Settings > AI.",
+  "aiPanelSetUp": "Use your own AI: a key from Anthropic or OpenAI, or a local model such as Ollama.",
   "@aiPanelSetUp": {
     "description": "The AI panel when no provider is set up."
   },
@@ -63371,14 +63385,6 @@
   "@ansibleExportNotSaved": {
     "description": "Error notice (toast) when saving or preparing an Ansible inventory export file fails."
   },
-  "aiCtxHosts": "Hosts",
-  "@aiCtxHosts": {
-    "description": "Label of the row at the top of the ZestSSH AI panel that shows which hosts the AI may use."
-  },
-  "aiCtxMay": "May",
-  "@aiCtxMay": {
-    "description": "Label of the row at the top of the ZestSSH AI panel that shows what the AI may do without asking (the permission mode). Short: one word if possible."
-  },
   "aiModeTitle": "What {app} may do",
   "@aiModeTitle": {
     "description": "Title of the menu that picks what the in-app AI may do without asking. {app} is the AI's name, ZestSSH AI.",
@@ -63411,6 +63417,34 @@
   "aiModeReadOnlyDesc": "It reads what you allow and never opens a session, runs a command or runs a script.",
   "@aiModeReadOnlyDesc": {
     "description": "Explanation under the \"Only read, never change\" permission mode."
+  },
+  "aiSetUpHeading": "Use AI with your servers",
+  "@aiSetUpHeading": {
+    "description": "The AI panel before anything is set up: its heading"
+  },
+  "aiSetUpChatTitle": "Chat here",
+  "@aiSetUpChatTitle": {
+    "description": "The first of the two ways offered: chat in this panel"
+  },
+  "aiSetUpMcpTitle": "Connect an AI app you already use",
+  "@aiSetUpMcpTitle": {
+    "description": "The second of the two ways offered: another AI app, such as Claude Code, through the MCP server"
+  },
+  "aiSetUpMcpBody": "Claude Code, Cursor, VS Code and others on this computer reach your hosts through ZestSSH's MCP server.",
+  "@aiSetUpMcpBody": {
+    "description": "What the second way is"
+  },
+  "aiSetUpMcpButton": "Set up the MCP server",
+  "@aiSetUpMcpButton": {
+    "description": "Opens the panel's MCP server tab"
+  },
+  "aiNoHostsYet": "ZestSSH AI may not use any of your hosts yet.",
+  "@aiNoHostsYet": {
+    "description": "The empty conversation while no host was chosen for ZestSSH AI; Choose hosts is under it"
+  },
+  "mcpRoomOffNote": "Turn this on and Claude Code, Cursor, VS Code or another AI app on this computer can use your hosts through ZestSSH. Every command waits for you to allow it.",
+  "@mcpRoomOffNote": {
+    "description": "The panel's MCP server tab while the server is off, under its switch"
   },
   "aiEmptyHeading": "What do you want to know about {host}?",
   "@aiEmptyHeading": {
@@ -64618,7 +64652,7 @@
   "@pluginsNotConfirmed": {
     "description": "A notice: the unlock or the PIN did not succeed, so the permission was not turned on."
   },
-  "upgradeFeaturePluginsScripts": "Plugins, and scripts in JavaScript or TypeScript",
+  "upgradeFeaturePluginsScripts": "Plugins, and scripts in JavaScript, TypeScript or Python",
   "@upgradeFeaturePluginsScripts": {"description": "A feature of Personal Pro - Squeezed in the plan lists: plugins, and scripts written in JavaScript or TypeScript."},
   "askMatch": "They match",
   "@askMatch": {"description": "Button on the new device being set up from another: the three pairing words are the same on both screens."},

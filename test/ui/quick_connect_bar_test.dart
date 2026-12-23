@@ -160,6 +160,15 @@ void main() {
     }
   }
 
+  testWidgets('its Connect with nothing typed puts the keyboard in the field', (tester) async {
+    await pump(tester);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byKey(const ValueKey('quick-connect-go')));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(sessions.asked, isEmpty);
+  });
+
   testWidgets('a saved host found by its address: its own account where no user is typed, or the one typed is its '
       "key's; one of its other accounts whose user it is; else as the user typed, with a key of that user, never the "
       "host's own", (tester) async {

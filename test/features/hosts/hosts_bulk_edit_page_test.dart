@@ -176,6 +176,9 @@ void main() {
       (tester) async {
     await pump(tester);
     expect(find.byKey(const ValueKey('host-card-box-h1')), findsNothing);
+    // On the head's own line (it stood 5 under it).
+    expect(tester.getCenter(find.byKey(const ValueKey('hosts-select'))).dy,
+        closeTo(tester.getCenter(find.byKey(const ValueKey('hosts-fold-hosts'))).dy, 1));
     await tap(tester, find.byKey(const ValueKey('hosts-select')));
     expect(selecting(), isTrue);
     expect(find.text(l10n.bulkSelectingButton), findsOneWidget);

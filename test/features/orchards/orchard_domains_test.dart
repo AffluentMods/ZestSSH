@@ -136,6 +136,11 @@ void main() {
       await open(tester);
       expect(find.text(l10n.orchardDomainsEmpty), findsOneWidget);
 
+      // Add with nothing typed puts the keyboard in its field (it did nothing).
+      await tester.tap(find.byKey(const ValueKey('domain-add')));
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('domain-field'))).focusNode!.hasFocus, isTrue);
+
       await tester.enterText(find.byKey(const ValueKey('domain-field')), 'Example.com');
       await tester.tap(find.byKey(const ValueKey('domain-add')));
       await settle(tester);

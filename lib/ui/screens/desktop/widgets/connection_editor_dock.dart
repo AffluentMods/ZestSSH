@@ -53,8 +53,12 @@ class ConnectionEditorDock extends ConsumerWidget {
             );
             ref.read(connectionEditorWidthProvider.notifier).state = next;
           },
-          // A double click: the width it opens at.
-          onReset: () => ref.invalidate(connectionEditorWidthProvider),
+          onDragEnd: () => ref
+              .read(desktopSettingsUpdaterProvider)
+              .setConnectionEditorWidth(ref.read(connectionEditorWidthProvider)),
+          // A double click: the width it opens at, kept.
+          onReset: () =>
+              ref.read(desktopSettingsUpdaterProvider).setConnectionEditorWidth(kConnectionEditorDefaultWidth),
         ),
         // Its own focus scope: Tab walks the editor's fields and wraps around
         // inside the panel instead of wandering into the host grid or the
@@ -135,13 +139,13 @@ const double kHostsPageMinWidth = 520;
 }
 
 /// Thin drag handle on the panel's left edge. Reports horizontal deltas; the
-/// caller clamps the resulting width. (Mirrors host_slide_out_panel's handle
-/// but with no persistence - the docked editor width is session-only.)
+/// caller clamps the resulting width, and keeps it once the drag ends.
 class _ResizeHandle extends StatelessWidget {
   final void Function(double dx) onDrag;
+  final VoidCallback onDragEnd;
   final VoidCallback onReset;
 
-  const _ResizeHandle({required this.onDrag, required this.onReset});
+  const _ResizeHandle({required this.onDrag, required this.onDragEnd, required this.onReset});
 
   // The app's split handle (5.5.4: no highlight, no double click before).
   @override
@@ -153,6 +157,7 @@ class _ResizeHandle extends StatelessWidget {
         restLine: AppColors.v3BorderSubtle,
         lineAlignment: AlignmentDirectional.centerEnd,
         onDragUpdate: (d) => onDrag(d.delta.dx),
+        onDragEnd: onDragEnd,
         onReset: onReset,
       );
 }

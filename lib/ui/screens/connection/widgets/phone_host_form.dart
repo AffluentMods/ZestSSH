@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 
 // The parts of a phone's host form (4.0 UI):
 // a field's name above its box, boxes 48 high,
@@ -51,7 +52,7 @@ class PhoneFormLabel extends StatelessWidget {
     // of a fixed share, "Необязательно", was cut in two at 1.3 times).
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
+      child: WordsRow(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [

@@ -6,6 +6,7 @@ import 'package:zestssh/database/database.dart' show Snippet, SnippetCategory;
 import 'package:zestssh/features/snippets/snippet_category_color.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/app_colors.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 
 /// Filterable snippet quick-picker (UX audit §10). Replaces the old flat
 /// `showMenu` of every snippet with: an autofocus filter (matches label AND
@@ -264,9 +265,9 @@ class _SnippetPickerState extends State<_SnippetPicker> {
           border: Border(left: BorderSide(color: color, width: 3)),
         ),
         padding: const EdgeInsets.fromLTRB(13, 7, 16, 7),
-        child: Row(
+        child: WordsRow(
           children: [
-            Expanded(
+            Flexible(
               child: Text(
                 s.label,
                 overflow: TextOverflow.ellipsis,
@@ -278,6 +279,7 @@ class _SnippetPickerState extends State<_SnippetPicker> {
               ),
             ),
             const SizedBox(width: 10),
+            const Spacer(),
             Flexible(
               child: Text(
                 s.command,

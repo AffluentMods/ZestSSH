@@ -14,6 +14,7 @@ import 'package:zestssh/services/server_stats_service.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/ui/screens/monitoring/server_monitor_screen.dart';
+import 'package:zestssh/ui/widgets/zest_status.dart' show ZestStatusPill;
 import 'package:zestssh/utils/platform_utils.dart' show debugTouchLayout;
 
 import '../helpers/monitor_table_fixture.dart';
@@ -258,6 +259,28 @@ void main() {
     expect(find.descendant(of: card, matching: find.text('65 / 120 GB')), findsOneWidget);
     await unpump(tester);
   }, touch: false);
+
+  drawn("on a phone a host's name starts its card, its state under it: a long name is whole", (tester) async {
+    await tester.runAsync(loadShotFonts);
+    await pumpMonitor(tester, _LongName());
+    final name = find.text('hypervisor-a.example.com');
+    final card = tester.getRect(cardOf('hypervisor-a.example.com'));
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: name, matching: find.byType(RichText))).didExceedMaxLines, isFalse);
+    expect(tester.getTopLeft(name).dx - card.left, lessThan(80), reason: 'only the stripe and the icon before it');
+    final pill = find.descendant(of: cardOf('hypervisor-a.example.com'), matching: find.byType(ZestStatusPill));
+    expect(tester.getTopLeft(pill).dy, greaterThan(tester.getBottomLeft(name).dy));
+    await unpump(tester);
+  });
+}
+
+/// The demo fleet with one host named in full.
+class _LongName extends MonitorFleet {
+  @override
+  Future<AppDatabase> database() async {
+    final db = await super.database();
+    await db.customUpdate("UPDATE connections SET label = 'hypervisor-a.example.com' WHERE id = 'hva'", updates: {db.connections});
+    return db;
+  }
 }
 
 /// The demo fleet with hypervisor-a's root filesystem reported: 65 of 120 GB.

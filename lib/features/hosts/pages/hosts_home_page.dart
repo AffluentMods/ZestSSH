@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zestssh/utils/platform_utils.dart' show isDesktopPlatform;
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:zestssh/l10n/time_ago.dart' show timeAgoShort;
 import 'package:zestssh/features/serial/serial_connect_sheet.dart';
 import 'package:zestssh/features/hosts/connect_as.dart';
@@ -119,6 +119,7 @@ import 'package:zestssh/features/hosts/host_list_layout.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 import 'package:zestssh/ui/widgets/zest_skeleton.dart';
+import 'package:zestssh/ui/widgets/menu_choice_row.dart';
 
 // ══════════════════════════════════════════════════════════════════
 // Hosts Home Page - v3 assembly
@@ -215,13 +216,8 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
   /// A column's head was clicked: sort by it, or, where it is the sort
   /// already, the other way round. The toolbar's Sort says the same sort.
   void _sortByColumn(HostSortMode mode) {
-    final reversed = ref.read(hostSortReversedProvider.notifier);
-    if (ref.read(hostSortModeProvider) == mode) {
-      reversed.state = !reversed.state;
-    } else {
-      _sortMode = mode;
-      reversed.state = false;
-    }
+    final again = ref.read(hostSortModeProvider) == mode;
+    chooseHostSort(ref, mode, reversed: again && !ref.read(hostSortReversedProvider));
     setState(() {});
   }
 
@@ -352,10 +348,8 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
       ref.read(selectedGroupFilterProvider.notifier).state = id;
   // Sort mode is shared with the desktop host sidebar via [hostSortModeProvider]
   // so a sort picked in either place applies to both. Read during build via the
-  // getter; writes go through the setter into the provider.
+  // getter; [chooseHostSort] writes it.
   HostSortMode get _sortMode => ref.watch(hostSortModeProvider);
-  set _sortMode(HostSortMode m) =>
-      ref.read(hostSortModeProvider.notifier).state = m;
 
   @override
   void dispose() {
@@ -1138,10 +1132,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         if (kOrchardsEnabled && ref.watch(activeOrchardProvider).valueOrNull != null) const VaultPickerButton(),
         _SortButton(
           mode: _sortMode,
-          onSelect: (m) => setState(() {
-            _sortMode = m;
-            ref.read(hostSortReversedProvider.notifier).state = false;
-          }),
+          onSelect: (m) => setState(() => chooseHostSort(ref, m)),
         ),
         Builder(
           builder: (ctx) => BandButton(
@@ -1269,7 +1260,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                                             key: const ValueKey('groups-show-all'),
                                             label: _allGroups
                                                 ? l10n.hostsGroupsShowFewer
-                                                : l10n.hostsGroupsShowAll(groupTileCount - 1),
+                                                : l10n.hostsGroupsShowAll(groupTiles.length),
                                             onTap: () => setState(() => _allGroups = !_allGroups),
                                           )
                                         : const SizedBox.shrink(),
@@ -1302,6 +1293,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                           // (No hint of the order at the end of the rule: the
                           // band's Sort says it.)
                           Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
                                 child: SectionLabel(
@@ -1329,9 +1321,16 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
                               // is in the band's Sort since 4.0: a way of
                               // sorting.)
                               if (!folded.contains(HostsSection.hosts) && hostCards.isNotEmpty)
-                                const Padding(
-                                  padding: EdgeInsetsDirectional.only(end: 24),
-                                  child: _SelectToggle(),
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(end: 24),
+                                  // On the head's line, whose middle is that of its
+                                  // chevron's target (the space under the head is not
+                                  // part of it: it stood 5 lower).
+                                  // At least: the button grows with the text size.
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(minHeight: minTapTarget(context)),
+                                    child: const Center(widthFactor: 1, heightFactor: 1, child: _SelectToggle()),
+                                  ),
                                 ),
                             ],
                           ),
@@ -1472,12 +1471,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     final mayAdd = mayAddScreenSpace(ref, watch: false);
     final value = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
       constraints: const BoxConstraints(minWidth: 268, maxWidth: 300),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: RelativeRect.fromLTRB(
         anchor.left,
         anchor.bottom + 6,
@@ -1488,7 +1482,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         if (mayAdd)
           PopupMenuItem(
             value: 'host',
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(
               icon: LucideIcons.server,
               label: l10n.hostsNewMenuHost,
@@ -1498,13 +1492,13 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         if (mayAdd)
           PopupMenuItem(
             value: 'group',
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(icon: LucideIcons.folderPlus, label: l10n.hostsNewMenuGroup),
           ),
         if (widget.onQuickConnect != null)
           PopupMenuItem(
             value: 'quick',
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(
               icon: LucideIcons.zap,
               label: l10n.hostsNewMenuQuick,
@@ -1519,7 +1513,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
             height: 48,
             child: BandMenuRow(
               icon: LucideIcons.usb,
-              label: l10n.hostsToolbarSerial,
+              label: l10n.protocolNameSerial,
               sub: l10n.hostsToolbarSerialTip,
             ),
           ),
@@ -1535,7 +1529,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
               sub: l10n.serialConsoleDesc,
             ),
           ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
           key: const ValueKey('hosts-new-import'),
           value: 'import',
@@ -1549,7 +1543,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
         if (mayAdd)
           PopupMenuItem(
             value: 'shared',
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(icon: LucideIcons.fileInput, label: l10n.hostsNewMenuShared),
           ),
         // A host someone sent as a share link.
@@ -1557,7 +1551,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
           PopupMenuItem(
             key: const ValueKey('hosts-new-share-link'),
             value: 'share_link',
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(icon: LucideIcons.link, label: l10n.shareLinkPasteTitle),
           ),
       ],
@@ -1592,21 +1586,16 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
     if (overlay is! RenderBox) return;
     final value = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, overlay.size.height - at.dy),
       items: [
         PopupMenuItem(
           value: 'show',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.filter, label: l10n.hostsGroupShowOnly),
         ),
         PopupMenuItem(
           value: 'edit',
-          height: 38,
+          height: menuRowHeight(context),
           child: BandMenuRow(icon: LucideIcons.pencil, label: l10n.hostsGroupEdit),
         ),
       ],
@@ -1973,7 +1962,7 @@ class _HostsHomePageState extends ConsumerState<HostsHomePage> {
           ? Text(keys, style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11, color: ZestColors.textTertiary))
           : detail != null && !detailInline
               ? ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
+                  constraints: const BoxConstraints(maxWidth: 220),
                   child: Text(detail, style: quiet, maxLines: 1, overflow: TextOverflow.ellipsis),
                 )
               : null,
@@ -2669,8 +2658,6 @@ class _SortButtonState extends ConsumerState<_SortButton> {
     final activeFirst = ref.read(activeFirstProvider(HostListPlace.hostsPage));
     final picked = await showMenu<Object>(
       context: context,
-      color: ZestColors.bgElevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       position: RelativeRect.fromLTRB(
         origin.dx,
         origin.dy + size.height + 4,
@@ -2680,35 +2667,14 @@ class _SortButtonState extends ConsumerState<_SortButton> {
       items: [
         for (final m in HostSortMode.values)
           PopupMenuItem<Object>(
+            height: menuRowHeight(context),
             value: m,
-            child: Row(
-              children: [
-                Icon(
-                  m == widget.mode
-                      ? LucideIcons.check
-                      : LucideIcons.arrowDownUp,
-                  size: 14,
-                  color: m == widget.mode
-                      ? ZestColors.accentInk
-                      : ZestColors.textTertiary,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  m.nameIn(l10n),
-                  style: TextStyle(
-                    color: ZestColors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: m == widget.mode
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
+            child: MenuChoiceRow(label: m.nameIn(l10n), chosen: m == widget.mode),
           ),
         const PopupMenuDivider(height: 9),
         // On or off, said by its switch and to a screen reader.
         PopupMenuItem<Object>(
+          height: menuRowHeight(context),
           key: const ValueKey('hosts-sort-active-first'),
           value: _kActiveFirstChoice,
           child: Semantics(

@@ -30,6 +30,7 @@ import 'package:zestssh/features/automation/widgets/api_key_once_dialog.dart';
 import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/ui/widgets/phone_list.dart';
 import 'package:zestssh/ui/widgets/guide_help_button.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Drill-down screen for external automation (Pro). Reached from the mobile
 /// settings root (Automation category row). The Triggers / Command History
@@ -208,11 +209,10 @@ class _ApiKeyManagementScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text(l10n.settingsMobApiKeys),
+        title: GuideTitle(title: Text(l10n.settingsMobApiKeys), feature: 'api_keys'),
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
-          const GuideHelpButton(feature: 'api_keys', size: 20),
           IconButton(
             icon: const Icon(LucideIcons.plus),
             tooltip: l10n.settingsMobCreateApiKey,
@@ -553,6 +553,7 @@ class _ApiKeyCard extends ConsumerWidget {
               },
               itemBuilder: (_) => [
                 PopupMenuItem(
+                  height: menuRowHeight(context),
                   value: 'rename',
                   child: Row(
                     children: [
@@ -563,6 +564,7 @@ class _ApiKeyCard extends ConsumerWidget {
                   ),
                 ),
                 PopupMenuItem(
+                  height: menuRowHeight(context),
                   value: 'delete',
                   child: Row(
                     children: [

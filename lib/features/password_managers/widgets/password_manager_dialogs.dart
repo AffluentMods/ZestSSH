@@ -15,6 +15,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/logger.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // The password manager questions a session asks (3.0), answered on
 // screen: unlocking Bitwarden or KeePassXC, allowing a password to go to an
@@ -120,7 +121,7 @@ class _SecretFieldState extends State<_SecretField> {
   }
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => ZestLabelled(label: widget.label, child: TextField(
         key: widget.fieldKey,
         controller: widget.controller,
         autofocus: true,
@@ -128,9 +129,9 @@ class _SecretFieldState extends State<_SecretField> {
         enableSuggestions: false,
         autocorrect: false,
         autofillHints: const [AutofillHints.password],
-        decoration: InputDecoration(labelText: widget.label, isDense: true, border: const OutlineInputBorder()),
+        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
         onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
-      );
+      ));
 }
 
 /// Bitwarden's master password or KeePassXC's database password; null when

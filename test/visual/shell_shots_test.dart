@@ -981,7 +981,8 @@ void main() {
       await settle(tester);
       await tester.runAsync(() => give.awaitReveal(wait: (_) async {}));
       await saveShot(tester, s.key, 'ask-words-$themeId');
-      await tester.tap(find.text(lookupAppLocalizations(const Locale('en')).cancel).last);
+      // With the words up, the way out says they do not match.
+      await tester.tap(find.text(lookupAppLocalizations(const Locale('en')).approveNoMatch).last);
       await settle(tester);
       await tearDownShell(tester, s);
     }, skip: !_shots, variant: _computer);

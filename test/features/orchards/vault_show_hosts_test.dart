@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/features/orchards/certs/crate_authorities.dart' show crateAuthoritiesProvider;
 import 'package:zestssh/features/orchards/orchard_providers.dart';
 import 'package:zestssh/features/orchards/record/orchard_record.dart' show CrateSwitches;
@@ -9,6 +10,7 @@ import 'package:zestssh/features/orchards/team/team_providers.dart' show teamWat
 import 'package:zestssh/features/orchards/widgets/orchard_crates.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/providers/connection_providers.dart';
+import 'package:zestssh/providers/core_providers.dart' show sharedPreferencesProvider;
 
 /// A vault's Show hosts (Team > Vaults) shows its hosts on the Hosts page.
 /// It made that vault the one new hosts go to as well, so looking at a
@@ -24,9 +26,12 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final placement = _Placement();
+    SharedPreferences.setMockInitialValues(const {});
+    final prefs = await SharedPreferences.getInstance();
     late WidgetRef seen;
     await tester.pumpWidget(ProviderScope(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         orchardSummariesProvider.overrideWith((ref) async => [orchard]),
         teamWatchedCratesProvider('o1').overrideWith((ref) async => const <String>{}),
         crateAuthoritiesProvider('o1').overrideWith((ref) async => const {}),

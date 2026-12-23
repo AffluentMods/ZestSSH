@@ -11,12 +11,17 @@ class SplitPane extends StatefulWidget {
   final Axis axis;
   final double initialRatio;
 
+  /// The share of the first pane once its divider is let go, or null after a
+  /// double click on it (both the same size again).
+  final ValueChanged<double?>? onRatio;
+
   const SplitPane({
     super.key,
     required this.first,
     required this.second,
     this.axis = Axis.horizontal,
     this.initialRatio = 0.5,
+    this.onRatio,
   });
 
   @override
@@ -24,12 +29,20 @@ class SplitPane extends StatefulWidget {
 }
 
 class _SplitPaneState extends State<SplitPane> {
+  static const _min = 0.15, _max = 0.85;
   late double _ratio;
 
   @override
   void initState() {
     super.initState();
-    _ratio = widget.initialRatio;
+    _ratio = widget.initialRatio.clamp(_min, _max);
+  }
+
+  @override
+  void didUpdateWidget(SplitPane old) {
+    super.didUpdateWidget(old);
+    // Turned the other way: that way's own share.
+    if (old.axis != widget.axis) _ratio = widget.initialRatio.clamp(_min, _max);
   }
 
   @override
@@ -61,8 +74,13 @@ class _SplitPaneState extends State<SplitPane> {
                 setState(() {
                   final delta = isHorizontal ? details.delta.dx : details.delta.dy;
                   _ratio = ((_ratio * totalSize + delta) / totalSize)
-                      .clamp(0.15, 0.85);
+                      .clamp(_min, _max);
                 });
+              },
+              onPanEnd: (_) => widget.onRatio?.call(_ratio),
+              onDoubleTap: () {
+                setState(() => _ratio = 0.5);
+                widget.onRatio?.call(null);
               },
               child: Container(
                 width: isHorizontal ? dividerSize : null,

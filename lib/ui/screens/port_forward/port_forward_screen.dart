@@ -1056,24 +1056,34 @@ class _TouchSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    // One switch by its name to a screen reader, not a button and a nameless
+    // switch beside it.
+    return Semantics(
+      container: true,
+      toggled: value,
+      label: title,
+      hint: line,
       onTap: () => onChanged(!value),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: TextStyle(fontSize: 14, color: ZestTokens.textPrimary)),
-                const SizedBox(height: 3),
-                Text(line, style: TextStyle(fontSize: 12.5, height: 1.35, color: ZestTokens.textTertiary)),
-              ],
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!value),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(fontSize: 14, color: ZestTokens.textPrimary)),
+                  const SizedBox(height: 3),
+                  Text(line, style: TextStyle(fontSize: 12.5, height: 1.35, color: ZestTokens.textTertiary)),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          ZestSwitch(value: value, onChanged: onChanged),
-        ],
+            const SizedBox(width: 12),
+            ZestSwitch(value: value, onChanged: onChanged),
+          ],
+        ),
       ),
     );
   }

@@ -12,6 +12,10 @@ enum AutomationTab { workflows, runs, schedules, triggers, scripts }
 /// no keys: found in the 3.0 docs check).
 final automationTabWantedProvider = StateProvider<AutomationTab?>((ref) => null);
 
+/// The tab the section shows: kept while the app runs, so a look at a terminal
+/// and back opens the tab that was left.
+final automationTabProvider = StateProvider<AutomationTab>((ref) => AutomationTab.workflows);
+
 /// Bumped by the New workflow button of the Automation page's head; the
 /// workflows view opens a new workflow each time it changes.
 final automationNewWorkflowProvider = StateProvider<int>((ref) => 0);

@@ -25,6 +25,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_status.dart';
@@ -459,7 +460,7 @@ class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
           },
       },
       subtitle: file == null || widget.kind == HostFileKind.paste ? null : Redactable.path(_fileName).displayIn(ref),
-      onClose: importing ? () {} : null,
+      canClose: !importing,
       body: file == null ? _start(l10n) : _preview(l10n, file),
       primaryAction: file == null
           ? (widget.kind == HostFileKind.paste
@@ -899,7 +900,7 @@ class _HostRow extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(children: [
+        WordsRow(children: [
           Flexible(
             child: RedactedText(Redactable.host(name),
                 maxLines: 1,

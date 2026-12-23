@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/phone_list.dart' show PhonePageColumn;
 import 'package:zestssh/utils/platform_utils.dart';
+import 'package:zestssh/ui/widgets/guide_help_button.dart';
 
 /// A scaffold wrapper that constrains form/content width on desktop.
 ///
@@ -13,6 +14,9 @@ import 'package:zestssh/utils/platform_utils.dart';
 /// adds proper padding for a polished desktop look.
 class ResponsiveScaffold extends StatelessWidget {
   final String title;
+
+  /// The feature id of the guide whose "?" follows the title, if any.
+  final String? guide;
   final Widget body;
   final List<Widget>? actions;
   final double maxWidth;
@@ -21,6 +25,7 @@ class ResponsiveScaffold extends StatelessWidget {
   const ResponsiveScaffold({
     super.key,
     required this.title,
+    this.guide,
     required this.body,
     this.actions,
     this.maxWidth = 1100,
@@ -29,10 +34,11 @@ class ResponsiveScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final name = guide == null ? Text(title) : GuideTitle(title: Text(title), feature: guide!);
     if (isTouchLayout) {
       return Scaffold(
         appBar: AppBar(
-          title: Text(title),
+          title: name,
           automaticallyImplyLeading: showBackButton,
           actions: actions,
         ),
@@ -47,7 +53,7 @@ class ResponsiveScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text(title),
+        title: name,
         automaticallyImplyLeading: showBackButton,
         actions: actions,
         centerTitle: false,

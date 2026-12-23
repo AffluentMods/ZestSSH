@@ -108,6 +108,7 @@ import 'package:zestssh/features/script_recorder/script_recordings.dart' show sc
 import 'package:zestssh/features/highlights/pinned_highlight_binder.dart';
 import 'package:zestssh/features/highlights/pinned_highlights_ui.dart';
 import 'package:zestssh/providers/sftp_delete_hold_provider.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // TODO: Decompose this 1300+ line file into smaller widgets:
 // - terminal_gestures.dart (pinch/swipe/multi-finger logic)
@@ -2186,21 +2187,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       final at = overlay.globalToLocal(position);
       picked = showMenu<String>(
         context: context,
-        color: ZestTokens.surfaceRaisedAlt,
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 280),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: ZestTokens.borderStrong),
-        ),
         position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
         items: [
           for (final (i, group) in groups.indexed) ...[
-            if (i > 0) const PopupMenuDivider(),
+            if (i > 0) const PopupMenuDivider(height: 9),
             for (final action in group.actions)
               PopupMenuItem<String>(
                 key: ValueKey('terminal-menu-${action.value}'),
                 value: action.value,
-                height: 36,
+                height: menuRowHeight(context),
                 child: Row(
                   children: [
                     Icon(

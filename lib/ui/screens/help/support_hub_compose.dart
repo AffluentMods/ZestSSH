@@ -30,6 +30,7 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/help_links.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
 
 /// What was typed, kept for the life of the process, so that closing the hub
 /// to look at something and coming back loses nothing. One for all three
@@ -825,7 +826,12 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
                           visualDensity: VisualDensity.compact,
                         ),
                       ),
-                      Flexible(child: Text(l10n.crashReportAttach, style: small)),
+                      Flexible(
+                        child: TickWords(
+                          onTap: () => setState(() => _crashSet = !_crashAttached),
+                          child: Text(l10n.crashReportAttach, style: small),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -854,7 +860,10 @@ class _SupportHubComposeState extends ConsumerState<SupportHubCompose> {
                             visualDensity: VisualDensity.compact,
                           ),
                         ),
-                        Text(l10n.supportHubIncludeDiagnostics, style: small),
+                        TickWords(
+                          onTap: () => setState(() => _diagnosticsSet = !_diagnostics),
+                          child: Text(l10n.supportHubIncludeDiagnostics, style: small),
+                        ),
                       ],
                     ),
                   ),

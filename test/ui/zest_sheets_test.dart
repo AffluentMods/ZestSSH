@@ -101,6 +101,13 @@ void main() {
       expect(tester.getCenter(find.text('Continue')).dx, closeTo(tester.getCenter(primary).dx, 1));
       expect(tester.getRect(find.byKey(const ValueKey('zest-dialog-primary'))).top,
           lessThan(tester.getRect(find.byKey(const ValueKey('zest-dialog-secondary'))).top));
+      // The buttons end where the words and the title start and end, and the
+      // title stands under the sheet's handle, not a line lower.
+      final body = tester.getRect(find.text('A new device (Android) is asking.'));
+      expect(tester.getRect(primary).left, closeTo(body.left, 0.5));
+      expect(390 - tester.getRect(primary).right, closeTo(body.left, 0.5));
+      expect(tester.getRect(find.byKey(const ValueKey('zest-dialog-icon'))).left, closeTo(body.left, 0.5));
+      expect(tester.getRect(find.text('Approve a new device')).top - tester.getRect(sheet).top, lessThan(38));
       await tester.tap(find.text('This was not me'));
       await tester.pumpAndSettle();
       expect(result, 'no');

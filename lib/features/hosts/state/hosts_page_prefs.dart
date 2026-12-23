@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zestssh/utils/saved_sort.dart';
 
 /// How the Hosts page shows its hosts: a list, a grid of compact cards, or
 /// the grid of full cards.
@@ -25,6 +26,10 @@ class HostsPagePrefs {
   static const foldedKey = 'hosts_folded_sections';
   static const columnsKey = 'hosts_list_columns';
 
+  /// The sort of every list of hosts, and whether it runs the other way
+  /// ([SavedSort]: the HostSortMode's name).
+  static const sortKey = 'hosts_sort';
+
   /// The columns shown until the person picks: all but the tags.
   ///
   static const defaultColumns = {
@@ -47,6 +52,10 @@ class HostsPagePrefs {
     await prefs.setString(viewKey, mode.name);
     await prefs.remove(legacyListKey);
   }
+
+  static SavedSort? sort(SharedPreferences prefs) => SavedSort.parse(prefs.getString(sortKey));
+
+  static Future<void> setSort(SharedPreferences prefs, SavedSort sort) => prefs.setString(sortKey, sort.text);
 
   static Set<HostsSection> folded(SharedPreferences prefs) {
     final saved = prefs.getStringList(foldedKey) ?? const [];

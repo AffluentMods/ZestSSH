@@ -154,9 +154,8 @@ class TeamPhonePageScreen extends ConsumerWidget {
     );
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: GuideTitle(title: Text(title), feature: teamGuideFeature(page)),
         actions: [
-          GuideHelpButton(feature: teamGuideFeature(page), size: 20),
           // Team settings (Rename and Delete team are there now).
           if (page == TeamPage.overview && teamPagesFor(orchard).contains(TeamPage.settings))
             IconButton(

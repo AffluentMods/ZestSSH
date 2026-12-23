@@ -1781,7 +1781,7 @@ class _TrustStrip extends StatelessWidget {
             Expanded(
               child: _TrustCell(
                 title: l10n.deskUpgTrustEveryPlatform,
-                detail: 'win · mac · linux · ios · android',
+                detail: 'Windows, macOS, Linux, iOS, Android',
               ),
             ),
             const _VDivider(),

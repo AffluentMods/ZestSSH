@@ -37,7 +37,7 @@ import 'package:zestssh/ui/widgets/wake_host.dart';
 import 'package:zestssh/ui/widgets/zest_section_header.dart';
 import 'package:zestssh/utils/line_breaks.dart';
 import 'package:zestssh/features/hosts/widgets/section_label.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
 
 /// The host keys this space knows for a direct connection to host:port.
@@ -525,23 +525,18 @@ class HostPanel extends ConsumerWidget {
     if (overlay is! RenderBox) return;
     final pick = await showMenu<String>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
         PopupMenuItem(
           key: const ValueKey('host-panel-thresholds'),
           value: 'thresholds',
-          height: 36,
+          height: menuRowHeight(context),
           child: Text(l10n.hpanelThresholds, style: TextStyle(fontSize: 13, color: ZestColors.textPrimary)),
         ),
         PopupMenuItem(
           key: const ValueKey('host-panel-unwatch'),
           value: 'unwatch',
-          height: 36,
+          height: menuRowHeight(context),
           child: Text(l10n.monitorAgentlessStopHost, style: TextStyle(fontSize: 13, color: ZestColors.textPrimary)),
         ),
       ],

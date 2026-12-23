@@ -192,7 +192,7 @@ class _ChoiceRow extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
+                constraints: const BoxConstraints(maxWidth: 200),
                 child: host == null || host.isEmpty
                     ? Text(noHost,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: ZestTokens.textTertiary))

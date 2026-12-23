@@ -5,7 +5,9 @@ import 'package:zestssh/features/hosts/widgets/hosts_band.dart' show BandMenuRow
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/widgets/kbd.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
 import 'package:zestssh/ui/widgets/zest_pressable.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 // The pieces of a list's selection (3.4,
 // first drawn for the hosts): the box on each item, Select on the
@@ -273,18 +275,13 @@ class SelectionMoreButton extends StatelessWidget {
     if (box is! RenderBox || overlay is! RenderBox) return;
     final pick = await showMenu<int>(
       context: context,
-      color: ZestColors.surfaceRaisedAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: ZestColors.borderStrong),
-      ),
       position: selectionMenuAt(box, overlay),
       items: [
         for (var i = 0; i < items.length; i++)
           PopupMenuItem(
             key: ValueKey('bulk-more-${(items[i].key as ValueKey<String>).value}'),
             value: i,
-            height: 38,
+            height: menuRowHeight(context),
             child: BandMenuRow(icon: items[i].icon, label: items[i].label),
           ),
       ],
@@ -515,12 +512,15 @@ class SelectionHead extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Flexible(
-            child: Text(
-              all ? l10n.bulkAllSelected(shown.length) : l10n.bulkSomeSelected(picked, shown.length),
-              key: ValueKey('$keyPrefix-count'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: ZestColors.textSecondary),
+            child: TickWords(
+              onTap: all ? onUnselectShown : onSelectShown,
+              child: Text(
+                all ? l10n.bulkAllSelected(shown.length) : l10n.bulkSomeSelected(picked, shown.length),
+                key: ValueKey('$keyPrefix-count'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: ZestColors.textSecondary),
+              ),
             ),
           ),
           if (selected.isNotEmpty) ...[

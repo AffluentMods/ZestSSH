@@ -230,8 +230,8 @@ String colorSpokenName(Color c, AppLocalizations l10n) {
   return switch (argb) {
     0xFFEF4444 => l10n.themeBuilderColorRed,
     0xFFF59E0B || 0xFFEAB308 => l10n.themeBuilderColorYellow,
-    0xFFFF7A1A => l10n.a11yColorOrange,
-    0xFF10B981 => l10n.themeBuilderColorGreen,
+    0xFFFF7A1A || 0xFFE8600A => l10n.a11yColorOrange,
+    0xFF10B981 || 0xFF22C55E => l10n.themeBuilderColorGreen,
     0xFF3B82F6 => l10n.themeBuilderColorBlue,
     0xFFA855F7 => l10n.a11yColorPurple,
     0xFFEC4899 => l10n.a11yColorPink,

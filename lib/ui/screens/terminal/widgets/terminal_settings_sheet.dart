@@ -135,7 +135,11 @@ class TerminalSettingsSheet extends ConsumerWidget {
               child: Text(l10n.terminalSettingsCursorBlink,
                   style: const TextStyle(fontSize: 15)),
             ),
-            ZestSwitch(value: ref.watch(cursorBlinkProvider), onChanged: (v) => updater.setCursorBlink(v)),
+            ZestSwitch(
+              value: ref.watch(cursorBlinkProvider),
+              semanticLabel: l10n.terminalSettingsCursorBlink,
+              onChanged: (v) => updater.setCursorBlink(v),
+            ),
           ],
         ),
 
@@ -161,8 +165,11 @@ class TerminalSettingsSheet extends ConsumerWidget {
                 ],
               ),
             ),
-            ZestSwitch(value: autoReconnect, onChanged: (value) =>
-                  updater.setAutoReconnectEnabled(value)),
+            ZestSwitch(
+              value: autoReconnect,
+              semanticLabel: l10n.terminalSettingsAutoReconnect,
+              onChanged: (value) => updater.setAutoReconnectEnabled(value),
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -187,8 +194,11 @@ class TerminalSettingsSheet extends ConsumerWidget {
                 ],
               ),
             ),
-            ZestSwitch(value: ref.watch(dangerousCommandProtectionProvider), onChanged: (value) =>
-                  updater.setDangerousCommandProtection(value)),
+            ZestSwitch(
+              value: ref.watch(dangerousCommandProtectionProvider),
+              semanticLabel: l10n.terminalSettingsCommandProtection,
+              onChanged: (value) => updater.setDangerousCommandProtection(value),
+            ),
           ],
         ),
         const SizedBox(height: 8),

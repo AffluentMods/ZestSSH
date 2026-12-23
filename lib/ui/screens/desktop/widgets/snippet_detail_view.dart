@@ -151,7 +151,7 @@ class SnippetDetailView extends ConsumerWidget {
     required this.snippet,
     required this.categoryColor,
     required this.onEdit,
-    required this.onClose,
+    this.onClose,
   });
 
   final Snippet snippet;
@@ -159,7 +159,9 @@ class SnippetDetailView extends ConsumerWidget {
   /// Its folder's colour (the list's section dot), or null outside a folder.
   final Color? categoryColor;
   final VoidCallback onEdit;
-  final VoidCallback onClose;
+
+  /// Leaves the pane; null where it always stands beside its list (no X).
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -247,13 +249,15 @@ class SnippetDetailView extends ConsumerWidget {
                   variant: ZestButtonVariant.ghost,
                   onPressed: onEdit,
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  key: const ValueKey('snippet-detail-close'),
-                  tooltip: l10n.close,
-                  icon: Icon(LucideIcons.x, size: 16, color: ZestTokens.textTertiary),
-                  onPressed: onClose,
-                ),
+                if (onClose != null) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    key: const ValueKey('snippet-detail-close'),
+                    tooltip: l10n.close,
+                    icon: Icon(LucideIcons.x, size: 16, color: ZestTokens.textTertiary),
+                    onPressed: onClose,
+                  ),
+                ],
               ],
             ),
           ),

@@ -16,6 +16,8 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/screens/sftp/widgets/this_computer.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
+import 'package:zestssh/theme/ui_density.dart';
+import 'package:zestssh/ui/widgets/menu_choice_row.dart';
 
 /// The user's choice from [showSftpSourcePicker].
 sealed class SftpSourceChoice {
@@ -321,46 +323,18 @@ class _SourcePickerOverlayState extends ConsumerState<_SourcePickerOverlay> {
                           tooltip: l10n.sftpSortHosts,
                           padding: EdgeInsets.zero,
                           iconSize: 16,
-                          color: AppColors.v3Surface,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
                           icon: Icon(
                             LucideIcons.arrowDownUp,
                             size: 16,
                             color: AppColors.v3TextSecondary,
                           ),
-                          onSelected: (m) =>
-                              ref.read(hostSortModeProvider.notifier).state = m,
+                          onSelected: (m) => chooseHostSort(ref, m),
                           itemBuilder: (context) => [
                             for (final m in HostSortMode.values)
                               PopupMenuItem<HostSortMode>(
                                 value: m,
-                                height: 36,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      m == sortMode
-                                          ? LucideIcons.check
-                                          : LucideIcons.arrowDownUp,
-                                      size: 13,
-                                      color: m == sortMode
-                                          ? AppColors.v3AccentInk
-                                          : AppColors.v3TextTertiary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      m.nameIn(l10n),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.v3TextPrimary,
-                                        fontWeight: m == sortMode
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                height: menuRowHeight(context),
+                                child: MenuChoiceRow(label: m.nameIn(l10n), chosen: m == sortMode),
                               ),
                           ],
                         ),

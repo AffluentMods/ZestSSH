@@ -1655,6 +1655,9 @@ const _nobodys = <String>{
   // change of profile stops the runs, and each closed session gives its place back.
   'features/scripting/ssh_script_host.dart _across',
   'ui/screens/terminal/terminals_shown.dart _ids',
+  // That a phone's Home should open on its hosts (6.2): asked by Show its hosts, a yes or no,
+  // nothing of a person.
+  'router/show_hosts_page.dart hostsTabWanted',
   // The remote screen that takes the system keys now (4.1, Windows): one screen's controller, which
   // lets go when its view goes; a change of profile ends the sessions and their views.
   'features/screens/view/screen_key_grab.dart _owner',
@@ -1823,6 +1826,8 @@ const _nobodys = <String>{
   'ui/widgets/top_snackbar.dart _topToastBars',
   'ui/widgets/zest_color_picker.dart _hueWheel',
   'ui/windows/secondary_window_app.dart mainWindowTheme',
+  // The turn of the mouse wheel that was used last: a pointer event.
+  'utils/ctrl_wheel.dart _taken',
   'utils/error_report.dart app',
   'utils/logger.dart _initialized',
   'utils/pointer_recovery.dart _down',

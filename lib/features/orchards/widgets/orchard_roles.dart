@@ -19,6 +19,7 @@ import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/logger.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/ui/widgets/tick_words.dart';
 
 // The owners' roles (3.0): Owner and Admin are fixed at the top;
 // below them the roles the owners make, highest first, each with what it
@@ -919,7 +920,14 @@ class _RoleEditorState extends State<RoleEditor> {
                     : (v) => setState(() =>
                         v == true ? switches.add(CrateSwitches.agent) : switches.remove(CrateSwitches.agent)),
               ),
-              Text(l10n.orchardRoleAgent, style: TextStyle(fontSize: 11.5, color: AppColors.v3TextSecondary)),
+              TickWords(
+                onTap: switches == null || !agentAllowed
+                    ? null
+                    : () => setState(() => switches.contains(CrateSwitches.agent)
+                        ? switches.remove(CrateSwitches.agent)
+                        : switches.add(CrateSwitches.agent)),
+                child: Text(l10n.orchardRoleAgent, style: TextStyle(fontSize: 11.5, color: AppColors.v3TextSecondary)),
+              ),
             ],
           ),
         ),

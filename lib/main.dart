@@ -587,6 +587,10 @@ void _runMainWindow() {
             await prefs.setBool('editor_minimap', call.arguments == '1');
             return '';
 
+          case 'editorWrap':
+            await prefs.setBool('editor_word_wrap', call.arguments == '1');
+            return '';
+
           // ── The editor's windows of their own: their saves, reads,
           // drafts and moves go through here, where the connections are
           // (lib/ui/screens/editor/editor_windows.dart).

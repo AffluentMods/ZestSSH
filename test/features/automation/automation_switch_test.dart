@@ -163,16 +163,28 @@ void main() {
       expect(tester.widget<ZestSwitch>(find.byKey(const ValueKey('automation-engine-toggle'))).value, isTrue);
     });
 
-    testWidgets('without Squeezed its engine does nothing, and its notice upgrades', (tester) async {
+    testWidgets('without Squeezed its switch upgrades, and nothing is turned on', (tester) async {
       final (c, _) = await app(tester, (_, _) async {}, pro: false, page: const AutomationView());
       await tester.tap(find.byKey(const ValueKey('automation-engine-toggle')));
       await tester.pumpAndSettle();
       expect(find.text(en.settingsMobEnableExternalAutomationTitle), findsNothing);
       expect(c.read(automationEnabledProvider), isFalse);
+      expect(find.text('the upgrade page'), findsOneWidget);
+    });
+
+    testWidgets('without Squeezed its notice upgrades', (tester) async {
+      await app(tester, (_, _) async {}, pro: false, page: const AutomationView());
       expect(find.text(en.automationTurnOn), findsNothing);
       await tester.tap(find.text(en.settingsUpgradePro));
       await tester.pumpAndSettle();
       expect(find.text('the upgrade page'), findsOneWidget);
+    });
+
+    testWidgets('the words beside the switch turn it too', (tester) async {
+      await app(tester, (_, _) async {}, pro: true, page: const AutomationView());
+      await tester.tap(find.text(en.autoAutomationsOn));
+      await tester.pumpAndSettle();
+      expect(find.text(en.settingsMobEnableExternalAutomationTitle), findsOneWidget);
     });
   });
 }

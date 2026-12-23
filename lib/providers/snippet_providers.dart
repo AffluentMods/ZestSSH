@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -67,12 +68,10 @@ final snippetCategoryMetaMapProvider = Provider<Map<String, SnippetCategory>>((
   return {for (final r in rows) r.name: r};
 });
 
-// ── Ephemeral sort/filter (NOT persisted - resets on restart) ────
+// ── Sort ─────────────────────────────────────────────────────────
 
-/// How the snippet category sections are ordered in the desktop view. This is
-/// deliberately an in-memory [StateProvider]: it is NEVER written to the DB or
-/// SharedPreferences, so it resets to [SnippetSortMode.arranged] on restart.
-/// The persisted arrange order lives in the `snippet_categories` table instead.
+/// How the snippet category sections are ordered in the desktop view. The
+/// arranged order itself lives in the `snippet_categories` table.
 enum SnippetSortMode {
   /// Use the user's saved drag order (`SnippetCategories.sortOrder`).
   arranged('Arranged'),
@@ -90,10 +89,18 @@ enum SnippetSortMode {
   final String label;
 }
 
-/// Ephemeral sort mode for the desktop snippets view. Not persisted.
+/// The desktop snippets view's sort, as this device last had it;
+/// [chooseSnippetSort] sets and keeps it.
 final snippetSortModeProvider = StateProvider<SnippetSortMode>(
-  (ref) => SnippetSortMode.arranged,
+  (ref) =>
+      SnippetSortMode.values.asNameMap()[ref.read(sharedPreferencesProvider).getString('snippets_sort')] ??
+      SnippetSortMode.arranged,
 );
+
+void chooseSnippetSort(WidgetRef ref, SnippetSortMode mode) {
+  ref.read(snippetSortModeProvider.notifier).state = mode;
+  unawaited(ref.read(sharedPreferencesProvider).setString('snippets_sort', mode.name));
+}
 
 // ── Category CRUD (persisted mutations) ──────────────────────────
 

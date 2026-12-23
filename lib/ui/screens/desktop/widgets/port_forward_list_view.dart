@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
+import 'package:zestssh/theme/ui_density.dart' show menuRowHeight, touchSizedAt;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -136,9 +136,12 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
     final proceed =
         await _controller.confirmDiscardIfDirty(context, onSave: _save);
     if (!proceed || !mounted) return;
+    forgetEditDraft(_draftKey);
     _controller.bind(null);
     setState(() => _selectedId = _kNewSelection);
-    if (narrow && mounted) await _pushDetailRoute();
+    if (!mounted) return;
+    if (narrow) return _pushDetailRoute();
+    ZestMasterDetail.focusDetail(context);
   }
 
   /// Load a rule into the controller. Returns false if the id no longer exists.
@@ -155,16 +158,6 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
     if (rule == null) return false;
     _controller.bind(rule, connectionId: rule.connectionId);
     return true;
-  }
-
-  Future<void> _close() async {
-    final proceed =
-        await _controller.confirmDiscardIfDirty(context, onSave: _save);
-    if (!proceed || !mounted) return;
-    forgetEditDraft(_draftKey);
-    // Reset to a blank new rule rather than an empty pane.
-    _controller.bind(null);
-    setState(() => _selectedId = _kNewSelection);
   }
 
   // ── Persistence ────────────────────────────────────────────────────
@@ -418,7 +411,6 @@ class _PortForwardListViewState extends ConsumerState<PortForwardListView>
               hasSelection: _hasSelection,
               onSave: _save,
               onSaveAndStart: _saveAndStart,
-              onClose: _close,
               onDelete: _delete,
               onModeChanged: _onModeChanged,
               saveIn: SaveInField(value: _saveIn, onChanged: (p) => setState(() => _saveIn = p)),
@@ -711,7 +703,7 @@ class _HeaderState extends ConsumerState<_Header> {
             onPressed: widget.onNew,
           );
           // Narrow: the filter and the states go under the title.
-          if (box.maxWidth < 760) {
+          if (box.maxWidth < 900) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -733,7 +725,8 @@ class _HeaderState extends ConsumerState<_Header> {
           }
           return Row(
             children: [
-              Flexible(child: title),
+              // As wide as it is: a share of the row beside the filter's cut it.
+              ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.3), child: title),
               const SizedBox(width: 18),
               newRule,
               if (widget.showSelect) ...[
@@ -881,8 +874,10 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
   }
 
   /// What goes where, in mono: `localhost:3000 → monitoring:3000`, the server's
-  /// name where the service is on the server itself.
-  String _mapping(String hostName) {
+  /// name where the service is on the server itself. A name of several words
+  /// stays in one piece: on two lines it breaks after the arrow.
+  String _mapping(String host) {
+    final hostName = host.replaceAll(' ', '\u00A0');
     String serviceAt() {
       final h = rule.remoteHost.trim();
       final loop = h.isEmpty || h == 'localhost' || h == '127.0.0.1' || h == '::1';
@@ -955,6 +950,9 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: selected ? ZestTokens.brandBorder : ZestTokens.border),
             ),
+            // Its words have all the room its buttons leave, one line under
+            // the other: in columns of their own beside a wide one for the
+            // state, both were cut to a few letters with half the card empty.
             child: Row(
               children: [
                 if (widget.selecting) ...[
@@ -964,19 +962,41 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
                 _TypeSquare(letter: letter),
                 const SizedBox(width: 16),
                 Expanded(
-                  flex: 11,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _displayNameShown(rule, ref),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          ZestStatusDot(kind: pfRuleStatusKind(state)),
+                          const SizedBox(width: 6),
+                          Text(
+                            stateWord,
+                            maxLines: 1,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: stateColor),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      // Two lines where one is too short: the end of it is
+                      // where the forward goes.
                       Text(
-                        _displayNameShown(rule, ref),
-                        maxLines: 1,
+                        _mapping(hostName),
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: ZestTokens.textPrimary),
+                        style: TextStyle(fontSize: 13, fontFamily: 'JetBrainsMono', color: ZestTokens.textPrimary),
                       ),
                       if (via.isNotEmpty || rule.networkId != null) ...[
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 4),
                         Row(
                           children: [
                             if (host != null) ...[
@@ -986,7 +1006,7 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
                             Flexible(
                               child: Text(
                                 via,
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12.5, color: ZestTokens.textSecondary),
                               ),
@@ -1002,70 +1022,40 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
                   ),
                 ),
                 const SizedBox(width: 16),
-                Expanded(
-                  flex: 10,
-                  child: Text(
-                    _mapping(hostName),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, fontFamily: 'JetBrainsMono', color: ZestTokens.textPrimary),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                // The state, the link and the button in a column of their
-                // own width, so the names and the mappings line up card to
-                // card.
-                SizedBox(
-                  width: 340,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      ZestStatusDot(kind: pfRuleStatusKind(state)),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          stateWord,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: stateColor),
-                        ),
+                if (openable) ...[
+                  Tooltip(
+                    message: l10n.pfPageOpen('${_webScheme(rule.remotePort)}://localhost:${rule.bindPort}'),
+                    child: ZestButton(
+                      key: ValueKey('pf-open-${rule.id}'),
+                      label: l10n.a11yRowOpen,
+                      icon: LucideIcons.externalLink,
+                      variant: ZestButtonVariant.secondary,
+                      onPressed: () => launchUrl(
+                        Uri.parse('${_webScheme(rule.remotePort)}://localhost:${rule.bindPort}'),
+                        mode: LaunchMode.externalApplication,
                       ),
-                      if (openable) ...[
-                        const SizedBox(width: 10),
-                        Flexible(
-                          flex: 2,
-                          child: _OpenLink(
-                            label: l10n.pfPageOpen('localhost:${rule.bindPort}'),
-                            tooltip: '${_webScheme(rule.remotePort)}://localhost:${rule.bindPort}',
-                            onTap: () => launchUrl(
-                              Uri.parse('${_webScheme(rule.remotePort)}://localhost:${rule.bindPort}'),
-                              mode: LaunchMode.externalApplication,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 16),
-                      widget.isActive
-                          ? ZestButton(
-                              key: ValueKey('pf-stop-${rule.id}'),
-                              label: l10n.zestPfStop,
-                              icon: LucideIcons.square,
-                              variant: ZestButtonVariant.secondary,
-                              onPressed: () {
-                                ref.read(activeSessionsProvider.notifier).stopSavedForward(rule.id);
-                                widget.onErroredChanged(false);
-                              },
-                            )
-                          : ZestButton(
-                              key: ValueKey('pf-start-${rule.id}'),
-                              label: l10n.zestPfStart,
-                              icon: LucideIcons.play,
-                              variant: ZestButtonVariant.secondary,
-                              onPressed: () => startRuleFromPage(context, ref, rule, onErrored: widget.onErroredChanged),
-                            ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                ],
+                widget.isActive
+                    ? ZestButton(
+                        key: ValueKey('pf-stop-${rule.id}'),
+                        label: l10n.zestPfStop,
+                        icon: LucideIcons.square,
+                        variant: ZestButtonVariant.secondary,
+                        onPressed: () {
+                          ref.read(activeSessionsProvider.notifier).stopSavedForward(rule.id);
+                          widget.onErroredChanged(false);
+                        },
+                      )
+                    : ZestButton(
+                        key: ValueKey('pf-start-${rule.id}'),
+                        label: l10n.zestPfStart,
+                        icon: LucideIcons.play,
+                        variant: ZestButtonVariant.secondary,
+                        onPressed: () => startRuleFromPage(context, ref, rule, onErrored: widget.onErroredChanged),
+                      ),
               ],
             ),
           ),
@@ -1084,14 +1074,12 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
       context: context,
       position: RelativeRect.fromLTRB(
           position.dx, position.dy, position.dx + 1, position.dy + 1),
-      color: AppColors.v3Elevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       items: [
         _menuItem('edit', LucideIcons.pencil, l10n.edit),
         _menuItem('duplicate', LucideIcons.copy, l10n.commonDuplicate),
         if (offer.move) _menuItem('move_to', LucideIcons.folderInput, l10n.transferMoveTo),
         if (offer.copy) _menuItem('copy_to', LucideIcons.copyPlus, l10n.transferCopyTo),
-        const PopupMenuDivider(height: 8),
+        const PopupMenuDivider(height: 9),
         _menuItem(
             'run_on', LucideIcons.network, l10n.portForwardListMenuRunOnNetwork),
         _menuItem(
@@ -1101,7 +1089,7 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
               ? l10n.portForwardListMenuDisableAutoStart
               : l10n.portForwardListMenuEnableAutoStart,
         ),
-        const PopupMenuDivider(height: 8),
+        const PopupMenuDivider(height: 9),
         _menuItem('delete', LucideIcons.trash2, l10n.delete,
             isDestructive: true),
       ],
@@ -1216,7 +1204,7 @@ class _RuleRowState extends ConsumerState<_RuleRow> {
     final color = isDestructive ? AppColors.v3Error : AppColors.v3TextPrimary;
     return PopupMenuItem<String>(
       value: value,
-      height: 36,
+      height: menuRowHeight(context),
       child: Row(
         children: [
           Icon(icon, size: 16, color: color),
@@ -1318,40 +1306,6 @@ class _TypeSquare extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: ZestTokens.textSecondary,
         ),
-      ),
-    );
-  }
-}
-
-/// A real link (it opens a page): accent text, underlined.
-class _OpenLink extends StatelessWidget {
-  const _OpenLink({required this.label, required this.tooltip, required this.onTap});
-
-  final String label;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    // Said as a link, reached with Tab, a mouse's 32 high (it was its
-    // line of 19).
-    return Tooltip(
-      message: tooltip,
-      child: ZestPressable(
-          onTap: onTap,
-          link: true,
-          borderRadius: 4,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              color: ZestTokens.brandInk,
-              decoration: TextDecoration.underline,
-              decorationColor: ZestTokens.brandInk,
-            ),
-          ),
       ),
     );
   }

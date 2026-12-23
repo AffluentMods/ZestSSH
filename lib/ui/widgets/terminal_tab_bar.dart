@@ -13,6 +13,7 @@ import 'package:zestssh/ui/desktop/tab_drag_controller.dart';
 import 'package:zestssh/ui/widgets/kbd.dart';
 import 'package:zestssh/ui/widgets/os_icon.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Enhanced desktop terminal tab bar.
 ///
@@ -631,14 +632,16 @@ class _TabWidgetState extends State<_TabWidget> {
       ),
       items: [
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'duplicate',
           child: _ContextMenuItem(
             icon: LucideIcons.copy,
             label: l10n.terminalTabBarDuplicateSession,
           ),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'toggle_recording',
           child: _ContextMenuItem(
             icon: widget.tab.isRecording ? LucideIcons.square : LucideIcons.circle,
@@ -650,6 +653,7 @@ class _TabWidgetState extends State<_TabWidget> {
         ),
         if (widget.tab.isRecording)
           PopupMenuItem(
+            height: menuRowHeight(context),
             value: 'view_recording',
             child: _ContextMenuItem(
               icon: LucideIcons.rotateCcw,
@@ -657,6 +661,7 @@ class _TabWidgetState extends State<_TabWidget> {
             ),
           ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: widget.tab.isPinned ? 'unpin' : 'pin',
           child: _ContextMenuItem(
             icon: widget.tab.isPinned ? LucideIcons.pin : LucideIcons.pin,
@@ -666,6 +671,7 @@ class _TabWidgetState extends State<_TabWidget> {
           ),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'toggle_sftp',
           child: _ContextMenuItem(
             icon: LucideIcons.folderOpen,
@@ -673,8 +679,9 @@ class _TabWidgetState extends State<_TabWidget> {
             shortcut: 'Ctrl+Shift+S',
           ),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'copy_session',
           child: _ContextMenuItem(
             icon: LucideIcons.copy,
@@ -682,6 +689,7 @@ class _TabWidgetState extends State<_TabWidget> {
           ),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           // Live transcript export - writes the running buffer to a
           // file even if the user never hit "Start Recording".
           // Recording-mode export still goes via 'view_recording'
@@ -693,14 +701,16 @@ class _TabWidgetState extends State<_TabWidget> {
           ),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'clear',
           child: _ContextMenuItem(
             icon: LucideIcons.listX,
             label: l10n.terminalTabBarClearTerminal,
           ),
         ),
-        const PopupMenuDivider(),
+        const PopupMenuDivider(height: 9),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'close',
           child: _ContextMenuItem(
             icon: LucideIcons.x,
@@ -709,6 +719,7 @@ class _TabWidgetState extends State<_TabWidget> {
           ),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'close_others',
           child: _ContextMenuItem(
             icon: LucideIcons.minimize2,
@@ -716,6 +727,7 @@ class _TabWidgetState extends State<_TabWidget> {
           ),
         ),
         PopupMenuItem(
+          height: menuRowHeight(context),
           value: 'close_all',
           child: _ContextMenuItem(
             icon: LucideIcons.x,
@@ -791,7 +803,6 @@ class _TabOverflowButtonState extends State<_TabOverflowButton> {
       child: PopupMenuButton<int>(
         tooltip: l10n.terminalTabBarTabsOpen(widget.tabs.length),
         constraints: const BoxConstraints(minWidth: 180, maxWidth: 300),
-        color: AppColors.surface,
         itemBuilder: (context) {
           return List.generate(widget.tabs.length, (index) {
             final tab = widget.tabs[index];
@@ -808,6 +819,7 @@ class _TabOverflowButtonState extends State<_TabOverflowButton> {
             }
 
             return PopupMenuItem<int>(
+              height: menuRowHeight(context),
               value: index,
               child: Row(
                 children: [

@@ -520,11 +520,12 @@ void main() {
       },
     );
 
-    testWidgets('Close and Discard leave no draft', (tester) async {
+    testWidgets('New rule and Discard leave no draft', (tester) async {
       final (container, pageShown) = await open(tester);
       await fillRemote(tester);
       await awayAndBack(tester, pageShown);
-      await tester.tap(find.byType(ZestCloseButton));
+      expect(find.byType(ZestCloseButton), findsNothing, reason: 'nothing to close beside the list');
+      await tester.tap(find.byKey(const ValueKey('pf-new-rule')));
       await settle(tester);
       await tester.tap(find.text(en.zestDiscardDiscard));
       await settle(tester);

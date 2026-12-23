@@ -15,6 +15,7 @@ import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
 import 'package:zestssh/ui/widgets/top_snackbar.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_mode_toggle.dart';
 
@@ -648,7 +649,7 @@ class _TabPanePicker extends ConsumerWidget {
           : () => onChanged(ticked.contains(pane.leafId)
               ? ticked.difference({pane.leafId})
               : ticked.union({pane.leafId})),
-      child: Row(
+      child: WordsRow(
         children: [
           if (host != null) ...[
             HostGlyph(host: host.connection, group: host.group, size: 18),

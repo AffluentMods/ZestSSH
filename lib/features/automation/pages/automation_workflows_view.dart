@@ -187,7 +187,9 @@ class _AutomationWorkflowsViewState
       _templateInUse = null;
       _editorChosen = true;
     });
-    if (narrow && mounted) await _pushDetailRoute();
+    if (!mounted) return;
+    if (narrow) return _pushDetailRoute();
+    ZestMasterDetail.focusDetail(context);
   }
 
   /// Commands of the person's history, picked in the order they should run,
@@ -551,7 +553,8 @@ class _AutomationWorkflowsViewState
               onSave: _save,
               onRun: _run,
               onRunOn: _runOn,
-              onClose: _close,
+              // With no workflow yet it goes back to the start page.
+              onClose: noWorkflows ? _close : null,
               onDelete: _delete,
             ),
           );

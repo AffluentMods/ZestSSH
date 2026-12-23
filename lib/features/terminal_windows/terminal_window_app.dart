@@ -61,6 +61,7 @@ import 'package:zestssh/ui/screens/sharing/share_widgets.dart'
 import 'package:zestssh/ui/screens/terminal/widgets/terminal_search_bar.dart';
 import 'package:zestssh/ui/widgets/dangerous_command_dialog.dart';
 import 'package:zestssh/ui/widgets/desktop_drop_target.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/utils/command_text.dart' show CommandText;
 import 'package:zestssh/ui/widgets/pane_tree_view.dart';
 import 'package:zestssh/ui/widgets/paste_question.dart';
@@ -70,6 +71,7 @@ import 'package:zestssh/ui/widgets/terminal_paste.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/ui/widgets/zest_modal.dart' show ZestModalSize;
 import 'package:zestssh/ui/windows/secondary_window_app.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// The icons a strip names ([TermWindowStrip.icon]).
 const Map<String, IconData> termWindowStripIcons = {
@@ -649,13 +651,12 @@ class TerminalWindowHomeState extends State<TerminalWindowHome> {
     final hasSelection = m.controller.selection != null;
     final choice = await showMenu<String>(
       context: context,
-      color: AppColors.v3Surface,
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
-        PopupMenuItem(value: 'copy', enabled: hasSelection, height: 32, child: Text(l10n.copy)),
-        PopupMenuItem(value: 'paste', height: 32, child: Text(l10n.terminalPaste)),
-        PopupMenuItem(value: 'all', height: 32, child: Text(l10n.terminalSelectAll)),
-        PopupMenuItem(value: 'find', height: 32, child: Text(l10n.terminalFind)),
+        PopupMenuItem(value: 'copy', enabled: hasSelection, height: menuRowHeight(context), child: Text(l10n.copy)),
+        PopupMenuItem(value: 'paste', height: menuRowHeight(context), child: Text(l10n.terminalPaste)),
+        PopupMenuItem(value: 'all', height: menuRowHeight(context), child: Text(l10n.terminalSelectAll)),
+        PopupMenuItem(value: 'find', height: menuRowHeight(context), child: Text(l10n.terminalFind)),
       ],
     );
     if (!mounted) return;
@@ -681,27 +682,26 @@ class TerminalWindowHomeState extends State<TerminalWindowHome> {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final choice = await showMenu<String>(
       context: context,
-      color: AppColors.v3Surface,
       // Room for longer languages; a row that still does not fit ellipsizes.
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 380),
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
-        PopupMenuItem(value: 'find', height: 32, child: _MenuRow(LucideIcons.search, l10n.terminalFind)),
+        PopupMenuItem(value: 'find', height: menuRowHeight(context), child: _MenuRow(LucideIcons.search, l10n.terminalFind)),
         PopupMenuItem(
-            value: 'command', height: 32, child: _MenuRow(LucideIcons.textCursorInput, l10n.commandWindowTitle)),
-        PopupMenuItem(value: 'send', height: 32, child: _MenuRow(LucideIcons.paperclip, l10n.terminalSendFile)),
+            value: 'command', height: menuRowHeight(context), child: _MenuRow(LucideIcons.textCursorInput, l10n.commandWindowTitle)),
+        PopupMenuItem(value: 'send', height: menuRowHeight(context), child: _MenuRow(LucideIcons.paperclip, l10n.terminalSendFile)),
         if (_look.voice)
-          PopupMenuItem(value: 'dictate', height: 32, child: _MenuRow(LucideIcons.mic, l10n.terminalSpeechToText)),
-        const PopupMenuDivider(height: 1),
-        PopupMenuItem(value: 'back', height: 32, child: _MenuRow(LucideIcons.arrowLeftToLine, l10n.termWindowMoveBack)),
+          PopupMenuItem(value: 'dictate', height: menuRowHeight(context), child: _MenuRow(LucideIcons.mic, l10n.terminalSpeechToText)),
+        const PopupMenuDivider(height: 9),
+        PopupMenuItem(value: 'back', height: menuRowHeight(context), child: _MenuRow(LucideIcons.arrowLeftToLine, l10n.termWindowMoveBack)),
         for (final (id, number) in targets)
           PopupMenuItem(
-              value: 'to:$id', height: 32, child: _MenuRow(LucideIcons.appWindow, l10n.termWindowMoveToNumbered(number))),
-        PopupMenuItem(value: 'toNew', height: 32, child: _MenuRow(LucideIcons.externalLink, l10n.termWindowMoveToNew)),
-        const PopupMenuDivider(height: 1),
-        PopupMenuItem(value: 'window', height: 32, child: _MenuRow(LucideIcons.copyPlus, l10n.termWindowNewWindow)),
-        const PopupMenuDivider(height: 1),
-        PopupMenuItem(value: 'close', height: 32, child: _MenuRow(LucideIcons.x, l10n.desktopShortcutCloseTab)),
+              value: 'to:$id', height: menuRowHeight(context), child: _MenuRow(LucideIcons.appWindow, l10n.termWindowMoveToNumbered(number))),
+        PopupMenuItem(value: 'toNew', height: menuRowHeight(context), child: _MenuRow(LucideIcons.externalLink, l10n.termWindowMoveToNew)),
+        const PopupMenuDivider(height: 9),
+        PopupMenuItem(value: 'window', height: menuRowHeight(context), child: _MenuRow(LucideIcons.copyPlus, l10n.termWindowNewWindow)),
+        const PopupMenuDivider(height: 9),
+        PopupMenuItem(value: 'close', height: menuRowHeight(context), child: _MenuRow(LucideIcons.x, l10n.desktopShortcutCloseTab)),
       ],
     );
     if (!mounted || choice == null) return;
@@ -1234,7 +1234,7 @@ class _CommandPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          WordsRow(
             children: [
               Icon(LucideIcons.textCursorInput, size: 14, color: AppColors.v3TextSecondary),
               const SizedBox(width: 8),
@@ -1252,12 +1252,12 @@ class _CommandPanel extends StatelessWidget {
                 child: PopupMenuButton<String>(
                   key: const ValueKey('term-window-command-to'),
                   tooltip: l10n.commandWindowSendTo,
-                  color: AppColors.v3Surface,
                   onSelected: onTo,
                   itemBuilder: (context) => [
                     CheckedPopupMenuItem(
+                        height: menuRowHeight(context),
                         value: 'session', checked: to == 'session', child: Text(l10n.commandWindowTargetSession)),
-                    CheckedPopupMenuItem(value: 'tab', checked: to == 'tab', child: Text(l10n.commandWindowTargetTab)),
+                    CheckedPopupMenuItem(height: menuRowHeight(context), value: 'tab', checked: to == 'tab', child: Text(l10n.commandWindowTargetTab)),
                   ],
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),

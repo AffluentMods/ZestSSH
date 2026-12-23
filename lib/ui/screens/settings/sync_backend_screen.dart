@@ -28,7 +28,7 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/error_translator.dart';
 import 'package:zestssh/ui/widgets/button_spinner.dart';
-import 'package:zestssh/ui/widgets/guide_help_button.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// Bridges the docked panel's ✕ (in a different file, so it can't reach the
 /// private [State]) to the screen's dirty-guarded close. The State registers
@@ -502,7 +502,7 @@ class _SyncBackendScreenState extends ConsumerState<SyncBackendScreen> {
   Widget _buildScaffold(BuildContext context) {
     return ResponsiveScaffold(
       title: AppLocalizations.of(context)!.syncBackendSyncStorage,
-      actions: const [GuideHelpButton(feature: 'sync', size: 20), SizedBox(width: 4)],
+      guide: 'sync',
       body: _buildBody(context),
     );
   }
@@ -933,7 +933,6 @@ class _SyncBackendScreenState extends ConsumerState<SyncBackendScreen> {
   }) {
     const style = TextStyle(fontSize: 14);
     final decoration = InputDecoration(
-      labelText: label,
       hintText: hint,
       hintStyle:
           TextStyle(color: AppColors.onSurfaceDim, fontSize: 12.5),
@@ -977,15 +976,18 @@ class _SyncBackendScreenState extends ConsumerState<SyncBackendScreen> {
       );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: mask == null
-          ? field
-          : RecordingMaskedFormField(
-              controller: controller,
-              mask: mask,
-              decoration: decoration,
-              style: style,
-              child: field,
-            ),
+      child: ZestLabelled(
+        label: label,
+        child: mask == null
+            ? field
+            : RecordingMaskedFormField(
+                controller: controller,
+                mask: mask,
+                decoration: decoration,
+                style: style,
+                child: field,
+              ),
+      ),
     );
   }
 

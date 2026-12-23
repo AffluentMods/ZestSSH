@@ -571,7 +571,7 @@ void main() {
     final reel = _Reel('read-only', h.key);
     await settle(tester);
 
-    // Settings > AI > AI apps: Read only, off, then on.
+    // Settings > AI > MCP server: Read only, off, then on.
     h.container.read(settingsPopupOpenProvider.notifier).state = true;
     await settle(tester, 14);
     final toggle = find.byKey(const ValueKey('mcp-app-read-only-$kTokenA'));

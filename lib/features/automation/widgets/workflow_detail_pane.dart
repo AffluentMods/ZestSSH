@@ -32,7 +32,7 @@ class WorkflowDetailPane extends ConsumerWidget {
     required this.runController,
     required this.hasSelection,
     required this.onSave,
-    required this.onClose,
+    this.onClose,
     required this.onDelete,
     required this.onRun,
     this.onRunOn,
@@ -42,7 +42,9 @@ class WorkflowDetailPane extends ConsumerWidget {
   final WorkflowRunController runController;
   final bool hasSelection;
   final Future<bool> Function() onSave;
-  final VoidCallback onClose;
+
+  /// Leaves the pane; null where it always stands beside its list (no X).
+  final VoidCallback? onClose;
   final VoidCallback onDelete;
   final VoidCallback onRun;
 

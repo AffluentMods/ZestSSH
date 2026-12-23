@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
+import 'package:zestssh/ui/widgets/centred_line_padding.dart';
 import 'package:zestssh/ui/widgets/zest_a11y.dart';
 import 'package:zestssh/ui/widgets/zest_sheet.dart';
 import 'package:zestssh/theme/ui_density.dart' show touchSizedAt;
@@ -210,10 +211,11 @@ class _ZestSelectState<T> extends State<ZestSelect<T>> {
       );
 
   Widget _searchField(double rowHeight) {
+    final height = rowHeight < 34 ? 34.0 : rowHeight;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
       child: SizedBox(
-        height: rowHeight < 34 ? 34 : rowHeight,
+        height: height,
         child: Semantics(label: widget.searchHint, child: TextField(
           key: const ValueKey('zest-select-search'),
           controller: _search,
@@ -225,7 +227,8 @@ class _ZestSelectState<T> extends State<ZestSelect<T>> {
             hintText: widget.searchHint,
             prefixIcon: Icon(LucideIcons.search, size: 14, color: ZestTokens.textTertiary),
             prefixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 0),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            visualDensity: VisualDensity.standard,
+            contentPadding: centredLinePadding(context, height: height, fontSize: 13, horizontal: 8),
           ),
           onChanged: (v) => setState(() => _query = v),
           onSubmitted: (_) {

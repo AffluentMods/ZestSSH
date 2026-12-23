@@ -8,6 +8,7 @@ import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/theme/app_colors.dart';
 import 'package:zestssh/ui/widgets/os_icon.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 
 /// Shows a dialog with detailed session information.
@@ -153,7 +154,7 @@ class _InfoRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+      child: WordsRow(
         children: [
           Icon(icon, size: 16, color: AppColors.textSecondary),
           const SizedBox(width: 10),

@@ -547,6 +547,7 @@ class _CrateAuthorityEditorState extends ConsumerState<CrateAuthorityEditor> {
                 SizedBox(
                   width: 120,
                   child: Text(name,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13, color: ZestTokens.textPrimary)),
                 ),

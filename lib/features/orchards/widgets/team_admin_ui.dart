@@ -543,7 +543,11 @@ class TeamField extends StatefulWidget {
     this.keyboardType,
     this.onSubmitted,
     this.onChanged,
+    this.focusNode,
   });
+
+  /// The page's own, where a button beside it puts the keyboard in it.
+  final FocusNode? focusNode;
 
   /// The key of the text field itself (what a test types into and reads).
   final Key? fieldKey;
@@ -562,17 +566,20 @@ class TeamField extends StatefulWidget {
 }
 
 class _TeamFieldState extends State<TeamField> {
-  final _focus = FocusNode();
+  final _own = FocusNode();
+  late final _focus = widget.focusNode ?? _own;
+  void _changed() => setState(() {});
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(_changed);
   }
 
   @override
   void dispose() {
-    _focus.dispose();
+    _focus.removeListener(_changed);
+    _own.dispose();
     super.dispose();
   }
 

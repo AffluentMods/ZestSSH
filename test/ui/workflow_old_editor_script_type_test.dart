@@ -12,6 +12,7 @@ import 'package:zestssh/ui/screens/automation/workflow_editor_screen.dart';
 
 import '../helpers/desktop_mouse.dart';
 import '../helpers/monitor_table_fixture.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// The older editor of a workflow (a phone's, and a computer's from the palette's Open workflows):
 /// a step's kind is picked from the five a step can be, a Script among them (5.0, step 5: a
@@ -107,7 +108,9 @@ void main() {
     expect(find.byKey(const ValueKey('wf-script-select')), findsOneWidget);
     await pickKind(tester, en.zestAutoStepTypeCommand);
     expect(find.byKey(const ValueKey('wf-script-select')), findsNothing);
-    await tester.enterText(find.widgetWithText(TextField, en.wfEditCommandLabel), 'df -h');
+    await tester.enterText(find.descendant(
+        of: find.ancestor(of: find.text(en.wfEditCommandLabel), matching: find.byType(ZestLabelled)),
+        matching: find.byType(TextField)), 'df -h');
     final step = await saveAll(tester);
     expect((step.type, step.command, step.timeoutSeconds), (WorkflowStepType.execute, 'df -h', 30));
     expect((step.scriptId, step.scriptName, step.scriptApproval), (null, null, null));

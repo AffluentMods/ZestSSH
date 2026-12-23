@@ -337,7 +337,13 @@ void main() {
       await tester.tap(find.text(en.sftpDockTwoPanes));
       await settle(tester);
       expect(find.byType(SftpPane), findsNWidgets(2));
+      // The dock is too narrow for the places and two panes: a strip that
+      // opens them.
+      expect(find.byType(SftpLocationsRail), findsNothing);
+      await tester.tap(find.byTooltip(en.sftpShowSidebar));
+      await settle(tester);
       expect(find.byType(SftpLocationsRail), findsOneWidget);
+      expect(c.read(sharedPreferencesProvider).getBool('sftp_rail_collapsed'), isNull, reason: 'opened for now');
       expect(find.text('deploy.sh'), findsOneWidget, reason: "the host's pane is as it was");
       expect(c.read(sftpDockPrefsProvider).twoPanes, isTrue);
       expect(c.read(sharedPreferencesProvider).getBool('sftp_dock_two_panes'), isTrue, reason: 'kept on this device');
@@ -374,7 +380,7 @@ void main() {
       final host = _deployHome();
       await pump(tester, client: host.client, prefs: {'sftp_dock_two_panes': true});
       expect(find.byType(SftpPane), findsNWidgets(2));
-      expect(find.byType(SftpLocationsRail), findsOneWidget);
+      expect(find.byTooltip(en.sftpShowSidebar), findsOneWidget, reason: 'the places, folded for the room');
       await finish(tester);
     });
 

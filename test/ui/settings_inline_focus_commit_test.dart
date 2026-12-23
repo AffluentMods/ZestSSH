@@ -24,14 +24,22 @@ void main() {
 
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(
+      child: MaterialApp(
+        theme: ThemeData(visualDensity: VisualDensity.compact),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        locale: Locale('en'),
-        home: Scaffold(body: SettingsInlineView()),
+        locale: const Locale('en'),
+        home: const Scaffold(body: SettingsInlineView()),
       ),
     ));
     await tester.pumpAndSettle();
+
+    // As tall as the pickers beside them, on a computer's compact density too.
+    for (final text in ['22', 'root']) {
+      expect(tester.getSize(find.widgetWithText(TextField, text)).height, greaterThanOrEqualTo(34));
+      expect(tester.getCenter(find.text(text)).dy,
+          closeTo(tester.getCenter(find.widgetWithText(TextField, text)).dy, 0.6));
+    }
 
     // Edit the Default Port (_NumberField, initial value '22') and move focus
     // away without tapping outside or pressing Enter (as Tab does).

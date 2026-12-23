@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zestssh/core/errors/error_codes.dart';
 import 'package:zestssh/database/database.dart';
@@ -21,6 +20,7 @@ import 'package:zestssh/theme/themes/all_themes.dart';
 import 'package:zestssh/theme/zest_tokens.dart';
 import 'package:zestssh/ui/screens/desktop/widgets/triggers_view.dart';
 import 'package:zestssh/ui/widgets/copy_details_button.dart';
+import 'package:zestssh/ui/widgets/zest_close_button.dart';
 import 'package:zestssh/ui/widgets/zest_detail_scaffold.dart';
 import 'package:zestssh/ui/widgets/zest_pane_footer.dart';
 import 'package:zestssh/ui/widgets/zest_switch.dart';
@@ -322,7 +322,7 @@ void main() {
     });
 
     // The panel's right edge was cut off. Delete at the
-    // left, Save at the right (the header's close leaves it; no Cancel), at
+    // left, Save at the right (no Cancel, no X), at
     // every window the two panes stand in.
     group('the panel stays within the window', () {
       for (final width in [1000.0, 1100.0, 1240.0, 1440.0, 1920.0]) {
@@ -339,8 +339,7 @@ void main() {
             for (final s in find.descendant(of: find.byType(ZestDetailScaffold), matching: find.byType(ZestSwitch)).evaluate()) {
               expect(tester.getRect(find.byWidget(s.widget)).right, lessThanOrEqualTo(pane.right - 8));
             }
-            final close = tester.getRect(find.descendant(of: find.byType(ZestDetailScaffold), matching: find.byIcon(LucideIcons.x)));
-            expect(close.right, lessThanOrEqualTo(pane.right));
+            expect(find.byType(ZestCloseButton), findsNothing, reason: 'nothing to close beside the list');
             final delete = tester.getRect(find.text(l10n.delete).last);
             expect(find.descendant(of: find.byType(ZestPaneFooter), matching: find.text('Cancel')), findsNothing);
             final save = tester.getRect(find.text(l10n.alertsSaveAlert));

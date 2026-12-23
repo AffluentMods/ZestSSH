@@ -18,6 +18,7 @@ import 'host_override_table.dart';
 import 'network_form_fields.dart';
 import 'trigger_summary.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// Advanced mode - the full superset editor (1.7 §1 / Doc-3 §3). Everything
 /// Simple has, plus: a visible match-order summary, a configured-triggers LIST
@@ -219,14 +220,13 @@ class _ReorderMenu extends StatelessWidget {
     return PopupMenuButton<_Move>(
       enabled: canUp || canDown,
       tooltip: l10n.zestNetworkReorder,
-      color: ZestTokens.surfaceRaised,
       position: PopupMenuPosition.under,
       onSelected: onMove,
       itemBuilder: (context) => [
-        _item(_Move.top, l10n.zestNetworkMoveToTop, LucideIcons.chevronsUp, canUp),
-        _item(_Move.up, l10n.zestNetworkMoveUp, LucideIcons.chevronUp, canUp),
-        _item(_Move.down, l10n.zestNetworkMoveDown, LucideIcons.chevronDown, canDown),
-        _item(_Move.bottom, l10n.zestNetworkMoveToBottom, LucideIcons.chevronsDown, canDown),
+        _item(context, _Move.top, l10n.zestNetworkMoveToTop, LucideIcons.chevronsUp, canUp),
+        _item(context, _Move.up, l10n.zestNetworkMoveUp, LucideIcons.chevronUp, canUp),
+        _item(context, _Move.down, l10n.zestNetworkMoveDown, LucideIcons.chevronDown, canDown),
+        _item(context, _Move.bottom, l10n.zestNetworkMoveToBottom, LucideIcons.chevronsDown, canDown),
       ],
       child: Opacity(
         opacity: (canUp || canDown) ? 1 : 0.4,
@@ -250,8 +250,9 @@ class _ReorderMenu extends StatelessWidget {
   }
 
   PopupMenuItem<_Move> _item(
-          _Move value, String label, IconData icon, bool enabled) =>
+          BuildContext context, _Move value, String label, IconData icon, bool enabled) =>
       PopupMenuItem<_Move>(
+        height: menuRowHeight(context),
         value: value,
         enabled: enabled,
         child: Row(
@@ -391,14 +392,13 @@ class _AddTriggerAction extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     return PopupMenuButton<TriggerKind>(
       tooltip: l10n.zestNetworkAddTrigger,
-      color: ZestTokens.surfaceRaised,
       position: PopupMenuPosition.under,
       onSelected: controller.addTrigger,
       itemBuilder: (context) => [
-        _item(TriggerKind.subnet, LucideIcons.network, l10n.zestNetworkTriggerSubnet),
-        _item(TriggerKind.ssid, LucideIcons.wifi, l10n.zestNetworkTriggerWifi),
-        _item(TriggerKind.cellular, LucideIcons.signal, l10n.zestNetworkTriggerCellular),
-        _item(TriggerKind.connectivity, LucideIcons.router,
+        _item(context, TriggerKind.subnet, LucideIcons.network, l10n.zestNetworkTriggerSubnet),
+        _item(context, TriggerKind.ssid, LucideIcons.wifi, l10n.zestNetworkTriggerWifi),
+        _item(context, TriggerKind.cellular, LucideIcons.signal, l10n.zestNetworkTriggerCellular),
+        _item(context, TriggerKind.connectivity, LucideIcons.router,
             l10n.zestNetworkTriggerConnectionType),
       ],
       child: Row(
@@ -420,8 +420,9 @@ class _AddTriggerAction extends StatelessWidget {
   }
 
   PopupMenuItem<TriggerKind> _item(
-          TriggerKind kind, IconData icon, String label) =>
+          BuildContext context, TriggerKind kind, IconData icon, String label) =>
       PopupMenuItem<TriggerKind>(
+        height: menuRowHeight(context),
         value: kind,
         child: Row(
           children: [

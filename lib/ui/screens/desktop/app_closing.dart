@@ -347,43 +347,49 @@ class ClosingPanel extends StatelessWidget {
           child: ColoredBox(
             color: Colors.black.withValues(alpha: 0.55),
             child: Center(
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 360),
-                margin: const EdgeInsets.all(24),
-                padding: const EdgeInsets.fromLTRB(20, 18, 24, 18),
-                decoration: BoxDecoration(
-                  color: AppColors.v3Surface,
+              // It lies over the app's pages, outside their Scaffold: without a
+              // Material of its own its text has no style and is underlined.
+              child: Material(
+                color: AppColors.v3Surface,
+                elevation: 12,
+                shadowColor: Colors.black,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.v3BorderSubtle),
+                  side: BorderSide(color: AppColors.v3BorderSubtle),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2.2, color: AppColors.accentInk),
-                    ),
-                    const SizedBox(width: 16),
-                    Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            l10n.desktopClosingTitle,
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ZestColors.textPrimary),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            now,
-                            key: const ValueKey('app-closing-step'),
-                            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-                          ),
-                        ],
+                child: Container(
+                  // One width for every step, so the card does not jump.
+                  width: 320,
+                  padding: const EdgeInsets.fromLTRB(20, 18, 24, 18),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.2, color: AppColors.accentInk),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.desktopClosingTitle,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ZestColors.textPrimary),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              now,
+                              key: const ValueKey('app-closing-step'),
+                              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

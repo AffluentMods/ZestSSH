@@ -17,6 +17,7 @@ import 'package:zestssh/ui/widgets/top_snackbar.dart';
 import 'package:zestssh/ui/widgets/zest_dialog.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 import 'package:zestssh/utils/number_text.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 /// Whether we are running on a desktop OS.
 bool get _isDesktop => isDesktopPlatform;
@@ -659,15 +660,13 @@ class _CustomThemeBuilderState extends ConsumerState<_CustomThemeBuilder> {
 
   Widget _buildNameField() {
     final l10n = AppLocalizations.of(context)!;
-    return TextField(
+    return ZestLabelled(label: l10n.themeBuilderNameLabel, child: TextField(
       controller: _nameController,
       style: TextStyle(color: AppColors.onSurface),
       // Inline validation lives here, adjacent to the field - `errorText`
       // renders the message directly beneath it (never a corner toast) and
       // turns the border red. Cleared live from [_onNameChanged].
       decoration: InputDecoration(
-        labelText: l10n.themeBuilderNameLabel,
-        labelStyle: TextStyle(color: AppColors.onSurfaceVariant),
         hintText: l10n.themeBuilderNameHint,
         hintStyle: TextStyle(color: AppColors.onSurfaceDim),
         errorText: _nameError,
@@ -691,7 +690,7 @@ class _CustomThemeBuilderState extends ConsumerState<_CustomThemeBuilder> {
           borderSide: BorderSide(color: AppColors.error, width: 1.5),
         ),
       ),
-    );
+    ));
   }
 
   // ── Live preview ───────────────────────────────────────────────

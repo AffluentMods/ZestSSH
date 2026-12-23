@@ -179,6 +179,7 @@ class _OrchardRulesViewState extends ConsumerState<OrchardRulesView> {
   /// The rules as saved, as [_rulesKey] writes them, from the last build.
   String? _base;
   final _domain = TextEditingController();
+  final _domainFocus = FocusNode();
   String? _domainError;
   String? _error;
   bool _saving = false;
@@ -199,6 +200,7 @@ class _OrchardRulesViewState extends ConsumerState<OrchardRulesView> {
     _leaveGuards.remove(_mayLeave);
     if (_domain.text.trim().isNotEmpty) _typed.keep(widget.orchardId, _domain.text);
     _domain.dispose();
+    _domainFocus.dispose();
     super.dispose();
   }
 
@@ -264,7 +266,8 @@ class _OrchardRulesViewState extends ConsumerState<OrchardRulesView> {
   void _addDomain(RecordRules draft) {
     final l10n = AppLocalizations.of(context)!;
     final d = _domain.text.trim().toLowerCase();
-    if (d.isEmpty) return;
+    // Nothing typed yet: Add puts the keyboard where the domain goes.
+    if (d.isEmpty) return _domainFocus.requestFocus();
     if (!isRuleDomain(d)) {
       setState(() => _domainError = l10n.orchardRulesDomainInvalid);
       return;
@@ -568,6 +571,7 @@ class _OrchardRulesViewState extends ConsumerState<OrchardRulesView> {
                           child: TeamField(
                             key: const ValueKey('rule-domain-field'),
                             controller: _domain,
+                            focusNode: _domainFocus,
                             hint: l10n.orchardRulesDomainHint,
                             wrong: _domainError != null,
                             keyboardType: TextInputType.url,

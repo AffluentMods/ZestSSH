@@ -31,8 +31,9 @@ import 'package:zestssh/l10n/time_ago.dart';
 import 'package:zestssh/models/redactable.dart';
 import 'package:zestssh/providers/connection_providers.dart';
 import 'package:zestssh/database/daos/connections_dao.dart' show ConnectionWithDetails;
-import 'package:zestssh/providers/desktop_providers.dart';
+import 'package:zestssh/router/show_hosts_page.dart';
 import 'package:zestssh/ui/widgets/redacted_text.dart';
+import 'package:zestssh/ui/widgets/words_row.dart';
 import 'package:zestssh/utils/platform_utils.dart';
 
 /// The Team page's Overview (3.0): where this account stands
@@ -301,9 +302,7 @@ class TeamOverview extends ConsumerWidget {
             _Glance(
               orchard: orchard,
               people: people,
-              onOpen: (page) => page == null
-                  ? ref.read(activeSidebarNavProvider.notifier).state = NavSection.hosts
-                  : go(page),
+              onOpen: (page) => page == null ? showHostsPage(context) : go(page),
             ),
           ],
         );
@@ -1271,25 +1270,24 @@ class _TimedLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(14, 9, 10, 9),
-      child: Row(
+      child: WordsRow(
         children: [
           TeamInitials(name: person, size: 28),
           const SizedBox(width: 12),
           Flexible(
-            flex: 3,
             child: Text(title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ZestColors.textPrimary)),
           ),
           const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
+          Flexible(
             child: Text(sub,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13, color: ZestColors.textFaint)),
           ),
+          const Spacer(),
           const SizedBox(width: 12),
           Icon(LucideIcons.clock, size: 14, color: ZestColors.textTertiary),
           const SizedBox(width: 6),

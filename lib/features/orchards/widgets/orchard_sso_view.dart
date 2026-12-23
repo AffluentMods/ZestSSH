@@ -30,6 +30,7 @@ import 'package:zestssh/ui/widgets/copy_details_button.dart';
 import 'package:zestssh/utils/error_report.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:zestssh/services/account/sso_gate_refusal.dart';
+import 'package:zestssh/ui/widgets/zest_section_header.dart';
 
 // An Orchard's company sign-in (3.0), on the Team page's
 // Sign-in page (owners). The owner enters the company's identity provider
@@ -660,7 +661,7 @@ class _Field extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
+      child: ZestLabelled(label: label, child: TextField(
         controller: controller,
         autofocus: autofocus,
         obscureText: obscure,
@@ -671,12 +672,11 @@ class _Field extends StatelessWidget {
         style: TextStyle(fontSize: 13, fontFamily: mono ? 'JetBrainsMono' : null),
         decoration: InputDecoration(
           isDense: true,
-          labelText: label,
           hintText: hint,
           errorText: error,
           suffixIcon: info == null ? null : _InfoMark(info!),
         ),
-      ),
+      )),
     );
   }
 }
@@ -722,8 +722,8 @@ class _SavedSecret extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: InputDecorator(
-        decoration: InputDecoration(isDense: true, labelText: label),
+      child: ZestLabelled(label: label, child: InputDecorator(
+        decoration: const InputDecoration(isDense: true),
         child: Row(
           children: [
             Expanded(
@@ -746,7 +746,7 @@ class _SavedSecret extends StatelessWidget {
             _InfoMark(info),
           ],
         ),
-      ),
+      )),
     );
   }
 }

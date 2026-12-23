@@ -70,9 +70,13 @@ void showSetupGuide(BuildContext context, SetupTopic topic) {
 /// Drop it into a [ZestPageHeader]'s actions, an AppBar's actions, or a
 /// [ResponsiveScaffold]'s actions.
 class SetupGuideButton extends StatelessWidget {
-  const SetupGuideButton(this.topic, {super.key});
+  const SetupGuideButton(this.topic, {super.key, this.compact = false});
 
   final SetupTopic topic;
+
+  /// Its icon alone, for a header with no room for the words (they are in its
+  /// tooltip).
+  final bool compact;
 
   String _tooltip(AppLocalizations l10n) => switch (topic) {
         SetupTopic.automation => l10n.setupGuideAutomationTitle,
@@ -86,13 +90,13 @@ class SetupGuideButton extends StatelessWidget {
     // A phone's app bar has room for the title or the word, not both: a
     // plain icon button there, in the bar's grey, with the bar's 48 target
     // (it was a box outlined in the accent, louder than the page's title).
-    if (MediaQuery.sizeOf(context).width < 600) {
+    if (compact || MediaQuery.sizeOf(context).width < 600) {
       return IconButton(
         key: const ValueKey('setup-guide-compact'),
         tooltip: _tooltip(l10n),
         onPressed: () => showSetupGuide(context, topic),
         color: ZestTokens.textSecondary,
-        icon: const Icon(LucideIcons.bookOpen, size: 20),
+        icon: Icon(LucideIcons.bookOpen, size: compact ? 18 : 20),
       );
     }
     // A computer: the labelled secondary button, neutral beside the page's
@@ -230,7 +234,8 @@ List<String> _steps(AppLocalizations l10n, SetupTopic topic, _Os os) {
     case SetupTopic.snippets:
       final steps = [
         l10n.setupSnippets1,
-        l10n.setupSnippets2,
+        // The word joiner keeps a narrow line from ending after the "$".
+        l10n.setupSnippets2('\$\u2060{NAME}'),
         l10n.setupSnippets3,
       ];
       steps.add(switch (os) {

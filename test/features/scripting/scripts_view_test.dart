@@ -12,7 +12,6 @@ import 'package:zestssh/features/scripting/script_language.dart';
 import 'package:zestssh/features/scripting/widgets/script_code_field.dart';
 import 'package:zestssh/features/scripting/widgets/scripts_view.dart';
 import 'package:zestssh/ui/widgets/zest_field.dart';
-import 'package:zestssh/ui/widgets/zest_button.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/l10n/generated/app_localizations.dart';
 import 'package:zestssh/l10n/l10n_global.dart';

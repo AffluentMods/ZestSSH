@@ -33,6 +33,7 @@ import '../quick_target.dart';
 import '../models/host_network_override.dart';
 import 'package:zestssh/ui/widgets/zest_select.dart';
 import 'package:zestssh/ui/widgets/host_row.dart';
+import 'package:zestssh/theme/ui_density.dart';
 
 /// A concrete set of connection parameters a "Test connection" probe should
 /// run against - either the host's BASE config (footer buttons) or a network
@@ -1981,11 +1982,11 @@ class _ModeDropdown extends StatelessWidget {
 
     return PopupMenuButton<_RowMode>(
       tooltip: '',
-      color: AppColors.v3Surface,
       onSelected: onChanged,
       itemBuilder: (_) => [
         for (final m in _RowMode.values)
           PopupMenuItem<_RowMode>(
+            height: menuRowHeight(context),
             value: m,
             child: Text(
               labelFor(m),
@@ -2769,6 +2770,7 @@ class _TestAsControl extends ConsumerWidget {
     final items = <PopupMenuEntry<_TestAsKind>>[
       if (onTestReachability != null)
         PopupMenuItem<_TestAsKind>(
+          height: menuRowHeight(context),
           value: _TestAsKind.reachability,
           child: Text(
             l10n.hostNetworksTestReachability,
@@ -2777,6 +2779,7 @@ class _TestAsControl extends ConsumerWidget {
         ),
       if (onTestFullAuth != null)
         PopupMenuItem<_TestAsKind>(
+          height: menuRowHeight(context),
           value: _TestAsKind.fullAuth,
           child: Text(
             l10n.hostNetworksTestFullAuth,
@@ -2791,7 +2794,6 @@ class _TestAsControl extends ConsumerWidget {
       child: PopupMenuButton<_TestAsKind>(
         enabled: !isTesting,
         tooltip: '',
-        color: AppColors.v3Surface,
         onSelected: (kind) {
           final probe = kind == _TestAsKind.reachability
               ? onTestReachability
